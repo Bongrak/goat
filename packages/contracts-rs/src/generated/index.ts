@@ -686,6 +686,7 @@ export type * from "./PermissionGuideTarget.ts";
 export type * from "./PhoneAlertKind.ts";
 export type * from "./PhoneCapacity.ts";
 export type * from "./PhoneInvite.ts";
+export type * from "./PhoneInviteEndReason.ts";
 export type * from "./PhonePairingOutcome.ts";
 export type * from "./PhonePushTarget.ts";
 export type * from "./PhoneRelayButton.ts";
