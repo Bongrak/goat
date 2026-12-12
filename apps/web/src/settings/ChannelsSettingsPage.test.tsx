@@ -363,4 +363,84 @@ describe("ChannelsSettingsMain", () => {
       Object.defineProperty(window, "location", { configurable: true, value: origLocation });
     }
   });
+
+  it("normalizes Slack case variants before adding duplicate routing entries", async () => {
+    setWebLocaleForTest("en");
+    const connection = channelConn({
+      connectionId: "slack-routing-case",
+      platform: "slack",
+      channelScope: "listed",
+      allowedScopeIds: ["c0123456789"],
+      botBindings: [{ scopeId: "c0123456789", botId: "goat" }],
+    });
+    const botChannelPort = botChannelPortMock({ kind: "ready", connections: [connection] });
+    const host = await mount(
+      createElement(ChannelsSettingsMain, {
+        slackPort: slackPortMock({ kind: "unavailable" }),
+        botChannelPort,
+        availableBots: [{ id: "goat", name: "GOAT" }],
+      }),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-channel-open="slack"]')?.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-channel-action="routing"]')?.click());
+
+    const setInput = async (selector: string, value: string) => {
+      const input = host.querySelector<HTMLInputElement>(selector);
+      expect(input).not.toBeNull();
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input!.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    await setInput("[data-binding-scope-input]", "c0123456789");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-binding-add]")?.click());
+    expect(host.querySelectorAll("[data-channel-binding-row]")).toHaveLength(1);
+    expect(host.querySelector<HTMLElement>("[data-channel-bindings-editor]")?.textContent).toContain("That ID is already bound.");
+
+    const allowedInput = host.querySelector<HTMLInputElement>('[data-channel-routing-panel="slack-routing-case"] input[placeholder="Channel or chat ID"]');
+    expect(allowedInput).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(allowedInput, "c0123456789");
+      allowedInput!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const addAllowed = [...host.querySelectorAll<HTMLButtonElement>('[data-channel-routing-panel="slack-routing-case"] button')]
+      .find((button) => button.textContent === "Add");
+    await act(async () => addAllowed?.click());
+    expect(host.querySelector<HTMLElement>('[data-channel-routing-panel="slack-routing-case"]')?.textContent).not.toContain("C0123456789");
+  });
+
+  it("removes only the selected bot when legacy Slack rows share a channel ID", async () => {
+    setWebLocaleForTest("en");
+    const connection = channelConn({
+      connectionId: "slack-routing-legacy-conflict",
+      platform: "slack",
+      channelScope: "listed",
+      botBindings: [
+        { scopeId: "C0123456789", botId: "bot-a" },
+        { scopeId: "C0123456789", botId: "bot-b" },
+      ],
+    });
+    const botChannelPort = botChannelPortMock({ kind: "ready", connections: [connection] });
+    const host = await mount(
+      createElement(ChannelsSettingsMain, {
+        slackPort: slackPortMock({ kind: "unavailable" }),
+        botChannelPort,
+        availableBots: [
+          { id: "bot-a", name: "Alpha" },
+          { id: "bot-b", name: "Beta" },
+        ],
+      }),
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-channel-open="slack"]')?.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-channel-action="routing"]')?.click());
+
+    expect(host.querySelectorAll("[data-channel-binding-row]")).toHaveLength(2);
+    const firstRemove = host.querySelector<HTMLButtonElement>("[data-channel-binding-row] button");
+    await act(async () => firstRemove?.click());
+    expect(host.querySelectorAll("[data-channel-binding-row]")).toHaveLength(1);
+    const rowText = host.querySelector<HTMLElement>("[data-channel-binding-row]")?.textContent;
+    expect(rowText).not.toContain("Alpha");
+    expect(rowText).toContain("Beta");
+  });
 });
