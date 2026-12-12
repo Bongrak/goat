@@ -531,6 +531,21 @@ export function registerPenPairingScreenTests(fixture: PenPairingScreenFixture) 
     });
     expect(harness.createMobilePenPairing).toHaveBeenCalledOnce();
 
+    // A duplicate OS delivery may carry a new delivery marker. It shows the confirmation card again,
+    // but the active pairing disables it instead of cancelling the in-flight verification.
+    await act(async () => {
+      screen.rerender({ intent: "add-server", pen: penToken, linkDelivery: "1" });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      screen.rerender({ intent: "add-server", pen: penToken, linkDelivery: "2" });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.container.textContent).toContain("Unverified machine · 192.168.1.10:47021");
+    expect(harness.createMobilePenPairing).toHaveBeenCalledOnce();
+
     act(() => emitView?.({ tag: "code", code: "619402" }));
     expect(screen.container.textContent).toContain("619 402");
     expect(screen.container.textContent).toContain("matches machine 192.168.1.10:47021");
@@ -569,6 +584,25 @@ export function registerPenPairingScreenTests(fixture: PenPairingScreenFixture) 
 
     expect(harness.createMobilePenPairing).not.toHaveBeenCalled();
     expect(harness.connect).not.toHaveBeenCalled();
+    expect(screen.container.textContent).toContain("Invalid pairing link");
+  });
+
+  it("handles the same malformed pen deep link again when a redelivery retargets the open form (#5790)", async () => {
+    const screen = setup({ intent: "add-server" }, false);
+    const params = { intent: "add-server" as const, pen: "not a valid pen payload!!" };
+    await act(async () => {
+      screen.rerender({ ...params, linkDelivery: "1" });
+      await Promise.resolve();
+    });
+    expect(screen.container.textContent).toContain("Invalid pairing link");
+
+    await screen.press("Cancel");
+    expect(screen.container.textContent).not.toContain("Invalid pairing link");
+
+    await act(async () => {
+      screen.rerender({ ...params, linkDelivery: "2" });
+      await Promise.resolve();
+    });
     expect(screen.container.textContent).toContain("Invalid pairing link");
   });
 

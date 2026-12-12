@@ -145,6 +145,7 @@ export function ConnectionsNewRouteScreen({
   // are allowed in production because they require interactive 6-digit SAS confirmation on both devices.
   const routePairingUrl = __DEV__ ? (params.pairingUrl?.trim() ?? "") : "";
   const routePenDeepLink = resolvePenPairingDeepLink(params.pen, currentPenChannel);
+  const penDeepLinkDeliveryKey = JSON.stringify([routeIdentity, params.linkDelivery ?? null]);
   const shouldAutoConnect =
     __DEV__ &&
     routePairingUrl.length > 0 &&
@@ -861,12 +862,12 @@ export function ConnectionsNewRouteScreen({
           }}
         >
           <View collapsable={false} className="gap-6.5">
-            {routePenDeepLink && dismissedPenLink !== routeIdentity ? (
-              <IncomingPenLinkCard key={routeIdentity} link={routePenDeepLink}
+            {routePenDeepLink && dismissedPenLink !== penDeepLinkDeliveryKey ? (
+              <IncomingPenLinkCard key={penDeepLinkDeliveryKey} link={routePenDeepLink}
                 disabled={!pairingReady || !screenFocused || isSubmitting || penPairingActive}
-                onCancel={() => setDismissedPenLink(routeIdentity)}
+                onCancel={() => setDismissedPenLink(penDeepLinkDeliveryKey)}
                 onConfirm={(payload, machine) => {
-                  setDismissedPenLink(routeIdentity);
+                  setDismissedPenLink(penDeepLinkDeliveryKey);
                   void startPenPairing(payload, undefined, machine);
                 }}
               />
