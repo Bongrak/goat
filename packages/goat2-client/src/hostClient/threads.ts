@@ -9,6 +9,7 @@ import { isRecoverableThreadViewError } from "../remoteThreadRecovery.ts";
 import { type AttachmentUploadUrlAnswer, type BrowserOwnerEvent } from "../threadCommands.ts";
 import { type AgentCursorFrameEvent, newId, CLOSED_THREADS_KEPT } from "../clientSharedTypes.ts";
 import { HostClientCommands } from "./commands.ts";
+import { readWithBusyRetry } from "../vcsReadGate.ts";
 
 export abstract class HostClientThreads extends HostClientCommands {
   /** Where attachment bytes are POSTed: the host page's origin, or the demo host's own (C5-36). */
@@ -181,15 +182,20 @@ export abstract class HostClientThreads extends HostClientCommands {
   /** Full old/new text blobs of one file between two commits a `vcs_diff` answer named (`vcs_diff_file_contents`). */
   vcsDiffFileContents(input: VcsRequestInput<"vcs_diff_file_contents">): Promise<DiffFileContents> { return this.vcsRead("vcs_diff_file_contents", input); }
 
-  private async vcsRead<T extends VcsRequestType>(type: T, input: VcsRequestInput<T>): Promise<VcsAnswerValue<T>> {
+  /** Every diff read waits its turn in the gate of the machine that serves it and is asked again while that machine
+   * answers busy (#5672); each attempt is a new request, sent only if the connection is open then. */
+  private vcsRead<T extends VcsRequestType>(type: T, input: VcsRequestInput<T>): Promise<VcsAnswerValue<T>> {
     const scope = input as { readonly threadId: string; readonly machine?: MachineRef };
-    const frame = vcsRequestFrame(type, input, this.resolveThreadTarget(scope.threadId, scope.machine), newId());
-    const answer = await requestVcs({
-      connected: this.snapshot.connection === "open", remotePanels: this.hostFlags.remotePanels,
-      remotePanelsOutdatedMessage: (machine) => this.remotePanelsOutdatedError(machine).message,
-      pending: this.vcsPending, send: (f) => this.send(f), timers: this.timers, timeoutMs: this.vcsTimeoutMs,
-    }, frame);
-    return vcsAnswerValue(type, answer);
+    const target = this.resolveThreadTarget(scope.threadId, scope.machine);
+    return readWithBusyRetry(this.vcsReads.for(target.machine?.nodeId), this.timers, async () => {
+      const frame = vcsRequestFrame(type, input, target, newId());
+      const answer = await requestVcs({
+        connected: this.snapshot.connection === "open", remotePanels: this.hostFlags.remotePanels,
+        remotePanelsOutdatedMessage: (machine) => this.remotePanelsOutdatedError(machine).message,
+        pending: this.vcsPending, send: (f) => this.send(f), timers: this.timers, timeoutMs: this.vcsTimeoutMs,
+      }, frame);
+      return vcsAnswerValue(type, answer);
+    });
   }
 
   async terminalOpen(input: Omit<CommandBody<"terminal_open">, "type">) {
