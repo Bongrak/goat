@@ -290,6 +290,14 @@ impl Inner {
                 subagents = SubagentPolicy::Off;
             }
         }
+        let prepared_cwd = crate::windows_cwd::prepare(
+            self.options.windows_cwd_link_root.as_deref(),
+            &self.launch,
+            &self.cwd,
+        );
+        // Project-relative launch files (`--settings ../settings.json`, MCP trust and tool-search
+        // config) keep the project cwd as their base. Only the child process working directory moves
+        // to the junction: resolving those files through the alias would make `..` the links folder.
         let req = LaunchRequest {
             cwd: &self.cwd,
             model,
@@ -313,6 +321,7 @@ impl Inner {
             } else {
                 build_launch(&self.launch, &req)?
             };
+        crate::windows_cwd::use_process_cwd(&mut launch, prepared_cwd.as_deref());
         if let Some(record) = &record {
             crate::launch::route_tool_commands(
                 &mut launch,
