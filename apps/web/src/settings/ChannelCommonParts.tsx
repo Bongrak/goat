@@ -15,7 +15,7 @@ import { openExternalUrl } from "../surfaces.ts";
 import type { BotChannelHostPort } from "./botChannelHostAdapter.ts";
 import { CARD_STYLE, PRIMARY_BUTTON, SECONDARY_BUTTON, StatusPill, type PillTone } from "./projects/styles.tsx";
 import { copySlackText } from "./slackManifest.ts";
-import type { SlackBotOption } from "./slackSettingsModel.ts";
+import { isValidSlackBindingScopeId, isValidSlackChannelId, normalizeSlackChannelId, type SlackBotOption } from "./slackSettingsModel.ts";
 import { SlackScopeNotice } from "./SlackScopeNotice.tsx";
 import { isImeComposingEvent } from "../ui-state/ime.ts";
 import {
@@ -282,6 +282,7 @@ export function ChannelBotBindingsEditor({ bindings, availableBots, scopeOptions
     const chosenBot = (availableBots && availableBots.length > 0 ? botId || availableBots[0]?.id || "" : botId).trim();
     if (!trimmedScope) return setError(t("settings.channels.bindings.scopeRequired"));
     if (!chosenBot) return setError(t("settings.channels.bindings.botRequired"));
+    if (platform === "slack" && !isValidSlackBindingScopeId(normalizeSlackChannelId(trimmedScope))) return setError(t("settings.slack.bindings.invalidChannel"));
     if (bindings.some((b) => normalizeChannelScopeId(platform, b.scopeId) === trimmedScope)) return setError(t("settings.channels.bindings.duplicate"));
     const option = scopeOptions?.find((opt) => normalizeChannelScopeId(platform, opt.id) === trimmedScope);
     setError(null);
@@ -507,6 +508,10 @@ export function ChannelConnectionCard({
   };
 
   const saveRouting = async () => {
+    if (connection.platform === "slack" && scope === "listed" && allowedIds.length === 0) {
+      setFeedback({ tone: "error", text: t("settings.slack.validation.channelRequired") });
+      return;
+    }
     setBusyAction("save");
     setFeedback(null);
     try {
@@ -547,7 +552,12 @@ export function ChannelConnectionCard({
   const addAllowedId = () => {
     const trimmed = normalizeChannelScopeId(connection.platform, allowedInput);
     if (!trimmed) return;
+    if (connection.platform === "slack" && !isValidSlackChannelId(normalizeSlackChannelId(trimmed))) {
+      setFeedback({ tone: "error", text: t("settings.slack.allowlist.invalidIds", { ids: trimmed }) });
+      return;
+    }
     if (!allowedIds.some((id) => normalizeChannelScopeId(connection.platform, id) === trimmed)) setAllowedIds([...allowedIds, trimmed]);
+    setFeedback(null);
     setAllowedInput("");
   };
 
