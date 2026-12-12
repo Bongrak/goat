@@ -2,12 +2,18 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HostClient } from "../../host/client.ts";
+import { DEMO_NOW, demoWorld } from "../../host/demoWorld.ts";
+import { FakeHost } from "../../host/fakeHost.ts";
+import { HostProvider } from "../../host/HostProvider.tsx";
 import type { MemoryDreamModelConfig, MemoryStatusDetail } from "../../host/memory.ts";
+import { memoryStorage } from "../../host/outbox.ts";
 import { setWebLocaleForTest } from "../../i18n/index.ts";
 import { ProvidersProvider } from "../../providers/context.tsx";
 import type { HostProviderPort } from "../../providers/hostProviderPort.ts";
 import type { ServerProviderEntry } from "../../providers/wire.ts";
 import { MemoryDreamingBar } from "./MemoryDreamingBar.tsx";
+import { MemoryDreamProviderConsent } from "./MemoryDreamProviderConsent.tsx";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -147,6 +153,25 @@ function render(element: ReactElement): { readonly container: HTMLDivElement; re
 }
 
 describe("MemoryDreamingBar", () => {
+  it.each([
+    ["no_authorized_memory_egress_provider", { mode: "auto" }],
+    ["pinned_provider_egress_not_authorized", { mode: "pinned", selection: { instanceId: "claudeAgent", model: "claude-haiku-5-5" } }],
+  ] satisfies ReadonlyArray<readonly [string, MemoryDreamModelConfig]>)("explains missing provider consent (%s)", (dreamFallbackReason, dreamModel) => {
+    const { container } = render(
+      <MemoryDreamingBar
+        detail={{ ...makeDetail(), dreamModel, dreamResolvedMode: "deterministic", dreamResolvedModel: null, dreamFallbackReason }}
+        disabled={false}
+        dreaming={false}
+        dreamNotice={null}
+        onUpdateDreamModel={vi.fn()}
+        onDreamNow={vi.fn()}
+        onCancelDream={vi.fn()}
+      />,
+    );
+    expect(container.querySelector("[data-memory-dream-bar-status]")?.textContent)
+      .toContain("Authorize a provider in Configure to use agentic dreaming");
+  });
+
   it("renders Agentic badge, resolved Auto model, last-run telemetry, and GOAT ModelChip", () => {
     const onUpdateDreamModel = vi.fn<(next: MemoryDreamModelConfig) => void>();
     const onDreamNow = vi.fn();
@@ -264,4 +289,43 @@ describe("MemoryDreamingBar", () => {
       "No sandboxed provider ready",
     );
   });
+});
+
+describe("MemoryDreamProviderConsent", () => {
+  it.each([
+    { name: "Claude", id: "claudeAgent", auth: { status: "authenticated" } },
+    { name: "Codex", id: "codex", auth: { status: "unknown", endpoint: "http://127.0.0.1:10100" } },
+  ] satisfies ReadonlyArray<{ name: string; id: string; auth: ServerProviderEntry["probe"]["auth"] }>)(
+    "grants and revokes $name access only on explicit action",
+    async ({ name, id, auth }) => {
+      const fake = new FakeHost(demoWorld(), { runStepMs: 60_000, now: () => DEMO_NOW.toISOString() });
+      const client = new HostClient(fake, { outbox: memoryStorage(), cache: null, demo: "demo" });
+      cleanups.push(() => client.close());
+      const updateSettings = vi.spyOn(client, "updateSettings");
+      const port = makePort(makeProviderEntries().map((entry) =>
+        entry.instanceId === id ? { ...entry, probe: { ...entry.probe, auth } } : entry,
+      ));
+      const { container } = render(
+        <HostProvider value={{ client, rawTransport: fake, now: () => DEMO_NOW, desktop: false, build: null }}>
+          <ProvidersProvider port={port}>
+            <MemoryDreamProviderConsent disabled={false} />
+          </ProvidersProvider>
+        </HostProvider>,
+      );
+      const providerSwitch = () =>
+        container.querySelector<HTMLButtonElement>(`button[role="switch"][aria-label*="${name}"]`);
+      await act(async () => { await vi.waitFor(() => expect(client.getSnapshot().connection).toBe("open")); });
+      expect(providerSwitch()?.getAttribute("aria-checked")).toBe("false");
+      expect(updateSettings).not.toHaveBeenCalled();
+
+      await act(async () => { providerSwitch()?.click(); });
+      expect(updateSettings).toHaveBeenNthCalledWith(1, { memoryDreamAuthorizedProviders: [id] });
+      expect(providerSwitch()?.getAttribute("aria-checked")).toBe("true");
+
+      await act(async () => { providerSwitch()?.click(); });
+      expect(updateSettings).toHaveBeenNthCalledWith(2, { memoryDreamAuthorizedProviders: [] });
+      expect(updateSettings).toHaveBeenCalledTimes(2);
+      expect(providerSwitch()?.getAttribute("aria-checked")).toBe("false");
+    },
+  );
 });
