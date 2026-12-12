@@ -315,7 +315,7 @@ pub(super) async fn dispatch(frame: ClientFrame, cx: FrameCx<'_>) {
         ClientFrame::SubscribeSettings { sub_id, .. } => {
             subs.remove(&sub_id);
             match app.host.watch_settings() {
-                Some(rx) => { let tx=tx.tagged(); let live=tx.live.clone(); let id=sub_id.clone(); let handle=tokio::spawn(async move { settings_feed(rx,tx,id).await }); subs.insert(sub_id,Sub::new(handle,None,live)); }
+                Some(rx) => { let tx=tx.tagged(); let live=tx.live.clone(); let id=sub_id.clone(); let issue=app.host.settings_read_issue(); let handle=tokio::spawn(async move { settings_feed(rx,tx,id,issue).await }); subs.insert(sub_id,Sub::new(handle,None,live)); }
                 None => error(&tx,Some(sub_id),None,"not_available",Unshipped::Feed.message()),
             }
         }
