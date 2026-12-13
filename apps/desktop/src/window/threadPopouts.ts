@@ -7,7 +7,11 @@
 import { BrowserWindow, nativeTheme, screen } from "electron";
 import { attachAppWindowLifecycle } from "./appWindowLifecycle.ts";
 import type { MainWindowZoomDirection } from "./DesktopApplicationMenu.ts";
-import { getInitialWindowBackgroundColor, readWindowBackground } from "./DesktopWindowAppearance.ts";
+import {
+  getInitialWindowBackgroundColor,
+  isDarkWindowBackground,
+  readWindowBackground,
+} from "./DesktopWindowAppearance.ts";
 import { resolvePopoutWindowChromeOptions, sanitizeDisplayWorkAreas } from "./linuxChromePolicy.ts";
 import { mainWindowWebPreferences } from "./mainWindowWebPreferences.ts";
 import { createRendererRecovery } from "./rendererLoadPolicy.ts";
@@ -85,6 +89,10 @@ function createThreadPopoutWindow(deps: ThreadPopoutInstallDeps, request: Thread
     workAreas: displayWorkAreas(deps.log),
     surface: request.surface,
   });
+  const backgroundColor = getInitialWindowBackgroundColor(
+    dark,
+    deps.safeMode ? null : readWindowBackground(deps.windowBackgroundFile),
+  );
   const win = new BrowserWindow({
     ...bounds,
     minWidth: THREAD_POPOUT_MIN_SIZE.width,
@@ -93,8 +101,12 @@ function createThreadPopoutWindow(deps: ThreadPopoutInstallDeps, request: Thread
     autoHideMenuBar: true,
     ...(process.platform === "darwin" ? { disableAutoHideCursor: true } : {}),
     ...(deps.icon !== undefined ? { icon: deps.icon } : {}),
-    backgroundColor: getInitialWindowBackgroundColor(dark, deps.safeMode ? null : readWindowBackground(deps.windowBackgroundFile)),
-    ...resolvePopoutWindowChromeOptions({ platform: process.platform, env: process.env, shouldUseDarkColors: dark }),
+    backgroundColor,
+    ...resolvePopoutWindowChromeOptions({
+      platform: process.platform,
+      env: process.env,
+      shouldUseDarkColors: isDarkWindowBackground(backgroundColor) ?? dark,
+    }),
     webPreferences: { ...mainWindowWebPreferences(deps.preload), webviewTag: false },
   });
   const contents = win.webContents;

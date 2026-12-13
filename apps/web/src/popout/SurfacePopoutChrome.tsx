@@ -52,7 +52,10 @@ export function PopoutWindowFrame({
           gap: 8,
           height: headerHeight,
           overflow: "hidden",
-          paddingLeft: platform === "darwin" ? MAC_TITLEBAR_INSET : 16,
+          paddingLeft:
+            platform === "darwin"
+              ? MAC_TITLEBAR_INSET
+              : "max(16px, calc(var(--workspace-native-controls-left-inset, 0px) + 8px))",
           paddingRight: "max(12px, var(--workspace-native-controls-inset, 12px))",
         }}
       >

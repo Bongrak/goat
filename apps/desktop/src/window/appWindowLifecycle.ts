@@ -5,7 +5,11 @@
 import type * as Electron from "electron";
 import { IPC_CHANNELS } from "../ipcChannels.ts";
 import type { MainWindowZoomDirection } from "./DesktopApplicationMenu.ts";
-import { syncMacosWindowButtons } from "./DesktopWindowAppearance.ts";
+import {
+  isDarkWindowBackground,
+  syncMacosWindowButtons,
+  syncTitleBarOverlay,
+} from "./DesktopWindowAppearance.ts";
 import { applyNonMacMenuBarPolicy, syncWindowSurfaceAppearance } from "./linuxChromePolicy.ts";
 
 export interface AppWindowLifecycleDeps {
@@ -32,9 +36,25 @@ export function attachAppWindowLifecycle(win: Electron.BrowserWindow, deps: AppW
   contents.on("zoom-changed", (_event, direction) => {
     if (!win.isDestroyed()) deps.onZoom(direction);
   });
+  let lastOverlayDark: boolean | null = null;
   contents.on("did-change-theme-color", (_event, raw) => {
     if (win.isDestroyed() || !deps.isAppUrl(contents.getURL())) return;
-    syncWindowSurfaceAppearance(win, raw, deps.platform);
+    // Sync the native backing backgroundColor across OSes without double-calling setTitleBarOverlay;
+    // Windows/Linux WCO overlay polarity, height (40px), and transparency are synced and deduplicated below.
+    syncWindowSurfaceAppearance(
+      {
+        isDestroyed: () => win.isDestroyed(),
+        setBackgroundColor: (color) => win.setBackgroundColor?.(color),
+      },
+      raw,
+      deps.platform,
+    );
+    if (deps.platform === "darwin") return;
+    const dark = isDarkWindowBackground(raw);
+    if (dark === null || dark === lastOverlayDark) return;
+    if (syncTitleBarOverlay(win, dark, deps.platform)) {
+      lastOverlayDark = dark;
+    }
   });
   if (deps.syncButtonsOnLoad && deps.platform === "darwin") {
     contents.on("did-finish-load", () => {

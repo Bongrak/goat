@@ -9,6 +9,7 @@ class FakeWindow {
   destroyed = false;
   fullScreen = false;
   buttons: { x: number; y: number } | null = null;
+  readonly overlays: unknown[] = [];
   readonly sent: string[] = [];
   readonly listeners = new Map<string, Array<(...args: unknown[]) => void>>();
   url = "goat2-dev://app/popout/thread/t-1";
@@ -43,6 +44,9 @@ class FakeWindow {
   }
   setWindowButtonPosition(position: { x: number; y: number }) {
     this.buttons = position;
+  }
+  setTitleBarOverlay(overlay: unknown) {
+    this.overlays.push(overlay);
   }
   emit(event: string, ...args: unknown[]) {
     for (const listener of this.listeners.get(event) ?? []) listener(...args);
@@ -160,7 +164,27 @@ describe("app window lifecycle (#5630)", () => {
     assert.equal(linux.windowListeners.size, 0);
   });
 
-  it("applies non-macOS menu bar policy and syncs live backgroundColor/symbolColor on trusted did-change-theme-color", () => {
+  it("syncs Windows/Linux titleBarOverlay symbolColor on did-change-theme-color and deduplicates unchanged polarity", () => {
+    const win = new FakeWindow();
+    attach(win, { platform: "win32" });
+    win.emit("did-change-theme-color", {}, "#0e1117");
+    win.emit("did-change-theme-color", {}, "#171b22"); // still dark -> deduplicated
+    win.emit("did-change-theme-color", {}, null); // navigation reset -> ignored
+    win.emit("did-change-theme-color", {}, "#f5f5f5"); // switched to light -> synced
+    win.url = "https://untrusted.example/";
+    win.emit("did-change-theme-color", {}, "#0e1117"); // non-app URL -> ignored
+    assert.deepEqual(win.overlays, [
+      { color: "#01000000", height: 40, symbolColor: "#f8fafc" },
+      { color: "#01000000", height: 40, symbolColor: "#1f2937" },
+    ]);
+
+    const mac = new FakeWindow();
+    attach(mac, { platform: "darwin" });
+    mac.emit("did-change-theme-color", {}, "#0e1117");
+    assert.deepEqual(mac.overlays, []);
+  });
+
+  it("applies non-macOS menu bar policy and syncs live backgroundColor/overlay on trusted did-change-theme-color", () => {
     const calls: string[] = [];
     const bg: string[] = [];
     const overlays: unknown[] = [];
@@ -178,11 +202,14 @@ describe("app window lifecycle (#5630)", () => {
     win.emit("did-change-theme-color", {}, "#ffffff");
     assert.deepEqual(bg, []);
 
-    // Trusted app URL syncs background and titlebar overlay symbol contrast.
+    // Trusted app URL syncs background and titlebar overlay symbol contrast (40px transparent WCO overlay).
     win.url = "goat2-dev://app/popout/thread/t-1";
     win.emit("did-change-theme-color", {}, "#0d0f12");
     win.emit("did-change-theme-color", {}, "#ffffff");
     assert.deepEqual(bg, ["#0d0f12", "#ffffff"]);
-    assert.deepEqual(overlays, [{ symbolColor: "#f8fafc" }, { symbolColor: "#1f2937" }]);
+    assert.deepEqual(overlays, [
+      { color: "#01000000", height: 40, symbolColor: "#f8fafc" },
+      { color: "#01000000", height: 40, symbolColor: "#1f2937" },
+    ]);
   });
 });

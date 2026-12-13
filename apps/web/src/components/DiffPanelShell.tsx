@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 
 import { ExternalLinkIcon } from "~/components/solar";
 import { useDiffPanelStore } from "~/diffPanelStore";
-import { isElectron } from "~/electronEnv";
+import { isElectronRenderer } from "~/electronEnv";
 import { GOAT2_ENVIRONMENT_ID } from "~/environment";
 import { cn } from "~/lib/utils";
 import { useChangesScopeStore } from "~/state/review";
@@ -22,7 +22,7 @@ export const DIFF_SURFACE_TOOLBAR_CLASS =
   "@container flex h-10 min-h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-4 text-xs text-muted-foreground";
 
 function getDiffPanelHeaderRowClassName(mode: DiffPanelMode) {
-  const shouldUseDragRegion = isElectron && mode !== "sheet" && mode !== "embedded";
+  const shouldUseDragRegion = isElectronRenderer() && mode !== "sheet" && mode !== "embedded";
   return cn(
     "flex items-center justify-between gap-2",
     mode === "embedded" ? "px-2" : "px-4",
@@ -72,7 +72,7 @@ export function DiffPanelShell(props: {
   const t = useWebT();
   const timelineThreadId = useTimelineThreadId();
   const inSurfacePopout = useIsInSurfacePopout();
-  const shouldUseDragRegion = isElectron && props.mode !== "sheet" && props.mode !== "embedded";
+  const shouldUseDragRegion = isElectronRenderer() && props.mode !== "sheet" && props.mode !== "embedded";
   const canPopOutDiff = !inSurfacePopout && timelineThreadId !== null;
   const popOutLabel = t("popout.surface.openDiff");
 

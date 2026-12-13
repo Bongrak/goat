@@ -14,7 +14,6 @@ import { resolveThreadOpenKey, THREAD_LINK_AMBIGUOUS, threadKey } from "../host/
 import { useHostProjects } from "../host/useHostProjects.ts";
 import type { ThreadCard } from "../host/wire.ts";
 import { useWebT } from "../i18n/index.ts";
-import { syncDocumentWindowControlsOverlayClass } from "../lib/windowControlsOverlay.ts";
 import { shortcutActionToast, V1AppRootOverlay, V1I18n, V1TooltipProvider } from "../surfaces.ts";
 import { ThreadHeaderBreadcrumb } from "../surfaces.threads.ts";
 import { useThreadFindShortcut } from "../threads/threadFindShortcut.ts";
@@ -26,16 +25,6 @@ import { parsePopoutLocation, type PopoutSurfaceKind } from "./threadPopoutLocat
 const SurfacePopoutViews = lazy(() =>
   import("./SurfacePopoutViews.tsx").then((m) => ({ default: m.SurfacePopoutViews })),
 );
-
-// Windows and Linux draw the window buttons over the title bar's right end (titleBarOverlay). A popout's page is its
-// window's only page, so it follows the overlay's geometry for its whole life from the moment this chunk loads.
-if (
-  typeof window !== "undefined" &&
-  window.goat2Desktop?.threadPopouts !== undefined &&
-  window.goat2Desktop.platform !== "darwin"
-) {
-  syncDocumentWindowControlsOverlayClass();
-}
 
 export interface ThreadPopoutRouteProps {
   /** Optional location override for isolated browser tests. */
