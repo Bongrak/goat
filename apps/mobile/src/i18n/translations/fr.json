@@ -3834,5 +3834,18 @@
   "6e242039d1553b4d": "Aucun bot actif ne s’appelle {handle}. Choisissez-en un dans la liste @.",
   "6aa5882f39b5696a": "Sera envoyé au retour en ligne",
   "034fdea6d48c153a": "Cette demande n’est plus ouverte",
-  "ad7ee9bee6f2bf84": "Un autre appareil y a peut-être répondu, ou l’agent l’a fermée. Il n’y a plus rien à faire ici."
+  "ad7ee9bee6f2bf84": "Un autre appareil y a peut-être répondu, ou l’agent l’a fermée. Il n’y a plus rien à faire ici.",
+  "4498259813252f7b": "Accès des fournisseurs",
+  "ffaff33edcc71e33": "Dreaming peut envoyer la mémoire expurgée de cet appareil aux fournisseurs que vous autorisez. Désactiver un fournisseur empêche les prochaines exécutions de Dreaming de l’utiliser.",
+  "7dc47a5a77a4b5d2": "Connectez-vous à un fournisseur disponible pour l’autoriser.",
+  "6b309af339d99561": "Autoriser {provider} à recevoir la mémoire expurgée",
+  "bdebbb904634bc20": "Autorisé",
+  "24165d7ca1df35a8": "Non autorisé",
+  "87e948f1d4a091fa": "Reconnectez cet environnement pour modifier les réglages de la mémoire.",
+  "8f1be788f4b15d60": "Impossible de charger les réglages de la mémoire depuis {device}.",
+  "ccfd8c4916dbdbcf": "Chargement des réglages de la mémoire depuis {device}…",
+  "8b1fb114bc4866ae": "Mettez à jour GOAT sur {device} pour modifier ces réglages depuis votre téléphone.",
+  "e3afbf468e139bda": "Ce téléphone n’est pas autorisé à modifier les réglages de {device}.",
+  "84f3fa72fcf87ddb": "Un autre réglage de la mémoire est en cours d’enregistrement.",
+  "3252a27555bea7b9": "La connexion a changé avant que {device} ne confirme la modification."
 }
