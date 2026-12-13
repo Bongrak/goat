@@ -72,6 +72,14 @@ export function createMainIpcHandlers(b: MainIpcBindings) {
     const win = trusted ? BrowserWindow.fromWebContents(event.sender) : null;
     return handleSecretCapture(secretCaptureGuard, trusted, win, payload, process.platform);
   };
+  // Loaded on first use so the clipboard module stays out of the boot chunk.
+  const voiceStealthClipboardWrite = async (event: Electron.IpcMainInvokeEvent, payload: unknown) => {
+    if (!b.trustedInvoke(event)) throw new Error("Untrusted IPC sender.");
+    const mod = await import("./voice/stealthPasteboard.ts");
+    const request = mod.parseStealthClipboardWritePayload(payload);
+    if (request === null) throw new Error("Invalid stealth clipboard payload.");
+    return mod.copyDictationWithElectron(request);
+  };
   const onUiStrings = (event: Electron.IpcMainEvent, payload: unknown) => {
     if (!b.trustedInvoke(event) || !setDesktopUiStrings(payload)) return;
     b.refreshApplicationMenu();
@@ -600,6 +608,7 @@ export function createMainIpcHandlers(b: MainIpcBindings) {
 
   return {
     setSecretCapture,
+    voiceStealthClipboardWrite,
     installWindowIpc,
     openThreadPopout,
     closeThreadPopout,
