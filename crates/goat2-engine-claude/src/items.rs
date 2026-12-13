@@ -669,6 +669,8 @@ pub fn goat_call_target(arguments: &Value) -> Value {
     goat2_contracts::goat_call_target(arguments)
 }
 
+pub use patch::read_not_text_reason;
+
 /// The output v1 stored for a finished Claude tool call (`claudeNativeToolOutputValue`,
 /// ClaudeToolFrames.ts:302-312, 660-683): the user frame's structured `tool_use_result` when the
 /// frame carries this one result, else the result block's content.
