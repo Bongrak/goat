@@ -19,31 +19,6 @@ use super::inventory::{
 };
 use super::removal::{BRAIN_PERMIT_RAN_OUT, RemovalInput, RemovalOutcome, remove};
 
-#[cfg(test)]
-pub(crate) mod test_hooks {
-    use std::{
-        collections::HashMap,
-        path::{Path, PathBuf},
-        sync::{LazyLock, Mutex},
-    };
-    type Hook = Box<dyn FnOnce() + Send>;
-    static HOOKS: LazyLock<Mutex<HashMap<(PathBuf, &'static str), Hook>>> =
-        LazyLock::new(Default::default);
-    fn key(path: &Path) -> PathBuf {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-    }
-    #[cfg(unix)]
-    pub fn install(path: &Path, point: &'static str, hook: Hook) {
-        HOOKS.lock().unwrap().insert((key(path), point), hook);
-    }
-    pub fn run(path: &Path, point: &'static str) {
-        let hook = HOOKS.lock().unwrap().remove(&(key(path), point));
-        if let Some(hook) = hook {
-            hook();
-        }
-    }
-}
-
 pub use super::remove_core::*;
 
 /// Stop only eligible bound sessions, and only when every observed holder belongs to one of
@@ -68,7 +43,7 @@ async fn stop_cleanup_sessions(
         .map(|t| goat2_contracts::ThreadId::from(t.thread_id.as_str()))
         .collect();
     let sessions: Vec<_> = {
-        let sessions = host.inner.sessions.lock().expect("sessions");
+        let sessions = host.sessions_table().lock().expect("sessions");
         ids.iter()
             .filter_map(|id| {
                 sessions.get(id).map(|(generation, session)| {
@@ -125,34 +100,14 @@ async fn stop_cleanup_sessions(
     Ok(())
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct RemoveRequest {
-    pub path: Option<PathBuf>,
-    pub thread_id: Option<String>,
-    pub force: bool,
-    pub delete_branch: bool,
-    pub delete_unsaved_branch: bool,
-    /// Apply cleanup's stricter managed/finished checks again under the removal lease.
-    pub cleanup: bool,
-    /// Set by [host_remove_worktree_keyed]: written right before the folder moves.
-    pub pending: Option<PendingReceipt>,
-}
-
-#[derive(Debug, Clone)]
-pub struct PendingReceipt {
-    pub data_dir: PathBuf,
-    pub key: String,
-    pub args: String,
-    key_guard: std::sync::Arc<tokio::sync::OwnedMutexGuard<()>>,
-}
+pub use goat2_host_core::worktree::remove_host::{PendingReceipt, RemoveRequest};
 
 fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn resolve_user_home(host: &crate::core::Host) -> Option<PathBuf> {
-    host.inner
-        .opts
+    host.options()
         .skills_home_dir
         .clone()
         .filter(|h| !h.as_os_str().is_empty())
@@ -163,15 +118,7 @@ fn resolve_user_home(host: &crate::core::Host) -> Option<PathBuf> {
 /// or with a live engine session (its process may have files open there).
 fn holder_now(host: &crate::core::Host, path: &Path) -> Option<String> {
     let ctx = host_context(host).ok()?;
-    let alive: Vec<String> = host
-        .inner
-        .runtime
-        .lock()
-        .expect("runtime")
-        .iter()
-        .filter(|(_, rt)| rt.session_alive)
-        .map(|(id, _)| id.as_str().to_string())
-        .collect();
+    let alive = host.session_alive_thread_ids();
     threads_within(&ctx.threads, path)
         .into_iter()
         .find_map(|t| {
@@ -300,8 +247,7 @@ async fn host_remove_worktree_with_path_inner(
         (Some(path), None) => path.clone(),
         (None, Some(id)) => {
             let card = host
-                .inner
-                .store
+                .store()
                 .card(&goat2_contracts::ThreadId::from(id.as_str()))
                 .ok_or_else(|| RemoveRefusal::NotAWorktree(format!("no thread {id}")))?;
             let path = card
@@ -319,7 +265,7 @@ async fn host_remove_worktree_with_path_inner(
         }
     };
     let peer_record = if require_managed {
-        let records = super::managed_record::load(&host.inner.opts.data_dir).map_err(|e| {
+        let records = super::managed_record::load(&host.options().data_dir).map_err(|e| {
             RemoveRefusal::Unavailable(format!("cannot read managed worktree records: {e}"))
         })?;
         Some(
@@ -435,8 +381,7 @@ async fn host_remove_worktree_with_path_inner(
             })?;
         // Reap any lingering terminals pointing into the pruned worktree path.
         if let Err(err) = host
-            .inner
-            .files
+            .files_state()
             .terminals()
             .close_under_path(&facts.entry.path)
             .await
@@ -448,14 +393,14 @@ async fn host_remove_worktree_with_path_inner(
             );
         }
         super::cleanup_core::retire_preview_path_async(
-            &host.inner.opts.data_dir,
-            host.inner.forge.storage_cleanup(),
+            &host.options().data_dir,
+            host.forge_state().storage_cleanup(),
             &facts.entry.path,
         )
         .await;
     } else {
         brain_holds()?;
-        let data_dir = &host.inner.opts.data_dir;
+        let data_dir = &host.options().data_dir;
         let home = resolve_user_home(host);
         // Compute both cache and legacy scratch paths before removing the worktree so path
         // canonicalization resolves the real worktree location.
@@ -490,14 +435,13 @@ async fn host_remove_worktree_with_path_inner(
         let selected_target = target.clone();
         match remove(
             &git,
-            host.inner.forge.worktree_snapshots(),
+            host.forge_state().worktree_snapshots(),
             &input,
             None,
             async move || {
                 if let Some(id) = peer_thread {
                     let bound = host
-                        .inner
-                        .store
+                        .store()
                         .card(&goat2_contracts::ThreadId::from(id.as_str()))
                         .and_then(|card| card.workspace)
                         .and_then(|workspace| workspace.worktree_path)
@@ -507,7 +451,7 @@ async fn host_remove_worktree_with_path_inner(
                     }
                 }
                 if let Some(expected) = peer_record {
-                    let current = match super::managed_record::load(&host.inner.opts.data_dir) {
+                    let current = match super::managed_record::load(&host.options().data_dir) {
                         Ok(records) => records,
                         Err(e) => {
                             return Some(format!("cannot recheck managed worktree records: {e}"));
@@ -589,7 +533,7 @@ async fn host_remove_worktree_with_path_inner(
                 // Under the exclusive workspace lease and after snapshot/verify + holder_now +
                 // pending receipt all succeeded: reap active host-owned terminals inside `path`
                 // right before `move_aside` so refused removals never kill terminals.
-                if let Err(err) = host.inner.files.terminals().close_under_path(&path).await {
+                if let Err(err) = host.files_state().terminals().close_under_path(&path).await {
                     tracing::warn!(
                         path = %path.display(),
                         error = %err,
@@ -620,7 +564,7 @@ async fn host_remove_worktree_with_path_inner(
                 deleting_in_background,
                 ..
             } => {
-                let storage = host.inner.forge.storage_cleanup();
+                let storage = host.forge_state().storage_cleanup();
                 super::cleanup_core::retire_removed_worktree(
                     data_dir,
                     storage,
@@ -642,7 +586,7 @@ async fn host_remove_worktree_with_path_inner(
                 reason,
                 ..
             } => {
-                let storage = host.inner.forge.storage_cleanup();
+                let storage = host.forge_state().storage_cleanup();
                 super::cleanup_core::retire_preview_path_async(
                     data_dir,
                     storage,
@@ -669,7 +613,7 @@ async fn host_remove_worktree_with_path_inner(
                 recoverable_path,
                 reason,
             } => {
-                let storage = host.inner.forge.storage_cleanup();
+                let storage = host.forge_state().storage_cleanup();
                 super::cleanup_core::retire_preview_path_async(
                     data_dir,
                     storage,
@@ -790,7 +734,7 @@ async fn host_remove_worktree_keyed_inner(
     request: &RemoveRequest,
     require_managed: bool,
 ) -> Result<WorktreeRemoval, RemoveRefusal> {
-    let data_dir = host.inner.opts.data_dir.clone();
+    let data_dir = host.options().data_dir.clone();
     let key_guard = std::sync::Arc::new(
         REMOVAL_KEYS[removal_key_stripe(&data_dir, key)]
             .clone()
@@ -861,4 +805,29 @@ async fn host_remove_worktree_keyed_inner(
         Err(e) => tracing::warn!(error = %e, "could not update a worktree removal receipt"),
     }
     result
+}
+
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::{
+        collections::HashMap,
+        path::{Path, PathBuf},
+        sync::{LazyLock, Mutex},
+    };
+    type Hook = Box<dyn FnOnce() + Send>;
+    static HOOKS: LazyLock<Mutex<HashMap<(PathBuf, &'static str), Hook>>> =
+        LazyLock::new(Default::default);
+    fn key(path: &Path) -> PathBuf {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    }
+    #[cfg(unix)]
+    pub fn install(path: &Path, point: &'static str, hook: Hook) {
+        HOOKS.lock().unwrap().insert((key(path), point), hook);
+    }
+    pub fn run(path: &Path, point: &'static str) {
+        let hook = HOOKS.lock().unwrap().remove(&(key(path), point));
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }
