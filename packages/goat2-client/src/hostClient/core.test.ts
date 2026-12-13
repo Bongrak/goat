@@ -15,11 +15,12 @@ function setup(options: { readonly hidden?: boolean; readonly raf?: boolean } = 
   const sent: ClientFrame[] = [];
   let deliver: (frame: HostFrame) => void = () => {};
   let deliverRefusal: (reason: HostAccessRefusal) => void = () => {};
+  let transition: Parameters<HostClientTransport["onState"]>[0] = () => {};
   const transport: HostClientTransport = {
     state: "open",
     send: (frame) => { sent.push(frame); },
     onFrame: (cb) => { deliver = cb; return () => {}; },
-    onState: () => () => {},
+    onState: cb => { transition = cb; return () => {}; },
     onRefusal: (cb) => { deliverRefusal = cb; return () => {}; },
     close: () => {},
   };
@@ -68,6 +69,7 @@ function setup(options: { readonly hidden?: boolean; readonly raf?: boolean } = 
     sent,
     timers,
     flushRaf,
+    transition,
     deliver: (frame: unknown) => deliver(frame as HostFrame),
     deliverRefusal: (reason: HostAccessRefusal) => deliverRefusal(reason),
   };
@@ -394,4 +396,146 @@ describe("HostClientCore on its platform", () => {
     expect(cardWakes).toHaveBeenCalledTimes(1);
     expect(client.getSnapshot().state.cards["t1"]?.activeBackgroundProcesses).toEqual([]);
   });
+});
+
+describe("project card paging", () => {
+  it("requests a bounded bootstrap and does not treat omitted cards as cursor deltas", async () => {
+    const { client, sent, deliver } = setup();
+    expect(sent[0]).toMatchObject({ type: "subscribe_cards", projectPage: { kind: "initial" } });
+    const cursor = { epoch: "initial", cardSeq: 1000 };
+    const page = { projectId: "alpha", totalCount: 1000, remaining: 990, before: "after-ten" };
+    const bootstrap = { subId: "cards-1" };
+    for (let i = 0; i < 10; i++) deliver({ ...bootstrap, type: "card_changed", card: card(String(i)) });
+    deliver({ ...bootstrap, type: "card_page", pages: [page] });
+    deliver({ ...bootstrap, type: "cards_caught_up", cursor });
+    const pager = client.projectPages;
+    const first = pager.next(page);
+    const duplicate = pager.next(page);
+    const reads = sent.filter(f => f.type === "subscribe_cards");
+    expect(reads).toHaveLength(2);
+    expect(reads[1]).toMatchObject({ after: null, projectPage: { kind: "next", before: page.before, projectId: "alpha" } });
+    const subId = reads[1]!.subId;
+    for (let i = 10; i < 30; i++) deliver({ subId, type: "card_changed", card: card(String(i)) });
+    deliver({ ...bootstrap, type: "card_removed", threadId: "22", cardSeq: 1001 });
+    deliver({ ...bootstrap, type: "card_changed", card: { ...card("23"), title: "promoted", cardSeq: 1002 } });
+    deliver({ subId, type: "card_page", pages: [{ ...page, remaining: 970, before: "after-thirty" }] });
+    expect(await Promise.all([first, duplicate])).toEqual([true, true]);
+    const state = client.getSnapshot().state;
+    expect(Object.keys(state.cards)).toHaveLength(29);
+    expect(state.cards["22"]).toBeUndefined();
+    expect(state.cards["23"]?.title).toBe("promoted");
+    expect(state.cardCursor).toEqual(cursor);
+    expect(pager.getSnapshot()[0]?.remaining).toBe(970);
+    expect(sent).toContainEqual({ type: "unsubscribe", subId });
+  });
+});
+
+describe("project card coverage", () => {
+  const scope = { projectId: "a", remaining: 990, totalCount: 1000, before: "a-10" };
+  const cursor = { epoch: "e", cardSeq: 1000 };
+  const subscribed = () => {
+    const kit = setup();
+    const { deliver } = kit;
+    deliver({ type: "card_changed", subId: "cards-1", card: card("recent") });
+    deliver({ type: "card_page", subId: "cards-1", pages: [scope] });
+    deliver({ type: "cards_caught_up", subId: "cards-1", cursor });
+    return kit;
+  };
+
+  it("discards a previous socket's in-flight read and resumes cursorless on downgrade", async () => {
+    const { client, sent, deliver, transition } = subscribed();
+    const read = client.projectPages.next(scope);
+    const old = sent.filter(f => f.type === "subscribe_cards").at(-1)!;
+    transition("closed");
+    transition("open");
+    expect(await read).toBe(false);
+    const { subId, after } = sent.filter(f => f.type === "subscribe_cards").at(-1)!;
+    expect(after).toBeNull();
+    deliver({ type: "card_changed", subId: old.subId, card: card("lost") });
+    deliver({ type: "card_page", subId: old.subId, pages: [scope] });
+    deliver({ type: "card_changed", subId, card: card("legacy") });
+    deliver({ type: "cards_caught_up", subId, cursor });
+    expect(Object.keys(client.getSnapshot().state.cards)).toEqual(["legacy"]);
+    expect(client.projectPages.partial).toBe(false);
+    const count = sent.length;
+    expect(await client.projectPages.next(scope)).toBe(false);
+    await client.projectPages.search("legacy");
+    expect(sent).toHaveLength(count);
+  });
+
+  it("retries the same boundary on refusal and restarts from null on sort changes", async () => {
+    const { client, sent, deliver } = subscribed();
+    const pager = client.projectPages;
+    const first = pager.next(scope);
+    const last = () => sent.filter(f => f.type === "subscribe_cards").at(-1)!;
+    const attempted = last();
+    deliver({ type: "error", subId: attempted.subId, code: "busy", message: "Try again" });
+    expect(await first).toBe(false);
+    expect(pager.getSnapshot()[0]).toMatchObject({ failed: true, loading: false, before: scope.before });
+    const retry = pager.next(scope);
+    expect(last().projectPage).toEqual(attempted.projectPage);
+    deliver({ type: "card_page", subId: last().subId, pages: [{ ...scope, before: "a-30", remaining: 970 }] });
+    expect(await retry).toBe(true);
+    const restart = pager.next(scope, "created_at");
+    expect(last().projectPage).toMatchObject({ before: null, sort: "created_at" });
+    deliver({ type: "card_page", subId: last().subId, pages: [{ ...scope, before: "created-20", remaining: 980 }] });
+    expect(await restart).toBe(true);
+    expect(pager.getSnapshot()[0]).toMatchObject({ sort: "created_at", before: "created-20", failed: false });
+  });
+
+  it("hydrates a search and scoped selection without consuming browse rows or crossing machines", async () => {
+    const { client, sent, deliver } = subscribed();
+    const pager = client.projectPages;
+    const previous = pager.getSnapshot();
+    const search = pager.search("needle");
+    const last = () => sent.filter(f => f.type === "subscribe_cards").at(-1)!;
+    expect(last().projectPage).toMatchObject({ kind: "search", query: "needle" });
+    deliver({ type: "card_changed", subId: last().subId, card: card("needle") });
+    deliver({ type: "card_page", subId: last().subId, pages: [] });
+    expect(await search).toBe(true);
+    const machine = { nodeId: "other", name: "Other" };
+    const remote = ':remote:["other","needle"]';
+    const selection = client.lookupProjectCards([remote, "needle"]);
+    expect(last().projectPage).toEqual({ kind: "lookup", nodeId: "other", threadIds: ["needle"] });
+    deliver({ type: "card_changed", subId: last().subId, card: { ...card("needle"), machine } });
+    deliver({ type: "card_page", subId: last().subId, pages: [] });
+    expect(await selection).toBe(true);
+    expect(client.getSnapshot().state.cards[remote]?.machine).toEqual(machine);
+    expect(client.getSnapshot().state.cards.needle?.machine).toBeUndefined();
+    expect(pager.getSnapshot()).toBe(previous);
+  });
+});
+
+it("narrows title hits before the host cap even for a remote project with the same id", async () => {
+  const { client, sent, deliver } = setup();
+  const scope = { projectId: "atlas", nodeId: "peer" };
+  deliver({ type: "card_page", subId: "cards-1", pages: [{ ...scope, before: "10", remaining: 90, totalCount: 100 }] });
+  deliver({ type: "cards_caught_up", subId: "cards-1", cursor: { epoch: "epoch", cardSeq: 100 } });
+  const request = client.projectPages.search("release", [scope]);
+  const read = sent.filter(frame => frame.type === "subscribe_cards").at(-1)!;
+  expect(read.projectPage).toEqual({ kind: "search", query: "release", scopes: [scope] });
+  deliver({ type: "card_page", subId: read.subId, pages: [] });
+  expect(await request).toBe(true);
+});
+
+it("offers the last short-title hit without advancing project coverage", async () => {
+  const { client, sent, deliver } = setup();
+  const page = { projectId: "atlas", before: "10", remaining: 100, totalCount: 110 };
+  deliver({ type: "card_page", subId: "cards-1", pages: [page] });
+  deliver({ type: "cards_caught_up", subId: "cards-1", cursor: { epoch: "epoch", cardSeq: 110 } });
+  const pager = client.projectPages;
+  const browse = pager.getSnapshot();
+  const last = () => sent.filter(frame => frame.type === "subscribe_cards").at(-1)!;
+  const first = pager.search("xy");
+  deliver({ type: "card_page", subId: last().subId, pages: [{ projectId: null, before: "xy20", remaining: 1, totalCount: 21 }] });
+  expect(await first).toBe(true);
+  expect(pager.getSearchSnapshot()?.remaining).toBe(1);
+  const more = pager.moreSearchResults();
+  expect(last().projectPage).toMatchObject({ kind: "search", query: "xy", before: "xy20" });
+  deliver({ type: "card_changed", subId: last().subId, card: card("xy21") });
+  deliver({ type: "card_page", subId: last().subId, pages: [] });
+  expect(await more).toBe(true);
+  expect(client.getSnapshot().state.cards.xy21).toBeDefined();
+  expect(pager.getSearchSnapshot()).toBeNull();
+  expect(pager.getSnapshot()).toBe(browse);
 });

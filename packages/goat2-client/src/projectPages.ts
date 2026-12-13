@@ -1,0 +1,191 @@
+// Project windows are independent of the live CardCursor. Only a matching card_page
+// can advance one window. Search and direct selection may warm cards but never page it.
+import type { ProjectCardPage, ProjectCardRequest, ProjectCardScope, ThreadCard } from "@goat2/contracts-rs";
+
+export interface ProjectPageState extends ProjectCardPage {
+  readonly loading: boolean;
+  readonly failed: boolean;
+  readonly sort: string;
+}
+
+export interface ProjectPageAnswer {
+  readonly cards: readonly ThreadCard[];
+  readonly pages: readonly ProjectCardPage[];
+}
+
+type Read = (request: ProjectCardRequest) => Promise<ProjectPageAnswer>;
+type Accept = (cards: readonly ThreadCard[], request: ProjectCardRequest) => void;
+type SearchWindow = {
+  readonly request: Extract<ProjectCardRequest, { kind: "search" }>;
+  readonly remaining: number;
+  readonly loading: boolean;
+  readonly failed: boolean;
+};
+type Flight = { result: Promise<boolean>; changed: Set<string> };
+
+const sameScope = (a: ProjectCardPage, b: ProjectCardPage) =>
+  a.nodeId === b.nodeId && a.projectId === b.projectId;
+
+const identity = (id: string, node?: string) => JSON.stringify([node, id]);
+
+export class ProjectCardPager {
+  private pages: readonly ProjectPageState[] = [];
+  private readonly listeners = new Set<() => void>();
+  private readonly flights = new Map<string, Flight>();
+  private ready = false;
+  private searchKey = "";
+  private searchWindow: SearchWindow | null = null;
+
+  private readonly load: Read;
+  private readonly accept: Accept;
+
+  constructor(load: Read, accept: Accept) {
+    this.load = load;
+    this.accept = accept;
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  };
+
+  getSnapshot = () => this.pages;
+
+  getSearchSnapshot = () => this.searchWindow;
+
+  private setSearch(window: SearchWindow | null) {
+    if (this.searchWindow === window) return;
+    this.searchWindow = window;
+    for (const listener of this.listeners) listener();
+  }
+
+  get supported() { return this.ready; }
+
+  get partial() { return this.pages.some(page => page.remaining > 0); }
+
+  private publish(pages: readonly ProjectPageState[]) {
+    if (!pages.length && !this.pages.length) return;
+    this.pages = pages;
+    for (const listener of this.listeners) listener();
+  }
+
+  private idle() {
+    this.flights.clear();
+    this.searchKey = "";
+    this.setSearch(null);
+    return this.pages.map(page => page.loading ? { ...page, loading: false } : page);
+  }
+
+  disconnect() {
+    this.ready = false;
+    this.publish(this.idle());
+  }
+
+  reset(nodeId?: string) {
+    if (nodeId === undefined) this.ready = false;
+    this.publish(this.idle().filter(page => nodeId !== undefined && page.nodeId !== nodeId));
+  }
+
+  replace(pages: readonly ProjectCardPage[], nodeId?: string, sort = "updated_at") {
+    const kept = this.idle().filter(page => nodeId !== undefined && page.nodeId !== nodeId);
+    this.ready = true;
+    this.publish([...kept, ...pages.map(page => ({ ...page, loading: false, failed: false, sort }))]);
+  }
+
+  // A live removal, same-sequence read refresh, or promotion wins over an
+  // overlapping index read. Keep this set only for the lifetime of that read.
+  changed(id: string, nodeId?: string) {
+    if (!this.flights.size) return;
+    const key = identity(id, nodeId);
+    for (const flight of this.flights.values()) flight.changed.add(key);
+  }
+
+  private read(request: ProjectCardRequest, page?: ProjectPageState, sort?: string): Promise<boolean> {
+    if (!this.ready) return Promise.resolve(false);
+    const key = JSON.stringify(request);
+    const pending = this.flights.get(key);
+    if (pending) return pending.result;
+    const update = (replacement: ProjectPageState) => {
+      this.publish(this.pages.map(entry => sameScope(entry, replacement) ? replacement : entry));
+    };
+    const flight: Flight = { changed: new Set(), result: Promise.resolve(false) };
+    this.flights.set(key, flight);
+    flight.result = (async () => {
+      try {
+        const answer = await this.load(request);
+        if (this.flights.get(key) !== flight) return false;
+        if (request.kind === "search" && key !== this.searchKey) return false;
+        const next = page && answer.pages.find(entry => sameScope(entry, page));
+        if (page && (!next || (next.remaining > 0 && (!next.before ||
+          (page.sort === sort && next.before === page.before))))) throw new Error("Missing project page cursor");
+        const cards = answer.cards.filter(card => !flight.changed.has(identity(card.id, card.machine?.nodeId)));
+        this.accept(cards, request);
+        if (request.kind === "search" && key === this.searchKey) {
+          const tail = answer.pages[0];
+          this.setSearch(tail?.before && tail.remaining > 0 ? {
+            request: { ...request, before: tail.before }, remaining: tail.remaining, loading: false, failed: false,
+          } : null);
+        }
+        if (next && this.flights.get(key) === flight) {
+          update({ ...next, loading: false, failed: false, sort: sort ?? "updated_at" });
+        }
+        return true;
+      } catch {
+        if (page && this.flights.get(key) === flight) update({ ...page, loading: false, failed: true });
+        return false;
+      } finally {
+        if (this.flights.get(key) === flight) this.flights.delete(key);
+      }
+    })();
+    if (page && this.flights.get(key) === flight) update({ ...page, loading: true, failed: false });
+    return flight.result;
+  }
+
+  next(scope: ProjectCardPage, sort?: string): Promise<boolean> {
+    const page = this.pages.find(entry => sameScope(entry, scope));
+    if (!page || page.remaining <= 0 || !this.ready) return Promise.resolve(false);
+    const order = sort ?? page.sort;
+    const request: ProjectCardRequest = {
+      kind: "next", projectId: page.projectId, sort: order,
+      ...(page.nodeId === undefined ? {} : { nodeId: page.nodeId }),
+      before: order === page.sort ? page.before : null,
+    };
+    if (page.loading) return this.flights.get(JSON.stringify(request))?.result ?? Promise.resolve(false);
+    return this.read(request, page, order);
+  }
+
+  search(query: string, scopes?: readonly ProjectCardScope[]): Promise<boolean> {
+    const request: ProjectCardRequest = {
+      kind: "search", query: query.trim(),
+      ...(scopes ? { scopes: [...scopes] } : {}),
+    };
+    this.searchKey = JSON.stringify(request);
+    this.setSearch(null);
+    if (!request.query || !this.partial || scopes?.length === 0) return Promise.resolve(true);
+    return this.read(request);
+  }
+
+  async moreSearchResults(): Promise<boolean> {
+    const current = this.searchWindow;
+    if (!current || current.loading || !this.ready) return false;
+    const { request } = current;
+    const key = JSON.stringify(request);
+    this.searchKey = key;
+    this.setSearch({ ...current, loading: true, failed: false });
+    const ok = await this.read(request);
+    if (!ok && key === this.searchKey) this.setSearch({ ...current, loading: false, failed: true });
+    return ok;
+  }
+
+  async lookup(threadIds: readonly string[], nodeId?: string): Promise<boolean> {
+    const ids = [...new Set(threadIds)].sort();
+    for (let offset = 0; offset < ids.length; offset += 20) {
+      const ok = await this.read({
+        kind: "lookup", threadIds: ids.slice(offset, offset + 20),
+        ...(nodeId === undefined ? {} : { nodeId }),
+      });
+      if (!ok) return false;
+    }
+    return true;
+  }
+}
