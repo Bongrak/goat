@@ -55,6 +55,8 @@ import { useQueuedMessageWaitReason } from "../../state/threadOutboxWaitReasons"
 import { getReviewSectionIdForCheckpoint } from "../review/reviewModel";
 import { setReviewSelectedSectionId } from "../review/reviewState";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { AssistantReader } from "./AssistantReader";
+import { canReadResponse } from "./thread-feed/assistantReader";
 import { useAssistantFork } from "./AssistantForkButton";
 import { appendGuestPendingMessages, type ThreadFeedRow } from "./pending-thread-feed";
 import { createPendingTurnAppender } from "./pending-turn-feed";
@@ -388,6 +390,8 @@ export function ThreadFeedNativeAdapter({
         footers: {
           formatTime: formatMessageTime,
           terminalAssistantIds: lookups.terminalAssistantMessageIds,
+          failedRunIds: lookups.failedRunIds,
+          turnCopyTextByTerminalId: lookups.turnCopyTextByTerminalId,
           unsettledRunId,
           forkableIds,
           editableIds,
@@ -398,6 +402,7 @@ export function ThreadFeedNativeAdapter({
           // The RN buttons' accessibility labels.
           labels: {
             copy: gt("Copy message"),
+            read: gt("Read", { $context: "Open response reader" }),
             edit: gt("Edit pending message"),
             fork: gt("Fork from this response"),
             pending: gt("Pending"),
@@ -410,6 +415,8 @@ export function ThreadFeedNativeAdapter({
       gt,
       formatMessageTime,
       lookups.terminalAssistantMessageIds,
+      lookups.failedRunIds,
+      lookups.turnCopyTextByTerminalId,
       unsettledRunId,
       forkableIds,
       editableIds,
@@ -502,6 +509,13 @@ export function ThreadFeedNativeAdapter({
     };
   }, [showNative, jumpToMessageId, onJumpedToMessage, heldIds]);
 
+  const [reader, setReader] = useState<{
+    readonly environmentId: ThreadFeedProps["environmentId"];
+    readonly threadId: ThreadFeedProps["threadId"];
+    readonly text: string;
+  } | null>(null);
+  const sameThread = reader?.threadId === props.threadId && reader.environmentId === props.environmentId;
+  if (reader && !sameThread) setReader(null);
   const [width, setWidth] = useState(0);
   const horizontalPadding = props.layoutVariant === "split" ? 20 : 16;
   const sideLeft = props.contentSideInsets?.left ?? 0;
@@ -562,6 +576,15 @@ export function ThreadFeedNativeAdapter({
             ? (lookups.turnCopyTextByTerminalId?.get(message.id) ?? renderAssistantCitationsAsText(message.text))
             : message.text;
         copyTextWithHaptic(text, { target: "thread-message", feedback: "selection" });
+        return;
+      }
+      case FOOTER_ACTIONS.read: {
+        // A native tap may arrive after the run has resumed or the row was replaced.
+        if (!settledAnswers.includes(entry)) return;
+        const text = lookups.turnCopyTextByTerminalId.get(message.id) ?? renderAssistantCitationsAsText(message.text);
+        if (canReadResponse(message, lookups.failedRunIds, text)) {
+          setReader({ environmentId: props.environmentId, threadId: props.threadId, text });
+        }
         return;
       }
       case FOOTER_ACTIONS.edit:
@@ -672,6 +695,7 @@ export function ThreadFeedNativeAdapter({
           </View>
         ) : null}
         <VideoPreviewModal source={markdown.expandedVideo} onRequestClose={markdown.closeVideoPreview} />
+        {sameThread ? <AssistantReader {...reader} onClose={() => setReader(null)} /> : null}
         <FilePreviewModal source={markdown.expandedFile} onRequestClose={markdown.closeFilePreview} />
       </View>
     </PresentationSource>

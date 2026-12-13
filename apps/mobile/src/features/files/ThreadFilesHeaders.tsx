@@ -1,7 +1,12 @@
-import { Platform } from "react-native";
+import { HeaderHeightContext } from "@react-navigation/elements";
+import { use } from "react";
+import { Platform, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { FileModeSwitch } from "./FileModeSwitch";
 import { AppBar } from "../../components/ui/AppBar";
 import { useSafeGT } from "../../i18n/safeGT";
+import { IOS_NAV_BAR_HEIGHT } from "../../lib/layoutMetrics";
 import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 
 export function FilesBrowserHeader(props: {
@@ -58,6 +63,7 @@ export function FileHeader(props: {
   readonly subtitle: string;
   readonly iconColor: string;
   readonly activeMode: string;
+  readonly showModeSwitch: boolean;
   readonly fileInspectorSupported: boolean;
   readonly onBack: () => void;
   readonly onReturnToThread: () => void;
@@ -70,14 +76,23 @@ export function FileHeader(props: {
   }>;
 }) {
   const { panes, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const headerHeight = use(HeaderHeightContext);
+  const insets = useSafeAreaInsets();
   const modes = props.actions.filter(({ inline }) => inline);
-  return (
+  const preview = modes.find((action) => action.id === "preview");
+  const source = modes.find((action) => action.id === "source");
+  const showSwitch = props.showModeSwitch && preview && source;
+  const bar = (
     <AppBar
       title={props.title}
       subtitle={props.subtitle}
       onBack={props.onBack}
       hideBottomBorder
-      options={{ headerTintColor: props.iconColor, headerTitle: props.title }}
+      options={{
+        headerTintColor: props.iconColor,
+        headerTitle: props.title,
+        ...(showSwitch ? { headerTransparent: false } : {}),
+      }}
       backInSplitView={
         props.fileInspectorSupported
           ? {
@@ -124,5 +139,24 @@ export function FileHeader(props: {
         },
       ]}
     />
+  );
+  if (!showSwitch) return bar;
+  const modeSwitch = (
+    <FileModeSwitch
+      rendered={props.activeMode === "preview"}
+      onChange={(rendered) => (rendered ? preview : source).onPress()}
+    />
+  );
+  // UIKit places the header outside RN layout. The column reports the entire
+  // overlap (including the status bar), or zero when it is already reserved.
+  return (
+    <>
+      {bar}
+      {Platform.OS === "ios" ? (
+        <View style={{ paddingTop: headerHeight ?? insets.top + IOS_NAV_BAR_HEIGHT }}>
+          {modeSwitch}
+        </View>
+      ) : modeSwitch}
+    </>
   );
 }
