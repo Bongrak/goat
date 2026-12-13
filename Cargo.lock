@@ -2177,6 +2177,7 @@ dependencies = [
  "goat2-host-search",
  "goat2-host-secrets",
  "goat2-mesh",
+ "goat2-sandbox",
  "hmac",
  "jsonschema",
  "libc",
@@ -2599,6 +2600,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
