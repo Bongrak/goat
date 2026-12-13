@@ -794,19 +794,13 @@ const trustedDesktopApi = Object.freeze({
     ipcRenderer.on("goat2:system-wake", wrapped);
     return () => ipcRenderer.removeListener("goat2:system-wake", wrapped);
   },
-  getAvailableEditors: (): Promise<AvailableEditorsSnapshot> =>
-    ipcRenderer.invoke("goat2:get-available-editors"),
-  openInEditor: (input: OpenInEditorInput): Promise<void> =>
-    ipcRenderer.invoke("goat2:open-in-editor", input),
-  revealInFinder: (path: string): Promise<void> =>
-    ipcRenderer.invoke("goat2:reveal-in-finder", { path }),
-  pickFolder: (options?: { readonly initialPath?: string }): Promise<string | null> =>
-    ipcRenderer.invoke("goat2:pick-folder", options),
+  getAvailableEditors: (): Promise<AvailableEditorsSnapshot> => ipcRenderer.invoke("goat2:get-available-editors"),
+  openInEditor: (input: OpenInEditorInput): Promise<void> => ipcRenderer.invoke("goat2:open-in-editor", input),
+  revealInFinder: (path: string): Promise<void> => ipcRenderer.invoke("goat2:reveal-in-finder", { path }),
+  pickFolder: (options?: { readonly initialPath?: string }): Promise<string | null> => ipcRenderer.invoke("goat2:pick-folder", options),
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
-  startFileDrag: (path: string): Promise<boolean> =>
-    ipcRenderer.invoke("goat2:start-file-drag", { path }),
-  setPowerSaveBlock: (key: string, mode: PowerSaveBlockMode | null): Promise<void> =>
-    ipcRenderer.invoke("goat2:set-power-save-block", { key, mode }),
+  startFileDrag: (path: string): Promise<boolean> => ipcRenderer.invoke("goat2:start-file-drag", { path }),
+  setPowerSaveBlock: (key: string, mode: PowerSaveBlockMode | null): Promise<void> => ipcRenderer.invoke("goat2:set-power-save-block", { key, mode }),
   setSecretCapture: (active: boolean, token: string): Promise<{ applied: boolean }> => ipcRenderer.invoke("goat2:set-secret-capture", { active, token }),
   // P15: a thread in its own window (open, or focus the one it has), closed or docked back into the main window.
   threadPopouts: Object.freeze({
@@ -838,26 +832,16 @@ const trustedDesktopApi = Object.freeze({
     ipcRenderer.send("goat2:open-file-ready");
     return () => ipcRenderer.removeListener("goat2:open-file", wrappedListener);
   },
-  getUpdateState: (): Promise<DesktopUpdateState> =>
-    ipcRenderer.invoke("goat2:update-get-state"),
-  setUpdateChannel: (channel: DesktopUpdateChannel): Promise<DesktopUpdateState> =>
-    ipcRenderer.invoke("goat2:update-set-channel", channel),
-  setInstallPolicy: (policy: DesktopUpdateState["installPolicy"]): Promise<DesktopUpdateState> =>
-    ipcRenderer.invoke("goat2:update-set-install-policy", policy),
-  checkForUpdate: (): Promise<{ checked: boolean; state: DesktopUpdateState }> =>
-    ipcRenderer.invoke("goat2:update-check"),
-  downloadUpdate: (): Promise<UpdateActionResult> =>
-    ipcRenderer.invoke("goat2:update-download"),
+  getUpdateState: (): Promise<DesktopUpdateState> => ipcRenderer.invoke("goat2:update-get-state"),
+  setUpdateChannel: (channel: DesktopUpdateChannel): Promise<DesktopUpdateState> => ipcRenderer.invoke("goat2:update-set-channel", channel),
+  setInstallPolicy: (policy: DesktopUpdateState["installPolicy"]): Promise<DesktopUpdateState> => ipcRenderer.invoke("goat2:update-set-install-policy", policy),
+  checkForUpdate: (): Promise<{ checked: boolean; state: DesktopUpdateState }> => ipcRenderer.invoke("goat2:update-check"),
+  downloadUpdate: (): Promise<UpdateActionResult> => ipcRenderer.invoke("goat2:update-download"),
   installUpdate: (request?: DesktopUpdateInstallRequest): Promise<UpdateActionResult> =>
-    request === undefined
-      ? ipcRenderer.invoke("goat2:update-install")
-      : ipcRenderer.invoke("goat2:update-install", request),
-  forceQuitAndRelaunchUpdate: (): Promise<UpdateActionResult> =>
-    ipcRenderer.invoke("goat2:update-force-quit-and-relaunch"),
-  openUpdateLog: (): Promise<boolean> =>
-    ipcRenderer.invoke("goat2:update-open-log"),
-  dismissPostUpdateNotice: (): Promise<DesktopUpdateState> =>
-    ipcRenderer.invoke("goat2:update-dismiss-post-update"),
+    request === undefined ? ipcRenderer.invoke("goat2:update-install") : ipcRenderer.invoke("goat2:update-install", request),
+  forceQuitAndRelaunchUpdate: (): Promise<UpdateActionResult> => ipcRenderer.invoke("goat2:update-force-quit-and-relaunch"),
+  openUpdateLog: (): Promise<boolean> => ipcRenderer.invoke("goat2:update-open-log"),
+  dismissPostUpdateNotice: (): Promise<DesktopUpdateState> => ipcRenderer.invoke("goat2:update-dismiss-post-update"),
   // GOAT 1 #3992: the workspace window mounted after an update applied; clears the awaiting-workspace install record.
   confirmUpdateWorkspace: (): Promise<ConfirmUpdateWorkspaceResult> =>
     ipcRenderer.invoke("goat2:update-confirm-workspace"),
@@ -918,6 +902,24 @@ const trustedDesktopApi = Object.freeze({
       };
     },
   }),
+  ...(() => {
+    if (info.build === null) return {};
+    let client: ReturnType<typeof import("./rpc/preloadMessagePortRpc.ts").createPreloadMessagePortRpc> | null = null;
+    const ensure = () => {
+      if (client !== null) return client;
+      const rpcMod = require("./rpc/preloadMessagePortRpc.ts") as { createPreloadMessagePortRpc?: typeof import("./rpc/preloadMessagePortRpc.ts").createPreloadMessagePortRpc } | undefined;
+      return typeof rpcMod?.createPreloadMessagePortRpc === "function"
+        ? (client = rpcMod.createPreloadMessagePortRpc({ ipcRenderer, channel: "goat2:rpc-port" }))
+        : null;
+    };
+    return {
+      rpc: Object.freeze({
+        call: <T = unknown,>(method: string, params?: unknown): Promise<T> => ensure()?.call<T>(method, params) ?? Promise.reject(new Error("rpc_unavailable")),
+        subscribe: (topic: string, listener: (payload: unknown) => void): (() => void) => ensure()?.subscribe(topic, listener) ?? (() => undefined),
+        isConnected: (): boolean => client?.isConnected() ?? false,
+      }),
+    };
+  })(),
 });
 
 contextBridge.exposeInMainWorld(

@@ -14,6 +14,7 @@ it("keeps sandboxed preload channels and main handlers in sync", () => {
   const snapshotIpc = readFileSync(new URL("./snapShot/ipc.ts", import.meta.url), "utf8");
   const passkeyIpc = readFileSync(new URL("./passkeys/DesktopPasskeyIpc.ts", import.meta.url), "utf8");
   const notificationIpc = readFileSync(new URL("./notifications/desktopNotificationIpc.ts", import.meta.url), "utf8");
+  const rpcIpc = readFileSync(new URL("./rpc/mainMessagePortRpc.ts", import.meta.url), "utf8");
   const docViewerIpc = readFileSync(new URL("./security/docViewerIsolation.ts", import.meta.url), "utf8");
   const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
   const mainIpc = readFileSync(new URL("./mainIpcHandlers.ts", import.meta.url), "utf8");
@@ -49,6 +50,9 @@ it("keeps sandboxed preload channels and main handlers in sync", () => {
   for (const match of notificationIpc.matchAll(/(?:ipc\.(?:on|handle)|\.send)\(\s*IPC_CHANNELS\.([A-Z_]+)/gu)) {
     if (match[1]) used.add(match[1]);
   }
+  for (const match of rpcIpc.matchAll(/\.postMessage\(\s*IPC_CHANNELS\.([A-Z_]+)/gu)) {
+    if (match[1]) used.add(match[1]);
+  }
   for (const match of docViewerIpc.matchAll(/(?:ipcMain\.handle|owner\.send)\(\s*IPC_CHANNELS\.([A-Z_]+)/gu)) {
     if (match[1]) used.add(match[1]);
   }
@@ -64,5 +68,6 @@ it("keeps sandboxed preload channels and main handlers in sync", () => {
   assert.doesNotMatch(snapshotIpc, /["']goat2:[a-z-]+["']/u);
   assert.doesNotMatch(passkeyIpc, /["']goat2:[a-z-]+["']/u);
   assert.doesNotMatch(notificationIpc, /["']goat2:[a-z-]+["']/u);
+  assert.doesNotMatch(rpcIpc, /["']goat2:[a-z-]+["']/u);
   assert.doesNotMatch(docViewerIpc, /["']goat2:[a-z-]+["']/u);
 });
