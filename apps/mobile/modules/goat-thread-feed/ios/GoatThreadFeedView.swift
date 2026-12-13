@@ -4,6 +4,11 @@ import UIKit
 /// The native thread / GOAT Bot feed: every row is a native cell; React Native only sends row batches
 /// and receives typed events.
 final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost {
+  let onHistoryEdge = EventDispatcher()
+  private var historyMode = "none"
+  private var earlierArmed = true
+  private var draggingHistory = false
+  private var reportedHistory: (String, CGFloat, Bool)?
   let onApprovalDecision = EventDispatcher()
   let onSteer = EventDispatcher()
   let onOpenThread = EventDispatcher()
@@ -92,6 +97,13 @@ final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost
     if collectionView.frame != bounds {
       collectionView.frame = bounds
       followTailIfPinned()
+    }
+  }
+
+  override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+    super.traitCollectionDidChange(previousTraitCollection)
+    if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+      collectionView.collectionViewLayout.invalidateLayout()
     }
   }
 
@@ -202,7 +214,19 @@ final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost
       }
       structural = !(diff.removed.isEmpty && diff.reloaded.isEmpty && diff.inserted.isEmpty && diff.updated.isEmpty)
     }
-    if structural { dataSource.apply(snapshot, animatingDifferences: false) }
+    let prepending = structural && !anchor.pinned && (previous.first.flatMap { model.position(of: $0.id) } ?? 0) > 0
+    let held = prepending ? visibleAnchor() : nil
+    if let held, let position = model.position(of: held.id) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      programmaticScroll = true
+      dataSource.apply(snapshot, animatingDifferences: false)
+      restore(position: position, top: held.top)
+      programmaticScroll = false
+      CATransaction.commit()
+    } else if structural {
+      dataSource.apply(snapshot, animatingDifferences: false)
+    }
     if !diff.text.isEmpty { updateTextInPlace(diff.text) }
     followTailIfPinned()
     emitVisibleRange()
@@ -234,6 +258,29 @@ final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost
   }
 
   // MARK: Scrolling
+
+  private func visibleAnchor() -> (id: String, top: CGFloat)? {
+    let y = collectionView.contentOffset.y
+    for path in collectionView.indexPathsForVisibleItems.sorted() {
+      guard let frame = collectionView.layoutAttributesForItem(at: path)?.frame,
+            frame.maxY > y + insetTop, let id = dataSource.itemIdentifier(for: path) else { continue }
+      return (id, frame.minY - y)
+    }
+    return nil
+  }
+
+  private func restore(position: Int, top: CGFloat) {
+    let path = IndexPath(item: position, section: 0)
+    // The first pass moves to estimated frames. The next observes measured cells.
+    for _ in 0..<3 {
+      collectionView.layoutIfNeeded()
+      guard let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { break }
+      let y = frame.minY - top
+      if abs(collectionView.contentOffset.y - y) < 0.5 { break }
+      collectionView.contentOffset.y = y
+    }
+    collectionView.layoutIfNeeded()
+  }
 
   private var viewportHeight: Double { Double(collectionView.bounds.height - insetTop - insetBottom) }
 
@@ -272,7 +319,55 @@ final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost
     if let event = result.emit { emitScroll(event) }
   }
 
+  func setHistoryMode(_ mode: String) {
+    guard historyMode != mode else { return }
+    historyMode = mode
+    reportedHistory = nil
+    if mode == "refresh" || mode == "refreshing" {
+      if collectionView.refreshControl == nil {
+        let refresh = UIRefreshControl()
+        refresh.addAction(UIAction { [weak self] _ in self?.reportHistory(action: "refresh") }, for: .valueChanged)
+        collectionView.refreshControl = refresh
+      }
+      if mode == "refresh" { collectionView.refreshControl?.endRefreshing() }
+    } else {
+      collectionView.refreshControl = nil
+    }
+    reportHistory()
+  }
+
+  func prepareForHistory() -> [String: Any] {
+    guard let held = visibleAnchor() else { return [:] }
+    earlierArmed = false
+    if let event = anchor.unpin() { emitScroll(event) }
+    return ["rowId": held.id, "top": held.top]
+  }
+
+  private func reportHistory(action: String = "position") {
+    guard historyMode != "none", let held = visibleAnchor() else { return }
+    let distance = collectionView.contentOffset.y + insetTop
+    if distance > 160 { earlierArmed = true }
+    let atStart = distance <= 1
+    if action == "position", let last = reportedHistory, last == (held.id, held.top, atStart) { return }
+    reportedHistory = (held.id, held.top, atStart)
+    onHistoryEdge(["rowId": held.id, "top": held.top, "atStart": atStart, "action": action])
+  }
+
+  func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { draggingHistory = true }
+
+  private func finishHistoryDrag() {
+    guard draggingHistory else { return }
+    draggingHistory = false
+    if historyMode == "earlier", earlierArmed, !anchor.pinned,
+       collectionView.contentOffset.y + insetTop <= 80,
+       collectionView.contentSize.height > viewportHeight + 40 {
+      earlierArmed = false
+      reportHistory(action: "earlier")
+    }
+  }
+
   func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    if scrollView.contentOffset.y + insetTop > 160 { earlierArmed = true }
     // Self-sizing and our own offset changes move contentOffset too; only a finger may unpin.
     let user = !programmaticScroll && (scrollView.isDragging || scrollView.isDecelerating)
     let event = anchor.scrolled(offset: Double(scrollView.contentOffset.y + insetTop),
@@ -280,10 +375,10 @@ final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost
     if let event { emitScroll(event) }
   }
 
-  func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { emitVisibleRange() }
+  func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { finishHistoryDrag(); emitVisibleRange() }
 
   func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-    if !decelerate { emitVisibleRange() }
+    if !decelerate { finishHistoryDrag(); emitVisibleRange() }
   }
 
   func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { emitVisibleRange() }
@@ -293,6 +388,7 @@ final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost
   @discardableResult
   func scrollToRow(_ rowId: String, position: String, animated: Bool) -> Bool {
     guard let indexPath = dataSource.indexPath(for: rowId) else { return false }
+    draggingHistory = false
     if let event = anchor.unpin() { emitScroll(event) }
     collectionView.layoutIfNeeded()
     let placement: UICollectionView.ScrollPosition =
@@ -309,6 +405,7 @@ final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost
 
   /// First and last rows at least partly inside the viewport; sent only when they change.
   private func emitVisibleRange() {
+    reportHistory()
     let top = collectionView.contentOffset.y + insetTop
     let bottom = collectionView.contentOffset.y + collectionView.bounds.height - insetBottom
     let ids = collectionView.indexPathsForVisibleItems
@@ -406,8 +503,18 @@ final class GoatThreadFeedView: ExpoView, UICollectionViewDelegate, FeedCellHost
 final class FeedCollectionView: UICollectionView {
   var onContentSizeChange: (() -> Void)?
 
+  // Explicit UIKit jumps measure new cells before returning. A synchronous
+  // follow from that measurement would undo the jump.
+  private var jumping = false
+  override func scrollToItem(at indexPath: IndexPath, at scrollPosition: UICollectionView.ScrollPosition, animated: Bool) {
+    jumping = true
+    defer { jumping = false }
+    super.scrollToItem(at: indexPath, at: scrollPosition, animated: animated)
+    if !animated { layoutIfNeeded() }
+  }
+
   override var contentSize: CGSize {
-    didSet { if oldValue.height != contentSize.height { onContentSizeChange?() } }
+    didSet { if !jumping && oldValue.height != contentSize.height { onContentSizeChange?() } }
   }
 }
 
