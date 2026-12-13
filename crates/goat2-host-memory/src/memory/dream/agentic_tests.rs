@@ -135,6 +135,7 @@ fn priority_auto_chain_resolves_luna_then_haiku_then_hydrogen_then_t3_submodel()
     // 2. Revoke Codex while it remains ready -> Priority 2: claudeAgent / claude-haiku-5-5
     let mut consent = consent;
     consent.authorized_providers.remove("codex");
+    consent.revoked_providers.insert("codex".to_owned());
     let r2 = resolve_agentic_dream_model(
         &DreamModelPolicy::Auto,
         &consent,
@@ -219,6 +220,7 @@ fn priority_auto_chain_resolves_luna_then_haiku_then_hydrogen_then_t3_submodel()
     );
 
     consent.authorized_providers.remove("claudeAgent");
+    consent.revoked_providers.insert("claudeAgent".to_owned());
     let pinned = resolve_agentic_dream_model(
         &DreamModelPolicy::from_contract(&pinned_cfg),
         &consent,
@@ -295,9 +297,8 @@ async fn transactional_dream_skips_ready_provider_after_egress_revocation() {
     engine.set_provider_pool(Arc::new(ClaudePool));
     engine.set_agentic_runner(Arc::new(UncalledRunner));
     let auto = MemoryDreamModelConfig::default();
-    svc.sync_dream_authorized_providers(&["claudeAgent".into()]);
     assert_eq!(engine.resolve_effective_model(&auto).1, "agentic");
-    svc.sync_dream_authorized_providers(&[]);
+    svc.sync_dream_authorized_providers(&["!claudeAgent".into()]);
     assert_eq!(engine.resolve_effective_model(&auto).1, "deterministic");
 
     let outcome = svc
@@ -462,6 +463,15 @@ async fn sandbox_enforces_claim_gate_self_correction_and_agentic_run_covers_both
     svc.dream_engine()
         .set_agentic_runner(Arc::new(MultiTurnFakeAgentRunner));
 
+    // Connected providers are authorized by default; revoking drops to deterministic fail-closed.
+    let (_resolution_default, mode_default) = svc
+        .dream_engine()
+        .resolve_effective_model(&MemoryDreamModelConfig::default());
+    assert_eq!(mode_default, "agentic");
+    svc.dream_engine()
+        .model_consent_store()
+        .revoke_provider_egress("codex")
+        .unwrap();
     let (resolution, mode) = svc
         .dream_engine()
         .resolve_effective_model(&MemoryDreamModelConfig::default());

@@ -529,7 +529,7 @@ pub const ALL_SETTING_DESCRIPTORS: [SettingDescriptor; 55] = [
         key: "memoryDreamAuthorizedProviders",
         value_type: "array",
         agent_writable: false,
-        description: "Provider instance ids explicitly authorized by a person for Tier 1/2 LLM dreaming consolidation ([] = Tier 0 deterministic only).",
+        description: "Dreaming provider authorization rules ([] = connected providers enabled by default; !<id> opts out a provider; !* opts out all unless explicitly listed).",
     },
     SettingDescriptor {
         key: "memorySemanticEnabled",
@@ -758,6 +758,14 @@ pub fn parse_remote_live_access(
 
 pub fn parse_provider_order(key: &str, value: &Value) -> Result<Vec<String>, Box<SurfaceError>> {
     goat2_contracts::provider_order::clean(parse_string_list(key, value)?)
+        .map_err(|_| invalid_value_error(key))
+}
+
+pub fn parse_dream_authorized_providers(
+    key: &str,
+    value: &Value,
+) -> Result<Vec<String>, Box<SurfaceError>> {
+    goat2_contracts::dream_authorized_providers::clean(parse_string_list(key, value)?)
         .map_err(|_| invalid_value_error(key))
 }
 
@@ -1486,8 +1494,12 @@ pub fn validate_human_value_for_key(key: &str, value: &Value) -> Result<(), Box<
             Value::String(s) if s.trim().len() <= 256 && !s.chars().any(char::is_control) => Ok(()),
             _ => Err(invalid_value_error(key)),
         },
-        "providerOrder" | "memoryDreamAuthorizedProviders" => {
+        "providerOrder" => {
             parse_provider_order(key, value)?;
+            Ok(())
+        }
+        "memoryDreamAuthorizedProviders" => {
+            parse_dream_authorized_providers(key, value)?;
             Ok(())
         }
         "memoryDreamModel" => {
@@ -1762,7 +1774,7 @@ pub fn build_human_update_frame(
             }
             "memoryDreamAuthorizedProviders" => {
                 memory_dream_authorized_providers =
-                    Some(Box::new(parse_provider_order(key, value)?));
+                    Some(Box::new(parse_dream_authorized_providers(key, value)?));
             }
             "memorySemanticEnabled" => {
                 memory_semantic_enabled = Some(parse_bool_value(key, value)?);
@@ -2240,6 +2252,29 @@ mod memory_v3_external_sources_tests {
         assert!(
             parse_human_cli_value("memoryDreamModel", r#"{"mode":"pinned"}"#).is_err(),
             "pinned mode without selection must be rejected by validator"
+        );
+    }
+
+    #[test]
+    fn human_settings_accepts_opt_out_tokens_for_memory_dream_authorized_providers() {
+        let mut patch = Map::new();
+        patch.insert(
+            "memoryDreamAuthorizedProviders".to_owned(),
+            json!(["!antigravity", "!*", "codex"]),
+        );
+        let frame = build_human_update_frame("req-1".to_owned(), "cid-1".to_owned(), &patch)
+            .expect("opt-out and wildcard tokens must pass human settings validator");
+        let serialized = serde_json::to_value(&frame).expect("serialize frame");
+        assert_eq!(
+            serialized["memoryDreamAuthorizedProviders"],
+            json!(["!antigravity", "!*", "codex"])
+        );
+
+        let mut bad_patch = Map::new();
+        bad_patch.insert("memoryDreamAuthorizedProviders".to_owned(), json!(["!123"]));
+        assert!(
+            build_human_update_frame("req-2".to_owned(), "cid-2".to_owned(), &bad_patch).is_err(),
+            "invalid opt-out token must be rejected"
         );
     }
 }

@@ -485,7 +485,10 @@ impl MemoryDreamEngine {
         }) = agentic_stage2
         {
             let prior_pending_run_id = if opts.require_l1_approval {
-                self.pending_l1_approval()?.map(|p| p.run_id)
+                self.pending_l1_approvals()?
+                    .into_iter()
+                    .find(|p| p.path.as_deref().unwrap_or("MEMORY.md") == "MEMORY.md")
+                    .map(|p| p.run_id)
             } else {
                 None
             };
@@ -794,6 +797,16 @@ impl MemoryDreamEngine {
                 }
             }
         }
+
+        // True ONLY when Stage 2 (deterministic/semantic) explicitly pruned every carried-over
+        // MEMORY.md pending candidate as stale/junk before Stage 3/4 gating begins.
+        // Never true when Stage 3 or Stage 4 later rejects/skips a valid MEMORY.md proposal.
+        let prior_memory_pending_pruned = executed_mode != "agentic"
+            && prior_pending_run_id.is_some()
+            && !skipped_paths_pre.contains("MEMORY.md")
+            && pending_l1_list
+                .iter()
+                .all(|p| p.path.as_deref().unwrap_or("MEMORY.md") != "MEMORY.md");
 
         // ---- Stage 3: GATE ----
         self.stage_tx.send_replace(Some(DreamStage::Gate));
@@ -1633,7 +1646,11 @@ impl MemoryDreamEngine {
                 pending_l1_archived_keys.clone()
             };
             let _pending_guard = self.lock_pending_l1()?;
-            let current_pending_run_id = self.read_pending_l1_approval()?.map(|p| p.run_id);
+            let (existing_items, existing_cleanup_flag) = self.read_pending_l1_envelope()?;
+            let current_pending_run_id = existing_items
+                .iter()
+                .find(|p| p.path.as_deref().unwrap_or("MEMORY.md") == "MEMORY.md")
+                .map(|p| p.run_id.clone());
             let mut surviving = Vec::new();
             for pending in pending_l1_list {
                 let target_path = pending.path.as_deref().unwrap_or("MEMORY.md").to_owned();
@@ -1652,9 +1669,9 @@ impl MemoryDreamEngine {
                     static EMPTY: BTreeSet<String> = BTreeSet::new();
                     &EMPTY
                 };
-                if sha256_str_hex(&live_mem) != pending.base_sha256
-                    || current_pending_run_id != prior_pending_run_id
-                {
+                let stale_memory_pending =
+                    target_path == "MEMORY.md" && current_pending_run_id != prior_pending_run_id;
+                if sha256_str_hex(&live_mem) != pending.base_sha256 || stale_memory_pending {
                     skipped_paths.insert(target_path.clone());
                     conflicts.push(MemoryDreamConflict {
                         path: target_path,
@@ -1721,9 +1738,41 @@ impl MemoryDreamEngine {
                 }
             }
             if !surviving.is_empty() {
-                self.write_pending_l1_approvals(&surviving, needs_cleanup_migration)?;
+                let updated_paths: BTreeSet<String> = surviving
+                    .iter()
+                    .map(|p| p.path.as_deref().unwrap_or("MEMORY.md").to_owned())
+                    .collect();
+                let mut merged = surviving.clone();
+                for existing in existing_items {
+                    let existing_path = existing.path.as_deref().unwrap_or("MEMORY.md");
+                    if !updated_paths.contains(existing_path) {
+                        merged.push(existing);
+                    }
+                }
+                self.write_pending_l1_approvals(
+                    &merged,
+                    needs_cleanup_migration || existing_cleanup_flag,
+                )?;
             }
             pending_l1_list = surviving;
+        } else if prior_memory_pending_pruned
+            && !skipped_paths.contains("MEMORY.md")
+            && let Some(ref prior_id) = prior_pending_run_id
+        {
+            // All carried-over MEMORY.md pending candidates were pruned as stale/junk: remove
+            // only that stale MEMORY.md entry while preserving any unrelated valid USER.md item.
+            let _pending_guard = self.lock_pending_l1()?;
+            let (existing_items, existing_cleanup_flag) = self.read_pending_l1_envelope()?;
+            let matches_prior = existing_items.iter().any(|p| {
+                p.path.as_deref().unwrap_or("MEMORY.md") == "MEMORY.md" && p.run_id == *prior_id
+            });
+            if matches_prior {
+                let remaining: Vec<PendingL1Approval> = existing_items
+                    .into_iter()
+                    .filter(|p| p.path.as_deref().unwrap_or("MEMORY.md") != "MEMORY.md")
+                    .collect();
+                self.write_pending_l1_approvals(&remaining, existing_cleanup_flag)?;
+            }
         }
 
         let _ = disk_staging.mark_committed();

@@ -169,31 +169,34 @@ pub(super) fn plan_l1_consolidation(
         .filter_map(|(item, k)| k.then_some(item))
         .collect();
 
-    // Collect existing surviving bullet texts (outside `## History`) for duplicate screening of
-    // incoming `src:user` claims.
-    let mut existing_live_claims: Vec<String> = Vec::new();
-    let mut scan_history = false;
+    // Collect existing surviving claims (both active and `## History`, decoded safely) for
+    // duplicate screening of incoming `src:user` claims so stale/already-archived lines are never
+    // re-proposed.
+    let mut existing_all_claims: Vec<String> = Vec::new();
+    let mut existing_canonical_keys: BTreeSet<String> = BTreeSet::new();
     for item in &items {
-        if let FileItem::RawLine(l) = item
-            && l.trim().starts_with("## ")
-        {
-            scan_history = l.trim() == "## History";
-        }
-        if !scan_history {
-            match item {
-                FileItem::Bullet(b) => existing_live_claims.push(b.clean_text.clone()),
-                FileItem::RawLine(l) if !l.trim().is_empty() => {
-                    existing_live_claims.push(l.trim().to_owned());
-                }
-                _ => {}
+        let text_opt = match item {
+            FileItem::Bullet(b) => Some(decode_safe_html_entities(&b.clean_text)),
+            FileItem::RawLine(l) if !l.trim().is_empty() && !l.trim().starts_with("## ") => {
+                Some(decode_safe_html_entities(l.trim()))
             }
+            _ => None,
+        };
+        if let Some(claim_text) = text_opt {
+            let key = canonical_dedup_key(&claim_text);
+            if !key.is_empty() {
+                existing_canonical_keys.insert(key);
+            }
+            existing_all_claims.push(claim_text);
         }
     }
 
-    // 2. Prepare clean, deduplicated incoming `src:user` dream bullets.
+    // 2. Prepare clean, entity-decoded, deduplicated incoming `src:user` dream bullets.
     let mut incoming_items: Vec<FileItem> = Vec::new();
     for (observed, claim) in new_user_claims {
-        let clean = neutralize_memory_tags(claim.trim());
+        let decoded = decode_safe_html_entities(claim.trim());
+        let without_dup_date = strip_leading_date_tag(decoded.trim()).trim();
+        let clean = neutralize_memory_tags(without_dup_date);
         let substantive_chars = clean
             .chars()
             .filter(|c| c.is_alphanumeric() || is_cjk_char(*c))
@@ -203,7 +206,9 @@ pub(super) fn plan_l1_consolidation(
             || is_low_signal_markdown_fragment(&clean)
             || is_ephemeral_session_imperative(&clean)
             || (path == "USER.md" && is_unsuitable_for_user_l1(&clean))
+            || (path == "MEMORY.md" && is_unsuitable_for_rules_l1(&clean))
             || scan_for_secrets_and_pii(&clean).is_err()
+            || MemoryTrustGate::check_episodic_bullet(&clean).is_err()
         {
             continue;
         }
@@ -220,16 +225,19 @@ pub(super) fn plan_l1_consolidation(
         {
             continue;
         }
-        if canonical_dedup_key(&clean).is_empty() {
+        let dedup_key = canonical_dedup_key(&clean);
+        if dedup_key.is_empty() {
             continue;
         }
-        if existing_live_claims
-            .iter()
-            .any(|existing| are_ordered_equivalent_claims(existing, &clean))
+        if existing_canonical_keys.contains(&dedup_key)
+            || existing_all_claims
+                .iter()
+                .any(|existing| are_ordered_equivalent_claims(existing, &clean))
         {
             continue;
         }
-        existing_live_claims.push(clean.clone());
+        existing_canonical_keys.insert(dedup_key);
+        existing_all_claims.push(clean.clone());
 
         let (comment, bullet_line) = if parse_iso_date(observed).is_some() {
             (
@@ -758,7 +766,10 @@ pub(super) async fn stage_l1_and_archive_plans(
     let mut pending_l1_archived_keys = BTreeSet::new();
     let mut pending_l1_archive_deps = BTreeSet::new();
     let existing_pending_l1 = if opts.require_l1_approval {
-        engine.pending_l1_approval()?
+        engine
+            .pending_l1_approvals()?
+            .into_iter()
+            .find(|p| p.path.as_deref().unwrap_or("MEMORY.md") == "MEMORY.md")
     } else {
         None
     };
@@ -774,11 +785,57 @@ pub(super) async fn stage_l1_and_archive_plans(
             None => (String::new(), None),
         };
         let base_sha256 = sha256_str_hex(&base_content);
-        let mut combined_candidates: Vec<(String, String)> = Vec::new();
         let mut seed_content = base_content.clone();
+        let mut combined_candidates: Vec<(String, String)> = Vec::new();
+        // When an existing pending MEMORY.md matches the on-disk base:
+        // - If it is purely additive (every non-empty line of `base_content` is preserved),
+        //   re-seed from `base_content` and re-filter the added bullets so stale junk/HTML-entity
+        //   proposals are pruned cleanly across upgrades.
+        // - If it removes, condenses, or rewrites on-disk lines (e.g. an Agentic cleanup),
+        //   keep `seed_content = existing.proposed_content` so valid removals/condensations are
+        //   never dropped or deleted by a subsequent deterministic/semantic run.
         if let Some(ref existing) = existing_pending_l1 {
             if existing.base_sha256 == base_sha256 {
-                seed_content = existing.proposed_content.clone();
+                let proposed_lines: BTreeSet<&str> = existing
+                    .proposed_content
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let is_purely_additive = base_content
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .all(|line| proposed_lines.contains(line));
+                if is_purely_additive {
+                    let base_keys: BTreeSet<String> = parse_file_items(&base_content)
+                        .into_iter()
+                        .filter_map(|it| match it {
+                            FileItem::Bullet(b) => Some(canonical_dedup_key(&b.clean_text)),
+                            FileItem::RawLine(_) => None,
+                        })
+                        .filter(|k| !k.is_empty())
+                        .collect();
+                    for item in parse_file_items(&existing.proposed_content) {
+                        if let FileItem::Bullet(b) = item {
+                            let key = canonical_dedup_key(&b.clean_text);
+                            if !key.is_empty() && !base_keys.contains(&key) {
+                                let observed = b
+                                    .dream_date
+                                    .or_else(|| {
+                                        b.raw_lines.first().and_then(|l| {
+                                            extract_leading_date_tag(strip_bullet_prefix(l.trim()))
+                                        })
+                                    })
+                                    .map(|d| d.format("%Y-%m-%d").to_string())
+                                    .unwrap_or_else(|| today.to_owned());
+                                combined_candidates.push((observed, b.clean_text));
+                            }
+                        }
+                    }
+                } else {
+                    seed_content = existing.proposed_content.clone();
+                }
             } else {
                 for diff_line in existing.unified_diff.lines() {
                     if let Some(added_bullet) = diff_line.strip_prefix("+- ") {

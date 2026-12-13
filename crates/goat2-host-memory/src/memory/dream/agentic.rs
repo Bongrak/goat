@@ -16,6 +16,11 @@ use serde_json::{Value, json};
 
 use super::*;
 
+#[path = "agentic_patch.rs"]
+mod agentic_patch;
+pub use agentic_patch::{MemoryMoveToHistory, MemoryPatchRequest, MemoryTextEdit};
+use agentic_patch::{apply_memory_patch, normalize_markdown_trailing_newline, scrub_secret_lines};
+
 /// Default maximum agent turns/steps for one Agentic Dreaming run.
 pub const DREAM_AGENTIC_MAX_TURNS: u32 = 12;
 /// Default maximum sandboxed memory tool calls per Agentic Dreaming run.
@@ -695,6 +700,70 @@ impl DreamMemorySandbox {
         }))
     }
 
+    /// Tool 4 (partial patch mode): applies targeted `move_to_history`, `edits`, and
+    /// `append_current` patches onto the current overlaid/disk page content, then validates and
+    /// stages the result through the exact same safety gates as [`Self::propose_edit`].
+    pub async fn propose_patch(
+        &self,
+        path: String,
+        patch: MemoryPatchRequest,
+        summary: Option<String>,
+    ) -> Result<Value, String> {
+        let res = self.propose_patch_inner(path, patch, summary).await;
+        self.record_tool_outcome("memory_edit", res)
+    }
+
+    async fn propose_patch_inner(
+        &self,
+        path: String,
+        patch: MemoryPatchRequest,
+        summary: Option<String>,
+    ) -> Result<Value, String> {
+        if patch.is_empty() {
+            self.consume_tool_call()?;
+            return Err("memory_edit requires either 'content' or at least one of 'append_current', 'edits', or 'move_to_history'".to_owned());
+        }
+        let trimmed = path.trim().to_owned();
+        if let Err(err) = validate_dream_target_path(&trimmed) {
+            let legacy_existing = self.cleanup_migration_mode
+                && Self::is_safe_existing_legacy_path(&trimmed)
+                && self.service.read_file(trimmed.clone(), false).await.is_ok();
+            if !legacy_existing {
+                self.consume_tool_call()?;
+                return Err(err);
+            }
+        }
+        let current = match self.overlay.read_staged(&trimmed) {
+            Some(c) => c,
+            None => match self.service.read_file(trimmed.clone(), false).await {
+                Ok(doc) => doc.content,
+                Err(MemoryError::NotFound { .. }) => String::new(),
+                Err(e) => {
+                    self.consume_tool_call()?;
+                    return Err(format!("failed to read base file {trimmed}: {e}"));
+                }
+            },
+        };
+        // Pre-check existing content before evaluating any `old_text` matcher so a partial patch
+        // can neither act as a secret-guessing oracle nor stage an edit that Stage 4's full-file
+        // secret scan would later reject.
+        if !current.is_empty() && scan_for_secrets_and_pii(&current).is_err() {
+            self.consume_tool_call()?;
+            return Err(
+                "existing file contains sensitive/redacted content that must be removed manually before dreaming can patch it"
+                    .to_owned(),
+            );
+        }
+        let patched = match apply_memory_patch(&trimmed, &current, &patch) {
+            Ok(updated) => updated,
+            Err(err) => {
+                self.consume_tool_call()?;
+                return Err(err);
+            }
+        };
+        self.propose_edit_inner(trimmed, patched, summary).await
+    }
+
     /// Tool 4: `memory_edit` — validates and stages a proposed full-file edit in memory.
     ///
     /// Enforces path allowlist, anti-junk slug rules, secret/PII refusal, tombstone check,
@@ -892,31 +961,13 @@ impl DreamMemorySandbox {
     }
 }
 
-fn scrub_secret_lines(raw: &str) -> String {
-    raw.lines()
-        .map(|line| {
-            if scan_for_secrets_and_pii(line).is_err() {
-                "[redacted]"
-            } else {
-                line
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn normalize_markdown_trailing_newline(content: &str) -> String {
-    let trimmed = content.trim_end_matches(['\r', '\n']);
-    if trimmed.is_empty() {
-        String::new()
-    } else {
-        format!("{trimmed}\n")
-    }
-}
-
 #[cfg(test)]
 #[path = "agentic_tests.rs"]
 mod agentic_tests;
+
+#[cfg(test)]
+#[path = "agentic_fixes_tests.rs"]
+mod agentic_fixes_tests;
 
 #[cfg(test)]
 #[path = "agentic_reliability_tests.rs"]
