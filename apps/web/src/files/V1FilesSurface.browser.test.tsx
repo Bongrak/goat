@@ -445,6 +445,32 @@ it("opens a picked file in v1's viewer: Markdown rendered from the host's read, 
   const viewer = () => box.querySelector<HTMLElement>("[data-files-file]");
   await expect.poll(() => deepText(viewer()), { timeout: 10_000 }).toContain("Hello from S14");
   expect(box.textContent).not.toContain("Planned");
+  const header = viewer()!.querySelector<HTMLElement>("[data-surface-subheader]")!;
+  expect(header.querySelector("[data-files-root-switcher]")).not.toBeNull();
+  expect(header.querySelectorAll("[data-current-file-crumb=true]")).toHaveLength(1);
+  expect(header.querySelector("[data-file-breadcrumbs]")?.textContent).toBe("README.md");
+  const search = tree(box)!.querySelector<HTMLInputElement>('[role="searchbox"]')!;
+  expect(search.clientWidth).toBeGreaterThan(130);
+  for (const width of [720, 520, 480, 320]) {
+    box.style.width = width + "px";
+    await expect.poll(() => box.getBoundingClientRect().width).toBe(width);
+    if (width === 320) {
+      await expect.poll(() => treeOpen(box)).toBe(false);
+      toggle(box)!.focus();
+      toggle(box)!.click();
+      await expect.poll(() => document.activeElement === toggle(box)).toBe(true);
+    }
+    await expect.poll(() => treeOpen(box)).toBe(true);
+    if (width >= 480) {
+      await expect.poll(() => header.scrollWidth).toBe(header.clientWidth);
+      const tools = viewer()!.querySelector<HTMLElement>(".goat2-md-toolbar")!;
+      await expect.poll(() => tools.scrollWidth).toBe(tools.clientWidth);
+    }
+    expect(header.getBoundingClientRect().height).toBeLessThanOrEqual(38);
+    expect(viewer()!.scrollWidth).toBe(viewer()!.clientWidth);
+    expect(viewer()!.querySelector(".goat2-md-toolbar")?.clientHeight).toBeLessThanOrEqual(32);
+  }
+  box.style.width = "900px";
   // Every image source the viewer sets (the test host serves no bytes, so v1 then shows its own load error).
   const sources: string[] = [];
   const observer = new MutationObserver(() => {
@@ -486,6 +512,28 @@ it("opens a file link at its line, and a new line on the same file reveals it wi
   expect(host.reads).toEqual(["src/app.ts"]);
 });
 
+it("drags the selected breadcrumb using the canonical local workspace path", async () => {
+  const previous = Object.getOwnPropertyDescriptor(window, "goat2Desktop");
+  const dragged: string[] = [];
+  Object.defineProperty(window, "goat2Desktop", {
+    configurable: true,
+    value: { startFileDrag: async (path: string) => { dragged.push(path); return true; } },
+  });
+  cleanups.push(() => {
+    if (previous) Object.defineProperty(window, "goat2Desktop", previous);
+    else Reflect.deleteProperty(window, "goat2Desktop");
+  });
+  const host = new ScriptedHost();
+  host.files.set("docs/README.md", "# Notes");
+  const box = mountScripted(host, { initialPath: "docs/README.md" });
+  const handle = () => box.querySelector<HTMLElement>('[data-current-file-crumb=true] [data-files-drag-handle]');
+  await expect.poll(() => handle()?.textContent).toBe("README.md");
+  expect(handle()!.draggable).toBe(true);
+  handle()!.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }));
+  expect(dragged).toEqual(["/w/docs/README.md"]);
+  expect(box.querySelectorAll("[data-files-drag-handle]")).toHaveLength(1);
+});
+
 it("opens a PDF in v1's PDF viewer from the host's asset URL (S14)", async () => {
   const host = new ScriptedHost();
   host.entries = [{ path: "docs", kind: "directory" }];
@@ -497,6 +545,10 @@ it("opens a PDF in v1's PDF viewer from the host's asset URL (S14)", async () =>
   await expect.poll(() => deepText(viewer()), { timeout: 20_000 }).toContain("First page. Search needle");
   expect(deepText(viewer())).not.toContain("not available");
   expect(viewer()?.querySelector("canvas")).not.toBeNull();
+  const toolbar = viewer()!.querySelector<HTMLElement>('[aria-label="PDF controls"]')!;
+  expect(toolbar.querySelector('[aria-label="Save file"]')).not.toBeNull();
+  expect(viewer()!.querySelectorAll('[aria-label="Save file"]')).toHaveLength(1);
+  expect(viewer()!.querySelector("[data-file-breadcrumbs]")?.textContent).toBe("docsmixed.pdf");
 });
 
 it("rereads the open file when its folder changes on disk (S14)", async () => {

@@ -269,9 +269,21 @@ it("switches base folder to another folder, reads files under it, rejects traver
   // Clicking a file opens it read-only under the new root and highlights it in the tree.
   await expect.poll(() => clickRow(box, "guide.md"), { timeout: 10_000 }).toBe(true);
   await expect.poll(() => host.reads, { timeout: 10_000 }).toContain("/other-project/guide.md");
+  await expect.poll(() => box.querySelector("[data-file-breadcrumbs]")?.textContent).toBe("guide.md");
   const viewer = () => box.querySelector<HTMLElement>("[data-files-file]");
   await expect.poll(() => deepText(viewer()), { timeout: 10_000 }).toContain("Other Project Guide");
   await expect.poll(() => rowAttribute(box, "guide.md", "aria-selected"), { timeout: 5_000 }).toBe("true");
+
+  // The root crumb opens the active folder without resetting the switcher or dropping the return trail.
+  const openRoot = box.querySelector<HTMLButtonElement>("[data-files-open-root]");
+  expect(openRoot).not.toBeNull();
+  await userEvent.click(openRoot!);
+  await expect.poll(() => box.querySelector("[data-current-file-crumb=true]")?.getAttribute("data-file-path")).toBe("/other-project");
+  expect(box.querySelector("[data-files-active-root]")?.getAttribute("data-files-active-root")).toBe("/other-project");
+  const backToFile = box.querySelector<HTMLButtonElement>('[data-file-path="/other-project/guide.md"] button');
+  expect(backToFile?.textContent).toBe("guide.md");
+  await userEvent.click(backToFile!);
+  await expect.poll(() => deepText(viewer())).toContain("Other Project Guide");
 
   // 1-click Reset returns immediately to default workspace root and restores New folder.
   box.querySelector<HTMLButtonElement>("[data-files-reset-root]")!.click();
@@ -315,6 +327,7 @@ it("keeps subfolder roots inside workspace writable, scopes and selects new fold
   // Opening a file inside the workspace subfolder keeps it workspace-relative (`packages/web/index.ts`).
   await expect.poll(() => clickRow(box, "index.ts"), { timeout: 10_000 }).toBe(true);
   await expect.poll(() => host.reads, { timeout: 10_000 }).toContain("packages/web/index.ts");
+  await expect.poll(() => box.querySelector("[data-file-breadcrumbs]")?.textContent).toBe("index.ts");
 
   // Creating a new folder inside the subfolder targets `packages/web/components` AND selects `components/` in the tree.
   box.querySelector<HTMLButtonElement>("[data-files-tree] [data-files-new-folder]")!.click();

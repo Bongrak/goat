@@ -44,7 +44,6 @@ import { isAbsoluteWorkspacePath } from "./fileReadError";
 import { FilesRootSwitcher } from "./FilesRootSwitcher";
 import {
   browsePathsEqual,
-  displaySelectedPathForRoot,
   folderDisplayName,
   isHostFilePath,
   isPathInsideBrowseRoot,
@@ -365,6 +364,22 @@ export function V1FilesSurface({
       revealId: (previous?.revealId ?? 0) + 1,
       folderTrail,
     }));
+  const rootSwitcher = (
+    <FilesRootSwitcher
+      defaultCwd={cwd}
+      activeRoot={activeRoot}
+      isCustomRoot={isCustomRoot}
+      projectRoot={projectRoot}
+      isWorktree={isWorktree}
+      threadId={threadRef.threadId}
+      remoteMachine={remoteMachine}
+      onSelectRoot={handleSelectBrowseRoot}
+      onResetRoot={handleResetBrowseRoot}
+      onOpenRoot={selected && isPathInsideBrowseRoot(selected.path, activeRoot, subRel)
+        ? () => navigateFolder(subRel ?? activeRoot, selected.folderTrail ?? selected.path)
+        : undefined}
+    />
+  );
   // The open file follows changes on disk (PRD part3/files.md change detection; v1 rereads only on its own workspace
   // mutations or Refresh). Its folder is watched like an open tree folder (the host shares one OS watch per folder);
   // a change there bumps the viewer's workspaceMutationId, v1's own "the workspace changed" signal, so the viewer
@@ -483,38 +498,17 @@ export function V1FilesSurface({
         data-files-viewer
         className="flex min-h-0 min-w-0 flex-1 flex-col"
       >
-        <div className="flex h-10 min-h-10 shrink-0 items-center gap-1.5 border-b border-border/60 px-2.5">
-          <FilesRootSwitcher
-            defaultCwd={cwd}
-            activeRoot={activeRoot}
-            isCustomRoot={isCustomRoot}
-            projectRoot={projectRoot}
-            isWorktree={isWorktree}
-            threadId={threadRef.threadId}
-            remoteMachine={remoteMachine}
-            onSelectRoot={handleSelectBrowseRoot}
-            onResetRoot={handleResetBrowseRoot}
-          />
-          {selected ? (
-            <HintTooltip label={selected.path}>
-              <span
-                className="min-w-0 flex-1 truncate text-sm text-foreground"
-                data-files-drag-handle={selectedDragPath && canDragFile ? selected.path : undefined}
-                draggable={Boolean(selectedDragPath && canDragFile)}
-                onDragStart={handleSelectedFileDragStart}
-              >
-                {displaySelectedPathForRoot(selected.path, activeRoot, subRel)}
-              </span>
-            </HintTooltip>
-          ) : (
+        {!selected && (
+          <div className="flex h-9.5 shrink-0 items-center gap-1.5 border-b border-border/60 px-2">
+            {rootSwitcher}
             <HintTooltip label={isCustomRoot ? activeRoot : undefined}>
               <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
                 {isCustomRoot ? activeRoot : ""}
               </span>
             </HintTooltip>
-          )}
-          {treeOpen ? null : treeToggle}
-        </div>
+            {treeOpen ? null : treeToggle}
+          </div>
+        )}
         {selected ? (
           <div data-files-file data-goat-view-enter="" className="flex min-h-0 min-w-0 flex-1 flex-col">
             <Suspense fallback={<FileSurfaceLoading />}>
@@ -539,6 +533,14 @@ export function V1FilesSurface({
                   onPendingChange={markPending}
                   selectedFilePending={pending.has(selected.path)}
                   workspaceMutationId={viewerMutationId}
+                  leadingControl={rootSwitcher}
+                  trailingControl={treeOpen ? null : treeToggle}
+                  breadcrumbRoot={subRel ?? activeRoot}
+                  selectedFileDragProps={selectedDragPath && canDragFile ? {
+                    "data-files-drag-handle": selected.path,
+                    draggable: true,
+                    onDragStart: handleSelectedFileDragStart,
+                  } : undefined}
                   hideExplorerBesideFile
                 />
               </ChatMarkdownVisualScopeContext>
