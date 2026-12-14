@@ -177,7 +177,10 @@ describe("supportsNativeThreadFeed", () => {
     expect(nativeThreadFeedBlocker([message("u1", "user", "from a lane", { createdBy: "agent" })])).toBe("attributed-message");
     expect(nativeThreadFeedBlocker([message("u1", "user", "go", { inputIntent: "steer" })])).toBe("intent-badge");
     expect(nativeThreadFeedBlocker([message("u1", "user", "<review_comment>x</review_comment>")])).toBe("review-comment");
-    expect(nativeThreadFeedBlocker([message("u1", "user", "start")], { workflowOpeningMessageId: "u1" })).toBe("workflow-opening");
+    const opening = message("u1", "user", "start");
+    expect(nativeThreadFeedBlocker([opening])).toBeNull();
+    expect(nativeThreadFeedBlocker([opening], { workflowOpeningMessageId: "u1" })).toBe("workflow-opening");
+    expect(nativeThreadFeedBlocker([opening])).toBeNull();
     const queued = { ...message("u2", "user", "later"), pendingMessage: { messageId: "u2" } } as ThreadFeedRow;
     expect(nativeThreadFeedBlocker([queued])).toBeNull();
   });
@@ -205,6 +208,13 @@ describe("supportsNativeThreadFeed", () => {
       ],
       { ...context, footers },
     );
+    const sameEntry = message("m1", "assistant", "done", { runId: "run_1", updatedAt: "2026-12-12T10:43:00.000Z" });
+    const before = mapThreadFeedRows([sameEntry], { ...context, footers });
+    expect(mapThreadFeedRows([sameEntry], { ...context, footers })[0]).toBe(before[0]);
+    const changed = mapThreadFeedRows([sameEntry], {
+      ...context, footers: { ...footers, forkableIds: new Set(), formatTime: () => "11:00" },
+    });
+    expect(changed[0]).toMatchObject({ meta: "11:00", actions: [{ id: "copy" }] });
     const copy = { id: "copy", label: "Copy", symbol: "doc.on.doc" };
     expect(rows.map((row) => ({ id: row.id, meta: "meta" in row ? row.meta : undefined, actions: "actions" in row ? row.actions : undefined }))).toEqual([
       { id: "u1", meta: "t:10:42", actions: [copy] },
@@ -336,4 +346,30 @@ describe("planRowBatch", () => {
       held = target;
     }
   });
+});
+
+it("reuses history while diffing 15 text appends and 15 tool completions", () => {
+  const history = Array.from({ length: 110 }, (_, i) => [
+    message("u" + i, "user", "Question " + i),
+    message("a" + i, "assistant", "Completed answer " + i),
+  ]).flat();
+  const project = (i: number) => mapThreadFeedRows([
+    ...history,
+    entry({ type: "activity-group", id: "work", activities: Array.from({ length: i }, (_, k) =>
+      activity("tool" + k, "Completed " + k)) }),
+    message("tail", "assistant", "x".repeat(i), { streaming: true }),
+  ], context);
+  let held = project(0);
+  let state = apply(emptyFeedState(), planRowBatch([], held, 0));
+  let rebuilt = 0;
+  for (let i = 1; i <= 15; i++) {
+    const next = project(i);
+    rebuilt += history.filter((_, index) => next[index] !== held[index]).length;
+    const batch = planRowBatch(held, next, state.revision);
+    expect(batch?.ops.map((op) => op.op)).toEqual(["insert", "appendText"]);
+    state = apply(state, batch);
+    held = next;
+  }
+  expect(state.rows).toEqual(held);
+  expect(rebuilt).toBe(0);
 });
