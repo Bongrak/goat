@@ -2,6 +2,7 @@ package expo.modules.goatpenrs
 
 import expo.modules.goatpenrs.core.clientWsZstdOffer
 import expo.modules.goatpenrs.core.decodeClientWsZstd
+import expo.modules.goatthreadfeed.FeedReducerRegistry
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
@@ -57,6 +58,10 @@ class GoatPenRsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("GoatPenRs")
     Events("onTransportActivity", "onCoreError")
+
+    OnCreate {
+      FeedReducerRegistry.register(GoatFeedReducerBridge::create)
+    }
 
     OnDestroy {
       takeForDestroy()?.detachAll()
