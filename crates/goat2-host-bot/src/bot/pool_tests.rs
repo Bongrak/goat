@@ -82,6 +82,10 @@ async fn open_host(dir: &Path) -> Host {
 /// [`open_host`] whose start takes the Pool switch `pinned` instead of `GOAT2_POOL` (`None`
 /// reads the env, as production does).
 async fn open_host_switched(dir: &Path, pinned: Option<bool>) -> Host {
+    open_host_as(dir, pinned, None).await
+}
+
+async fn open_host_as(dir: &Path, pinned: Option<bool>, identity: Option<&str>) -> Host {
     let (store, _) = crate::store::LaneAStore::open(dir).unwrap();
     let host = Host::open(
         {
@@ -94,6 +98,12 @@ async fn open_host_switched(dir: &Path, pinned: Option<bool>) -> Host {
         StallRecorder::open(dir).unwrap(),
     )
     .unwrap();
+    if let Some(device) = identity {
+        host.set_machine(goat2_contracts::MachineRef {
+            node_id: device.into(),
+            name: device.into(),
+        });
+    }
     host.set_mcp_url("http://127.0.0.1:1/mcp".into());
     if let Some(on) = pinned {
         host.bot_services().pool_switch.set(on).unwrap();
@@ -185,6 +195,17 @@ async fn talk_on(host: &Host, thread: &goat2_contracts::ThreadId, text: &str) {
         mode: goat2_contracts::InputMode::Followup,
         attachments: None,
         workspace_strategy: None,
+        expected_pool_owner: host
+            .host_status()
+            .and_then(|status| status.pool_owner)
+            .map(|owner| {
+                Box::new(goat2_contracts::ExpectedPoolOwner {
+                    cluster_id: owner.cluster_id,
+                    generation: owner.generation,
+                    roster_revision: owner.roster_revision,
+                    node_id: owner.node_id,
+                })
+            }),
         model_override: None,
     })
     .await
@@ -1080,3 +1101,202 @@ async fn with_the_switch_off_an_active_control_plane_changes_nothing() {
 /// What clients are told about the Pool (pool_view), on the same record and hosts as the join.
 #[path = "pool_view_tests.rs"]
 mod view;
+
+#[tokio::test]
+async fn auto_hub_rolling_upgrade_chooses_real_history_and_preserves_stale_main() {
+    use crate::control_plane::{ControlPlaneConfig, ControlPlaneHandle};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let secondary = open_host_as(a.path(), Some(true), Some("first")).await;
+    let owner = open_host_as(b.path(), Some(true), Some("second")).await;
+    talk_to_main(&secondary, "Older local plan").await;
+    let old = main_of(&secondary).unwrap();
+    let first = ControlPlaneHandle::start(ControlPlaneConfig::from_env(
+        a.path().to_owned(),
+        "first".into(),
+    ))
+    .await
+    .unwrap();
+    assert!(
+        first.is_active(),
+        "fresh production config must start the local Hub"
+    );
+    assert!(secondary.control_plane_slot().set(first.clone()).is_ok());
+    eventually("initial local Home", || {
+        first.fleet_home_device_id().as_deref() == Some("first")
+    })
+    .await;
+    let member = create_member(&owner, "Planner").await;
+    talk_to_main(&owner, "Current plan").await;
+    talk_to(&owner, &member, "Latest activity").await;
+    let second = ControlPlaneHandle::start(ControlPlaneConfig::from_env(
+        b.path().to_owned(),
+        "second".into(),
+    ))
+    .await
+    .unwrap();
+    assert!(owner.control_plane_slot().set(second.clone()).is_ok());
+    eventually("second local Home", || {
+        second.fleet_home_device_id().as_deref() == Some("second")
+    })
+    .await;
+    assert_ne!(
+        first.health_snapshot().await.cluster_id,
+        second.health_snapshot().await.cluster_id
+    );
+    let _mesh = crate::bot::auto_hub::tests::link(&secondary, &owner).await;
+    eventually("secondary archives the original", || {
+        secondary
+            .bot(&old.bot_id)
+            .is_some_and(|profile| profile.archived_at.is_some() && profile.role == BotRole::Member)
+    })
+    .await;
+    eventually("secondary sees the owner", || {
+        super::super::pool_view::for_clients(&secondary).is_some_and(|v| v.node_id == "second")
+    })
+    .await;
+    assert_eq!(
+        first.health_snapshot().await.cluster_id,
+        second.health_snapshot().await.cluster_id
+    );
+    assert_eq!(first.fleet_home_device_id().as_deref(), Some("second"));
+    assert!(said(&log(&secondary, &old), "Older local plan"));
+    assert!(said(&log(&owner, &member), "Latest activity"));
+    crate::bot::auto_hub::tests::move_home(&secondary, &owner).await;
+    eventually("installed roster is available", || {
+        secondary.roster_main().is_some()
+    })
+    .await;
+    let moved = secondary.roster_main().unwrap();
+    assert_eq!(main_of(&secondary).unwrap().bot_id, moved.bot_id);
+    assert_ne!(moved.session_thread_id, old.session_thread_id);
+    assert!(said(&log(&secondary, &moved), "Current plan"));
+    assert!(said(&log(&secondary, &old), "Older local plan"));
+    let planner = secondary
+        .bots_snapshot()
+        .into_iter()
+        .find(|bot| bot.name == "Planner" && bot.archived_at.is_none())
+        .unwrap();
+    assert!(said(&log(&secondary, &planner), "Latest activity"));
+    assert_eq!(second.fleet_home_device_id().as_deref(), Some("first"));
+    // The new owner must wait at least one full lease TTL on its own
+    // monotonic clock after observing a lapsed lease, then a keeper tick.
+    tokio::time::timeout(
+        Duration::from_millis(crate::bot::pool_brain::BRAIN_TTL_MS)
+            + 4 * crate::bot::pool_brain::BRAIN_RENEW_EVERY,
+        async {
+            let mut updates = secondary.watch_host_status();
+            while !(secondary
+                .host_status()
+                .and_then(|status| status.pool_owner)
+                .is_some_and(|owner| owner.phase == goat2_contracts::PoolOwnerPhase::Ready)
+                && crate::bot::pool_brain::held(&secondary).is_some())
+            {
+                updates
+                    .changed()
+                    .await
+                    .expect("status stream closed during handover");
+            }
+        },
+    )
+    .await
+    .expect("new Hub ready for an addressed turn");
+    talk_to(&secondary, &moved, "Continue the plan").await;
+    assert!(said(&log(&secondary, &moved), "Continue the plan"));
+    assert!(!said(&log(&secondary, &old), "Continue the plan"));
+    secondary.shutdown().await;
+    owner.shutdown().await;
+}
+
+#[tokio::test]
+async fn fresh_solo_can_update_main_before_the_first_periodic_renewal() {
+    use crate::control_plane::{ControlPlaneConfig, ControlPlaneHandle};
+    let dir = tempfile::tempdir().unwrap();
+    let host = open_host_as(dir.path(), Some(true), Some("first")).await;
+    let cp = ControlPlaneHandle::start(ControlPlaneConfig::from_env(
+        dir.path().to_owned(),
+        "first".into(),
+    ))
+    .await
+    .unwrap();
+    assert!(host.control_plane_slot().set(cp.clone()).is_ok());
+    let node = cp.node().unwrap();
+    eventually("committed solo roster", || {
+        node.try_read(|s| s.hub.as_ref().is_some_and(|h| h.ready())) == Some(true)
+    })
+    .await;
+    let write = host.bot_runtime().begin_bot_write(&host).await.unwrap();
+    assert!(crate::bot::pool_brain::held(&host).is_some());
+    write.finish(&host).await.unwrap();
+    host.shutdown().await;
+    cp.shutdown().await;
+}
+
+#[tokio::test]
+async fn assigned_member_never_reverts_to_an_unfenced_local_bot_on_restart() {
+    use crate::control_plane::ControlPlaneHandle;
+    for failed in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let original = open_host_as(dir.path(), Some(true), Some("first")).await;
+        let member = create_member(&original, "Planner").await;
+        talk_to(&original, &member, "Existing plan").await;
+        original.shutdown().await;
+        drop(original);
+        std::fs::write(
+            dir.path().join("fleet-assignment.json"),
+            br#"{"mesh":"fixture","founder":"first","origin":"first","cluster":"00367b68-60ef-4499-831b-c9af71b92617","operation":"00367b68-60ef-4499-831b-c9af71b92618"}"#,
+        ).unwrap();
+        let host = open_host_as(dir.path(), Some(failed), Some("first")).await;
+        let cp = if failed {
+            ControlPlaneHandle::failed("unreadable cluster".into())
+        } else {
+            ControlPlaneHandle::disabled()
+        };
+        assert!(host.control_plane_slot().set(cp.clone()).is_ok());
+        let send = host
+            .command(ClientFrame::SendInput {
+                machine: None,
+                context_records: None,
+                req_id: "stale".into(),
+                client_request_id: "stale".into(),
+                thread_id: member.session_thread_id.clone(),
+                text: "Stale write".into(),
+                mode: goat2_contracts::InputMode::Followup,
+                attachments: None,
+                workspace_strategy: None,
+                expected_pool_owner: None,
+                model_override: None,
+            })
+            .await;
+        assert!(send.is_err(), "former owner accepted a stale member write");
+        assert!(host.roster_bots().is_empty());
+        assert!(
+            host.command(ClientFrame::ArchiveBot {
+                req_id: "archive".into(),
+                client_request_id: "archive".into(),
+                machine: None,
+                bot_id: member.bot_id.clone(),
+            })
+            .await
+            .is_err()
+        );
+        assert!(host.bot(&member.bot_id).unwrap().archived_at.is_none());
+        let personal: ClientFrame = serde_json::from_value(serde_json::json!({
+            "type":"start_thread","reqId":"personal","clientRequestId":"personal",
+            "kind":"user","title":"Personal","modelSelection":{"instanceId":"codex","model":"gpt-5"},
+            "cwd":dir.path()
+        })).unwrap();
+        let id = host.command(personal).await.unwrap().thread_id.unwrap();
+        talk_on(&host, &id, "Unrelated work").await;
+        assert!(host.bot_runtime().begin_bot_write(&host).await.is_err());
+        assert!(
+            crate::bot::pool_brain::output_allowed(&host, &member.session_thread_id)
+                .await
+                .is_err()
+        );
+        assert!(said(&log(&host, &member), "Existing plan"));
+        assert!(!said(&log(&host, &member), "Stale write"));
+        host.shutdown().await;
+        cp.shutdown().await;
+    }
+}

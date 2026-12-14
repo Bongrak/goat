@@ -422,16 +422,12 @@ pub(super) fn created() -> ThreadCreated {
         bot_work_kind: None,
     }
 }
-// pen-lan-off slice 2b review r1: a change of connections on this network alone (a lease, Pen's report) sends a
-// new host_status; it is part of the value the loop compares.
-#[tokio::test]
-async fn host_status_sends_a_lan_connections_change_on_its_own_watch() {
-    let (_dir, host, url) = setup().await;
+fn host_status_fixture() -> crate::api::HostStatusValue {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../goat2-contracts/tests/fixtures/host_frame/host_status.json"
     ))
     .unwrap();
-    *host.test_host_status.lock().unwrap() = Some(crate::api::HostStatusValue {
+    crate::api::HostStatusValue {
         pressure: serde_json::from_value(fixture["pressure"].clone()).unwrap(),
         disk: serde_json::from_value(fixture["disk"].clone()).unwrap(),
         admission: serde_json::from_value(fixture["admission"].clone()).unwrap(),
@@ -439,9 +435,53 @@ async fn host_status_sends_a_lan_connections_change_on_its_own_watch() {
         provider_routes: Vec::new(),
         git_text_generation: false,
         folders_not_responding: Vec::new(),
+        pool_owner: None,
         pool_main: None,
         pool_brain: None,
+    }
+}
+
+#[tokio::test]
+async fn host_status_forwards_auto_hub_roster_only_changes() {
+    let (_dir, host, url) = setup().await;
+    let mut status = host_status_fixture();
+    status.pool_main = goat2_contracts::PoolMainBot::new("mapped", "b");
+    status.pool_owner = Some(goat2_contracts::PoolOwner {
+        v: 1,
+        cluster_id: "0531f674-e63c-46ca-97ec-c80bbde81c3a".into(),
+        generation: u64::MAX,
+        roster_revision: 1,
+        node_id: "b".into(),
+        phase: goat2_contracts::PoolOwnerPhase::Ready,
+        roster: [("a/goat".into(), "mapped".into())].into(),
     });
+    *host.test_host_status.lock().unwrap() = Some(status.clone());
+    let mut ws = connect(&url).await;
+    write(
+        &mut ws,
+        json!({"type": "subscribe_host_status", "subId": "s"}),
+    )
+    .await;
+    let first = read_until(&mut ws, |f| f["type"] == "host_status").await;
+    assert_eq!(first["poolMain"]["botId"], "mapped");
+    assert_eq!(first["poolOwner"]["generation"], u64::MAX.to_string());
+    assert_eq!(first["poolOwner"]["rosterRevision"], "1");
+    let owner = status.pool_owner.as_mut().unwrap();
+    owner.roster_revision += 1;
+    owner.roster.insert("a/helper".into(), "helper".into());
+    *host.test_host_status.lock().unwrap() = Some(status);
+    host.host_status_tick.send_modify(|n| *n += 1);
+    let next = read_until(&mut ws, |f| f["type"] == "host_status").await;
+    assert_eq!(next["poolOwner"]["rosterRevision"], "2");
+    assert_eq!(next["poolOwner"]["roster"]["a/helper"], "helper");
+}
+
+// pen-lan-off slice 2b review r1: a change of connections on this network alone (a lease, Pen's report) sends a
+// new host_status; it is part of the value the loop compares.
+#[tokio::test]
+async fn host_status_sends_a_lan_connections_change_on_its_own_watch() {
+    let (_dir, host, url) = setup().await;
+    *host.test_host_status.lock().unwrap() = Some(host_status_fixture());
     let lan = |leased: bool| goat2_contracts::LanConnectionsStatus {
         enabled: leased,
         setting: Some(false),
@@ -483,21 +523,7 @@ async fn host_status_sends_a_lan_connections_change_on_its_own_watch() {
 #[tokio::test]
 async fn host_status_announces_stall_stop_only_when_the_handler_serves_it() {
     let (_dir, host, url) = setup().await;
-    let fixture: Value = serde_json::from_str(include_str!(
-        "../../../goat2-contracts/tests/fixtures/host_frame/host_status.json"
-    ))
-    .unwrap();
-    *host.test_host_status.lock().unwrap() = Some(crate::api::HostStatusValue {
-        pressure: serde_json::from_value(fixture["pressure"].clone()).unwrap(),
-        disk: serde_json::from_value(fixture["disk"].clone()).unwrap(),
-        admission: serde_json::from_value(fixture["admission"].clone()).unwrap(),
-        screen_relay_ready: false,
-        provider_routes: Vec::new(),
-        git_text_generation: false,
-        folders_not_responding: Vec::new(),
-        pool_main: None,
-        pool_brain: None,
-    });
+    *host.test_host_status.lock().unwrap() = Some(host_status_fixture());
     *host.fleet_snapshot.lock().unwrap() = Some(Ok(goat2_contracts::FleetSnapshot {
         machines: Vec::new(),
         alerts: Vec::new(),
@@ -9888,4 +9914,30 @@ async fn scoped_query_usage_reports_the_machines_its_ledger_covers() {
     let both = read(&mut ws).await;
     assert_eq!(both["ok"], false, "{both}");
     assert_eq!(both["error"]["reason"], "invalid_request", "{both}");
+}
+
+#[tokio::test]
+async fn local_cards_keep_archived_settings_profile_until_delete() {
+    let (_dir, host, url) = setup().await;
+    let mut bot = test_bot("archived", None);
+    host.bot_list.lock().unwrap().push(bot.clone());
+    let mut ws = connect(&url).await;
+    write(&mut ws, json!({"type":"subscribe_cards","subId":"c"})).await;
+    read_until(&mut ws, |f| f["type"] == "cards_caught_up").await;
+    let removed = || CardUpdate::BotRemoved {
+        bot_id: "archived".into(),
+    };
+    bot.archived_at = Some("2026-12-14T00:00:00Z".into());
+    host.bot_list.lock().unwrap()[0] = bot;
+    host.cards.send(removed()).unwrap();
+    let change = read(&mut ws).await;
+    assert_eq!(change["type"], "bot_changed");
+    assert_eq!(change["bot"]["archivedAt"], "2026-12-14T00:00:00Z");
+    write(&mut ws, json!({"type":"subscribe_cards","subId":"d"})).await;
+    let cold = read_until(&mut ws, |f| f["type"] == "bot_changed").await;
+    assert_eq!(cold["bot"], change["bot"]);
+    read_until(&mut ws, |f| f["type"] == "cards_caught_up").await;
+    host.bot_list.lock().unwrap().clear();
+    host.cards.send(removed()).unwrap();
+    assert_eq!(read(&mut ws).await["type"], "bot_removed");
 }

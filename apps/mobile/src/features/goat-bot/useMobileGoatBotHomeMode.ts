@@ -1,3 +1,5 @@
+import { managedRelaySessionAtom } from "@goat2/client-runtime/relay";
+import { mobilePoolRoute, subscribePoolOwners, poolOwnerSnapshot } from "./mobilePoolOwner";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   StackActions,
@@ -8,7 +10,7 @@ import {
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@goat2/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { resolveGoatBotHomeSelection } from "@goat2/client-runtime/goatBot";
 import { useKeptBotSummary } from "./useOfflineBotSummary";
@@ -16,6 +18,7 @@ import { useMobileGoatBotEnvironments } from "./useMobileGoatBotEnvironments";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
 import {
   effectiveHomeMode,
+  mobileBotSource,
   loadedMobileGoatBotSelection,
   mobileGoatBotKnown,
   mobileGoatBotDetailOpen,
@@ -30,6 +33,14 @@ const subscribe = (listener: () => void) => {
   };
 };
 const snapshot = () => advertised;
+
+function usePoolRoute(
+  environments: ReturnType<typeof useMobileGoatBotEnvironments>,
+  source: ReturnType<typeof mobileBotSource>,
+) {
+  const owners = useSyncExternalStore(subscribePoolOwners, poolOwnerSnapshot, poolOwnerSnapshot);
+  return useMemo(() => mobilePoolRoute(environments, source, owners), [environments, source, owners]);
+}
 
 /** Connection loss does not erase a capability already advertised in this app session. */
 export function useMobileGoatBotHomeMode() {
@@ -55,6 +66,9 @@ export function useMobileGoatBotHomeMode() {
   const preferences = AsyncResult.isSuccess(result) ? result.value : null;
   const botRef = selection?.botRef ?? null;
   const pickedEnvironmentId = selection?.pickedEnvironmentId ?? null;
+  const account = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
+  const source = mobileBotSource(environments, botRef, pickedEnvironmentId);
+  const poolRoute = usePoolRoute(environments, source);
   const home = resolveGoatBotHomeSelection(environments, botRef);
   const known =
     mobileGoatBotKnown(
@@ -71,7 +85,12 @@ export function useMobileGoatBotHomeMode() {
     },
     [loaded, savePreferences],
   );
-  return { mode, known, loaded, prefsLoading, botRef, pickedEnvironmentId, environments, home, setMode };
+  return {
+    mode, known, loaded, prefsLoading, account, poolRoute,
+    botRef: poolRoute === undefined ? botRef : null,
+    pickedEnvironmentId: poolRoute === undefined ? pickedEnvironmentId : source?.environmentId ?? null,
+    environments, home, setMode,
+  };
 }
 
 export function useMobileGoatBotModeWithOfflineSummary(restoreOffline = true) {
@@ -115,3 +134,5 @@ export function useMobileGoatBotModeButton() {
   }, [mode, setMode, navigation]);
   return { ...home, threadOpen, toggle };
 }
+
+export { mainBotChat } from "./mobilePoolOwner";

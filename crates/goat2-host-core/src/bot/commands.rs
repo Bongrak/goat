@@ -12,6 +12,8 @@ use crate::api::{CommandReply, CommandValue, Reason, command_error};
 use crate::core::Host;
 use crate::core::actor::{Msg, QueueEdit};
 
+pub(crate) mod roster;
+
 const ARCHIVED_ROUTINES_FILE: &str = "archived-routines.json";
 
 /// Per-bot async lifecycle lock serializing `archive_bot`, `restore_bot`, and `delete_bot`
@@ -371,7 +373,7 @@ pub(crate) async fn update_bot_with_memory_isolation(
         super::tools::check(tools).map_err(|e| command_error(Reason::InvalidRequest, e))?;
     }
     let bot = host
-        .bot(bot_id)
+        .roster_bot(bot_id)
         .ok_or_else(|| command_error(Reason::BotNotFound, "bot not found"))?;
     if bot.archived_at.is_some() {
         return Err(command_error(
@@ -428,7 +430,7 @@ pub(crate) async fn update_bot_with_memory_isolation(
         None
     };
     let mut candidate = host
-        .bot(bot_id)
+        .roster_bot(bot_id)
         .ok_or_else(|| command_error(Reason::BotNotFound, "bot not found"))?;
     let before_caps = super::capabilities::effective_bot_capabilities(&candidate);
     let before_explicit = candidate.capabilities.is_some();
@@ -584,7 +586,7 @@ pub(crate) async fn apply_bot_runtime_mode(
 
 #[allow(clippy::result_large_err)] // the contracts CommandError, as core/commands.rs change()
 fn notes_path(host: &Host, bot_id: &BotId) -> Result<std::path::PathBuf, crate::api::CommandError> {
-    host.bot(bot_id)
+    host.roster_bot(bot_id)
         .ok_or_else(|| command_error(Reason::BotNotFound, "bot not found"))?;
     Ok(notes::resolved_notes_path(
         &host.options().data_dir,
@@ -612,7 +614,7 @@ pub(crate) async fn write_bot_notes(
     expected_revision: Option<String>,
 ) -> CommandReply {
     let bot = host
-        .bot(bot_id)
+        .roster_bot(bot_id)
         .ok_or_else(|| command_error(Reason::BotNotFound, "bot not found"))?;
     if bot.archived_at.is_some() {
         return Err(command_error(
@@ -677,6 +679,16 @@ pub(crate) fn mark_read(host: &Host, thread: &ThreadId, seq: u64) -> CommandRepl
 /// Fails closed for the main bot.
 pub async fn archive_bot(host: &Host, bot_id: &BotId) -> CommandReply {
     let _lifecycle = lock_bot_lifecycle(bot_id).await;
+    let stamp = crate::util::now_rfc3339();
+    roster::edit(
+        host,
+        roster::Edit::Archive(bot_id, &stamp),
+        archive_local(host, bot_id, &stamp),
+    )
+    .await
+}
+
+async fn archive_local(host: &Host, bot_id: &BotId, stamp: &str) -> CommandReply {
     let bot = host
         .bot(bot_id)
         .ok_or_else(|| command_error(Reason::BotNotFound, "bot not found"))?;
@@ -697,10 +709,9 @@ pub async fn archive_bot(host: &Host, bot_id: &BotId) -> CommandReply {
 
     // 1. Mark archived_at FIRST (atomic save + BotChanged broadcast) so no concurrent send,
     //    MCP thread_send, or scheduled firing can sneak in while we drain active work.
-    let now = crate::util::now_rfc3339();
     let updated = registry::update_bot_if(host, bot_id, |b| {
         if b.archived_at.is_none() {
-            b.archived_at = Some(now);
+            b.archived_at = Some(stamp.to_owned());
             true
         } else {
             false
@@ -835,6 +846,15 @@ pub async fn archive_bot(host: &Host, bot_id: &BotId) -> CommandReply {
 /// `archived-routines.json` and ensures the session thread is unarchived.
 pub async fn restore_bot(host: &Host, bot_id: &BotId) -> CommandReply {
     let _lifecycle = lock_bot_lifecycle(bot_id).await;
+    roster::edit(
+        host,
+        roster::Edit::Restore(bot_id),
+        restore_local(host, bot_id),
+    )
+    .await
+}
+
+async fn restore_local(host: &Host, bot_id: &BotId) -> CommandReply {
     let bot = host
         .bot(bot_id)
         .ok_or_else(|| command_error(Reason::BotNotFound, "bot not found"))?;
@@ -912,6 +932,17 @@ pub async fn restore_bot(host: &Host, bot_id: &BotId) -> CommandReply {
 /// Fails closed for the main bot and for active (non-archived) member bots.
 pub async fn delete_bot(host: &Host, bot_id: &BotId) -> CommandReply {
     let lifecycle = lock_bot_lifecycle(bot_id).await;
+    let result = roster::edit(
+        host,
+        roster::Edit::Delete(bot_id),
+        delete_local(host, bot_id),
+    )
+    .await;
+    cleanup_bot_lifecycle_lock(bot_id, lifecycle);
+    result
+}
+
+async fn delete_local(host: &Host, bot_id: &BotId) -> CommandReply {
     let bot = host
         .bot(bot_id)
         .ok_or_else(|| command_error(Reason::BotNotFound, "bot not found"))?;
@@ -1033,8 +1064,6 @@ pub async fn delete_bot(host: &Host, bot_id: &BotId) -> CommandReply {
         .map_err(|e| command_error(Reason::Internal, e.to_string()))?
         .ok_or_else(|| command_error(Reason::BotNotFound, "bot not found"))?;
 
-    cleanup_bot_lifecycle_lock(bot_id, lifecycle);
-
     Ok(CommandValue {
         bot_id: Some(bot.bot_id),
         thread_id: Some(thread_id),
@@ -1044,6 +1073,7 @@ pub async fn delete_bot(host: &Host, bot_id: &BotId) -> CommandReply {
 
 #[cfg(test)]
 mod tests {
+    mod auto_roster;
     use std::sync::Arc;
 
     use crate::api::CardUpdate;
@@ -1374,6 +1404,7 @@ mod tests {
                     mode: goat2_contracts::InputMode::Followup,
                     attachments: None,
                     workspace_strategy: None,
+                    expected_pool_owner: None,
                     model_override: None,
                 },
             ),
@@ -1639,6 +1670,7 @@ mod tests {
                     mode: goat2_contracts::InputMode::Followup,
                     attachments: None,
                     workspace_strategy: None,
+                    expected_pool_owner: None,
                     model_override: None,
                 },
             ),

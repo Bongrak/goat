@@ -26,6 +26,12 @@ async function liveIdentity(environment: string, initial = false) {
 // credential lives in the suspended copy. A change of owner invalidates pending reads.
 function createRecovery() {
   let owner: Owner | null = null;
+  // Drop the original editor and any pending picker at a permission boundary.
+  // Only the separately retained local files may survive revalidation.
+  let retireEditor: (() => void) | undefined;
+  // This editor may have no pairing yet, or follow an older confirmed owner.
+  // Its unmount must not park a draft after the retirement sweep.
+  let unbound: (() => void) | undefined;
   let draft: LocalDraft | null = null;
   let suspended = false;
   let leases: (() => void)[] = [];
@@ -36,6 +42,7 @@ function createRecovery() {
   const publish = () => { for (const listener of listeners) listener(); };
   function clear() {
     owner = null;
+    retireEditor = undefined;
     draft = null;
     for (const release of leases) release();
     leases = [];
@@ -43,13 +50,19 @@ function createRecovery() {
     suspended = false;
   }
   function retire(id?: string) {
-    if (id != null && owner?.environment !== id) return;
-    clear();
+    const matches = id == null || owner?.environment === id;
+    if (!matches && !unbound) return;
+    unbound?.();
+    unbound = undefined;
+    if (matches) {
+      retireEditor?.();
+      clear();
+    }
     epoch++;
     publish();
   }
   function boundary(id: string | undefined, temporary: boolean) {
-    if (!temporary || !id) return retire(id);
+    if (!temporary || !id || unbound) return retire(id);
     if (owner?.environment !== id) return;
     validation++;
     if (suspended) return;
@@ -57,6 +70,8 @@ function createRecovery() {
     // The old pane is about to unmount. Never ask it to restore with its old grant.
     lastFiles = null;
     suspended = true;
+    retireEditor?.();
+    retireEditor = undefined;
     const expected = owner;
     void expected.identity.then(identity => {
       if (!identity && owner === expected && suspended) retire(id);
@@ -75,9 +90,19 @@ function createRecovery() {
     generation: () => epoch,
     suspended: () => suspended,
     suspend: () => { if (owner) boundary(owner.environment, true); },
-    bind(environment: string, key: string, destination: string) {
-      if (suspended || owner?.key === key) return;
+    guardUnbound(discard: () => void) {
+      if (discard === retireEditor) return;
+      unbound = discard;
+      return () => { if (unbound === discard) unbound = undefined; };
+    },
+    bind(environment: string, key: string, destination: string, retireCurrent?: () => void) {
+      if (suspended) return;
+      if (owner?.key === key) {
+        retireEditor = retireCurrent;
+        return;
+      }
       clear();
+      retireEditor = retireCurrent;
       // Exactly one pre-refusal proof per owner. Never replace it with a new
       // lookup when access returns, even if it failed or is still pending.
       owner = { environment, key, destination, identity: liveIdentity(environment, true) };

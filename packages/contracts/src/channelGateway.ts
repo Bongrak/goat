@@ -53,6 +53,14 @@ import { GoatBotHomeClaim } from "./settings.ts";
  * confirms storage only; the reply arrives later through the conversation's reply address.
  */
 
+// The same fence keys a phone's roster, confirmation read and queued message.
+const ChannelPoolOwner = Schema.Struct({
+  clusterId: TrimmedNonEmptyString,
+  nodeId: TrimmedNonEmptyString,
+  generation: Schema.String,
+  rosterRevision: Schema.String,
+});
+
 /**
  * A normalized inbound message. `kind`, `connectionId`, `actor`, and `replyAddress` are
  * checked against the caller's authenticated context; a caller cannot pick them freely.
@@ -78,6 +86,8 @@ export const ChannelInboundMessage = Schema.Struct({
    * take it (unknown, archived) is refused with `not_found` and `deliverableProblem`, never sent to the current bot.
    */
   targetBotId: Schema.optional(BotId),
+  /** The committed Hub destination when this message entered the phone outbox. */
+  expectedPoolOwner: Schema.optional(ChannelPoolOwner),
 });
 export type ChannelInboundMessage = typeof ChannelInboundMessage.Type;
 
@@ -332,7 +342,10 @@ export type ChannelEnsureBotResult = ChannelBotRef;
  * a person: an open question, or a worker thread that needs an answer, approval, sign-in or resume.
  * Tasks already waiting when the bot thread was last visited (`thread.visit`) count as read.
  */
-export const ChannelGetBotStatusInput = Schema.Struct({ botId: Schema.optionalKey(BotId) });
+export const ChannelGetBotStatusInput = Schema.Struct({
+  botId: Schema.optionalKey(BotId),
+  expectedPoolOwner: Schema.optionalKey(ChannelPoolOwner),
+});
 export type ChannelGetBotStatusInput = typeof ChannelGetBotStatusInput.Type;
 
 export const ChannelGetBotStatusResult = Schema.Struct({
@@ -403,6 +416,7 @@ export type ChannelTaskChangesEvent = typeof ChannelTaskChangesEvent.Type;
 
 /** Main first; never creates a bot. Deleted members only when asked for. */
 export const ChannelListBotsInput = Schema.Struct({
+  expectedPoolOwner: Schema.optionalKey(ChannelPoolOwner),
   includeDeleted: Schema.optionalKey(Schema.Boolean),
 });
 export const ChannelListBotsResult = Schema.Struct({ bots: Schema.Array(BotProfile) });

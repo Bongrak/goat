@@ -20,11 +20,13 @@ pub(super) async fn cards(
             .map(|hub| RemoteSide::new(hub, after.is_some(), wait))
     });
     let FeedOptions {
+        local_management,
         pages,
         policy,
         options,
     } = options.unwrap_or_default();
     let mut client = CardsClient {
+        local_management,
         cursor: after,
         bots: HashSet::new(),
         policy,
@@ -125,7 +127,7 @@ pub(super) async fn cards(
                         },
                     );
                 }
-                Some(Ok(CardUpdate::BotChanged(bot))) => {
+                Some(Ok(CardUpdate::BotChanged(bot))) if host.bot_event_visible(&bot.bot_id) => {
                     client.flush_held(&tx, &sub_id);
                     client.bots.insert(bot.bot_id.clone());
                     send(
@@ -136,7 +138,9 @@ pub(super) async fn cards(
                         },
                     );
                 }
-                Some(Ok(CardUpdate::BotWorkChanged { bot_id, rows })) => {
+                Some(Ok(CardUpdate::BotWorkChanged { bot_id, rows }))
+                    if host.bot_event_visible(&bot_id) =>
+                {
                     client.flush_held(&tx, &sub_id);
                     send(
                         &tx,
@@ -157,8 +161,25 @@ pub(super) async fn cards(
                         },
                     );
                 }
-                Some(Ok(CardUpdate::BotRemoved { bot_id })) => {
+                Some(Ok(CardUpdate::BotRemoved { bot_id })) if client.bots.contains(&bot_id) => {
                     client.flush_held(&tx, &sub_id);
+                    // On the owner's desktop an archived profile remains in
+                    // Settings. Re-read it after the tombstone has committed.
+                    if local_management
+                        && let Some(bot) = host
+                            .bots()
+                            .into_iter()
+                            .find(|b| b.bot_id == bot_id && b.archived_at.is_some())
+                    {
+                        send(
+                            &tx,
+                            HostFrame::BotChanged {
+                                sub_id: sub_id.clone(),
+                                bot: Box::new(bot),
+                            },
+                        );
+                        continue;
+                    }
                     send(
                         &tx,
                         HostFrame::BotRemoved {

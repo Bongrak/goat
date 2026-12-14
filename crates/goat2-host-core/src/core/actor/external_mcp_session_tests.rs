@@ -774,6 +774,7 @@ async fn actor_injects_external_mcp_servers_and_binds_approval_guards_to_session
         mode: InputMode::Followup,
         attachments: None,
         workspace_strategy: None,
+        expected_pool_owner: None,
         model_override: None,
     })
     .await
@@ -877,6 +878,7 @@ async fn actor_injects_external_mcp_servers_and_binds_approval_guards_to_session
         mode: InputMode::Followup,
         attachments: None,
         workspace_strategy: None,
+        expected_pool_owner: None,
         model_override: None,
     })
     .await

@@ -21,6 +21,8 @@ const harness = vi.hoisted(() => ({
   environments: [] as ReadonlyArray<GoatBotEnvironmentInput>,
   botRef: null as ChannelBotRef | null,
   loaded: true,
+  poolRoute: undefined as unknown,
+  pickedEnvironmentId: null as EnvironmentId | null,
   prefsLoading: false,
   permitted: true,
   sessionState: null as AsyncResult.AsyncResult<unknown, unknown> | null,
@@ -123,6 +125,7 @@ vi.mock("../../state/threads", () => ({
   },
 }));
 vi.mock("../../state/channels", () => ({
+  readPoolBot: "readPoolBot",
   channelEnvironment: {
     ensureBot: { permissionAtom: () => permissionAtom },
     ingest: {
@@ -233,11 +236,12 @@ export const view = {
   session: undefined as unknown as ReturnType<typeof useMobileGoatBotSession>,
   taskId: undefined as ChannelTaskId | null | undefined,
   member: null as BotProfile | null,
+  main: null as BotProfile | null,
   /** A chat tab (#4246) the screen shows instead of the bot's session thread. */
   chatThreadId: null as ThreadId | null,
 };
 function Consumer() {
-  const value = useMobileGoatBotSession(true, view.taskId, view.member, view.chatThreadId);
+  const value = useMobileGoatBotSession(true, view.taskId, view.member, view.chatThreadId, view.main);
   // oxlint-disable-next-line goat/react-effect-budget -- Hands the committed session to the test.
   useLayoutEffect(() => {
     view.session = value;
@@ -266,6 +270,9 @@ export function bot(environmentId: EnvironmentId): ChannelBotRef {
 export function setupSession() {
   view.taskId = undefined;
   view.member = null;
+  view.main = null;
+  harness.poolRoute = undefined;
+  harness.pickedEnvironmentId = null;
   view.chatThreadId = null;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   threadsAtoms.clear();
@@ -296,9 +303,9 @@ export function setupSession() {
   harness.verify.mockReset();
   harness.release.mockReset().mockResolvedValue(undefined);
   harness.key.mockReset().mockReturnValue("request");
-  harness.run.mockReset().mockImplementation(async (_registry, _command, { environmentId }) => ({
+  harness.run.mockReset().mockImplementation(async (_registry, command, { environmentId }) => ({
     _tag: "Success",
-    value: bot(environmentId),
+    value: command === "readPoolBot" ? { bot: bot(environmentId), waitingCount: 0 } : bot(environmentId),
   }));
 }
 export async function unmountSession() {

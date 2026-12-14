@@ -1,6 +1,7 @@
+import { expectedOwner, logicalBot, poolProfiles } from "./mobilePoolOwner";
 import { botRoster, botRosterGroups } from "@goat2/client-runtime/goatBot";
 import type { BotProfile } from "@goat2/contracts";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { queryDenied } from "../../persistence/queryDenied";
 import { useAppActive } from "../../lib/appState";
 import { summarize } from "./keptSummaryStore";
@@ -28,10 +29,13 @@ function useMobileBotProfiles(botId?: string) {
   // A single paired computer is unambiguous while its config loads. Never move a saved
   // or hand-picked Home, or change the chat sender's selection rules.
   const sole = home.environments.length === 1 ? home.environments[0] : undefined;
+  const poolRoute = home.poolRoute;
   const selected =
-    home.loaded === false
+    home.loaded === false || poolRoute === null
       ? null
-      : (pickMobileGoatBotHomeEnvironment(
+      : poolRoute
+        ? home.environments.find((env) => env.environmentId === poolRoute.environmentId)
+        : (pickMobileGoatBotHomeEnvironment(
           home.environments,
           home.botRef,
           home.pickedEnvironmentId,
@@ -50,20 +54,44 @@ function useMobileBotProfiles(botId?: string) {
   const connected = selected?.connected === true;
   const supportsProfiles = capabilities?.goatBotProfiles;
   const supportsMembers = capabilities?.goatBotMembers === true;
-  const profiles = useEnvironmentQuery(
-    environmentId !== null &&
-      connected &&
-      supportsProfiles !== false &&
-      (supportsProfiles === true || (botId !== undefined && supportsMembers))
+  // The query family keys reads by the complete input. A late answer from a previous
+  // owner or roster revision cannot replace this one, even when a device comes back.
+  const owner = poolRoute?.owner;
+  const enabled = connected && supportsProfiles !== false &&
+    (supportsProfiles === true || (botId !== undefined && supportsMembers));
+  const list = useMemo(
+    () => environmentId !== null && enabled
       ? channelEnvironment.listBots({
           environmentId,
-          input: supportsMembers ? { includeDeleted: true } : {},
+          input: {
+            ...(supportsMembers ? { includeDeleted: true } : {}),
+            ...(owner ? { expectedPoolOwner: expectedOwner(owner) } : {}),
+          },
         })
       : null,
+    [environmentId, enabled, supportsMembers, owner],
   );
-  const { data: listed, display: kept } = useKeptRead("bots", environmentId, profiles, !connected);
-  const bots = supportsProfiles === false ? undefined : listed?.bots;
+  const profiles = useEnvironmentQuery(list);
+  // The per-computer cache has no cluster or generation key. Even a directly
+  // paired Hub has a different list query from an ordinary computer preview.
+  // Never let those two answers overwrite each other on every cache update.
+  const { data: listed, display: kept } = useKeptRead(
+    "bots", environmentId, profiles, !connected, poolRoute === undefined ? "normal" : "live-only",
+  );
+  const live = profiles.successResult?.value.bots;
+  const bots = useMemo(() => {
+    if (supportsProfiles === false || poolRoute === null) return undefined;
+    if (!poolRoute) return listed?.bots;
+    return live && listed ? poolProfiles(poolRoute, live) : undefined;
+  }, [supportsProfiles, listed, live, poolRoute]);
+  // A refused pairing removes the route. Keep its label for the denial only,
+  // without using it as a roster or chat destination.
+  const refusal = poolRoute === null
+    ? home.environments.find((entry) => entry.environmentId === home.pickedEnvironmentId && entry.refused)
+    : undefined;
   return {
+    poolRoute,
+    refusal,
     selected,
     environmentId,
     capabilities,
@@ -79,6 +107,7 @@ function useMobileBotProfiles(botId?: string) {
 /** Disk rows are display metadata only. Only full answers can authorize chat or management. */
 export function useMobileBotRoster() {
   const {
+    poolRoute,
     selected,
     environmentId,
     capabilities,
@@ -92,7 +121,7 @@ export function useMobileBotRoster() {
   const denied = queryDenied(profiles.cause);
   const restored = useKeptBotSummary(
     environmentId,
-    environmentId !== null &&
+    poolRoute === undefined && environmentId !== null &&
       bots === undefined &&
       capabilities?.goatBotProfiles !== false &&
       kept === null &&
@@ -100,7 +129,7 @@ export function useMobileBotRoster() {
     true,
   );
   const summary: OfflineBotSummary | null | undefined =
-    kept && environmentId && capabilities?.goatBotProfiles !== false
+    poolRoute === undefined && kept && environmentId && capabilities?.goatBotProfiles !== false
       ? {
           environmentId,
           bots: {
@@ -186,21 +215,38 @@ const EMPTY_LISTED_BOTS: ReadonlyArray<BotProfile> = [];
  * once the roster has answered, so it never falls back to main.
  */
 export function useMobileGoatBotMember(botId: string | undefined, rosterEnvironmentId?: string) {
-  const { selected, environmentId, capabilities, profiles, bots, connected } = useMobileBotProfiles(botId);
+  const { selected, environmentId, capabilities, profiles, bots, connected, poolRoute, refusal } = useMobileBotProfiles(botId);
+  // Hold a logical selection while the elected owner remaps physical ids. A different
+  // cluster or a missing mapping must never silently open a namesake.
+  const request = JSON.stringify([rosterEnvironmentId, botId]);
+  const owner = poolRoute?.owner;
+  const differentComputer = rosterEnvironmentId !== undefined && rosterEnvironmentId !== environmentId;
+  const logical = owner && botId && !differentComputer ? logicalBot(owner, botId) : undefined;
+  const initial = logical && owner ? { request, cluster: owner.clusterId, logical } : null;
+  const [held, setHeld] = useState(initial);
+  // Capture only the first confirmed mapping for a request. A status refresh
+  // must not replace it with a new bot that now has the old physical ID.
+  const previous = held?.request === request ? held : initial;
+  if (previous !== held) setHeld(previous);
+  const moved = differentComputer && !previous;
+  const physical = previous
+    ? owner?.clusterId === previous.cluster ? owner.roster[previous.logical] : undefined
+    : botId;
   const refused = useComputerRefused(environmentId) || queryDenied(profiles.cause);
-  const moved = rosterEnvironmentId !== undefined && rosterEnvironmentId !== environmentId;
   const unsupported =
     capabilities?.goatBotProfiles === false || capabilities?.goatBotMembers === false;
   const listedBots = moved ? EMPTY_LISTED_BOTS : (bots ?? EMPTY_LISTED_BOTS);
   const member =
     botId === undefined || unsupported
       ? null
-      : (listedBots.find((bot) => bot.role === "member" && bot.botId === botId) ?? null);
+      : (listedBots.find((bot) => bot.role === "member" && bot.botId === physical) ?? null);
   return {
     member,
     main: botRosterGroups(listedBots).main,
     listedBots,
-    refusedBy: !moved && refused ? (selected?.label ?? environmentId) : null,
+    refusedBy: refusal && (!rosterEnvironmentId || rosterEnvironmentId === refusal.environmentId || previous)
+      ? (refusal.label ?? refusal.environmentId)
+      : !moved && refused ? (selected?.label ?? environmentId) : null,
     missing:
       botId !== undefined &&
       member === null &&

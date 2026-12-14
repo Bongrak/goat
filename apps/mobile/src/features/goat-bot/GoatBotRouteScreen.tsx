@@ -1,9 +1,10 @@
+import { mainBotChat } from "./mobilePoolOwner";
 import { MobileBotTemplateRetry } from "./MobileBotTemplateRetry";
 import { scopeThreadRef } from "@goat2/client-runtime/environment";
 import { BotId, ChannelTaskId, EnvironmentId, MAIN_BOT_ID, RunId, ThreadId } from "@goat2/contracts";
 import { decodeBotAttentionRequest, goatBotName, goatBotRefusedText } from "@goat2/client-runtime/goatBot";
 import { useIsFocused, type StaticScreenProps } from "@react-navigation/native";
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { Text, View } from "react-native";
 import { PerceivedLatencySkeleton } from "../../components/motion/PerceivedLatencySkeleton";
 import { useAppActive, useAppForeground } from "../../lib/appState";
@@ -54,7 +55,7 @@ export function GoatBotRouteScreen({
   // background has not been seen, and no visit is written then. Only the background ends the
   // visit: a moment of inactivity keeps its unread boundary.
   const seen = focused && active;
-  const { botRef, environments } = useMobileGoatBotHomeMode();
+  const { botRef: saved, environments, poolRoute } = useMobileGoatBotHomeMode();
   const botId = route.params?.botId;
   const { member, main, listedBots, missing, refusedBy } = useMobileGoatBotMember(botId, route.params?.rosterEnvironmentId);
   const taskId = route.params?.taskId;
@@ -63,24 +64,21 @@ export function GoatBotRouteScreen({
     botId !== undefined && refusedBy != null,
   );
   const mainChat = !taskId && botId === undefined;
-  const preview = useMobileBotPreview(botRef);
-  const memberChat =
-    !taskId && member !== null && member.state !== "deleted"
+  const botRef = useMemo(() => mainBotChat(poolRoute, saved, main), [poolRoute, saved, main]);
+  const memberChat = useMemo(
+    () => !taskId && member !== null && member.state !== "deleted"
       ? { environmentId: member.environmentId, threadId: member.sessionThreadId }
-      : null;
-  const memberPreview = useMobileBotPreview(memberChat);
+      : null,
+    [taskId, member],
+  );
   const manage = useMobileBotManage(member?.environmentId ?? null, goatBotName(main));
   const environmentId = botRef?.environmentId;
-  const threadId = botRef?.threadId;
-  // The conversation this chat shows and reads: the main bot's or the member's own.
-  const chat = mainChat
-    ? environmentId && threadId
-      ? { environmentId, threadId }
-      : null
-    : memberChat;
-  const chatPreview = mainChat ? preview : memberPreview;
+  // Visit only the conversation shown by this route.
+  const chat = mainChat ? botRef : memberChat;
+  const chatPreview = useMobileBotPreview(chat, poolRoute !== undefined);
   const unreadAt = chatPreview?.unread ? chatPreview.at : null;
-  const shell = useThreadShell(chat ? scopeThreadRef(chat.environmentId, chat.threadId) : null);
+  const ref = useMemo(() => chat ? scopeThreadRef(chat.environmentId, chat.threadId) : null, [chat]);
+  const shell = useThreadShell(ref);
   const conversation = chat ? `${chat.environmentId}:${chat.threadId}` : null;
   const serverTracksVisits = shell?.lastVisitedAt !== undefined;
   const newestAt = chatPreview?.at ?? null;

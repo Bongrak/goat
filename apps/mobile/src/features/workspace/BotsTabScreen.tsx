@@ -48,7 +48,7 @@ import { useMobileBotManage } from "../goat-bot/useMobileBotManage";
 import { setMobileBotPinnedIds, useMobileBotPinnedIds } from "../goat-bot/mobileBotPinned";
 import { isComputerReadable } from "../goat-bot/useKeptPerComputer";
 import { useMobileGoatBotFace } from "../goat-bot/useMobileGoatBotFace";
-import { useMobileGoatBotHomeMode } from "../goat-bot/useMobileGoatBotHomeMode";
+import { mainBotChat, useMobileGoatBotHomeMode } from "../goat-bot/useMobileGoatBotHomeMode";
 import { whereNow } from "../goat-bot/whereNow";
 import { openSettings } from "../settings/settings-navigation";
 import {
@@ -405,7 +405,8 @@ export function BotsTabScreen(props: { readonly onOpenAccountMenu: () => void })
   const mainName = goatBotName(roster.groups.main);
   const manage = useMobileBotManage(roster.environmentId, mainName);
   const home = useMobileGoatBotHomeMode();
-  const mainFace = useMobileGoatBotFace(null);
+  const botRef = mainBotChat(home.poolRoute, home.botRef, roster.groups.main);
+  const mainFace = useMobileGoatBotFace(null, botRef);
   const inboxState = useAtomValueWhileVisible(decisionInbox.itemsAtom, onScreen);
   const fleetMachines = useFleetMachines();
   const demo = useMobilePreviewDemoState();
@@ -460,8 +461,8 @@ export function BotsTabScreen(props: { readonly onOpenAccountMenu: () => void })
 
   const selectedEnvId = fleetUi.selectedEnvironmentId;
   const switchingMachine = useDeferredValue(selectedEnvId) !== selectedEnvId;
-  const homeRef = home.botRef && home.botRef.environmentId === roster.environmentId && roster.readable !== false
-    ? scopeThreadRef(home.botRef.environmentId, home.botRef.threadId)
+  const homeRef = botRef && botRef.environmentId === roster.environmentId && roster.readable !== false
+    ? scopeThreadRef(botRef.environmentId, botRef.threadId)
     : null;
   const sessionRefs = roster.bots.map((entry) => rosterSessionRef(entry, homeRef));
   const sessionKeys = new Set(

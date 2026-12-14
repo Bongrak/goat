@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import type { HostStatus } from "@goat2/client";
+import { mobilePoolObserver, mobilePoolRoute, poolOwnerSnapshot } from "./mobilePoolOwner";
 import "./useMobileGoatBotSession.testHarness";
-import { EnvironmentId } from "@goat2/contracts";
+import { EnvironmentId, ThreadId } from "@goat2/contracts";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -206,6 +208,144 @@ it("writes nothing over kept messages it could not read, and still sends new one
   await botSessions.disposeMobileGoatBotEnvironment(env);
 });
 
+const healthyStatus: HostStatus = {
+  type: "host_status",
+  subId: "status",
+  pressure: { level: "ok", since: "now", reasons: [], loadPerCore: null, eventLoopDelayMs: null },
+  disk: { level: "ok", since: "now", availableBytes: 100, totalBytes: 200 },
+  admission: { running: 0, waiting: 0, waitingThreadIds: [], maxRuns: null },
+};
+
+it("routes through the elected computer without changing the saved pick and fences every queued send", async () => {
+  const secondary = EnvironmentId.make("paired-secondary");
+  const hub = EnvironmentId.make("paired-hub");
+  const expectedPoolOwner = { clusterId: "c", generation: "2", rosterRevision: "7", nodeId: hub };
+  harness.environments = [environment(secondary), environment(hub)];
+  harness.botRef = bot(secondary);
+  const owner = {
+    ...expectedPoolOwner, v: 1 as const, phase: "ready" as const, roster: { "origin/goat": "mapped-main" },
+  };
+  const observer = mobilePoolObserver(hub);
+  observer.hello(hub);
+  observer.status({ ...healthyStatus, poolOwner: owner });
+  const source = mobilePoolObserver(secondary);
+  source.hello(secondary);
+  source.status({ ...healthyStatus, poolOwner: owner, poolMain: { nodeId: hub, botId: "mapped-main" } });
+  harness.poolRoute = { environmentId: hub, sourceId: secondary, owner };
+  view.main = { environmentId: hub, sessionThreadId: "bot", botId: "mapped-main", role: "main", state: "active" } as typeof view.main;
+  await render();
+  expect(harness.run.mock.calls[0]?.[2]).toMatchObject({ environmentId: hub, input: { botId: "mapped-main" } });
+  expect(view.session.historyEnvironmentId).toBe(hub);
+  expect(harness.save).not.toHaveBeenCalled();
+  await act(async () => { expect(view.session.onSend("to the Hub")).toBe(true); });
+  expect(kept.firstSave?.[0]).toMatchObject({ expectedPoolOwner });
+  expect(harness.run.mock.calls.at(-1)?.[2]).toMatchObject({ environmentId: hub, input: { expectedPoolOwner, text: "to the Hub" } });
+  const stale = view.session.onSend;
+  harness.poolRoute = null;
+  await render();
+  expect(view.session.canSend).toBe(false);
+  expect(view.session.historyEnvironmentId).toBeNull();
+  expect(stale("too late")).toBe(false);
+  source.close();
+  observer.close();
+});
+
+it("cannot ensure a stale local bot while the owner or its roster is unresolved", async () => {
+  const id = EnvironmentId.make("preparing-hub");
+  harness.environments = [environment(id)];
+  harness.botRef = bot(id);
+  harness.poolRoute = null;
+  await render();
+  expect(harness.run).not.toHaveBeenCalled();
+  expect(view.session.sendEnvironmentId).toBeNull();
+  expect(view.session.onSend("still waiting")).toBe(false);
+});
+
+it("does not rebind a held send when the same Hub returns at a later generation", async () => {
+  const hub = EnvironmentId.make("returning-hub");
+  const gate = Promise.withResolvers<void>();
+  kept.loadGate = gate.promise;
+  const observer = mobilePoolObserver(hub);
+  observer.hello(hub);
+  const update = (generation: string) => {
+    const owner = {
+      clusterId: "cluster", generation, rosterRevision: "9", nodeId: hub,
+      v: 1 as const, phase: "ready" as const, roster: { "origin/goat": "goat" },
+    };
+    observer.status({ ...healthyStatus, poolOwner: owner });
+    harness.poolRoute = { environmentId: hub, sourceId: hub, owner };
+  };
+  harness.environments = [environment(hub)];
+  view.main = { environmentId: hub, sessionThreadId: "bot", botId: "goat", role: "main", state: "active" } as typeof view.main;
+  update("1");
+  await render();
+  await act(async () => { expect(view.session.onSend("only for generation one")).toBe(true); });
+  update("3");
+  await render();
+  expect(view.session.canSend).toBe(true);
+  await act(async () => gate.resolve());
+  expect(kept.files.get(hub)?.[0]).toMatchObject({
+    status: "rejected", expectedPoolOwner: { generation: "1" },
+  });
+  expect(harness.run.mock.calls.some((call) => call[2].input.intent === "message")).toBe(false);
+  observer.close();
+});
+
+it("keeps a secondary-only phone on its authorized session for Hub chat and stops on disconnect", async () => {
+  const secondary = EnvironmentId.make("only-pair");
+  const expectedPoolOwner = { nodeId: "remote-hub", clusterId: "fleet", generation: "4", rosterRevision: "7" };
+  const owner = {
+    ...expectedPoolOwner, v: 1 as const, phase: "ready" as const, roster: { "origin/goat": "mapped-main" },
+  };
+  const source = mobilePoolObserver(secondary);
+  source.hello(secondary);
+  const frame = { ...healthyStatus, poolOwner: owner, poolMain: { nodeId: owner.nodeId, botId: "mapped-main" } };
+  source.status({ ...frame, remoteBots: true });
+  const threadId = ThreadId.make("goat2-remote:remote-hub:bot");
+  const paired = environment(secondary);
+  harness.environments = [paired];
+  harness.botRef = bot(secondary);
+  harness.poolRoute = mobilePoolRoute([paired], paired);
+  expect(harness.poolRoute).toMatchObject({ environmentId: secondary, sourceId: secondary, owner });
+  expect(mobilePoolRoute([paired], { ...paired, refused: true })).toBeNull();
+  expect(mobilePoolRoute([paired], { ...paired, connected: false })).toBeNull();
+  view.main = { environmentId: secondary, sessionThreadId: threadId, botId: "mapped-main", role: "main", state: "active" } as typeof view.main;
+  harness.run.mockImplementation(async (_registry, command) => ({
+    _tag: "Success",
+    value: command === "readPoolBot"
+      ? { bot: { ...bot(secondary), threadId }, waitingCount: 0 }
+      : { inputId: "accepted", state: "accepted" },
+  }));
+  await render();
+  expect(harness.run.mock.calls[0]?.[2]).toMatchObject({
+    environmentId: secondary, input: { botId: "mapped-main", expectedPoolOwner },
+  });
+  expect(view.session.threadId).toBe(threadId);
+  expect(view.session.relayed).toBe(true);
+  const calls = harness.run.mock.calls.length;
+  expect(await view.session.onChatTab(view.main!, { op: "open" })).toHaveProperty("error");
+  expect(harness.run.mock.calls).toHaveLength(calls);
+  expect(view.session.historyEnvironmentId).toBe(secondary);
+  await act(async () => { expect(view.session.onSend("over the paired connection")).toBe(true); });
+  expect(kept.firstSave?.[0]).toMatchObject({ expectedPoolOwner, bot: { environmentId: secondary, threadId } });
+  expect(harness.run.mock.calls.at(-1)?.[2]).toMatchObject({
+    environmentId: secondary, input: { expectedPoolOwner, replyAddress: { environmentId: secondary, threadId } },
+  });
+  expect(harness.save).not.toHaveBeenCalled();
+  const ready = poolOwnerSnapshot();
+  source.status({ ...frame, remoteBots: true });
+  expect(poolOwnerSnapshot()).toBe(ready);
+  source.status({ ...frame, remoteBots: false });
+  expect(poolOwnerSnapshot()).not.toBe(ready);
+  expect(mobilePoolRoute([paired], paired, ready)).toEqual(harness.poolRoute);
+  expect(mobilePoolRoute([paired], paired)).toBeNull();
+  expect(view.session.onSend("unsupported")).toBe(false);
+  source.status({ ...frame, remoteBots: true });
+  source.close();
+  expect(view.session.onSend("after disconnect")).toBe(false);
+  expect(mobilePoolRoute([paired], paired)).toBeNull();
+});
+
 it("rejects a delayed submit from the previous connection before it can enter the offline queue", async () => {
   const env = EnvironmentId.make("stale-submit");
   harness.environments = [environment(env)];
@@ -222,4 +362,17 @@ it("rejects a delayed submit from the previous connection before it can enter th
   expect(lateSend("after reconnect")).toBe(false);
   expect(kept.saves).toBe(0);
   await botSessions.disposeMobileGoatBotEnvironment(env);
+});
+
+it("keeps a refused pooled computer locked while the route is unavailable", async () => {
+  const env = EnvironmentId.make("denied-pool");
+  harness.environments = [{ ...environment(env, false), connecting: true, refused: true }];
+  harness.pickedEnvironmentId = env;
+  harness.poolRoute = null;
+  await render();
+  expect(view.session.refusedBy).toBe(env);
+  expect(view.session.historyEnvironmentId).toBeNull();
+  expect(view.session.canType).toBe(false);
+  expect(view.session.onSend("must not queue")).toBe(false);
+  expect(kept.saves).toBe(0);
 });

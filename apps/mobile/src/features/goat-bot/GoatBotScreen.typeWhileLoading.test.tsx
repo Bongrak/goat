@@ -68,7 +68,8 @@ it("locks the editor on refusal and permission denial", async () => {
   } finally { await view.unmount(); setupComposer(); screenSession.refusedBy = null; }
 });
 
-it("keeps typing and selection in the confirmed chat through a warm reconnect without sending", async () => {
+it.each([false, true])("keeps typing and selection in the confirmed chat through a warm reconnect without sending (pooled=%s)", async (pooled) => {
+  screenSession.draftScope = pooled ? { account: "warm", owner: "fleet/1", logicalBot: "a/goat" } : undefined;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setupComposer();
   screenSession.send.mockClear();
@@ -125,6 +126,7 @@ it("keeps typing and selection in the confirmed chat through a warm reconnect wi
     expect(box().value).toBe("");
     expect(box().readOnly).toBe(true);
   } finally {
+    screenSession.draftScope = undefined;
     screenSession.refusedBy = null;
     screenSession.availability = "ready";
     await view.unmount();
@@ -198,9 +200,9 @@ const localFile = {
 it.each([
   "same", "permission", "revoked", "logout", "other identity", "no identity",
   "other thread", "other host", "other chat", "other bot", "other task", "unlisted during proof",
-])(
-  "hides a refused draft until verified re-admission (%s)",
-  async (outcome) => {
+].flatMap((outcome) => [{ outcome, pooled: false }, { outcome, pooled: true }]).concat({ outcome: "other generation", pooled: true }))(
+  "hides a refused draft until verified re-admission ($outcome, pooled=$pooled)",
+  async ({ outcome, pooled }) => {
     let identity = ["paired-a"];
     let checking = false;
     const proof = Promise.withResolvers<string[]>();
@@ -211,6 +213,7 @@ it.each([
     });
     setupComposer();
     screenSession.send.mockClear();
+    screenSession.draftScope = pooled ? { account: "paired", owner: "fleet/1", logicalBot: "a/goat" } : undefined;
     const home = { environmentId: "env", threadId: "main" };
     Object.assign(screenSession, home, { availability: "ready", refusedBy: null, sending: home });
     const view = await render(<GoatBotScreen visible />);
@@ -252,6 +255,9 @@ it.each([
       if (outcome === "revoked") await act(async () => clearDisplayData("env"));
       if (outcome === "logout") await act(async () => clearDisplayData());
       if (outcome === "other identity") identity = ["paired-b"];
+      if (outcome === "other generation") {
+        screenSession.draftScope = { account: "paired", owner: "fleet/2", logicalBot: "a/goat" };
+      }
       if (outcome === "no identity") identity = [];
       if (outcome === "other chat") chatTab.current = "other";
       if (outcome === "other task") screenSession.supportsTaskThreads = true;
@@ -271,12 +277,13 @@ it.each([
       Object.assign(screenSession, admitted, { availability: "ready", sending: admitted });
       await draw();
       expect(screenSession.send).not.toHaveBeenCalled();
+      expect(view.container.querySelector('[aria-label="Restore draft"], [aria-label="Move draft here"]')).toBeNull();
       if (checking) {
         expect(box().readOnly).toBe(true);
         wipe.mockReturnValueOnce(pendingWipe.promise);
         let revocation: Promise<void> | undefined;
         await act(async () => {
-          revocation = offlineRevocation.refused("env", "fixture-phone");
+          revocation = offlineRevocation.refused("env", pooled ? "pooled-phone" : "fixture-phone");
           proof.resolve(["paired-a"]);
         });
         expect(wipe).toHaveBeenCalledWith("env", "ws-4401");
@@ -299,6 +306,7 @@ it.each([
       await view.unmount();
       stop();
       chatTab.current = null;
+      screenSession.draftScope = undefined;
       screenSession.supportsTaskThreads = false;
       setupComposer();
       screenSession.refusedBy = null;

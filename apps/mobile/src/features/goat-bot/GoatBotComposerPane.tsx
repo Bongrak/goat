@@ -1,3 +1,4 @@
+import { useParkedBotDraft, type DraftAddress, type BotDraftScope } from "./parkedBotDrafts";
 import { MAIN_BOT_ID } from "@goat2/contracts";
 import { HOST_MAIN_BOT_ID } from "./proactiveClient";
 import { utf8ByteLength } from "@goat2/client";
@@ -22,7 +23,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { Alert, Keyboard, Platform, Text, View } from "react-native";
+import { Alert, Keyboard, Platform, Pressable, Text, View } from "react-native";
 import type Animated from "react-native-reanimated";
 
 import { useSafeGT } from "../../i18n/safeGT";
@@ -69,6 +70,7 @@ export interface GoatBotComposerPaneHandle {
 }
 
 export interface GoatBotComposerPaneProps {
+  readonly draftScope?: BotDraftScope | undefined;
   readonly ref?: Ref<GoatBotComposerPaneHandle> | undefined;
   readonly recovery: ReturnType<typeof useBotDraftRoute>;
   readonly denied: boolean;
@@ -132,6 +134,27 @@ export interface GoatBotComposerPaneProps {
 export const GoatBotComposerPane = memo(function GoatBotComposerPane(
   props: GoatBotComposerPaneProps,
 ) {
+  const current: DraftAddress | null = props.draftScope ? {
+    ...props.draftScope,
+    environmentId: props.sendEnvironmentId,
+    threadId: props.sendThreadId,
+    taskId: props.taskId ?? null,
+    chatId: props.chatThreadId ?? null,
+  } : null;
+  // A reconnect can temporarily show an older saved history. It cannot
+  // establish or change the destination of the editor that owns the draft.
+  const [last, setLast] = useState(current);
+  const address =
+    props.connecting && !props.denied && current && !current.threadId && last?.threadId &&
+    current.owner === last.owner && current.account === last.account &&
+    current.logicalBot === last.logicalBot && current.taskId === last.taskId &&
+    current.chatId === last.chatId ? last : current;
+  const key = JSON.stringify(address);
+  if (key !== JSON.stringify(last)) setLast(address);
+  return <DraftPane key={key} {...props} address={address} />;
+});
+
+function DraftPane(props: GoatBotComposerPaneProps & { address: DraftAddress | null }) {
   const {
     ref,
     title,
@@ -238,35 +261,7 @@ export const GoatBotComposerPane = memo(function GoatBotComposerPane(
     props.connecting === true &&
     draftOwnerState.destination === JSON.stringify([historyEnvironmentId, threadId]);
   const editable = canSend || (canType && (draftOwnerState.destination === null || sameHistory));
-  const files = useGoatBotDraftAttachments(visible && !denied, draftOwner);
-  const { intake } = files;
-  const attachments = locked ? [] : files.attachments;
-  const confirmed = props.canSend && sendEnvironmentId && sendThreadId &&
-    sendEnvironmentId === historyEnvironmentId && sendThreadId === threadId &&
-    requestedTaskId === taskId && !denied;
-  const ownerKey = confirmed
-    ? JSON.stringify([sendEnvironmentId, sendThreadId, currentBotId, member?.botId, taskId, chatThreadId])
-    : null;
-  const restoreFiles = files.restore;
-  useLayoutEffect(() => {
-    if (denied) {
-      recovery.suspend();
-      return;
-    }
-    if (!ownerKey || !sendEnvironmentId) return;
-    if (suspended) {
-      return recovery.resume(ownerKey, (saved) => {
-        setLocal(true);
-        setText(saved.text);
-        setReplacement((current) => ({ revision: current.revision + 1, keepsTyping: false }));
-        restoreFiles(saved.files);
-      });
-    }
-    recovery.bind(sendEnvironmentId, ownerKey, JSON.stringify([sendEnvironmentId, sendThreadId]));
-  }, [denied, ownerKey, recovery, restoreFiles, sendEnvironmentId, sendThreadId, suspended]);
-  useLayoutEffect(() => {
-    if (!locked) recovery.edited(draftOwnerState.destination, local ? text : "", attachments, releaseGoatBotAttachments);
-  }, [attachments, draftOwnerState.destination, local, locked, recovery, text]);
+  const localFiles = useGoatBotDraftAttachments(visible && !denied && !props.address, draftOwner);
   const answering = useGoatBotAnswering(
     taskChips,
     JSON.stringify([member?.botId ?? null, taskId ?? null, draftOwner]),
@@ -292,6 +287,45 @@ export const GoatBotComposerPane = memo(function GoatBotComposerPane(
     },
     [triggerBots, currentBotId, draftOwner],
   );
+  const restoreText = useCallback((saved: string) => {
+    replaceText(saved);
+    setLocal(true);
+  }, [replaceText]);
+  const parked = useParkedBotDraft(props.address, text, recipient, restoreText, pickBot);
+  const files = parked ?? localFiles;
+  const { intake } = files;
+  const attachments = locked ? [] : files.attachments;
+  const confirmed = props.canSend && sendEnvironmentId && sendThreadId &&
+    sendEnvironmentId === historyEnvironmentId && sendThreadId === threadId &&
+    requestedTaskId === taskId && !denied;
+  const ownerKey = confirmed
+    ? JSON.stringify([sendEnvironmentId, sendThreadId, currentBotId, member?.botId, taskId, chatThreadId, props.draftScope])
+    : null;
+  const restoreFiles = files.restore;
+  const retireEditor = parked?.retire;
+  useLayoutEffect(() => {
+    if (denied) {
+      recovery.suspend();
+      return;
+    }
+    if (!ownerKey || !sendEnvironmentId) {
+      if (retireEditor && !suspended) return recovery.guardUnbound(retireEditor);
+      return;
+    }
+    if (suspended) {
+      return recovery.resume(ownerKey, (saved) => {
+        setLocal(true);
+        setText(saved.text);
+        setReplacement((current) => ({ revision: current.revision + 1, keepsTyping: false }));
+        restoreFiles(saved.files);
+      });
+    }
+    recovery.bind(sendEnvironmentId, ownerKey, JSON.stringify([sendEnvironmentId, sendThreadId]), retireEditor);
+  }, [denied, ownerKey, recovery, restoreFiles, retireEditor, sendEnvironmentId, sendThreadId, suspended]);
+  useLayoutEffect(() => {
+    if (!locked) recovery.edited(draftOwnerState.destination, local ? text : "", attachments, releaseGoatBotAttachments);
+  }, [attachments, draftOwnerState.destination, local, locked, recovery, text]);
+  const offer = canSend ? parked?.offer : null;
   const clearTarget = useCallback(() => setHeldTarget(null), []);
   // A typed leading `@handle` no active bot answers to, for the text it was read from; editing clears it.
   const [unknownAddress, setUnknownAddress] = useState<{
@@ -493,6 +527,34 @@ export const GoatBotComposerPane = memo(function GoatBotComposerPane(
       }
     >
       {children}
+      {offer ? (
+        <View className="flex-row items-center gap-3 px-3">
+          {offer.missing ? (
+            <Text accessibilityRole="alert" className="flex-1 text-sm text-foreground">
+              {gt("File missing: {file}.", { file: offer.missing })}
+            </Text>
+          ) : null}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={offer.original ? gt("Restore draft") : gt("Move draft here")}
+            className="min-h-12 flex-1 justify-center"
+            disabled={offer.pending}
+            onPress={() => void offer.restore()}
+          >
+            <Text className="text-sm font-medium text-foreground">
+              {offer.pending ? gt("Adding files…") : offer.original ? gt("Restore draft") : gt("Move draft here")}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Discard draft")}
+            className="min-h-12 justify-center"
+            onPress={offer.discard}
+          >
+            <Text className="text-sm text-foreground-muted">{gt("Discard draft")}</Text>
+          </Pressable>
+        </View>
+      ) : null}
       {answering.target === null ? (
         <GoatBotTargetChip target={recipient} onClear={clearTarget} unknownHandle={unknownHandle} />
       ) : null}
@@ -517,4 +579,4 @@ export const GoatBotComposerPane = memo(function GoatBotComposerPane(
       ) : null}
     </GoatBotComposer>
   );
-});
+}

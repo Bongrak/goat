@@ -519,6 +519,48 @@ fn create_bot_with_id_chosen_by(
     Ok(profile)
 }
 
+/// Register an already durably installed Hub profile. A partial installation can be
+/// resumed after startup loaded some of its records. Never replace a local profile.
+pub fn register_hub_profiles(host: &Host, profiles: &[BotProfile]) -> Result<(), String> {
+    let _write = WRITES.lock().map_err(|_| "bot write lock")?;
+    let mut bots = host
+        .inner
+        .bot
+        .lock_bots()
+        .map_err(|_| "bot registry lock")?;
+    for profile in profiles {
+        if !is_safe_bot_id(&profile.bot_id)
+            || read_bot_record(&bot_path(host, &profile.bot_id))
+                .ok()
+                .is_none_or(|r| r.profile != *profile)
+            || bots
+                .iter()
+                .any(|b| b.bot_id == profile.bot_id && b != profile)
+        {
+            return Err("Hub profile conflict".into());
+        }
+        for thread in std::iter::once(&profile.session_thread_id)
+            .chain(profile.chat_tabs.iter().map(|t| &t.thread_id))
+        {
+            if host.store().card(thread).is_none_or(|c| {
+                c.kind != ThreadKind::Bot || c.bot_id.as_ref() != Some(&profile.bot_id)
+            }) {
+                return Err("missing Hub conversation".into());
+            }
+        }
+    }
+    for profile in profiles {
+        if !bots.iter().any(|b| b.bot_id == profile.bot_id) {
+            bots.push(profile.clone());
+            let _ = host
+                .inner
+                .cards_tx
+                .send(CardUpdate::BotChanged(Arc::new(profile.clone())));
+        }
+    }
+    Ok(())
+}
+
 /// Replace a bot's profile (fields not given stay). Saved, then broadcast as `bot_changed`.
 pub fn update_bot(
     host: &Host,
@@ -893,24 +935,53 @@ pub(crate) fn load_bots(host: &Host) -> Result<(), StoreError> {
     } else if !has_main && let Some(why) = super::pool::blocks_local_main(host) {
         tracing::warn!(why, "no main bot is created on this machine");
     } else if !has_main {
-        let initial = initial_main_bot_selection(host);
-        create_bot_chosen_by(
-            host,
-            "GOAT".to_owned(),
-            "Your main bot".to_owned(),
-            BotFace {
-                shape: "goat".to_owned(),
-                color: "#0169CC".to_owned(),
-                goat: false,
-                image_url: None,
-                image_crop: None,
-            },
-            initial.clone(),
-            BotRole::Main,
-            ModelChooser::Host { selection: initial },
-        )?;
+        create_initial_main(host)?;
     }
     Ok(())
+}
+
+/// Retry a skipped first start only after the control record proves this
+/// machine is still an unclaimed founder. Keep damaged or archived data intact.
+pub fn retry_initial_main(host: &Host) -> Result<(), String> {
+    if let Some(reason) = super::pool::blocks_local_main(host) {
+        return Err(reason.into());
+    }
+    match std::fs::read_dir(bots_dir(host)) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = entry.map_err(|e| e.to_string())?.path();
+                if path.extension().is_some_and(|ext| ext == "json") {
+                    let record = read_bot_record(&path)?;
+                    if record.profile.role == BotRole::Main {
+                        return Err("main profile already exists".into());
+                    }
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    create_initial_main(host).map_err(|e| e.to_string())
+}
+
+fn create_initial_main(host: &Host) -> Result<(), StoreError> {
+    let initial = initial_main_bot_selection(host);
+    create_bot_chosen_by(
+        host,
+        "GOAT".to_owned(),
+        "Your main bot".to_owned(),
+        BotFace {
+            shape: "goat".to_owned(),
+            color: "#0169CC".to_owned(),
+            goat: false,
+            image_url: None,
+            image_crop: None,
+        },
+        initial.clone(),
+        BotRole::Main,
+        ModelChooser::Host { selection: initial },
+    )
+    .map(drop)
 }
 
 #[cfg(test)]
@@ -1145,6 +1216,7 @@ mod tests {
                 mode: goat2_contracts::InputMode::Followup,
                 attachments: None,
                 workspace_strategy: None,
+                expected_pool_owner: None,
                 model_override: None,
             })
             .await
@@ -1207,6 +1279,7 @@ mod tests {
                 mode: goat2_contracts::InputMode::Steer,
                 attachments: None,
                 workspace_strategy: None,
+                expected_pool_owner: None,
                 model_override: None,
             })
             .await
@@ -1291,6 +1364,7 @@ mod tests {
                 mode: goat2_contracts::InputMode::Followup,
                 attachments: None,
                 workspace_strategy: None,
+                expected_pool_owner: None,
                 model_override: None,
             })
             .await
@@ -1374,6 +1448,7 @@ mod tests {
                 mode: goat2_contracts::InputMode::Followup,
                 attachments: None,
                 workspace_strategy: None,
+                expected_pool_owner: None,
                 model_override: None,
             })
             .await
