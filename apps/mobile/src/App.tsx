@@ -29,15 +29,21 @@ import {
   foregroundResumeCoordinator,
   installForegroundResumeCoordinator,
 } from "./state/foreground-resume-coordinator";
-import { installKeptSummaryPersistence } from "./features/goat-bot/keptPerComputerStore";
+import { connectionRefusedAtom, installKeptSummaryPersistence } from "./features/goat-bot/keptPerComputerStore";
 import { mobileKeptSummaryPersistence } from "./features/goat-bot/keptSummaryPersistence";
 import { followKeptPerComputerCatalog } from "./features/goat-bot/useKeptPerComputer";
 import {
   installComposerDraftBackgroundFlush,
   subscribeComposerDraftModelReconciliation,
 } from "./state/use-composer-drafts";
-import { environmentThreadShells, threadEnvironment } from "./state/threads";
-import { environmentShell, installHotShellPersistence } from "./state/shell";
+import { retireResumeCache } from "./connection/resumeCacheRetirement";
+import { clearConversationCache } from "./connection/conversation-cache";
+import { installQueryCacheOwner } from "@goat2/client-runtime/state/runtime";
+import { queryGeneration, refuseCachedQueries } from "./persistence/pairedDisplayCache";
+import { clearMobileResumeData, connectionAtomRuntime } from "./connection/runtime";
+import { clearMobileThreadCache, environmentThreadShells, threadEnvironment } from "./state/threads";
+import { installDisplayCache } from "./installDisplayCache";
+import { environmentShell, forgetHotShellMachine, installHotShellPersistence } from "./state/shell";
 import "./connection/cache-persistence-flush";
 import { markInteractive } from "./lib/startupMetrics";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
@@ -158,6 +164,21 @@ const appServiceDisposers = [
   installKeptSummaryPersistence(appAtomRegistry, mobileKeptSummaryPersistence, accountPenPairing),
   installCloudAccountService(),
   followKeptPerComputerCatalog(appAtomRegistry),
+  installDisplayCache(appAtomRegistry, mobileKeptSummaryPersistence, connectionRefusedAtom, (id) => {
+    void retireResumeCache(id, async () => {
+      const [{ runtime }, { MobileDatabase }, Effect] = await Promise.all([
+        import("./lib/runtime"), import("./persistence/mobile-database"), import("effect/Effect"),
+      ]);
+      await Promise.all([
+        clearConversationCache({ type: "environment", environmentId: id }),
+        runtime.runPromise(Effect.flatMap(MobileDatabase, (database) => database.clearEnvironmentCache(id))),
+      ]);
+    }).catch(() => console.warn("The retired pairing's cache remains blocked."));
+    clearMobileThreadCache(id);
+    clearMobileResumeData(id);
+    forgetHotShellMachine(id);
+  }),
+  installQueryCacheOwner(connectionAtomRuntime, { generation: queryGeneration, failed: refuseCachedQueries }),
   installHotShellPersistence(appAtomRegistry),
   installComposerDraftBackgroundFlush(AppState, Platform.OS),
 ];

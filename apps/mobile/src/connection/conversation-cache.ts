@@ -1,3 +1,4 @@
+import { resumeCacheBlocked, resumeEpoch } from "./resumeCacheRetirement";
 import { loadExpo } from "../native/lazyNativeModules";
 import type { HotShellKvStore } from "../persistence/hot-shell-store";
 import {
@@ -119,7 +120,10 @@ export function createConversationCacheThreadPersistence<B extends { readonly cu
   // A clear that failed: until a retry succeeds, loads it covered answer "no baseline", so nothing it should have
   // removed comes back.
   let clearAllFailed = false;
+  const writes = new Map<Promise<ConversationCacheSave>, string>();
   const failedEnvironmentClears = new Set<string>();
+  let clearGeneration = 0;
+  const environmentGenerations = new Map<string, number>();
   const report = (operation: string, cause: unknown) => {
     try {
       options.onError?.(operation, cause);
@@ -168,7 +172,13 @@ export function createConversationCacheThreadPersistence<B extends { readonly cu
     }
     let result: ConversationCacheSave;
     try {
-      result = await native.saveBaseline(scope, entry.seq, entry.text, options.appState() !== "active");
+      const write = native.saveBaseline(scope, entry.seq, entry.text, options.appState() !== "active");
+      writes.set(write, entry.environmentId);
+      try {
+        result = await write;
+      } finally {
+        writes.delete(write);
+      }
     } catch (cause) {
       // Not a lifecycle refusal (storage, input): the next save of this thread tries again with fresh state.
       report("save", cause);
@@ -214,22 +224,26 @@ export function createConversationCacheThreadPersistence<B extends { readonly cu
   // stay pending; baselines the cache stored since then go with the retried clear and the host sends them again.
   const runClearAll = async () => {
     clearAllFailed = true;
+    await Promise.allSettled([...writes.keys()]);
     await native.clear();
     clearAllFailed = false;
     failedEnvironmentClears.clear();
   };
   const runClearEnvironment = async (environmentId: string) => {
     failedEnvironmentClears.add(environmentId);
+    await Promise.allSettled([...writes].flatMap(([write, id]) => id === environmentId ? [write] : []));
     const stored = await native.listScopes();
     await native.removeScopes(stored.filter((scope) => parseScope(scope)?.[0] === environmentId));
     failedEnvironmentClears.delete(environmentId);
   };
   const clearAll = async () => {
+    clearGeneration++;
     pending.clear();
     writeIndex([]);
     await runClearAll();
   };
   const clearEnvironment = async (environmentId: string) => {
+    environmentGenerations.set(environmentId, (environmentGenerations.get(environmentId) ?? 0) + 1);
     for (const [scope, entry] of pending) {
       if (entry.environmentId === environmentId) pending.delete(scope);
     }
@@ -241,6 +255,10 @@ export function createConversationCacheThreadPersistence<B extends { readonly cu
     loadCursor: () => null,
     saveCursor: () => undefined,
     loadBaseline: async (environmentId, threadId) => {
+      if (resumeCacheBlocked(environmentId)) return null;
+      const all = clearGeneration;
+      const owner = resumeEpoch(environmentId);
+      const generation = environmentGenerations.get(environmentId);
       const scope = conversationCacheScope(environmentId, threadId);
       const held = pending.get(scope);
       if (held?.kind === "remove") return null;
@@ -257,7 +275,7 @@ export function createConversationCacheThreadPersistence<B extends { readonly cu
         report("load", cause);
         return null;
       }
-      if (loaded === null) return null;
+      if (loaded === null || owner !== resumeEpoch(environmentId) || resumeCacheBlocked(environmentId) || clearGeneration !== all || generation !== environmentGenerations.get(environmentId)) return null;
       const decoded = codec.decode(loaded.payload, threadId);
       if (decoded !== null && decoded.cursor.seq === loaded.seq) {
         touch(scope, threadId);
@@ -269,6 +287,7 @@ export function createConversationCacheThreadPersistence<B extends { readonly cu
       return null;
     },
     saveBaseline: (environmentId, threadId, baseline) => {
+      if (baseline !== null && resumeCacheBlocked(environmentId)) return Promise.resolve();
       const scope = conversationCacheScope(environmentId, threadId);
       const encoded = baseline === null ? null : codec.encode(baseline);
       if (baseline === null || encoded === null) {
@@ -337,7 +356,7 @@ export function setLaunchConversationCache(
   launchCache = cache;
 }
 
-/** Before the first thread opens, clear can delete an earlier launch's files without opening SQLite. */
+/** Before the first thread opens, only Clear All can remove a whole file. Scoped clears enumerate matching threads. */
 export async function clearConversationCache(
   scope: { readonly type: "all" } | { readonly type: "environment"; readonly environmentId: string },
   resolveNative: () => Promise<ConversationCacheNative | null> = resolveConversationCacheNative,
@@ -346,5 +365,10 @@ export async function clearConversationCache(
     await (scope.type === "all" ? launchCache.clearAll() : launchCache.clearEnvironment(scope.environmentId));
     return;
   }
-  await (await resolveNative())?.clear();
+  const native = await resolveNative();
+  if (native === null) return;
+  if (scope.type === "all") return native.clear();
+  await native.start();
+  const owned = (await native.listScopes()).filter((key) => parseScope(key)?.[0] === scope.environmentId);
+  if (owned.length > 0) await native.removeScopes(owned);
 }
