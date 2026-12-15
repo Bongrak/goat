@@ -310,7 +310,10 @@ impl BoardHandle {
             event: Box::new(event.clone()),
         })?;
         let deliveries = self.deliveries_for(&event, stats);
-        let woken = self.ready_waiters(&event, now_ms);
+        let mut woken = self.ready_waiters(&event, now_ms);
+        // A parked wait is woken once, by the first post that matches it (the event a restart lists
+        // it for): a later post before its wake is confirmed adds no second wake.
+        woken.retain(|(waiter, _)| self.woken_waiters.insert(waiter.waiter_id.clone()));
         let wake_owner = match &self.owner_member {
             Some(owner) if !caller.is_owner => self.wake_policy().wakes_owner(&event, owner),
             _ => false,
@@ -326,7 +329,8 @@ impl BoardHandle {
         })
     }
 
-    /// The deliveries an event made (its recipients, plus the owner when the wake policy wakes it).
+    /// The deliveries an event made (its queued recipients, plus the owner when the wake policy wakes
+    /// it); a receipt only posted to the board wakes nobody.
     fn deliveries_for(&self, event: &BoardEvent, stats: &StatsCounters) -> Vec<DeliveryIntent> {
         if event.broadcast {
             stats
@@ -338,8 +342,9 @@ impl BoardHandle {
         };
         let mut deliveries: Vec<DeliveryIntent> = index
             .receipts
-            .keys()
-            .filter_map(|member_id| {
+            .iter()
+            .filter(|(_, receipt)| receipt.state == goat2_contracts::BoardDeliveryState::Queued)
+            .filter_map(|(member_id, _)| {
                 let member = self.state.members.get(member_id)?;
                 Some(DeliveryIntent {
                     event_id: event.event_id.clone(),
@@ -377,34 +382,47 @@ impl BoardHandle {
         &self,
         stats: &StatsCounters,
     ) -> BoardResult<Vec<(BoardWaiterView, ThreadId)>> {
+        let found = self.pending_wake_events(stats)?;
+        Ok((found.into_iter())
+            .map(|(waiter, thread, _)| (waiter, thread))
+            .collect())
+    }
+
+    /// [Self::pending_wakes] with the first event that satisfies each waiter (none on a tombstoned
+    /// board): the event its wake is for.
+    pub(super) fn pending_wake_events(
+        &self,
+        stats: &StatsCounters,
+    ) -> BoardResult<Vec<(BoardWaiterView, ThreadId, Option<BoardEventId>)>> {
         let mut out = Vec::new();
         for waiter in self.state.waiters.values() {
             let Some(member) = self.state.members.get(&waiter.member_id) else {
                 continue;
             };
             if self.state.tombstoned {
-                out.push((waiter.clone(), member.thread_key.clone()));
+                out.push((waiter.clone(), member.thread_key.clone(), None));
                 continue;
             }
             if !member.active || member.membership_generation != waiter.membership_generation {
                 continue;
             }
-            if self.waiter_matched(waiter, member, stats)? {
-                out.push((waiter.clone(), member.thread_key.clone()));
+            if let Some(event) = self.waiter_match(waiter, member, stats)? {
+                out.push((waiter.clone(), member.thread_key.clone(), Some(event)));
             }
         }
         out.sort_by(|a, b| a.0.waiter_id.cmp(&b.0.waiter_id));
         Ok(out)
     }
 
-    /// Replay uses the original event time. A late event cannot beat the timer and
-    /// a timely answer stays a match even when its confirmation crosses the deadline.
-    pub(super) fn waiter_matched(
+    /// The first event that satisfies `waiter`: the event its wake is for. Replay uses the original
+    /// event time. A late event cannot beat the timer and a timely answer stays a match even when
+    /// its confirmation crosses the deadline.
+    pub(super) fn waiter_match(
         &self,
         waiter: &BoardWaiterView,
         member: &BoardMembership,
         stats: &StatsCounters,
-    ) -> BoardResult<bool> {
+    ) -> BoardResult<Option<BoardEventId>> {
         let from = (waiter.after_seq + 1)
             .max(member.joined_at_seq)
             .max(self.header.retained_from_seq);
@@ -413,7 +431,7 @@ impl BoardHandle {
                 && chrono::DateTime::parse_from_rfc3339(&event.created_at)
                     .is_ok_and(|at| at.timestamp_millis() < waiter.expires_at_ms as i64)
         })?;
-        Ok(!found.is_empty())
+        Ok(found.into_iter().next().map(|event| event.event_id))
     }
 
     /// Deliveries not yet handed to their recipient (state queued).

@@ -870,7 +870,11 @@ async fn join_thread(
     let owner_caller = BoardCaller::thread(owner.clone(), owner_partition);
     if service.summary(&owner_caller, board_id).await?.is_none() {
         runtime
-            .create_board(owner, owner_partition, BoardEffectiveWakePolicy::Always)
+            .create_board(
+                owner,
+                owner_partition,
+                BoardEffectiveWakePolicy::for_new_board(None),
+            )
             .await?;
     }
     let caller = BoardCaller::thread(thread_id, partition);

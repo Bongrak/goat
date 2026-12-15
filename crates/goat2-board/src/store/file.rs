@@ -5,7 +5,7 @@
 //! second store on the same folder gets [BoardError::Busy]. The wait-for graph spans every board of the
 //! store; the lock order is always board, then graph.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -236,17 +236,14 @@ impl FileBoardStore {
         Ok(owners)
     }
 
-    /// The wakes a board still owes: queued deliveries and parked waiters with a matching
-    /// event (every waiter on a tombstoned board). Each stays owed until [Self::confirm_wake].
+    /// The wakes a board still owes: queued deliveries and parked waiters with a matching event
+    /// (every waiter on a tombstoned board), one per thread and event ([crate::wake::merge_wakes], as
+    /// a post hands them over). Each stays owed until [Self::confirm_wake].
     pub fn owed_wakes(&self, board: &BoardId) -> BoardResult<Vec<BoardWake>> {
-        let deliveries = self.pending_deliveries(board)?;
-        let waiters = self.pending_wakes(board)?;
-        let waiters =
-            (waiters.iter()).map(|(waiter, thread)| BoardWake::waiter(board, waiter, thread));
-        Ok((deliveries.iter())
-            .map(|delivery| BoardWake::delivery(board, delivery))
-            .chain(waiters)
-            .collect())
+        self.with_board(board, |handle| {
+            let waiters = handle.pending_wake_events(&self.stats)?;
+            Ok(merged_wakes(board, &handle.pending_deliveries(), waiters))
+        })
     }
 
     /// The earliest parked wait on each board opened by startup reconciliation.
@@ -274,7 +271,7 @@ impl FileBoardStore {
         self.with_board(board, |handle| {
             let now = self.clock.now_ms();
             let mut next = None;
-            let mut wakes = Vec::new();
+            let (mut wakes, mut matched) = (Vec::new(), Vec::new());
             for waiter in handle.state.waiters.values() {
                 if waiter.expires_at_ms > now {
                     next = Some(waiter.expires_at_ms.min(next.unwrap_or(u64::MAX)));
@@ -287,15 +284,28 @@ impl FileBoardStore {
                     continue;
                 }
                 let thread = &member.thread_key;
-                wakes.push(
-                    if handle.state.tombstoned
-                        || handle.waiter_matched(waiter, member, &self.stats)?
-                    {
-                        BoardWake::waiter(board, waiter, thread)
-                    } else {
-                        BoardWake::timeout(board, waiter, thread)
-                    },
-                );
+                let event = match handle.state.tombstoned {
+                    true => None,
+                    false => handle.waiter_match(waiter, member, &self.stats)?,
+                };
+                if handle.state.tombstoned || event.is_some() {
+                    matched.push((waiter.clone(), thread.clone(), event));
+                } else {
+                    wakes.push(BoardWake::timeout(board, waiter, thread));
+                }
+            }
+            // A timely match keeps the wake it is owed, merged with its event's delivery as a post
+            // and a restart hand it over, so it carries a request id the thread may already hold.
+            if !matched.is_empty() {
+                matched.sort_by(|a, b| a.0.waiter_id.cmp(&b.0.waiter_id));
+                let due: HashSet<_> = matched.iter().map(|(w, ..)| w.waiter_id.clone()).collect();
+                let covers = |c: &WakeConfirm| {
+                    matches!(c, WakeConfirm::Waiter(w) if due.contains(&w.waiter_id))
+                };
+                let owed = merged_wakes(board, &handle.pending_deliveries(), matched);
+                wakes.extend(owed.into_iter().filter(|wake| {
+                    std::iter::once(&wake.confirm).chain(&wake.also).any(covers)
+                }));
             }
             Ok((wakes, next))
         })
@@ -345,18 +355,28 @@ impl FileBoardStore {
         Ok(owed.filter_map(Result::ok).flatten().collect())
     }
 
-    /// Confirms a wake whose input is durably in its thread's log.
+    /// Confirms a wake whose input is durably in its thread's log: the wakes folded into it first,
+    /// then its own, stopping at the first error. Whatever a crash or an error leaves owed merges
+    /// back to this wake's request id, which the thread already logged, so it is never a second input.
     pub fn confirm_wake(&self, wake: &BoardWake) -> BoardResult<()> {
-        match &wake.confirm {
+        self.confirm_folded(wake)?;
+        self.confirm_one(&wake.board_id, &wake.confirm)
+    }
+
+    /// Confirms only the wakes folded into `wake` ([BoardWake::also]), in order.
+    pub fn confirm_folded(&self, wake: &BoardWake) -> BoardResult<()> {
+        (wake.also.iter()).try_for_each(|confirm| self.confirm_one(&wake.board_id, confirm))
+    }
+
+    fn confirm_one(&self, board: &BoardId, confirm: &WakeConfirm) -> BoardResult<()> {
+        match confirm {
             WakeConfirm::Delivery(d) => {
-                (self.mark_accepted(&wake.board_id, &d.event_id, &d.member_id)).map(|_| ())
+                (self.mark_accepted(board, &d.event_id, &d.member_id)).map(|_| ())
             }
-            WakeConfirm::Timeout(w) => self
-                .close_waiter(&wake.board_id, &w.waiter_id, "expired")
-                .map(drop),
-            WakeConfirm::Waiter(w) => {
-                (self.close_waiter(&wake.board_id, &w.waiter_id, "woken")).map(|_| ())
+            WakeConfirm::Timeout(w) => {
+                (self.close_waiter(board, &w.waiter_id, "expired")).map(drop)
             }
+            WakeConfirm::Waiter(w) => (self.close_waiter(board, &w.waiter_id, "woken")).map(drop),
         }
     }
 }
@@ -655,4 +675,19 @@ impl BoardStore for FileBoardStore {
     fn stats(&self) -> StoreStats {
         self.stats.snapshot()
     }
+}
+
+/// Deliveries, then waiters with the event that satisfied each, merged one per thread and event.
+fn merged_wakes(
+    board: &BoardId,
+    deliveries: &[crate::DeliveryIntent],
+    waiters: Vec<(
+        BoardWaiterView,
+        ThreadId,
+        Option<goat2_contracts::BoardEventId>,
+    )>,
+) -> Vec<BoardWake> {
+    let deliveries = deliveries.iter().map(|d| BoardWake::delivery(board, d));
+    let waiters = (waiters.iter()).map(|(w, t, e)| BoardWake::waiter(board, w, t, e.as_ref()));
+    crate::wake::merge_wakes(deliveries.chain(waiters).collect())
 }
