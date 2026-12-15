@@ -820,7 +820,7 @@ function isClosingFence(trimmedLine: string, fenceChar: "`" | "~", minLength: nu
  * preceding block (e.g. extra blank lines followed by an indented code/list line, list item,
  * or mid-document BOM).
  */
-function tailStartsWithSafeNonContinuation(markdown: string, offset: number): boolean {
+export function tailStartsWithSafeNonContinuation(markdown: string, offset: number): boolean {
   let cursor = offset;
   while (cursor < markdown.length && markdown[cursor] === "\n") {
     cursor += 1;
@@ -837,7 +837,7 @@ function tailStartsWithSafeNonContinuation(markdown: string, offset: number): bo
  * followed by a complete non-continuation line. Returns `0` if whole-document parsing is
  * required (e.g. CR/CRLF line endings or reference definitions `]:`).
  */
-function findSafeSettledPrefixEnd(markdown: string, startOffset: number): number {
+export function findSafeSettledPrefixEnd(markdown: string, startOffset: number): number {
   if (requiresWholeDocumentTransform(markdown)) return 0;
   let safeEnd = startOffset;
   let cursor = startOffset;

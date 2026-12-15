@@ -83,6 +83,13 @@ const extendedParser = unified()
   .use(remarkCjkEmphasis)
   .use(remarkMath)
   .freeze();
+// A caller that names its formulas and text dollars has already decided all math. Its masked
+// copy is parsed without math syntax, which MD4C would read differently (\[ blocks, $$ flows).
+const maskedParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm, { singleTilde: false })
+  .use(remarkCjkEmphasis)
+  .freeze();
 
 type Node = Root | RootContent;
 type Mark = {
@@ -94,6 +101,44 @@ type Mark = {
   mixed: boolean;
 };
 type Edit = { start: number; end: number; text: string };
+// Each whitespace run follows a pipe or a cell, so no run can be split two ways (linear time).
+const TABLE_DELIMITER = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/;
+
+// A pipe after an even run of backslashes (none, or an escaped backslash) splits a cell.
+function hasUnescapedPipe(text: string): boolean {
+  for (let at = text.indexOf("|"); at >= 0; at = text.indexOf("|", at + 1)) {
+    let slashes = 0;
+    while (text[at - 1 - slashes] === "\\") slashes++;
+    if (slashes % 2 === 0) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether a line is a GFM delimiter row with at least one pipe. MD4C and remark can still
+ * disagree about which lines above it form a table (a pipe in a code span), so pipes beside it
+ * stay cautious. One pass per line, so a long run of spaces costs linear time.
+ */
+export function hasTableDelimiterRow(text: string): boolean {
+  if (!text.includes("|") || !text.includes("-")) return false;
+  for (const line of text.split(/\r\n?|\n/)) {
+    if (!line.includes("|") || !line.includes("-")) continue;
+    let start = 0;
+    while (start < line.length && (line[start] === " " || line[start] === "\t" || line[start] === ">")) start++;
+    if (TABLE_DELIMITER.test(line.slice(start))) return true;
+  }
+  return false;
+}
+/** A closed formula that a math-enabled display parser typesets verbatim, with its delimiter widths. */
+export type MarkdownFormula = { start: number; end: number; open: number; close: number };
+/**
+ * What a display parser typesets: its closed formulas, and the dollars it reads as text
+ * (offsets into markdown). Any other dollar may still start a formula.
+ */
+export type MarkdownMath = {
+  formulas: ReadonlyArray<MarkdownFormula>;
+  textDollars: ReadonlySet<number>;
+};
 
 function charBefore(text: string, index: number): string {
   const low = text.charCodeAt(index - 1);
@@ -168,7 +213,7 @@ const ESCAPABLE = /[!-\/:-@\[-`{-~]/;
 
 // Walk the block once in source order. A rejected block never publishes partial
 // edits. Skip over code even when it contains native marks (e.g. `IMG_3390~3392`).
-function blockEdits(source: string, block: Node): Edit[] {
+function blockEdits(source: string, block: Node, formulaEnds?: ReadonlyMap<number, number>): Edit[] {
   const start = block.position?.start.offset;
   const end = block.position?.end.offset;
   if (start === undefined || end === undefined) return [];
@@ -178,7 +223,7 @@ function blockEdits(source: string, block: Node): Edit[] {
   let depth = 0;
   let dollar = 0;
   let beforeFormula = 0;
-  const syntax = /[\\`$*|~=^_]/g;
+  const syntax = /[\\`$*|~=^_%]/g;
   const text = source.slice(start, end);
   let match: RegExpExecArray | null;
   while ((match = syntax.exec(text))) {
@@ -186,6 +231,12 @@ function blockEdits(source: string, block: Node): Edit[] {
     const codeEnd = ranges.codeEnds.get(i);
     if (codeEnd !== undefined) {
       syntax.lastIndex = codeEnd - start;
+      continue;
+    }
+    // A typeset formula is one atom. Its pipes stay visible to the table parser only.
+    const formulaEnd = formulaEnds?.get(i);
+    if (formulaEnd !== undefined) {
+      syntax.lastIndex = formulaEnd - start;
       continue;
     }
     const ch = source[i];
@@ -280,28 +331,129 @@ function needsRepair(source: string): boolean {
   return false;
 }
 
-/** Adapt only parsed CJK boundaries in MD4C's display copy. Keep source offsets
- * untouched in remark and avoid a parse entirely on ordinary streaming chunks. */
-export function markdownWithCommonMarkCjkEmphasis(markdown: string): string {
-  if (!needsRepair(markdown)) return markdown;
-  const source = markdown.startsWith("\uFEFF") ? markdown.slice(1) : markdown;
+// The caller's scan pairs dollars without parsing Markdown. Trust a one-line pair only
+// when it lies inside one run of prose text, so no emphasis, link, code span or table
+// cell boundary falls between its dollars (a "$10 … 20$" price pair never does). MD4C may
+// still typeset an untrusted pair, so blocks touching one, like blocks holding a formula
+// over several lines, stay as authored.
+function trustedFormulas(source: string, offset: number, formulas: ReadonlyArray<MarkdownFormula>) {
+  const runs: Array<[number, number]> = [];
+  const collect = (node: Node, prose: boolean) => {
+    const inProse = prose || node.type === "paragraph" || node.type === "heading" || node.type === "tableCell";
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (inProse && node.type === "text" && start !== undefined && end !== undefined) runs.push([start, end]);
+    else if ("children" in node) for (const child of node.children) collect(child, inProse);
+  };
+  collect(maskedParser.parse(source), false);
+  const trusted: MarkdownFormula[] = [];
+  const skip: Array<[number, number]> = [];
+  let run = 0;
+  for (const formula of formulas) {
+    const start = formula.start - offset;
+    const end = formula.end - offset;
+    const body = source.slice(start + formula.open, end - formula.close);
+    if (/[\r\n]/.test(body)) {
+      skip.push([start, end]);
+      continue;
+    }
+    while (run < runs.length && runs[run]![1] <= start) run++;
+    const span = runs[run];
+    if (!hasUnescapedPipe(body) && span && span[0] <= start && end <= span[1]) trusted.push(formula);
+    else skip.push([start, end]);
+  }
+  return { trusted, skip };
+}
+
+// MD4C reads a typeset formula as one punctuation-bounded atom and a known text
+// dollar as text. Give remark the same view at the same offsets; a dollar of
+// neither kind stays, so the paragraph keeps the cautious formula rules. Pipes
+// and backslashes stay, so table cells split where MD4C splits them.
+function maskFormulas(source: string, offset: number, math: MarkdownMath) {
+  const parts: string[] = [];
+  const ends = new Map<number, number>();
+  const text = (from: number, to: number) =>
+    source
+      .slice(from, to)
+      .replace(/\$/g, (dollar, at: number) =>
+        math.textDollars.has(from + at + offset) ? "%" : dollar,
+      );
+  let cursor = 0;
+  for (const formula of math.formulas) {
+    const start = formula.start - offset;
+    const end = formula.end - offset;
+    if (start < cursor || end > source.length || start + formula.open > end - formula.close) continue;
+    ends.set(start, end);
+    parts.push(
+      text(cursor, start),
+      "%".repeat(formula.open),
+      source.slice(start + formula.open, end - formula.close).replace(/[^\s|\\]/g, "x"),
+      "%".repeat(formula.close),
+    );
+    cursor = end;
+  }
+  parts.push(text(cursor, source.length));
+  return { masked: parts.join(""), ends };
+}
+
+/**
+ * Edits that adapt only parsed CJK boundaries in MD4C's display copy, at offsets into markdown.
+ * Without formulas a dollar may start a formula, so paragraphs where one could overlap emphasis
+ * stay as authored. A display copy that knows what MD4C typesets passes it: the sorted formulas
+ * become opaque and its text dollars are text. Edits never fall inside a formula.
+ */
+export function commonMarkCjkEmphasisEdits(
+  markdown: string,
+  math?: MarkdownMath,
+): Edit[] {
+  const offset = markdown.startsWith("\uFEFF") ? 1 : 0;
+  const authored = markdown.slice(offset);
+  if (math && !needsRepair(authored)) return [];
+  const known = math ? trustedFormulas(authored, offset, math.formulas) : undefined;
+  const mask = math && known
+    ? maskFormulas(authored, offset, { formulas: known.trusted, textDollars: math.textDollars })
+    : undefined;
+  const source = mask ? mask.masked : authored;
+  if (!needsRepair(source)) return [];
   const edits: Edit[] = [];
+  let skipped = 0;
+  const tables = mask !== undefined && hasTableDelimiterRow(authored);
   const visit = (node: Node) => {
     if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
-      for (const edit of blockEdits(source, node)) edits.push(edit);
+      const start = node.position?.start.offset ?? 0;
+      const end = node.position?.end.offset ?? source.length;
+      if (tables && node.type !== "tableCell" && hasUnescapedPipe(authored.slice(start, end))) return;
+      // Blocks arrive in source order, so one forward cursor finds an overlapping pair.
+      const spans = known?.skip ?? [];
+      while (skipped < spans.length && spans[skipped]![1] <= start) skipped++;
+      if (skipped < spans.length && spans[skipped]![0] < end) return;
+      for (const edit of blockEdits(source, node, mask?.ends)) {
+        edits.push({ start: edit.start + offset, end: edit.end + offset, text: edit.text });
+      }
     } else if ("children" in node) node.children.forEach(visit);
   };
   // Most replies only need the attention tokenizer. Avoid the GFM autolink and
   // table scanners on that hot path.
-  const parser = /[|$]|~~|\\[(\[]/.test(source) ? extendedParser : emphasisParser;
+  const parser = mask
+    ? maskedParser
+    : /[|$]|~~|\\[(\[]/.test(source)
+      ? extendedParser
+      : emphasisParser;
   visit(parser.parse(source));
+  return edits;
+}
+
+/** Adapt only parsed CJK boundaries in MD4C's display copy. Keep source offsets
+ * untouched in remark and avoid a parse entirely on ordinary streaming chunks. */
+export function markdownWithCommonMarkCjkEmphasis(markdown: string): string {
+  const edits = commonMarkCjkEmphasisEdits(markdown);
   if (edits.length === 0) return markdown;
-  const parts = [markdown.slice(0, markdown.length - source.length)];
+  const parts: string[] = [];
   let offset = 0;
   for (const edit of edits) {
-    parts.push(source.slice(offset, edit.start), edit.text);
+    parts.push(markdown.slice(offset, edit.start), edit.text);
     offset = edit.end;
   }
-  parts.push(source.slice(offset));
+  parts.push(markdown.slice(offset));
   return parts.join("");
 }

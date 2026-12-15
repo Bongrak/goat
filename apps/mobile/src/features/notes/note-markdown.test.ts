@@ -2,10 +2,11 @@ import { markdownWithCommonMarkCjkEmphasis } from "@goat2/shared/markdownCjkEmph
 import { beforeAll, expect, it } from "@effect/vitest";
 import { toggleNoteCheckbox } from "@goat2/client-runtime/notes";
 import { applyNoteCheckboxEvent, parsedNoteCheckboxes } from "./note-markdown";
+import { nativeDisplayMarkdown } from "../../native/nativeDisplayMarkdown";
 import createMd4cModule from "../../../node_modules/react-native-enriched-markdown/src/web/wasm/md4c.js";
 import type { ASTNode } from "../../../node_modules/react-native-enriched-markdown/src/web/types";
 
-let nativeTaskTexts: (markdown: string) => string[];
+let nativeTaskTexts: (markdown: string, latexMath?: boolean) => string[];
 let nativeTaskStates: (markdown: string) => boolean[];
 beforeAll(async () => {
   // The shipped WASM uses the same MD4CParser as both native clients.
@@ -14,12 +15,14 @@ beforeAll(async () => {
   const renderText = (node: ASTNode): string => {
     if (node.type === "SoftBreak") return " ";
     if (node.type === "LineBreak") return "\n";
+    // Both native task taps read an inline formula as its attachment character.
+    if (node.type === "LatexMathInline") return "\uFFFC";
     const content = node.content ?? node.children?.map(renderText).join("") ?? "";
     return (
       content + (["Paragraph", "Heading", "TableRow", "ListItem"].includes(node.type) ? "\n" : "")
     );
   };
-  nativeTaskTexts = (markdown) => {
+  nativeTaskTexts = (markdown, latexMath = true) => {
     const texts: string[] = [];
     const visit = (node: ASTNode) => {
       if (node.type === "ListItem" && node.attributes?.isTask === "true") {
@@ -32,7 +35,7 @@ beforeAll(async () => {
       }
       node.children?.forEach(visit);
     };
-    visit(JSON.parse(String(parse(markdown, 0, 1, 0, 0, 0, 0, 0, 1))) as ASTNode);
+    visit(JSON.parse(String(parse(markdown, 0, latexMath ? 1 : 0, 0, 0, 0, 0, 0, 1))) as ASTNode);
     return texts;
   };
   nativeTaskStates = (markdown) => {
@@ -415,5 +418,28 @@ it("matches the actual native label when a linked task is left literal after ano
     expect(applyNoteCheckboxEvent(source, { index, checked: true, text: labels[index]! })).toBe(
       source.replace(linked, linked.replace("[ ]", "[x]")),
     );
+  }
+});
+
+// The copy NoteMarkdown hands the native view, after EnrichedMarkdownText's display pass.
+const drawnNote = (body: string, math: boolean) =>
+  nativeDisplayMarkdown(markdownWithCommonMarkCjkEmphasis(body), math, true);
+
+it.each([true, false])("refuses a code-hidden task whose drawn label matches a later one (math %s)", (math) => {
+  const settled = "    a\n  2. [ ] **가격 $5(세금 포함)**를 확인 [r]\n\n- [ ] 가격 $5(세금 포함)를 확인 [r]\n\n다음\n";
+  for (const body of [
+    "    a\n  2. [ ] **가격 $5(세금 포함)**를 확인\n\n- [ ] 가격 $5(세금 포함)를 확인",
+    "    a\n  2. [ ] 가격 $5(세금 포함)를 ||확인||\n\n- [ ] **가격 $5(세금 포함)**를 확인",
+    settled + "\n[r]: https://example.org",
+    // goat2 refuses this tap with math on. With math off goat2 already accepts it: the note view
+    // draws the source unchanged there, so that case predates this display pass.
+    ...(math
+      ? ["intro `\n\n    a\n  2. [ ] ||$HOME$||\n\n- [ ] $HOME$", "    a\n  2. [ ] 𠮷$x$\n\n- [ ] 𠮷&#xFFFC;"]
+      : []),
+  ]) {
+    drawnNote(settled, math);
+    const labels = nativeTaskTexts(drawnNote(body, math), math);
+    expect(labels).toHaveLength(2);
+    expect(applyNoteCheckboxEvent(body, { index: 0, checked: true, text: labels[0]! })).toBeNull();
   }
 });

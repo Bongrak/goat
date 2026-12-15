@@ -1,4 +1,4 @@
-import { nativeMathMarkdown } from "./nativeMathMarkdown";
+import { nativeDisplayMarkdown } from "./nativeDisplayMarkdown";
 import {
   GOAT_CONTEXT_CLIPBOARD_ATTRIBUTE,
   GOAT_CONTEXT_CLIPBOARD_UTI,
@@ -143,8 +143,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     fileEmbedLabel,
   ]);
   const displayMarkdown = useMemo(
-    () => mathRenderingEnabled ? nativeMathMarkdown(markdown) : markdown,
-    [markdown, mathRenderingEnabled],
+    () =>
+      nativeDisplayMarkdown(markdown, mathRenderingEnabled, props.preserveMarkdownSource === true),
+    [markdown, mathRenderingEnabled, props.preserveMarkdownSource],
   );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = useCallback((links: MarkdownLinkOccurrence[]) => {

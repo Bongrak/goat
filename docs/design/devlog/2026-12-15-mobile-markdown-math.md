@@ -69,3 +69,85 @@ and retries when the same binding returns to the feed viewport. The scroll-away 
 test in apps/mobile/modules/goat-thread-feed/tests/ios/ViewTests.swift requires the Mac harness.
 NOT RUN: Apple SDK build, Catalyst tests and real 60/120 Hz frame measurements on Linux.
 NOT RUN: Release Hermes iOS Simulator (delegated to thr_9e715430).
+
+## 2026-12-16 · Korean emphasis around inline math (IMG_3409)
+
+Reported (owner, real iPhone screenshot IMG_3409): Korean study notes showed raw `$…$` beside particles
+and literal `**` around bold that holds a formula.
+
+Observed on 09774ab723 (goat2) with the installed enriched-markdown fork (C probe built from
+`cpp/enrmrkd/enrmrkd.c` and its WASM build in `markdownDocument.test.ts`):
+
+- `$x$` beside Hangul already renders: #6066's nativeMathMarkdown hands MD4C `\(x\)`. The
+  screenshot most likely predates that build (inferred: its `$p = …$,` rendered while `$-2.15$를` did not).
+- Still broken: `**확률 $p$**로`, `**로그오즈(…$-\infty$)**를`, italic and blockquote variants.
+  MD4C needs a U+2060 joiner before a closing `**` between punctuation and Hangul, and
+  `blockEdits` in packages/shared/src/markdownCjkEmphasis.ts returned no edits when a dollar sat inside
+  emphasis (09774ab723 markdownCjkEmphasis.ts:199).
+- The native thread feed (modules/goat-thread-feed/ios/FeedMarkdown.swift) already renders every snippet
+  correctly (CJK flanking at FeedMarkdown.swift:319-320, formulas opaque); observed with a Swift driver over
+  the shipped file. Web (remark-math + remarkCjkEmphasis) renders them as the fix now does.
+
+Decisions (the change is limited to prose emphasis around a formula with math on):
+
+- nativeMathMarkdown keeps #6066's scan and passes the shared repair
+  (`commonMarkCjkEmphasisEdits(markdown, {formulas, textDollars})`) the formulas it hands MD4C and the
+  dollars it escaped. The repair trusts a one-line formula only inside one prose text run of the plain
+  parse (a price pair across bold, a link or a cell stays cautious) and parses a same-length masked copy
+  with remark, without remark-math: a trusted formula is an opaque `%x…x%` atom (pipes and backslashes
+  kept, so cell splits keep their escape parity), a block touching an untrusted pair gets no edits, an
+  escaped dollar is text, a
+  dollar the scan skipped (an indented continuation, a destination, code) keeps the cautious formula
+  rules, and blocks holding a multi-line formula stay as authored.
+- A copy keeps #6066's display when the parsers can read its structure differently: a tab in a line's
+  indentation outside fences, an indented line the scan skips that holds `$`, `\(` or `\[`, or a bracket
+  opener in a destination, autolink or code span the scan skips (MD4C resolves bracket math before links,
+  images and code), or a dollar or bracket opener behind a fence marker the parsers may not read as one
+  (indented four columns or by a tab, or a backtick in a backtick fence's info string). A formula
+  with an unescaped pipe is not trusted, and beside a table delimiter row a paragraph with one gets no
+  repair.
+- Bracket math keeps #6066's one-unit letter rule and adds one case: a dollar formula beside a joiner
+  the repair inserted (MD4C would not close it), unless the body holds the bracket closer (enrmrkd.c:3161).
+  A wider code-point rule was tried and dropped: the scan can misread code spans and destinations.
+- With math off the display copy is the source, as on goat2 (bold around a dollar still leaks there).
+- Notes keep #6066's copy byte for byte (formulas only, no repair): their checkbox guard matches native
+  taps against labels it rebuilds with remark (features/notes/note-markdown.ts).
+- `nativeDisplayMarkdown` reuses a streamed reply's settled prefix with the native stream cache's guards
+  (findSafeSettledPrefixEnd, tailStartsWithSafeNonContinuation, a whole pass for reference definitions,
+  table delimiter rows or a reply the guards above exclude) and only where the math scan has no code span or fence open.
+- The repair parses a reply twice more than goat2 and reads formula bodies remark-math hid, and micromark
+  pairs each emphasis run by searching back through its paragraph. A reply whose emphasis runs times
+  characters, summed over blank-line chunks, exceed 1,000,000 keeps #6066's copy (about 10 ms at worst).
+
+Review (codex gpt-6.3-astra, high, default tier): rounds on 0e96888003 and 69395a0b42, then fresh final
+reviews on 0d1014d206, 02c5de3084, d496309d5b, 2fe0cedfe6, e054c039e2, c2816b4456, 24263e2f80, b3c8adbd49,
+878870efc4, 34796b4a31 and 7078cb77f0. Their P1s (notes tap
+identity, cache reuse, a code-span lookahead, skipped dollars, remark-math on the masked copy, conversions
+in misread code, destinations and math-off fences, price pairs across emphasis/links/cells, an erased pipe
+escape, a skipped bracket opener capturing a new closer in an indented line or an image destination, tab
+indentation read as code, a table guard that varied by cached piece, emphasis edits inside an untrusted
+`$수_{1}+수_{2}$`, an indented opener skipped under a pending `$$`, a `\\|` read as escaped, a table delimiter
+regex quadratic in a space run, an indented `~~~` read as a fence, unmatched emphasis inside a display formula
+slowing the parse) are pinned in note-markdown.test.ts,
+markdownDocument.test.ts and nativeDisplayMarkdown.test.ts; each repro failed on the reviewed head with an
+assertion mismatch or a thrown parse. Fail-before for the bug: 11 display tests failed on 09774ab723.
+
+Differential fuzz against goat2 through the installed MD4C WASM (160,000 inline cases, then 150,000 and
+180,000 more with 80,000 line-structured documents, destinations, autolinks and code spans holding
+bracket openers, underscore formulas between Hangul, pending displays and backslash-escaped pipes: mixed space/tab indents, nested lists and quotes, fences, table
+rows, 1-3 blank lines, CRLF, BOM): math off identical bytes; math on without a new joiner identical AST;
+repaired cases (15,855, 10,053 and 12,671) keep identical code, links, images, table column counts and formulas
+and add no visible text; every streamed prefix and every cache primed with a random prefix equals one
+whole pass; notes copy equals the goat2 function. The table delimiter check runs once per line (8k/16k/32k
+leading spaces: 4.1/4.7/9.1 ms). Multi-line formula blocks are skipped with one forward cursor (100/200/400 display-plus-prose pairs:
+8.5/17.6/37.1 ms in Node). Notes copy: 60,000-case
+fuzz equal to the goat2 function.
+
+Follow-ups: bold around a formula still leaks as on goat2 with math off, on an indented list
+continuation, beside an untrusted dollar pair or a pipe, and in a reply with a tab-indented line; with math off goat2 already accepts a tap on a code-hidden spoiler task such as `||$HOME$||` that
+matches a later task; an escaped table pipe beside a formula can leave emphasis unrepaired; iOS Copy as
+Markdown keeps joiners (as for other CJK repairs).
+
+NOT RUN: paired Release Hermes iPhone 17 screenshot of IMG_3409 (agent device access is off for this lane's
+thread: device_agent_access_disabled; the coordinator captures it on another Mac).
+NOT RUN: goat-pen-rs in the simulator build (no reachable Mac has the iOS Rust targets; owner-only install).
