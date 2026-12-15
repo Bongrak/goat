@@ -16,6 +16,9 @@ pub(super) struct Replay {
     pub(super) snapshot_fold: Option<Box<goat2_contracts::Fold>>,
     /// Settled turns a fresh replay folded ([TailBudget::fold_settled]); empty otherwise.
     pub(super) folded: Vec<goat2_contracts::FoldedTurnDigest>,
+    /// True when a branched fresh replay exceeded `budget.max_bytes` and returned a sparse view.
+    /// Live `branch.switched` events reset sparse subscribers so every client gets the new branch.
+    pub(super) sparse_branch: bool,
 }
 
 pub(super) fn local_page(
@@ -328,8 +331,9 @@ pub(super) fn native_agents_at_seq(
 
 /// The rule that picks a fresh replay's start, sent on every `thread_caught_up` so a client drops
 /// lines it kept under another rule (owner 2026-12-01, G28: cached threads opened blank). Bump it
-/// whenever the start rule changes. 1: the latest turns ([scan_fresh_tail]).
-pub(super) const REPLAY_RULE: u32 = 2;
+/// whenever the start rule changes. 1: the latest turns ([scan_fresh_tail]); 3: branch-aware fresh
+/// tail so switching back to an older sibling never omits active-branch ancestors.
+pub(super) const REPLAY_RULE: u32 = 3;
 
 /// How far back [scan_fresh_tail] reads for the latest turn, in log seqs (unknown event types count
 /// too): a latest turn longer than this (items, inputs and requests, not text deltas) opens at its
@@ -653,6 +657,9 @@ pub(super) fn replay_once(
         Some(cursor) if reset.is_none() => Some(cursor.seq),
         _ => None,
     };
+    let mut is_branched = card_fold
+        .as_ref()
+        .is_some_and(|(_, fold)| fold.branch_state.is_some());
     if let Some(seq) = start {
         // The store's cursor contract (subscribe.rs ResetReason::TooFarBehind): more than the replay
         // bound behind answers a fresh tail and a reset instead. `read_after_bounded_sized` stops
@@ -664,6 +671,17 @@ pub(super) fn replay_once(
             limits::REPLAY_MAX_BYTES,
         )? {
             None => {
+                reset = Some(ResetReason::TooFarBehind);
+            }
+            Some(lines)
+                if lines.iter().any(|(l, _)| {
+                    matches!(l.event, goat2_contracts::LogEvent::BranchSwitched(_))
+                }) =>
+            {
+                // A missed branch switch during cursor resume may point at an older branch outside
+                // the client's cached tail: rebuild cleanly from the active branch tail instead of
+                // replaying the switch as a raw delta.
+                is_branched = true;
                 reset = Some(ResetReason::TooFarBehind);
             }
             Some(lines) => {
@@ -681,11 +699,18 @@ pub(super) fn replay_once(
                     snapshot_card: None,
                     snapshot_fold: None,
                     folded: Vec::new(),
+                    // Cursor resumes cannot prove the client holds the full un-compacted prefix;
+                    // mark branched resumes sparse so subsequent live switches reset cleanly.
+                    sparse_branch: is_branched,
                 });
             }
         }
     }
-    let lines = scan_fresh_tail(store, id, last, budget)?;
+    let (lines, sparse_branch) = if is_branched {
+        super::replay_branch::scan_branched_fresh_tail(store, id, last, budget)?
+    } else {
+        (scan_fresh_tail(store, id, last, budget)?, false)
+    };
     let upto = lines.last().map_or(last, |(line, _)| line.seq.max(last));
     let has_base_line = lines.iter().any(|(line, _)| {
         matches!(
@@ -716,7 +741,8 @@ pub(super) fn replay_once(
         (None, None, native)
     };
     // Folding runs after the native agents and the base line were read from the whole tail.
-    let (lines, folded) = if budget.fold_settled {
+    // Disabled on branched threads so active-branch ancestors and branch points stay intact.
+    let (lines, folded) = if budget.fold_settled && !is_branched {
         fold_settled_turns(lines)
     } else {
         (lines, Vec::new())
@@ -730,6 +756,7 @@ pub(super) fn replay_once(
         snapshot_card,
         snapshot_fold,
         folded,
+        sparse_branch,
     })
 }
 // discipline-allow: suppression-reason moved unchanged from ws/mod.rs (PART_HOT W3 slice 4); the arguments are the feed inputs.
@@ -744,14 +771,15 @@ pub(super) async fn do_replay(
     budget: TailBudget,
     accept_batches: bool,
     include_inherited: bool,
-) -> Option<ThreadCursor> {
+) -> Option<(ThreadCursor, bool)> {
     let store = host.store();
     let read_id = id.clone();
     let fresh = after.is_none();
     let result = tokio::task::spawn_blocking(move || {
         let replay = replay(store.as_ref(), &read_id, after, forced, budget)?;
         let inherited = if include_inherited && (fresh || replay.reset.is_some()) {
-            if replay.lines.first().is_some_and(|(line, _)| line.seq == 1) {
+            if !replay.sparse_branch && replay.lines.first().is_some_and(|(line, _)| line.seq == 1)
+            {
                 crate::core::fork::history::inherited_page(
                     store.as_ref(),
                     &read_id,
@@ -809,6 +837,10 @@ pub(super) async fn do_replay(
         }
     };
     let had_reset = replay.reset.is_some();
+    let reset_on_branch_switch = replay.sparse_branch
+        || !replay.folded.is_empty()
+        || (!fresh && !had_reset)
+        || replay.lines.first().is_some_and(|(line, _)| line.seq > 1);
     if let Some(reason) = replay.reset {
         send(
             tx,
@@ -902,5 +934,5 @@ pub(super) async fn do_replay(
             folded_turns: replay.folded,
         },
     );
-    Some(cursor)
+    Some((cursor, reset_on_branch_switch))
 }

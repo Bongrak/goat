@@ -73,6 +73,110 @@ pub(super) async fn execute_8(
         Command::ClearSession {
             thread_id, reason, ..
         } => super::reset_bot_memory::clear_session(host, &thread_id, reason).await,
+        Command::RewindBranch {
+            client_request_id,
+            thread_id,
+            target_run_id,
+            new_text,
+            mut attachments,
+            context_records,
+            restore_checkpoint_turn,
+            expected_plan_hash,
+            machine,
+            ..
+        } => {
+            if machine.is_some() {
+                return Err(command_error(
+                    Reason::NotAvailable,
+                    "remote conversation rewind is unsupported",
+                )
+                .into());
+            }
+            let has_send =
+                new_text.is_some() || !attachments.is_empty() || !context_records.is_empty();
+            let (mut bound, mut marked) = ((Vec::new(), 0), (Vec::new(), 0));
+            if has_send {
+                super::send::prevalidate_user_send(
+                    host,
+                    &thread_id,
+                    new_text.as_deref().unwrap_or(""),
+                    &context_records,
+                )
+                .await?;
+                if let Some(refused) = super::send::resolve_attachments_in_place(
+                    host,
+                    &thread_id,
+                    &mut attachments,
+                    &mut bound,
+                    &mut marked,
+                    &client_request_id,
+                ) {
+                    return Err(*refused);
+                }
+            }
+            let reply = ask(host, &thread_id, |reply| Msg::RewindBranch {
+                req: goat2_host_ports::core::branch::RewindBranchReq {
+                    client_request_id: client_request_id.clone(),
+                    target_run_id,
+                    new_text,
+                    attachments,
+                    context_records,
+                    restore_checkpoint_turn,
+                    expected_plan_hash,
+                },
+                reply,
+            })
+            .await;
+            let accepted_input = reply.as_ref().is_ok_and(|out| {
+                out.branch_switched
+                    .as_ref()
+                    .is_some_and(|b| b.input_id.is_some())
+            });
+            let confirmed_no_write = reply
+                .as_ref()
+                .is_ok_and(|out| out.branch_switched.is_none())
+                || reply.as_ref().err().is_some_and(|r| r.passing);
+            super::send::finish_upload_binding(
+                host,
+                &thread_id,
+                &bound,
+                &marked,
+                &client_request_id,
+                accepted_input,
+                confirmed_no_write,
+            );
+            let out = reply?;
+            Ok(CommandValue {
+                thread_id: Some(thread_id),
+                branch_switched: out.branch_switched.map(Box::new),
+                checkpoint_restore: out.checkpoint_restore.map(Box::new),
+                ..CommandValue::default()
+            })
+        }
+        Command::SwitchBranch {
+            thread_id,
+            target_run_id,
+            machine,
+            ..
+        } => {
+            if machine.is_some() {
+                return Err(command_error(
+                    Reason::NotAvailable,
+                    "remote branch switching is unsupported",
+                )
+                .into());
+            }
+            let switched = ask(host, &thread_id, |reply| Msg::SwitchBranch {
+                target_run_id,
+                reply,
+            })
+            .await?;
+            Ok(CommandValue {
+                thread_id: Some(thread_id),
+                branch_switched: Some(Box::new(switched)),
+                ..CommandValue::default()
+            })
+        }
         // Person-only: reachable from an authenticated UI/WS connection, or forwarded by another
         // machine for its person (ui_thread_control.worktree_scripts/1: ControlThreads and
         // ManageThreads checked in remote_dispatch peer_entry, closed rpc allowlist). No MCP op

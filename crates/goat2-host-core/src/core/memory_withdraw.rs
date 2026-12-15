@@ -170,7 +170,24 @@ impl Host {
                 target_threads.insert(card.id.clone());
                 if let Some(engine_ref) = card.engine_ref {
                     refs_to_fence.push(engine_ref.id);
-                    fenced_threads.insert(card.id);
+                    fenced_threads.insert(card.id.clone());
+                }
+                if self
+                    .store()
+                    .fold(&card.id)
+                    .and_then(|f| f.branch_state)
+                    .is_some()
+                {
+                    let branch_refs = goat2_host_ports::core::branch::collect_branch_engine_refs(
+                        self.store().as_ref(),
+                        &card.id,
+                    )
+                    .map_err(|msg| {
+                        std::io::Error::other(format!(
+                            "cannot collect branch refs for bot memory reset: {msg}"
+                        ))
+                    })?;
+                    refs_to_fence.extend(branch_refs);
                 }
             }
         }

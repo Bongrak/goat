@@ -247,6 +247,110 @@ pub async fn serve_checkpoint_redo(
     )
 }
 
+/// Validates that `turn` matches `parent_run_id` and applies the previewed checkpoint restore for
+/// a file-bearing conversation rewind. Returns `(answer, redo_id_if_restored)`.
+pub async fn apply_rewind_checkpoint(
+    host: Arc<dyn WsHost>,
+    svc: &CheckpointService,
+    thread_id: &ThreadId,
+    cwd: &str,
+    parent_run_id: Option<&goat2_contracts::RunId>,
+    turn: u32,
+    expected_plan_hash: Option<&str>,
+) -> Result<(CheckpointRestoreAnswer, Option<String>), (&'static str, String)> {
+    let Some(hash) = expected_plan_hash else {
+        return Err((
+            "invalid_request",
+            "restoreCheckpointTurn requires expectedPlanHash".into(),
+        ));
+    };
+    match parent_run_id {
+        None if turn != 0 => {
+            return Err((
+                "invalid_request",
+                "rewinding before Turn 1 only pairs with turn:0 checkpoint".into(),
+            ));
+        }
+        Some(parent)
+            if turn == 0
+                || svc.turn_run_id(thread_id, cwd, turn).await.as_ref() != Some(parent) =>
+        {
+            return Err((
+                "invalid_request",
+                "checkpoint turn does not match the rewind parent turn".into(),
+            ));
+        }
+        _ => {}
+    }
+    let ans = serve_checkpoint_restore(
+        host,
+        svc,
+        thread_id,
+        &format!("turn:{turn}"),
+        false,
+        Some(hash),
+    )
+    .await?;
+    let redo_id = match &ans {
+        CheckpointRestoreAnswer::Restored { redo_id, .. } => Some(redo_id.clone()),
+        _ => None,
+    };
+    Ok((ans, redo_id))
+}
+
+/// Reconciles a failed durable log append after workspace files were restored:
+/// - Confirmed store refusal (`is_refused_write`): runs compensating `checkpoint_redo` and checks
+///   its answer, returning `(fence, passing, message)` so the caller always learns `redoId` if
+///   compensation was refused or failed.
+/// - Uncertain store error (I/O / fsync / poisoned): does NOT blindly redo files (the log line may
+///   have landed on disk), trips the fence, and surfaces `redoId` for manual recovery.
+pub async fn compensate_rewind_write_failure(
+    host: Arc<dyn WsHost>,
+    svc: &CheckpointService,
+    thread_id: &ThreadId,
+    redo_id: &str,
+    store_err: &goat2_host_store::StoreError,
+) -> (bool, bool, String) {
+    if !store_err.is_refused_write() {
+        return (
+            true,
+            false,
+            format!(
+                "branch write outcome is uncertain ({store_err}); workspace files were restored (redoId={redo_id}) and left unchanged for manual recovery"
+            ),
+        );
+    }
+    match serve_checkpoint_redo(host, svc, thread_id, redo_id).await {
+        Ok(CheckpointRestoreAnswer::Restored { .. }) => (
+            false,
+            true,
+            format!("branch write refused ({store_err}); workspace files were restored back"),
+        ),
+        Ok(CheckpointRestoreAnswer::Refused { refusal, .. }) => (
+            true,
+            false,
+            format!(
+                "branch write refused ({store_err}) and automatic file undo was refused ({}); manual recovery redoId={redo_id}",
+                refusal.message
+            ),
+        ),
+        Ok(CheckpointRestoreAnswer::Planned { .. }) => (
+            true,
+            false,
+            format!(
+                "branch write refused ({store_err}) and automatic file undo returned an unexpected plan; manual recovery redoId={redo_id}"
+            ),
+        ),
+        Err((_, msg)) => (
+            true,
+            false,
+            format!(
+                "branch write refused ({store_err}) and automatic file undo failed ({msg}); manual recovery redoId={redo_id}"
+            ),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

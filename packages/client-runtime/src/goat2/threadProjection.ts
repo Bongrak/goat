@@ -82,7 +82,10 @@ import {
   keepTail,
   mergeLines,
   newestRunId,
+  newestSeqGapBefore,
   outputPersisted,
+  projectThreadBranches,
+  recordResolvedGapBefore,
   reopenedNative,
   trimNonEmpty,
   type StreamBuffer,
@@ -139,6 +142,7 @@ export interface Goat2ThreadState {
   readonly lines: ReadonlyArray<LogLine>;
   readonly oldestSeq: number | null;
   readonly hasOlder: boolean;
+  readonly clearedGapBefores?: ReadonlyArray<number> | undefined;
   readonly expanded?: boolean;
   readonly retainedMeta?: Goat2RetainedMeta | undefined;
   readonly checkpointCard: ThreadCard | null;
@@ -540,27 +544,32 @@ const capLines = (
 const maxLinesForState = (state: Goat2ThreadState): number =>
   state.expanded === true ? MAX_EXPANDED_THREAD_LINES : MAX_IN_MEMORY_THREAD_LINES;
 
+export function earlierHistoryBeforeSeq(state: Goat2ThreadState): number | null {
+  return newestSeqGapBefore(state.lines, undefined, state.clearedGapBefores);
+}
+
 export function hasEarlierThreadHistory(state: Goat2ThreadState): boolean {
-  return (
-    state.hasOlder &&
-    state.oldestSeq !== null &&
-    state.oldestSeq > 1 &&
-    state.lines.length < MAX_EXPANDED_THREAD_LINES
-  );
+  if (state.lines.length >= MAX_EXPANDED_THREAD_LINES) return false;
+  const gapBefore = earlierHistoryBeforeSeq(state);
+  if (gapBefore === null) return false;
+  if (state.oldestSeq !== null && state.oldestSeq > 1) return state.hasOlder;
+  return true;
 }
 
 export function hasVisibleTimelineContent(state: Goat2ThreadState): boolean {
   if ((state.checkpointFold?.openRequests.length ?? 0) > 0) return true;
   if (Object.keys(state.running).length > 0 || Object.keys(state.streaming).length > 0 || Object.keys(state.toolOutput).length > 0) return true;
+  const visibleSeqs = projectThreadBranches(state.lines).visibleLineSeqs;
   return state.lines.some(
     (l) =>
-      l.type === "item.completed" ||
-      l.type === "input.accepted" ||
-      l.type === "user.notified" ||
-      l.type === "session.cleared" ||
-      l.type === "request.opened" ||
-      l.type === "child.started" ||
-      l.type === "child.reported",
+      (visibleSeqs === null || visibleSeqs.has(l.seq)) &&
+      (l.type === "item.completed" ||
+        l.type === "input.accepted" ||
+        l.type === "user.notified" ||
+        l.type === "session.cleared" ||
+        l.type === "request.opened" ||
+        l.type === "child.started" ||
+        l.type === "child.reported"),
   );
 }
 
@@ -761,6 +770,7 @@ export function applyThreadCaughtUp(state: Goat2ThreadState, frame: FrameOf<Host
     ...state,
     caughtUp: true,
     cursor: frame.cursor,
+    hasOlder: state.hasOlder || earlierHistoryBeforeSeq(state) !== null,
     checkpointCard,
     checkpointFold,
     checkpointFoldSeq,
@@ -809,7 +819,7 @@ export function applyTextAppend(
 export function applyThreadPage(
   state: Goat2ThreadState,
   frame: FrameOf<HostFrame, "page">,
-  options?: { readonly expand?: boolean },
+  options?: { readonly expand?: boolean; readonly beforeSeq?: number },
 ): Goat2ThreadState {
   if (frame.threadId !== state.threadId) return state;
   const expanded = options?.expand === true || state.expanded === true;
@@ -843,12 +853,16 @@ export function applyThreadPage(
       }
     }
   }
+  const requestedBefore = options?.beforeSeq ?? earlierHistoryBeforeSeq(state) ?? undefined;
+  const clearedGapBefores = recordResolvedGapBefore(lines, requestedBefore, state.clearedGapBefores);
+  const hasGap = newestSeqGapBefore(lines, undefined, clearedGapBefores) !== null;
   return {
     ...state,
     expanded,
     lines,
     oldestSeq,
-    hasOlder: frame.hasMore || capped.evicted,
+    hasOlder: frame.hasMore || capped.evicted || hasGap,
+    ...(clearedGapBefores !== undefined ? { clearedGapBefores } : {}),
     ...(capped.retainedMeta !== undefined ? { retainedMeta: capped.retainedMeta } : {}),
     checkpointCard,
     checkpointFold,
@@ -1094,12 +1108,38 @@ export function projectGoat2Thread(
   const hasPendingRequest = (requestId: string): boolean =>
     requests.get(requestId)?.status === "pending";
 
+  const branchProjection = projectThreadBranches(state.lines);
+  const visibleBranchSeqs = branchProjection.visibleLineSeqs;
   for (const line of state.lines) {
     if (caughtUpFoldSeq !== null && !caughtUpFoldApplied && line.seq > caughtUpFoldSeq) {
       applyCaughtUpFold();
     }
-    const at = applyMetaLine(meta, line, threadId);
     const prevRunId = currentRunId;
+    const isVisibleBranchLine = visibleBranchSeqs === null || visibleBranchSeqs.has(line.seq);
+    if (!isVisibleBranchLine) {
+      // Reconcile run lifecycle & queue tracker across ALL lines even on dormant branches so
+      // fold-seeded inputs (after live 600-line eviction) bind to their dormant runId and are
+      // never leaked as unassigned pending inputs onto the active branch.
+      if (line.type === "checkpoint") {
+        currentRunId = line.fold.activeRunId;
+      } else if (line.type === "run.started") {
+        currentRunId = line.runId;
+      } else if (line.type === "run.finished" && currentRunId === line.runId) {
+        currentRunId = null;
+      }
+      const dormantAt = parseDate(line.at) ?? meta.updatedAt ?? meta.createdAt ?? FALLBACK_EPOCH;
+      applyQueueTrackerLine(
+        queueTracker,
+        line,
+        inputs,
+        line.type === "run.finished" ? prevRunId : currentRunId,
+        hasPendingRequest,
+        dormantAt,
+        queueInputFactory,
+      );
+      continue;
+    }
+    const at = applyMetaLine(meta, line, threadId);
     resultWatermarks.observe(line);
     switch (line.type) {
       case "checkpoint":
@@ -1453,7 +1493,11 @@ export function projectGoat2Thread(
           !i.cancelled &&
           !i.held &&
           !coveredUserInputIds.has(i.inputId) &&
-          !(droppedQueueSet?.has(i.inputId) ?? false),
+          !(droppedQueueSet?.has(i.inputId) ?? false) &&
+          (visibleBranchSeqs === null ||
+            (i.runId !== null
+              ? branchProjection.activeRunIds.has(i.runId)
+              : visibleBranchSeqs.has(i.seq) || pendingQueueSet.has(i.inputId))),
       )
       // An input that starts a run shows where that run starts, as GOAT 1 and the web draw it (projectThread.ts showInput
       // at run.started): one accepted while an earlier run went on (a queued followup, a declined steer) otherwise sat

@@ -3324,7 +3324,7 @@ async fn checkpoint_is_first_replayed_line() {
             // The rule that chose this start rides along, so a client drops lines it kept
             // under another (G28).
             assert_eq!(v["replayRule"], json!(super::REPLAY_RULE), "{v}");
-            assert_eq!(super::REPLAY_RULE, 2);
+            assert_eq!(super::REPLAY_RULE, 3);
             break;
         }
         seq += 1;
@@ -9940,4 +9940,860 @@ async fn local_cards_keep_archived_settings_profile_until_delete() {
     host.bot_list.lock().unwrap().clear();
     host.cards.send(removed()).unwrap();
     assert_eq!(read(&mut ws).await["type"], "bot_removed");
+}
+
+#[tokio::test]
+async fn branched_fresh_replay_includes_old_active_branch_after_twelve_newer_runs() {
+    use goat2_contracts::{
+        Actor, BranchExecutionMode, BranchSwitched, CreationSource, EngineConfig, FollowUpMode,
+        InputAccepted, InputId, InputMode, InputSource, LogEvent, ModelSelection,
+        ProviderInstanceId, RunFinished, RunId, RunOutcome, RunStarted, RuntimeMode, ThreadCreated,
+        ThreadKind,
+    };
+    let (_dir, host, url) = setup().await;
+    let id = ThreadId::new("t-branch-replay");
+    let created = ThreadCreated {
+        capability_ceiling: None,
+        kind: ThreadKind::User,
+        title: "branch-replay".into(),
+        project_id: None,
+        bot_id: None,
+        parent: None,
+        launched_by: None,
+        side_chat_of: None,
+        forked_from: None,
+        engine_ref: None,
+        workspace: None,
+        client_request_id: None,
+        request_hash: None,
+        engine: EngineConfig {
+            interaction_mode: None,
+            provider_instance_id: ProviderInstanceId::new("codex"),
+            model_selection: ModelSelection {
+                instance_id: ProviderInstanceId::new("codex"),
+                model: "gpt-6.1-terra".into(),
+                options: None,
+            },
+            runtime_mode: RuntimeMode::FullAccess,
+            cwd: "/tmp".into(),
+        },
+        follow_up_mode: FollowUpMode::Steer,
+        bot_work_kind: None,
+    };
+    host.store.create(&id, created).unwrap();
+    let append_turn = |run: &str, input: &str, text: &str| {
+        host.store
+            .append(
+                &id,
+                vec![
+                    LogEvent::InputAccepted(InputAccepted {
+                        input_id: InputId::new(input),
+                        from: InputSource::User,
+                        mode: InputMode::Steer,
+                        text: text.into(),
+                        attachments: vec![],
+                        context_records: vec![],
+                        client_request_id: format!("cr-{input}"),
+                        kind: None,
+                        source: None,
+                        request_hash: None,
+                        starts_run: true,
+                        created_by: Some(Actor::User),
+                        sender_thread_id: None,
+                        creation_source: Some(CreationSource::Web),
+                        model_override: None,
+                    }),
+                    LogEvent::RunStarted(RunStarted {
+                        run_id: RunId::new(run),
+                        input_ids: vec![InputId::new(input)],
+                        generation: 1,
+                        engine_ref: None,
+                    }),
+                    LogEvent::RunFinished(RunFinished {
+                        run_id: RunId::new(run),
+                        outcome: RunOutcome::Completed,
+                        reason: None,
+                        stopped_by: None,
+                        token_usage: None,
+                        model_unavailable: None,
+                    }),
+                ],
+            )
+            .unwrap();
+    };
+    append_turn("r1", "in1", "Original branch one prompt");
+    // Rewind to root, then append 12 newer turns on branch 2.
+    host.store
+        .append(
+            &id,
+            vec![LogEvent::BranchSwitched(Box::new(BranchSwitched {
+                active_head_run_id: None,
+                previous_head_run_id: Some(RunId::new("r1")),
+                rewound_before_run_id: Some(RunId::new("r1")),
+                execution_mode: BranchExecutionMode::FreshRoot,
+                engine_ref: None,
+                restored_checkpoint_turn: None,
+            }))],
+        )
+        .unwrap();
+    for i in 2..=13 {
+        append_turn(
+            &format!("r{i}"),
+            &format!("in{i}"),
+            &format!("Branch two turn {i}"),
+        );
+    }
+    // Switch back to branch 1 (r1), which is now >10 chronological runs behind the tail.
+    host.store
+        .append(
+            &id,
+            vec![LogEvent::BranchSwitched(Box::new(BranchSwitched {
+                active_head_run_id: Some(RunId::new("r1")),
+                previous_head_run_id: Some(RunId::new("r13")),
+                rewound_before_run_id: None,
+                execution_mode: BranchExecutionMode::ContextCarryover,
+                engine_ref: None,
+                restored_checkpoint_turn: None,
+            }))],
+        )
+        .unwrap();
+
+    *host.test_host_status.lock().unwrap() = Some(host_status_fixture());
+    let mut ws = connect(&url).await;
+    write(
+        &mut ws,
+        json!({"type":"subscribe_host_status","subId":"hs"}),
+    )
+    .await;
+    let status = read_until(&mut ws, |f| f["type"] == "host_status").await;
+    assert_eq!(status["conversationBranching"], true, "{status}");
+
+    write(
+        &mut ws,
+        json!({"type":"subscribe_thread","subId":"s1","threadId":id,"foldSettledTurns":true}),
+    )
+    .await;
+    let mut saw_r1_input = false;
+    let mut saw_r1_run = false;
+    let caught = loop {
+        let f = read(&mut ws).await;
+        if f["type"] == "thread_event" {
+            let line = &f["line"];
+            if line["type"] == "input.accepted" && line["inputId"] == "in1" {
+                saw_r1_input = true;
+            }
+            if line["type"] == "run.started" && line["runId"] == "r1" {
+                saw_r1_run = true;
+            }
+        } else if f["type"] == "thread_event_batch" {
+            for line in f["lines"].as_array().into_iter().flatten() {
+                if line["type"] == "input.accepted" && line["inputId"] == "in1" {
+                    saw_r1_input = true;
+                }
+                if line["type"] == "run.started" && line["runId"] == "r1" {
+                    saw_r1_run = true;
+                }
+            }
+        } else if f["type"] == "thread_caught_up" {
+            break f;
+        }
+    };
+    assert!(
+        saw_r1_input,
+        "fresh replay must include old active branch input in1"
+    );
+    assert!(
+        saw_r1_run,
+        "fresh replay must include old active branch run r1"
+    );
+    assert_eq!(caught["replayRule"], 3, "{caught}");
+    assert!(
+        caught.get("foldedTurns").is_none()
+            || caught["foldedTurns"].as_array().is_some_and(Vec::is_empty),
+        "branched fresh replay must disable settled turn folding: {caught}"
+    );
+}
+
+#[tokio::test]
+async fn branched_fresh_replay_preserves_old_active_branch_past_desktop_and_compact_byte_caps() {
+    use goat2_contracts::{
+        Actor, BranchExecutionMode, BranchSwitched, CreationSource, EngineConfig, FollowUpMode,
+        InputAccepted, InputId, InputMode, InputSource, ItemCompleted, ItemId, ModelSelection,
+        ProviderInstanceId, RunFinished, RunId, RunOutcome, RunStarted, RuntimeMode, ThreadCreated,
+        ThreadKind, TurnItem, TurnItemBody, TurnItemStatus,
+    };
+    let (_dir, host, url) = setup().await;
+    let id = ThreadId::from("thr_branch_big");
+    let created = ThreadCreated {
+        capability_ceiling: None,
+        kind: ThreadKind::User,
+        title: "Huge Branched Replay".into(),
+        project_id: None,
+        bot_id: None,
+        parent: None,
+        launched_by: None,
+        side_chat_of: None,
+        forked_from: None,
+        engine_ref: None,
+        workspace: None,
+        client_request_id: None,
+        request_hash: None,
+        engine: EngineConfig {
+            provider_instance_id: ProviderInstanceId::new("codex"),
+            model_selection: ModelSelection {
+                instance_id: ProviderInstanceId::new("codex"),
+                model: "gpt-6.1-terra".into(),
+                options: None,
+            },
+            cwd: "/tmp".into(),
+            runtime_mode: RuntimeMode::FullAccess,
+            interaction_mode: None,
+        },
+        follow_up_mode: FollowUpMode::Steer,
+        bot_work_kind: None,
+    };
+    host.store.create(&id, created).unwrap();
+    let append_turn = |run: &str, input: &str, text: &str, reply: &str| {
+        let ts = "2026-12-16T00:00:00Z".to_owned();
+        host.store
+            .append(
+                &id,
+                vec![
+                    LogEvent::InputAccepted(InputAccepted {
+                        input_id: InputId::new(input),
+                        from: InputSource::User,
+                        mode: InputMode::Steer,
+                        text: text.into(),
+                        attachments: vec![],
+                        context_records: vec![],
+                        client_request_id: format!("cr-{input}"),
+                        kind: None,
+                        source: None,
+                        request_hash: None,
+                        starts_run: true,
+                        created_by: Some(Actor::User),
+                        sender_thread_id: None,
+                        creation_source: Some(CreationSource::Web),
+                        model_override: None,
+                    }),
+                    LogEvent::RunStarted(RunStarted {
+                        run_id: RunId::new(run),
+                        input_ids: vec![InputId::new(input)],
+                        generation: 1,
+                        engine_ref: None,
+                    }),
+                    LogEvent::ItemCompleted(Box::new(ItemCompleted {
+                        run_id: RunId::new(run),
+                        item: TurnItem {
+                            id: ItemId::new(format!("msg-{run}")),
+                            thread_id: id.clone(),
+                            run_id: Some(RunId::new(run)),
+                            provider_thread_id: None,
+                            provider_turn_id: None,
+                            native_item_ref: None,
+                            parent_item_id: None,
+                            ordinal: 1,
+                            status: TurnItemStatus::Completed,
+                            title: None,
+                            started_at: Some(ts.clone()),
+                            completed_at: Some(ts.clone()),
+                            updated_at: ts,
+                            body: TurnItemBody::AssistantMessage {
+                                message_id: format!("msg-{run}").into(),
+                                text: reply.into(),
+                                streaming: false,
+                                phase: None,
+                                delivery: None,
+                                attachments: None,
+                            },
+                        },
+                        engine_locator: None,
+                        blob: None,
+                    })),
+                    LogEvent::RunFinished(RunFinished {
+                        run_id: RunId::new(run),
+                        outcome: RunOutcome::Completed,
+                        reason: None,
+                        stopped_by: None,
+                        token_usage: None,
+                        model_unavailable: None,
+                    }),
+                ],
+            )
+            .unwrap();
+    };
+
+    append_turn("r1", "in1", "Branch A prompt", "Branch A reply");
+    host.store
+        .append(
+            &id,
+            vec![LogEvent::BranchSwitched(Box::new(BranchSwitched {
+                active_head_run_id: None,
+                previous_head_run_id: Some(RunId::new("r1")),
+                rewound_before_run_id: Some(RunId::new("r1")),
+                execution_mode: BranchExecutionMode::FreshRoot,
+                engine_ref: None,
+                restored_checkpoint_turn: None,
+            }))],
+        )
+        .unwrap();
+    // Append 26 x 50 KB turns (~1.3 MiB) on Branch B, exceeding BOTH 1 MiB desktop & 128 KiB compact caps.
+    let big_reply = "B".repeat(50_000);
+    for i in 2..=27 {
+        append_turn(
+            &format!("r{i}"),
+            &format!("in{i}"),
+            &format!("Branch B turn {i}"),
+            &big_reply,
+        );
+    }
+    host.store
+        .append(
+            &id,
+            vec![LogEvent::BranchSwitched(Box::new(BranchSwitched {
+                active_head_run_id: Some(RunId::new("r1")),
+                previous_head_run_id: Some(RunId::new("r27")),
+                rewound_before_run_id: None,
+                execution_mode: BranchExecutionMode::ContextCarryover,
+                engine_ref: None,
+                restored_checkpoint_turn: None,
+            }))],
+        )
+        .unwrap();
+
+    for (sub_id, compact_window) in [("sub_desktop", false), ("sub_compact", true)] {
+        let mut ws = connect(&url).await;
+        write(
+            &mut ws,
+            json!({"type":"subscribe_thread","subId":sub_id,"threadId":id,"compactWindow":compact_window}),
+        )
+        .await;
+        let (mut saw_in1, mut saw_r1, mut saw_r1_reply, mut saw_sibling_r2) =
+            (false, false, false, false);
+        loop {
+            let f = read(&mut ws).await;
+            let mut inspect = |line: &Value| {
+                if line["type"] == "input.accepted" && line["inputId"] == "in1" {
+                    saw_in1 = true;
+                }
+                if line["type"] == "run.started" && line["runId"] == "r1" {
+                    saw_r1 = true;
+                }
+                if line["type"] == "item.completed" && line["runId"] == "r1" {
+                    saw_r1_reply = true;
+                }
+                if line["type"] == "run.started" && line["runId"] == "r2" {
+                    saw_sibling_r2 = true;
+                }
+            };
+            if f["type"] == "thread_event" {
+                inspect(&f["line"]);
+            } else if f["type"] == "thread_event_batch" {
+                for line in f["lines"].as_array().into_iter().flatten() {
+                    inspect(line);
+                }
+            } else if f["type"] == "thread_caught_up" {
+                break;
+            }
+        }
+        assert!(
+            saw_in1 && saw_r1 && saw_r1_reply && saw_sibling_r2,
+            "compactWindow={compact_window}: expected r1 input/run/reply + sibling r2 marker, got in1={saw_in1} r1={saw_r1} reply={saw_r1_reply} r2={saw_sibling_r2}"
+        );
+    }
+
+    // Verify a passive subscriber with a sparse replay automatically resets and receives Branch B's
+    // payloads when another client appends a live `branch.switched` back to Branch B (r27).
+    let mut passive_ws = connect(&url).await;
+    write(
+        &mut passive_ws,
+        json!({"type":"subscribe_thread","subId":"sub_passive","threadId":id,"compactWindow":true}),
+    )
+    .await;
+    let caught_up_before_switch =
+        read_until(&mut passive_ws, |f| f["type"] == "thread_caught_up").await;
+    let cursor_before_switch = caught_up_before_switch["cursor"].clone();
+    let switched = host
+        .store
+        .append(
+            &id,
+            vec![LogEvent::BranchSwitched(Box::new(BranchSwitched {
+                active_head_run_id: Some(RunId::new("r27")),
+                previous_head_run_id: Some(RunId::new("r1")),
+                rewound_before_run_id: None,
+                execution_mode: BranchExecutionMode::ContextCarryover,
+                engine_ref: None,
+                restored_checkpoint_turn: None,
+            }))],
+        )
+        .unwrap();
+    let _ = host
+        .lines
+        .send(ThreadLive::Line(Arc::new(switched.lines[0].clone())));
+    let (mut saw_reset, mut saw_r27_input, mut saw_r27_reply) = (false, false, false);
+    let cursor_after_switch = loop {
+        let f = read(&mut passive_ws).await;
+        if f["type"] == "thread_reset" {
+            saw_reset = true;
+        } else if f["type"] == "thread_event" {
+            let line = &f["line"];
+            if line["type"] == "input.accepted" && line["inputId"] == "in27" {
+                saw_r27_input = true;
+            }
+            if line["type"] == "item.completed" && line["runId"] == "r27" {
+                saw_r27_reply = true;
+            }
+        } else if f["type"] == "thread_event_batch" {
+            for line in f["lines"].as_array().into_iter().flatten() {
+                if line["type"] == "input.accepted" && line["inputId"] == "in27" {
+                    saw_r27_input = true;
+                }
+                if line["type"] == "item.completed" && line["runId"] == "r27" {
+                    saw_r27_reply = true;
+                }
+            }
+        } else if f["type"] == "thread_caught_up" {
+            break f["cursor"].clone();
+        }
+    };
+    assert!(
+        saw_reset && saw_r27_input && saw_r27_reply,
+        "passive sparse subscriber must reset and receive switched branch payloads: reset={saw_reset} in27={saw_r27_input} reply27={saw_r27_reply}"
+    );
+
+    // Cursor resume that missed a `branch.switched` must reset and rebuild Branch B (never replay as delta).
+    let mut resume_missed_ws = connect(&url).await;
+    write(
+        &mut resume_missed_ws,
+        json!({"type":"subscribe_thread","subId":"sub_resume_missed","threadId":id,"after":cursor_before_switch,"compactWindow":true}),
+    )
+    .await;
+    let (mut missed_reset, mut missed_in27, mut missed_reply27) = (false, false, false);
+    loop {
+        let f = read(&mut resume_missed_ws).await;
+        if f["type"] == "thread_reset" {
+            missed_reset = true;
+        } else if f["type"] == "thread_event" {
+            let line = &f["line"];
+            if line["type"] == "input.accepted" && line["inputId"] == "in27" {
+                missed_in27 = true;
+            }
+            if line["type"] == "item.completed" && line["runId"] == "r27" {
+                missed_reply27 = true;
+            }
+        } else if f["type"] == "thread_event_batch" {
+            for line in f["lines"].as_array().into_iter().flatten() {
+                if line["type"] == "input.accepted" && line["inputId"] == "in27" {
+                    missed_in27 = true;
+                }
+                if line["type"] == "item.completed" && line["runId"] == "r27" {
+                    missed_reply27 = true;
+                }
+            }
+        } else if f["type"] == "thread_caught_up" {
+            break;
+        }
+    }
+    assert!(
+        missed_reset && missed_in27 && missed_reply27,
+        "cursor resume across missed branch.switched must reset and deliver Branch B: reset={missed_reset} in27={missed_in27} reply27={missed_reply27}"
+    );
+
+    // Cursor resume at exact cursor (0 deltas) must preserve sparse/reset-on-switch status, AND a
+    // subsequent atomic `BranchSwitched` + `InputAccepted` before `run.started` (withheld permit)
+    // must reset and include BOTH the target ancestor (`in1`) AND the unassigned edit input (`in_edit`).
+    let mut resume_live_ws = connect(&url).await;
+    write(
+        &mut resume_live_ws,
+        json!({"type":"subscribe_thread","subId":"sub_resume_live","threadId":id,"after":cursor_after_switch,"compactWindow":true}),
+    )
+    .await;
+    let _ = read_until(&mut resume_live_ws, |f| f["type"] == "thread_caught_up").await;
+    let edit_rewind = host
+        .store
+        .append(
+            &id,
+            vec![
+                LogEvent::BranchSwitched(Box::new(BranchSwitched {
+                    active_head_run_id: Some(RunId::new("r1")),
+                    previous_head_run_id: Some(RunId::new("r27")),
+                    rewound_before_run_id: Some(RunId::new("r2")),
+                    execution_mode: BranchExecutionMode::ContextCarryover,
+                    engine_ref: None,
+                    restored_checkpoint_turn: None,
+                })),
+                LogEvent::InputAccepted(InputAccepted {
+                    input_id: InputId::new("in_edit_withheld"),
+                    client_request_id: "cr_edit_withheld".into(),
+                    from: InputSource::User,
+                    text: "edited prompt while run permit is withheld".into(),
+                    mode: InputMode::Steer,
+                    attachments: Vec::new(),
+                    context_records: Vec::new(),
+                    starts_run: true,
+                    kind: None,
+                    source: None,
+                    request_hash: None,
+                    created_by: None,
+                    sender_thread_id: None,
+                    creation_source: None,
+                    model_override: None,
+                }),
+            ],
+        )
+        .unwrap();
+    for line in &edit_rewind.lines {
+        let _ = host.lines.send(ThreadLive::Line(Arc::new(line.clone())));
+    }
+    let (mut live_reset, mut live_in1, mut live_edit) = (false, false, false);
+    loop {
+        let f = read(&mut resume_live_ws).await;
+        if f["type"] == "thread_reset" {
+            live_reset = true;
+        } else if f["type"] == "thread_event" {
+            let line = &f["line"];
+            if line["type"] == "input.accepted" && line["inputId"] == "in1" {
+                live_in1 = true;
+            }
+            if line["type"] == "input.accepted" && line["inputId"] == "in_edit_withheld" {
+                live_edit = true;
+            }
+        } else if f["type"] == "thread_event_batch" {
+            for line in f["lines"].as_array().into_iter().flatten() {
+                if line["type"] == "input.accepted" && line["inputId"] == "in1" {
+                    live_in1 = true;
+                }
+                if line["type"] == "input.accepted" && line["inputId"] == "in_edit_withheld" {
+                    live_edit = true;
+                }
+            }
+        } else if f["type"] == "thread_caught_up" {
+            break;
+        }
+    }
+    assert!(
+        live_reset && live_in1 && live_edit,
+        "resumed subscriber must reset on live edit-and-resend and include pending unassigned input before run.started: reset={live_reset} in1={live_in1} edit={live_edit}"
+    );
+}
+
+#[tokio::test]
+async fn live_branch_switch_after_600_lines_resets_trimmed_compact_subscriber() {
+    use goat2_contracts::{
+        Actor, BranchExecutionMode, BranchSwitched, CreationSource, EngineConfig, FollowUpMode,
+        InputAccepted, InputId, InputMode, InputSource, ItemCompleted, ItemId, ModelSelection,
+        ProviderInstanceId, RunFinished, RunId, RunOutcome, RunStarted, RuntimeMode, ThreadCreated,
+        ThreadKind, TurnItem, TurnItemBody, TurnItemStatus,
+    };
+    let (_dir, host, url) = setup().await;
+    let id = ThreadId::from("thr_branch_evict_600");
+    let ts = "2026-12-16T00:00:00Z".to_owned();
+    host.store
+        .create(
+            &id,
+            ThreadCreated {
+                capability_ceiling: None,
+                kind: ThreadKind::User,
+                title: "evict 600".into(),
+                project_id: None,
+                bot_id: None,
+                parent: None,
+                launched_by: None,
+                side_chat_of: None,
+                forked_from: None,
+                engine_ref: None,
+                workspace: None,
+                client_request_id: None,
+                request_hash: None,
+                engine: EngineConfig {
+                    provider_instance_id: ProviderInstanceId::new("codex"),
+                    model_selection: ModelSelection {
+                        instance_id: ProviderInstanceId::new("codex"),
+                        model: "gpt-6.1-terra".into(),
+                        options: None,
+                    },
+                    cwd: "/tmp/p".into(),
+                    runtime_mode: RuntimeMode::FullAccess,
+                    interaction_mode: None,
+                },
+                follow_up_mode: FollowUpMode::Steer,
+                bot_work_kind: None,
+            },
+        )
+        .unwrap();
+    host.store
+        .append(
+            &id,
+            vec![
+                LogEvent::InputAccepted(InputAccepted {
+                    input_id: InputId::new("inA"),
+                    client_request_id: "cA".into(),
+                    from: InputSource::User,
+                    text: "promptA".into(),
+                    mode: InputMode::Steer,
+                    attachments: Vec::new(),
+                    context_records: Vec::new(),
+                    starts_run: true,
+                    kind: None,
+                    source: None,
+                    request_hash: None,
+                    created_by: Some(Actor::User),
+                    sender_thread_id: None,
+                    creation_source: Some(CreationSource::Web),
+                    model_override: None,
+                }),
+                LogEvent::RunStarted(RunStarted {
+                    run_id: RunId::new("rA"),
+                    input_ids: vec![InputId::new("inA")],
+                    generation: 1,
+                    engine_ref: None,
+                }),
+                LogEvent::ItemCompleted(Box::new(ItemCompleted {
+                    run_id: RunId::new("rA"),
+                    engine_locator: None,
+                    blob: None,
+                    item: TurnItem {
+                        id: ItemId::new("mA"),
+                        thread_id: id.clone(),
+                        run_id: Some(RunId::new("rA")),
+                        provider_thread_id: None,
+                        provider_turn_id: None,
+                        native_item_ref: None,
+                        parent_item_id: None,
+                        ordinal: 1,
+                        status: TurnItemStatus::Completed,
+                        title: None,
+                        started_at: Some(ts.clone()),
+                        completed_at: Some(ts.clone()),
+                        updated_at: ts.clone(),
+                        body: TurnItemBody::AssistantMessage {
+                            message_id: "mA".into(),
+                            text: "replyA".into(),
+                            streaming: false,
+                            phase: None,
+                            delivery: None,
+                            attachments: None,
+                        },
+                    },
+                })),
+                LogEvent::RunFinished(RunFinished {
+                    run_id: RunId::new("rA"),
+                    outcome: RunOutcome::Completed,
+                    token_usage: None,
+                    reason: None,
+                    stopped_by: None,
+                    model_unavailable: None,
+                }),
+            ],
+        )
+        .unwrap();
+
+    // Subscribe while the thread is small (seq 1..5 -> full fresh replay, reset_on_branch_switch=false).
+    let mut ws = connect(&url).await;
+    write(
+        &mut ws,
+        json!({"type":"subscribe_thread","subId":"sub_mobile","threadId":id,"compactWindow":true}),
+    )
+    .await;
+    let _ = read_until(&mut ws, |f| f["type"] == "thread_caught_up").await;
+
+    // Stream >550 lines on Branch B (crossing mobile's 600-line eviction cap), then switch back to A.
+    let mut events = vec![
+        LogEvent::BranchSwitched(Box::new(BranchSwitched {
+            active_head_run_id: None,
+            previous_head_run_id: Some(RunId::new("rA")),
+            rewound_before_run_id: Some(RunId::new("rA")),
+            execution_mode: BranchExecutionMode::FreshRoot,
+            engine_ref: None,
+            restored_checkpoint_turn: None,
+        })),
+        LogEvent::InputAccepted(InputAccepted {
+            input_id: InputId::new("inB"),
+            client_request_id: "cB".into(),
+            from: InputSource::User,
+            text: "promptB".into(),
+            mode: InputMode::Steer,
+            attachments: Vec::new(),
+            context_records: Vec::new(),
+            starts_run: true,
+            kind: None,
+            source: None,
+            request_hash: None,
+            created_by: Some(Actor::User),
+            sender_thread_id: None,
+            creation_source: Some(CreationSource::Web),
+            model_override: None,
+        }),
+        LogEvent::RunStarted(RunStarted {
+            run_id: RunId::new("rB"),
+            input_ids: vec![InputId::new("inB")],
+            generation: 2,
+            engine_ref: None,
+        }),
+    ];
+    for i in 0..610 {
+        events.push(LogEvent::ItemCompleted(Box::new(ItemCompleted {
+            run_id: RunId::new("rB"),
+            engine_locator: None,
+            blob: None,
+            item: TurnItem {
+                id: ItemId::new(format!("mB_{i}")),
+                thread_id: id.clone(),
+                run_id: Some(RunId::new("rB")),
+                provider_thread_id: None,
+                provider_turn_id: None,
+                native_item_ref: None,
+                parent_item_id: None,
+                ordinal: (i + 1) as u32,
+                status: TurnItemStatus::Completed,
+                title: None,
+                started_at: Some(ts.clone()),
+                completed_at: Some(ts.clone()),
+                updated_at: ts.clone(),
+                body: TurnItemBody::AssistantMessage {
+                    message_id: format!("mB_{i}").into(),
+                    text: format!("step {i}"),
+                    streaming: false,
+                    phase: None,
+                    delivery: None,
+                    attachments: None,
+                },
+            },
+        })));
+    }
+    events.push(LogEvent::RunFinished(RunFinished {
+        run_id: RunId::new("rB"),
+        outcome: RunOutcome::Completed,
+        token_usage: None,
+        reason: None,
+        stopped_by: None,
+        model_unavailable: None,
+    }));
+    let b_batch = host.store.append(&id, events).unwrap();
+    let switch_back = host
+        .store
+        .append(
+            &id,
+            vec![LogEvent::BranchSwitched(Box::new(BranchSwitched {
+                active_head_run_id: Some(RunId::new("rA")),
+                previous_head_run_id: Some(RunId::new("rB")),
+                rewound_before_run_id: None,
+                execution_mode: BranchExecutionMode::ContextCarryover,
+                engine_ref: None,
+                restored_checkpoint_turn: None,
+            }))],
+        )
+        .unwrap();
+    for line in &b_batch.lines {
+        let _ = host.lines.send(ThreadLive::Line(Arc::new(line.clone())));
+    }
+    let _ = host
+        .lines
+        .send(ThreadLive::Line(Arc::new(switch_back.lines[0].clone())));
+
+    let (mut saw_reset, mut saw_in_a, mut saw_reply_a, mut replay_line_count) =
+        (false, false, false, 0usize);
+    loop {
+        let f = read(&mut ws).await;
+        if f["type"] == "thread_reset" {
+            saw_reset = true;
+            replay_line_count = 0;
+        } else if saw_reset && f["type"] == "thread_event" {
+            replay_line_count += 1;
+            let line = &f["line"];
+            if line["type"] == "input.accepted" && line["inputId"] == "inA" {
+                saw_in_a = true;
+            }
+            if line["type"] == "item.completed" && line["runId"] == "rA" {
+                saw_reply_a = true;
+            }
+        } else if saw_reset && f["type"] == "thread_event_batch" {
+            for line in f["lines"].as_array().into_iter().flatten() {
+                replay_line_count += 1;
+                if line["type"] == "input.accepted" && line["inputId"] == "inA" {
+                    saw_in_a = true;
+                }
+                if line["type"] == "item.completed" && line["runId"] == "rA" {
+                    saw_reply_a = true;
+                }
+            }
+        } else if saw_reset && f["type"] == "thread_caught_up" {
+            break;
+        }
+    }
+    assert!(
+        saw_reset && saw_in_a && saw_reply_a && replay_line_count <= 500,
+        "trimmed compact subscriber must reset on live switch past 500 seqs and deliver <=500 lines with Branch A: reset={saw_reset} inA={saw_in_a} replyA={saw_reply_a} lines={replay_line_count}"
+    );
+
+    // Also verify desktop (`compactWindow: false`) caps branched replays below web's 1500-line
+    // `MAX_LIVE_THREAD_LINES` ceiling (<= 1200 lines) while keeping Branch A intact.
+    let mut extra_b = Vec::new();
+    for i in 610..1550 {
+        extra_b.push(LogEvent::ItemCompleted(Box::new(ItemCompleted {
+            run_id: RunId::new("rB"),
+            engine_locator: None,
+            blob: None,
+            item: TurnItem {
+                id: ItemId::new(format!("mB_{i}")),
+                thread_id: id.clone(),
+                run_id: Some(RunId::new("rB")),
+                provider_thread_id: None,
+                provider_turn_id: None,
+                native_item_ref: None,
+                parent_item_id: None,
+                ordinal: (i + 1) as u32,
+                status: TurnItemStatus::Completed,
+                title: None,
+                started_at: Some(ts.clone()),
+                completed_at: Some(ts.clone()),
+                updated_at: ts.clone(),
+                body: TurnItemBody::AssistantMessage {
+                    message_id: format!("mB_{i}").into(),
+                    text: format!("step {i}"),
+                    streaming: false,
+                    phase: None,
+                    delivery: None,
+                    attachments: None,
+                },
+            },
+        })));
+    }
+    host.store.append(&id, extra_b).unwrap();
+    let mut desktop_ws = connect(&url).await;
+    write(
+        &mut desktop_ws,
+        json!({"type":"subscribe_thread","subId":"sub_desktop_1500","threadId":id,"compactWindow":false}),
+    )
+    .await;
+    let (mut desktop_in_a, mut desktop_reply_a, mut desktop_lines) = (false, false, 0usize);
+    loop {
+        let f = read(&mut desktop_ws).await;
+        if f["type"] == "thread_event" {
+            desktop_lines += 1;
+            let line = &f["line"];
+            if line["type"] == "input.accepted" && line["inputId"] == "inA" {
+                desktop_in_a = true;
+            }
+            if line["type"] == "item.completed" && line["runId"] == "rA" {
+                desktop_reply_a = true;
+            }
+        } else if f["type"] == "thread_event_batch" {
+            for line in f["lines"].as_array().into_iter().flatten() {
+                desktop_lines += 1;
+                if line["type"] == "input.accepted" && line["inputId"] == "inA" {
+                    desktop_in_a = true;
+                }
+                if line["type"] == "item.completed" && line["runId"] == "rA" {
+                    desktop_reply_a = true;
+                }
+            }
+        } else if f["type"] == "thread_caught_up" {
+            break;
+        }
+    }
+    assert!(
+        desktop_in_a && desktop_reply_a && desktop_lines <= 1_200,
+        "desktop branched replay must stay <= 1200 lines (below web MAX_LIVE_THREAD_LINES=1500) and keep Branch A: inA={desktop_in_a} replyA={desktop_reply_a} lines={desktop_lines}"
+    );
 }
