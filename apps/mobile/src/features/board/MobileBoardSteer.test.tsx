@@ -87,13 +87,6 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
-vi.mock("./MobileBoardPill", () => ({
-  MobileBoardPill: ({ onPress }: { onPress: () => void }) => (
-    <button type="button" onClick={onPress}>
-      Open board
-    </button>
-  ),
-}));
 vi.mock("./MobileBoardSheet", () => ({
   MobileBoardSheet: ({ visible, onClose, children }: { visible: boolean; onClose: () => void; children?: ReactNode }) =>
     visible ? (
@@ -113,6 +106,8 @@ vi.mock("./MobileBoardAttention", () => ({ MobileBoardAttention: () => null }));
 vi.mock("./MobileBoardTimeline", () => ({ MobileBoardTimeline: () => null }));
 vi.mock("./MobileBoardRescue", () => ({ MobileBoardRescue: () => null }));
 import { MobileBoardHost } from "./MobileBoardHost";
+import { openBoard } from "../../lib/threadBoardEntry";
+import { scopedThreadKey } from "../../lib/scopedEntities";
 
 function mount() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -125,7 +120,6 @@ function mount() {
           environmentId={EnvironmentId.make("env")}
           threadId={ThreadId.make("owner")}
           canOperateThread
-          onTopAccessoryHeight={() => {}}
         />,
       ),
     );
@@ -138,11 +132,18 @@ function mount() {
     await act(async () => target.click());
   };
   const input = () => container.querySelector("input")!;
+  // The Board opens from Thread actions, /board or a wake row, all through the entry the host publishes.
+  const open = async () => {
+    await act(async () => {
+      if (!openBoard(scopedThreadKey(EnvironmentId.make("env"), ThreadId.make("owner")))) throw new Error("No board entry");
+    });
+  };
   return {
     container,
     render,
     button,
     press,
+    open,
     input,
     type: (value: string) =>
       act(() => {
@@ -166,11 +167,11 @@ describe("Quick steer drafts", () => {
     const post = vi.fn(async (_input: PostInput): Promise<PostResult> => ({ ok: true }));
     mock.post = post;
     const view = mount();
-    await view.press("Open board");
+    await view.open();
     await view.press("Beta");
     view.type("ship the fix");
     await view.press("Close board");
-    await view.press("Open board");
+    await view.open();
     expect(view.selected()).toEqual(["Beta"]);
     expect(view.input().value).toBe("ship the fix");
     await view.press("Send");
@@ -184,7 +185,7 @@ describe("Quick steer drafts", () => {
     const post = vi.fn(async (_input: PostInput): Promise<PostResult> => ({ ok: true }));
     mock.post = post;
     const view = mount();
-    await view.press("Open board");
+    await view.open();
     await view.press("Beta");
     view.type("only for beta");
     mock.members = [member("m-a", "thread-a"), member("m-b", "thread-b", false)];
@@ -211,7 +212,7 @@ describe("Quick steer drafts", () => {
     const post = vi.fn((_input: PostInput) => new Promise<PostResult>((resolve) => answers.push(resolve)));
     mock.post = post;
     const view = mount();
-    await view.press("Open board");
+    await view.open();
     view.type("deploy now");
     const send = view.button("Send")!;
     await act(async () => {
@@ -242,7 +243,7 @@ describe("Quick steer drafts", () => {
     const post = vi.fn(async (_input: PostInput) => results.shift()!);
     mock.post = post;
     const view = mount();
-    await view.press("Open board");
+    await view.open();
     await view.press("Alpha");
     view.type("restart the job");
     await view.press("Send");
@@ -264,7 +265,7 @@ describe("Quick steer drafts", () => {
     let answer: ((result: PostResult) => void) | undefined;
     mock.post = vi.fn((_input: PostInput) => new Promise<PostResult>((resolve) => (answer = resolve)));
     const view = mount();
-    await view.press("Open board");
+    await view.open();
     view.type("first");
     await view.press("Send");
     view.type("first, then more");
