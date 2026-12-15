@@ -87,17 +87,99 @@ pub(super) async fn probe(host: &Host, v: &View, peer: &str) -> Outcome<()> {
 }
 
 fn sole_owner(v: &View) -> bool {
-    v.me == v.hub.owner && v.voters.len() == 1 && v.voters.contains(&v.me) && v.members.len() == 2
+    v.me == v.hub.owner && v.voters.len() == 1 && v.voters.contains(&v.me) && v.member_count == 2
 }
 
 async fn reachable(host: &Host, v: &View) -> BTreeSet<String> {
-    let mut replicas = BTreeSet::new();
-    for m in v.online.iter().filter(|m| **m != v.hub.owner) {
-        if probe(host, v, m).await.is_ok() {
-            replicas.insert(m.clone());
-        }
+    // A handshake can take 30 seconds per old or stalled peer. Probe in
+    // parallel within one election window, never serially on the mailbox.
+    let budget = std::time::Duration::from_millis(v.node.raft().config().election_timeout_max);
+    futures_util::future::join_all(v.online.iter().filter(|m| **m != v.hub.owner).map(
+        |m| async move {
+            matches!(
+                tokio::time::timeout(budget, probe(host, v, m)).await,
+                Ok(Ok(()))
+            )
+            .then(|| m.clone())
+        },
+    ))
+    .await
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub(super) fn local_owner(v: &View) -> bool {
+    v.me == v.hub.owner
+        && v.voters.contains(&v.me)
+        && v.hub.ready()
+        && v.member_count >= 3
+        && v.members.len() >= 2
+}
+
+/// These are receipt requirements, not evidence that the peers are online.
+/// The quorum invalidates Clean before the first effect. Probe at seal time
+/// so a slow or older application peer cannot hold up every input and permit.
+pub(super) fn local_reservation(v: &View, sealed: bool) -> Outcome<HubDirty> {
+    let fence = v.fence.ok_or("Hub needs a live lease")?;
+    if !sealed
+        && let Some(d) = &v.hub.dirty
+        && d.fence == fence
+        && !d.replicas.is_empty()
+        && d.replicas.is_subset(&v.members)
+    {
+        return Ok(d.clone());
     }
-    replicas
+    let mut replicas = v.members.clone();
+    replicas.remove(&v.hub.owner);
+    if sealed && v.hub.dirty.as_ref().is_some_and(|d| d.replicas == replicas) {
+        // OUT is immutable. A different nonempty set forces a new revision
+        // under the existing CAS, fencing even a delayed complete receipt.
+        require(replicas.len() > 1, "Hub copy awaiting acknowledgment")?;
+        replicas.pop_last();
+    }
+    Ok(reservation(v, fence, replicas))
+}
+
+// A Raft leader can still serve the lease while its application endpoint
+// is unavailable. Prefer the existing RPC for interoperability with older
+// leaders. A sealed stream always needs a different committed revision.
+pub(super) async fn reserve_follower(host: &Host, v: &View, sealed: bool) -> Outcome<Reply> {
+    let refreshed;
+    let v = if sealed {
+        v
+    } else {
+        if let Ok(reply) = leader_rpc(host, v, Request::Reserve {}).await {
+            return Ok(reply);
+        }
+        // Reserve can commit before its reply is lost. Do not invent a
+        // different operation from a stale clean follower snapshot.
+        refreshed = confirmed_owner(host, v).await?.0;
+        &refreshed
+    };
+    let dirty = local_reservation(v, sealed)?;
+    let (index, response) = v
+        .node
+        .propose_or_forward(
+            HubCommand::Dirty {
+                dirty: dirty.clone(),
+            }
+            .into(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    require(
+        matches!(response, Response::HubApplied { .. }),
+        "Hub reservation refused",
+    )?;
+    Ok(Reply::Reserved { dirty, index })
+}
+
+async fn leader_rpc(host: &Host, v: &View, request: Request) -> Outcome<Reply> {
+    let budget = std::time::Duration::from_millis(v.node.raft().config().election_timeout_max);
+    tokio::time::timeout(budget, call(host, v, &v.leader, request))
+        .await
+        .map_err(|_| "Hub leader RPC timed out")?
 }
 
 pub(super) async fn reserve(host: &Host, v: &View, target: Option<&str>) -> Outcome<Option<u64>> {
@@ -122,14 +204,19 @@ pub(super) async fn reserve(host: &Host, v: &View, target: Option<&str>) -> Outc
         }
         require(sole_owner(v), "no independent Hub replica available")?;
     }
+    v.apply_index(HubCommand::Dirty {
+        dirty: reservation(v, fence, replicas),
+    })
+    .await
+    .map(Some)
+}
+
+fn reservation(v: &View, fence: u64, replicas: BTreeSet<String>) -> HubDirty {
     if let Some(d) = &v.hub.dirty
         && d.fence == fence
         && d.replicas == replicas
     {
-        return v
-            .apply_index(HubCommand::Dirty { dirty: d.clone() })
-            .await
-            .map(Some);
+        return d.clone();
     }
     let operation = v
         .hub
@@ -137,18 +224,14 @@ pub(super) async fn reserve(host: &Host, v: &View, target: Option<&str>) -> Outc
         .as_ref()
         .map(|d| d.operation.clone())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    v.apply_index(HubCommand::Dirty {
-        dirty: HubDirty {
-            generation: v.hub.generation,
-            previous_revision: v.hub.revision,
-            roster_revision: v.hub.roster_revision,
-            operation,
-            fence,
-            replicas,
-        },
-    })
-    .await
-    .map(Some)
+    HubDirty {
+        generation: v.hub.generation,
+        previous_revision: v.hub.revision,
+        roster_revision: v.hub.roster_revision,
+        operation,
+        fence,
+        replicas,
+    }
 }
 
 pub(super) async fn live(v: &View, fence: u64) -> Outcome<()> {
@@ -223,7 +306,7 @@ pub(super) async fn incoming(
     }
 }
 
-async fn snapshot(host: &Host, v: &View) -> Outcome<(Manifest, Vec<u8>)> {
+pub(super) async fn snapshot(host: &Host, v: &View) -> Outcome<(Manifest, Vec<u8>)> {
     let key = v.stream()?;
     let lookup = key.clone();
     let previous = spool(host, move |db| {
@@ -355,20 +438,165 @@ async fn seal_once(host: &Host, v: &View) -> Outcome<Reply> {
     }
     current(host, v, &manifest, None).await?;
     let digest = manifest.digest()?;
-    if v.leader == v.me {
+    let result = if v.leader == v.me {
         complete(host, v, &digest).await
     } else {
-        call(host, v, &v.leader, Request::Complete { digest }).await
+        call(
+            host,
+            v,
+            &v.leader,
+            Request::Complete {
+                digest: digest.clone(),
+            },
+        )
+        .await
+    };
+    match result {
+        Err(error) if local_owner(v) => {
+            let (now, index) = confirmed_owner(host, v).await?;
+            if let Some(clean) = &now.hub.clean {
+                // Only the exact verified receipt set can recover a lost
+                // Complete response. A later clean revision is unrelated.
+                require(
+                    now.hub.revision == v.hub.revision
+                        && clean.receipts.len() == dirty.replicas.len()
+                        && dirty.replicas.iter().all(|peer| {
+                            expected(v, peer, &digest)
+                                .is_ok_and(|receipt| clean.receipts.contains(&receipt))
+                        }),
+                    "unrelated Hub completion",
+                )?;
+                return Ok(Reply::Ok {});
+            }
+            let pending = now.hub.dirty.ok_or("Hub revision changed")?;
+            if &pending != dirty {
+                // The leader committed a new receiver set before its reply
+                // was lost. Recover only that exact successor, never its
+                // predecessor's receipts. The normal retry checks it again.
+                require(
+                    pending == replacement(dirty, v.hub.revision, pending.replicas.clone())?
+                        && !pending.replicas.is_empty()
+                        && Some(pending.fence) == now.fence,
+                    "unrelated Hub replacement",
+                )?;
+                return Ok(Reply::Reserved {
+                    dirty: pending,
+                    index,
+                });
+            }
+            tracing::warn!(%error, revision = v.hub.revision, "Hub copy awaits verified receipts");
+            Ok(Reply::Ok {})
+        }
+        result => result,
     }
 }
 
+// An indexed quorum check orders this read after any committed RPC whose
+// response was lost. A follower must apply through that index before reading.
+async fn confirmed_owner(host: &Host, v: &View) -> Outcome<(View, u64)> {
+    let fence = v.fence.ok_or("Hub needs a live lease")?;
+    let budget = std::time::Duration::from_millis(v.node.raft().config().election_timeout_max);
+    let check = goat2_control::Command::PoolBrainCheck {
+        machine: v.me.clone(),
+        fence,
+        margin_ms: 0,
+        wall_ms: v.node.now_ms(),
+    };
+    let (index, reply) = tokio::time::timeout(budget, v.node.propose_or_forward(check))
+        .await
+        .map_err(|_| "unconfirmed Hub fence")?
+        .map_err(|e| e.to_string())?;
+    require(
+        matches!(reply, Response::PoolBrainFence { live: true, .. }),
+        "expired Hub fence",
+    )?;
+    v.node
+        .raft()
+        .wait(Some(budget))
+        .metrics(
+            |m| m.last_applied.is_some_and(|l| l.index() >= index),
+            "Hub fence applied",
+        )
+        .await
+        .map_err(|_| "Hub fence not yet applied")?;
+    let now = View::read(host).await?;
+    require(
+        Arc::ptr_eq(&now.node, &v.node)
+            && now.term == v.term
+            && now.leader == v.leader
+            && local_owner(&now)
+            && now.me == v.me
+            && now.hub.generation == v.hub.generation
+            && now.hub.roster_revision == v.hub.roster_revision
+            && now.fence == Some(fence),
+        "Hub authority changed while awaiting replication",
+    )?;
+    Ok((now, index))
+}
+
+async fn confirm_pending(host: &Host, v: &View) -> Outcome<()> {
+    let (now, _) = confirmed_owner(host, v).await?;
+    require(
+        now.hub.dirty == v.hub.dirty
+            && now
+                .hub
+                .dirty
+                .as_ref()
+                .is_some_and(|d| Some(d.fence) == now.fence),
+        "Hub revision changed while awaiting replication",
+    )
+}
+
 pub(super) async fn replicate(host: &Host, v: &View) -> Outcome<()> {
-    let reply = seal_once(host, v).await?;
+    let reply = if local_owner(v) && v.me != v.leader {
+        // Only a leader has caught-up metrics. Check its scoped RPC instead.
+        if leader_rpc(host, v, Request::Probe {})
+            .await
+            .and_then(expect_ok)
+            .is_err()
+        {
+            return confirm_pending(host, v).await;
+        }
+        seal_once(host, v).await?
+    } else if local_owner(v) {
+        let dirty = v.hub.dirty.as_ref().ok_or("no pending Hub write")?;
+        let replicas = reachable(host, v).await;
+        v.require_leader()?;
+        if replicas.is_empty() {
+            // Leave the committed revision dirty and the sender unsealed.
+            // A later tick must capture all local turns before certifying it.
+            confirm_pending(host, v).await?;
+            tracing::debug!(
+                revision = v.hub.revision,
+                "Hub replica unavailable, retaining dirty revision"
+            );
+            return Ok(());
+        }
+        if replicas != dirty.replicas {
+            replace_receivers(v, dirty, replicas).await?
+        } else {
+            seal_once(host, v).await?
+        }
+    } else {
+        seal_once(host, v).await?
+    };
     let Reply::Reserved { dirty, index } = reply else {
         return expect_ok(reply);
     };
-    // One bounded retry under the existing exclusive writer gate. The
-    // leader may have committed a replacement before the owner applied it.
+    // One bounded retry under the exclusive writer gate. Further churn
+    // stays pending for tick and cannot confer a clean receipt.
+    let now = applied_replacement(host, v, dirty, index).await?;
+    match seal_once(host, &now).await? {
+        Reply::Reserved { dirty, index } if local_owner(&now) => {
+            let pending = applied_replacement(host, &now, dirty, index).await?;
+            confirm_pending(host, &pending).await
+        }
+        reply => expect_ok(reply),
+    }
+}
+
+async fn applied_replacement(host: &Host, v: &View, dirty: HubDirty, index: u64) -> Outcome<View> {
+    // The leader may have committed a replacement before the owner applied it.
     v.node
         .raft()
         .wait(Some(std::time::Duration::from_secs(5)))
@@ -393,7 +621,7 @@ pub(super) async fn replicate(host: &Host, v: &View) -> Outcome<()> {
                 .is_some_and(|old| old.operation == dirty.operation && old.fence == dirty.fence),
         "stale Hub replica replacement",
     )?;
-    expect_ok(seal_once(host, &now).await?)
+    Ok(now)
 }
 
 pub(super) async fn copy(host: &Host, receipt: &HubReceipt) -> Outcome<(rank::Rank, Vec<u8>)> {

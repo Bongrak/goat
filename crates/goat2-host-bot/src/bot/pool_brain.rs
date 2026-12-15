@@ -83,6 +83,8 @@ pub use goat2_host_core::bot::pool_brain::{
 #[path = "pool_brain_auto.rs"]
 mod auto;
 use super::pool::automatic;
+#[cfg(test)]
+pub(crate) use auto::expire_permit;
 pub(crate) use auto::{PermitCache, auto_enabled, keep as keep_auto};
 pub use auto::{resume_auto, revoke_auto};
 

@@ -51,11 +51,15 @@ fn enrollment_never_accepts_a_redirect_to_another_record() {
 /// delivery and Raft stream transport are in process. Each host owns its real disk and OpenRaft.
 struct Route {
     sender: String,
-    remote: std::sync::Weak<ControlPlaneHandle>,
+    remotes: Vec<std::sync::Weak<ControlPlaneHandle>>,
 }
 impl crate::control_plane::RaftDialer for Route {
     fn dial(&self, target: u64, _addr: &str) -> crate::control_plane::RaftDialFuture {
-        let dest = self.remote.upgrade();
+        let dest = self
+            .remotes
+            .iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .find(|cp| cp.node().is_some_and(|n| n.id() == target));
         let sender = self.sender.clone();
         Box::pin(async move {
             let dest = dest
@@ -103,7 +107,7 @@ pub(crate) async fn link(a: &Host, b: &Host) -> Arc<BTreeMap<String, Host>> {
         here.control_plane().attach_transport(
             Arc::new(Route {
                 sender: who.into(),
-                remote: Arc::downgrade(&there.control_plane()),
+                remotes: vec![Arc::downgrade(&there.control_plane())],
             }),
             None,
         );
@@ -178,4 +182,273 @@ pub(crate) async fn move_home(a: &Host, b: &Host) {
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Keep Raft delivery up while the application protocol is unavailable.
+pub(crate) async fn with_unavailable_replicas(
+    hosts: &BTreeMap<String, Host>,
+    move_leader: bool,
+    exercise: impl AsyncFn(&'static str),
+) {
+    use crate::control_plane::PeerEndpoint;
+    let owner = &hosts["first"];
+    let mut locks = Vec::new();
+    for (name, host) in hosts {
+        locks.push(host.bot_services().auto_hub.transitions.lock().await);
+        host.control_plane().attach_transport(
+            Arc::new(Route {
+                sender: name.clone(),
+                remotes: hosts
+                    .values()
+                    .map(|h| Arc::downgrade(&h.control_plane()))
+                    .collect(),
+            }),
+            None,
+        );
+    }
+    let n = node(owner).unwrap();
+    let cluster = &n.lineage().id;
+    propose(
+        &n,
+        HubCommand::Assign {
+            generation: 1,
+            digest: "a".repeat(64),
+        },
+    )
+    .await
+    .unwrap();
+    let mut voters = BTreeSet::from([n.id()]);
+    for name in ["second", "third"] {
+        let id = ControlPlaneHandle::auto_node_id(cluster, name);
+        voters.insert(id);
+        propose(
+            &n,
+            HubCommand::Reserve {
+                generation: 1,
+                machine: name.into(),
+                candidate: id,
+            },
+        )
+        .await
+        .unwrap();
+        hosts[name]
+            .control_plane()
+            .adopt_learner(
+                cluster,
+                id,
+                ClusterPeerConfig::new(n.id(), "first").with_pen_node_id("first"),
+            )
+            .await
+            .unwrap();
+        owner.control_plane().peers().upsert_peer(PeerEndpoint {
+            node_id: id,
+            machine_id: name.into(),
+            pen_node_id: name.into(),
+            noise_pub: None,
+        });
+        owner.control_plane().add_learner(id, name).await.unwrap();
+        node(&hosts[name])
+            .unwrap()
+            .record_entry_format()
+            .await
+            .unwrap();
+    }
+    let challenges = n.auto_begin_voters(voters).await.unwrap().unwrap();
+    let mut receipts = BTreeMap::new();
+    for (name, challenge) in challenges {
+        let voter = node(&hosts[&name]).unwrap();
+        let receipt = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(r) = voter.auto_ack_voters("first", &challenge).await {
+                    return r;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        receipts.insert(name, receipt);
+    }
+    n.auto_finish_voters(receipts).await.unwrap();
+    assert_eq!(n.metrics_view().voters.len(), 3);
+    assert!(transfer::begin(&hosts["second"]).await.is_err());
+    // Lose a non-owner entirely. The other voter still answers Raft but
+    // cannot handle a Fleet Hub RPC (for example during a rolling upgrade).
+    hosts["third"].control_plane().shutdown().await;
+    if move_leader {
+        let second = node(&hosts["second"]).unwrap();
+        n.raft()
+            .trigger()
+            .transfer_leader(second.id())
+            .await
+            .unwrap();
+        n.raft()
+            .wait(Some(Duration::from_secs(12)))
+            .metrics(
+                |m| m.current_leader == Some(second.id()),
+                "the second desktop leads Raft",
+            )
+            .await
+            .unwrap();
+        assert_eq!(state(owner).await.unwrap().owner, "first");
+        exercise("follower owner turn").await;
+        let current = state(owner).await.unwrap();
+        assert!(current.dirty.is_some() && current.clean.is_none());
+        let dirty = current.dirty.unwrap();
+        let stale = goat2_control::state::HubDirty {
+            fence: dirty.fence + 1,
+            ..dirty.clone()
+        };
+        for (sender, command) in [
+            (current.reservations["third"], HubCommand::Dirty { dirty }),
+            (n.id(), HubCommand::Dirty { dirty: stale }),
+            (
+                n.id(),
+                HubCommand::Clean {
+                    clean: goat2_control::state::HubClean { receipts: vec![] },
+                },
+            ),
+        ] {
+            use goat2_control::{
+                ControlProposeReply, RaftReply, RaftRequest, RaftResponse, RaftRpc,
+            };
+            let response = second
+                .handle(RaftRequest {
+                    lineage: n.lineage().clone(),
+                    rpc: RaftRpc::ControlPropose {
+                        from: sender,
+                        origin: n.lineage().clone(),
+                        cmd: command.into(),
+                    },
+                })
+                .await;
+            assert!(
+                matches!(response, RaftResponse::Reply(RaftReply::ControlPropose(
+                ControlProposeReply::Rejected { reason }
+            )) if reason == "unauthorized")
+            );
+        }
+        let peers = Arc::new(hosts.clone());
+        for name in ["first", "second"] {
+            hosts[name]
+                .bot_services()
+                .auto_hub
+                .test_mesh
+                .set(TestMesh {
+                    me: name.into(),
+                    peers: Arc::downgrade(&peers),
+                })
+                .unwrap();
+        }
+        let coordinator = &owner.bot_services().auto_hub;
+        // B can certify itself but C is offline. Lose the response that
+        // carries the committed replacement, before B can certify it.
+        assert_eq!(state(owner).await.unwrap().dirty.unwrap().replicas.len(), 2);
+        *coordinator.lose_reply.lock().unwrap() = Some("Complete");
+        transfer::tick(owner).await.unwrap();
+        assert!(coordinator.lose_reply.lock().unwrap().is_none());
+        let recovered = state(&hosts["second"]).await.unwrap();
+        assert_eq!(recovered.revision, current.revision + 1);
+        let receipts = recovered.clean.unwrap().receipts;
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].replica, "second");
+        assert_eq!(receipts[0].revision, recovered.revision);
+        for kind in ["Complete", "Reserve"] {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while state(owner).await.unwrap().dirty.is_some() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            *coordinator.lose_reply.lock().unwrap() = Some(kind);
+            exercise(kind).await;
+            assert!(coordinator.lose_reply.lock().unwrap().is_none());
+            assert!(state(&hosts["second"]).await.unwrap().clean.is_some());
+        }
+        return;
+    }
+    let inputs = [
+        "initial disconnected turn",
+        "another disconnected turn",
+        "after interrupted seal",
+    ];
+    exercise(inputs[0]).await;
+    let first = state(owner).await.unwrap();
+    assert!(first.dirty.is_some() && first.clean.is_none());
+    exercise(inputs[1]).await;
+    assert_eq!(state(owner).await.unwrap().revision, first.revision);
+    transfer::interrupt_seal(owner).await;
+    exercise(inputs[2]).await;
+    let dirty = state(owner).await.unwrap();
+    assert!(dirty.revision > first.revision);
+    assert!(dirty.dirty.is_some() && dirty.clean.is_none());
+    assert!(transfer::switch(owner, "second", true).await.is_err());
+    let peers = Arc::new(hosts.clone());
+    owner
+        .bot_services()
+        .auto_hub
+        .test_mesh
+        .set(TestMesh {
+            me: "first".into(),
+            peers: Arc::downgrade(&peers),
+        })
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            if transfer::tick(owner).await.is_ok() && state(owner).await.unwrap().clean.is_some() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("returning receivers certify the pending revision");
+    let clean = state(owner).await.unwrap();
+    assert!(clean.dirty.is_none());
+    let receipts = clean.clean.unwrap().receipts;
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].replica, "second");
+    let body = transfer::replica_bytes(&hosts["second"], &receipts[0]).await;
+    for input in inputs {
+        assert!(
+            body.windows(input.len())
+                .any(|chunk| chunk == input.as_bytes())
+        );
+    }
+
+    let coordinator = &owner.bot_services().auto_hub;
+    *coordinator.lose_reply.lock().unwrap() = Some("Acknowledge");
+    exercise("lost acknowledgment").await;
+    // The follower can still be applying Dirty at the first seal attempt.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while coordinator.lose_reply.lock().unwrap().is_some() {
+            transfer::tick(owner).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("receiver stored the copy and lost the ack");
+    let pending = state(owner).await.unwrap();
+    assert!(pending.dirty.is_some() && pending.clean.is_none());
+}
+
+pub(crate) async fn expire_during_seal(
+    host: &Host,
+    thread: &goat2_contracts::ThreadId,
+    send: impl Future<Output = ()>,
+) {
+    let seal = transfer::hold_seal(host);
+    pool_brain::set_permit(host, thread, None);
+    let expire = async {
+        while !pool_brain::expire_permit(host, thread) {
+            tokio::task::yield_now().await;
+        }
+        drop(seal);
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(send, expire);
+    })
+    .await
+    .unwrap();
 }
