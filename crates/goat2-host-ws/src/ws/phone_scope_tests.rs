@@ -3,9 +3,14 @@
 //! `apps/server/src/voiceTranscription.ts:446`), and project script edits need `settings:write`.
 
 use super::*;
+use crate::speech::realtime::byok::{ByokRealtimeBroker, ByokRealtimeError, ByokSessionRequest};
 use crate::speech::{
     AccelerationPreference, AccelerationStateMachine, ActiveAccelerator, SpeechBackend,
     SpeechBackendError, SpeechSessionConfig,
+};
+use goat2_contracts::{
+    LiveV2Capabilities, LiveV2Started, LiveV2Transport, LiveVoiceByokHandshake,
+    LiveVoiceByokProvider,
 };
 use serde_json::json;
 
@@ -312,8 +317,16 @@ fn only_a_listed_reader_can_request_the_hub_roster() {
     assert!(!session.frame_allowed(&list));
 }
 
-#[tokio::test]
-async fn phone_speech_routes_need_the_operate_scope_and_owners_keep_them() {
+struct PhoneSpeechServer {
+    addr: std::net::SocketAddr,
+    phones: Arc<Phones>,
+    gate: PhoneGate,
+    speech: Arc<SpeechService>,
+    _server: AbortOnDrop,
+    _dir: tempfile::TempDir,
+}
+
+async fn phone_speech_server() -> PhoneSpeechServer {
     let phones = Arc::new(Phones::in_memory());
     phones.add_phone_for_test(OWNER.0, OWNER.1);
     phones.add_phone_with_grant_for_test(
@@ -330,11 +343,20 @@ async fn phone_speech_routes_need_the_operate_scope_and_owners_keep_them() {
     );
     let clients: std::collections::HashMap<&'static str, Arc<PhoneDeliveryClient>> = [
         ("owner", client(OWNER.0, OWNER.1, false)),
+        ("wrong-key", client(OWNER.0, OPERATOR.1, false)),
         ("reader", client(READER.0, READER.1, false)),
         ("operator", client(OPERATOR.0, OPERATOR.1, false)),
         (
             "verified",
             client("web-acct:0123456789abcdef", VERIFIED_KEY, true),
+        ),
+        (
+            "verified-new-key",
+            client("web-acct:0123456789abcdef", OWNER.1, true),
+        ),
+        (
+            "verified-other-id",
+            client("web-acct:fedcba9876543210", VERIFIED_KEY, true),
         ),
     ]
     .into_iter()
@@ -360,14 +382,18 @@ async fn phone_speech_routes_need_the_operate_scope_and_owners_keep_them() {
         Arc::new(NullSpeechBackend),
         AccelerationStateMachine::new(AccelerationPreference::Cpu, false, "cpu"),
     );
+    speech
+        .live_voice()
+        .set_byok_broker(Arc::new(PhoneLiveBroker));
     let services = PhoneServices {
-        speech: Some(speech),
+        speech: Some(speech.clone()),
         ..PhoneServices::default()
     };
+    let gate = PhoneGate::new();
     let router = phone_router_with_services(
         host,
-        phones,
-        PhoneGate::new(),
+        phones.clone(),
+        gate.clone(),
         WsOptions::default(),
         services,
     )
@@ -392,6 +418,20 @@ async fn phone_speech_routes_need_the_operate_scope_and_owners_keep_them() {
     let srv = tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
+    PhoneSpeechServer {
+        addr,
+        phones,
+        gate,
+        speech,
+        _server: AbortOnDrop(srv),
+        _dir: tmp,
+    }
+}
+
+#[tokio::test]
+async fn phone_speech_routes_need_the_operate_scope_and_owners_keep_them() {
+    let server = phone_speech_server().await;
+    let addr = server.addr;
     let http = reqwest::Client::new();
 
     let prewarm = |who: &'static str| {
@@ -545,7 +585,233 @@ async fn phone_speech_routes_need_the_operate_scope_and_owners_keep_them() {
         .status(),
         reqwest::StatusCode::OK
     );
-    srv.abort();
+}
+
+struct PhoneLiveBroker;
+
+#[async_trait::async_trait]
+impl ByokRealtimeBroker for PhoneLiveBroker {
+    fn configured_providers(&self) -> Vec<LiveVoiceByokProvider> {
+        vec![LiveVoiceByokProvider::Openai]
+    }
+
+    async fn negotiate(
+        &self,
+        _request: ByokSessionRequest,
+    ) -> Result<LiveVoiceByokHandshake, ByokRealtimeError> {
+        Ok(LiveVoiceByokHandshake::WebrtcSdp {
+            sdp_answer: "v=0\r\na=phone-answer\r\n".into(),
+        })
+    }
+}
+
+impl PhoneSpeechServer {
+    async fn start_v2(&self, who: &str) -> LiveV2Started {
+        let response = reqwest::Client::new()
+            .post(format!("http://{}/api/speech/live/v2/sessions", self.addr))
+            .header("x-test-phone", who)
+            .json(&json!({
+                "targetRef": "thread:thr-mobile-live",
+                "media": {"kind":"openai_webrtc", "offer":"v=0\r\na=phone-offer\r\n"}
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        response.json().await.unwrap()
+    }
+
+    fn ws_v2(&self, who: &'static str, id: &str) -> axum::http::Request<()> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://{}/ws/speech/live/v2/{id}", self.addr)
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("x-test-phone", who.parse().unwrap());
+        request
+    }
+
+    async fn expect_ws_denied(&self, who: &'static str, id: &str, status: StatusCode) {
+        use tokio_tungstenite::tungstenite::Error;
+        let result = tokio_tungstenite::connect_async(self.ws_v2(who, id)).await;
+        let Err(Error::Http(response)) = result else {
+            panic!("expected HTTP rejection for {who}");
+        };
+        assert_eq!(response.status(), status);
+    }
+
+    async fn attach_owner(
+        &self,
+        started: &LiveV2Started,
+    ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>
+    {
+        use futures_util::StreamExt;
+        let request = self.ws_v2("owner", started.session_id.as_str());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .unwrap()
+            .expect("initial snapshot")
+            .unwrap();
+        let frame: goat2_contracts::LiveV2ServerFrame =
+            serde_json::from_str(first.to_text().unwrap()).unwrap();
+        assert_eq!(frame.session_id, started.session_id);
+        assert!(matches!(
+            frame.payload,
+            goat2_contracts::LiveV2Payload::Snapshot(_)
+        ));
+        assert!(
+            self.phones
+                .rows()
+                .iter()
+                .any(|p| p.id == OWNER.0 && p.connected)
+        );
+        socket
+    }
+
+    async fn wait_for_teardown(&self) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while self.speech.live_voice().active_session_count() != 0
+                || self.gate.closed.receiver_count() != 0
+                || self.phones.rows().iter().any(|p| p.connected)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("call, grant watchers and connection guard released");
+    }
+}
+
+#[tokio::test]
+async fn phone_live_v2_requires_a_current_speech_grant_on_all_routes() {
+    let server = phone_speech_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{}/api/speech/live/v2", server.addr);
+    for who in ["reader", "wrong-key"] {
+        for request in [
+            http.get(format!("{base}/capabilities")),
+            http.post(format!("{base}/sessions")).body("{}"),
+        ] {
+            let response = request.header("x-test-phone", who).send().await.unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+        server
+            .expect_ws_denied(who, "unknown", StatusCode::FORBIDDEN)
+            .await;
+    }
+    for who in ["operator", "owner", "verified"] {
+        let response = http
+            .get(format!("{base}/capabilities"))
+            .header("x-test-phone", who)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let caps: LiveV2Capabilities = response.json().await.unwrap();
+        assert!(caps.transports.contains(&LiveV2Transport::OpenaiWebrtc));
+    }
+}
+
+#[tokio::test]
+async fn phone_live_v2_revocation_interrupts_an_unfinished_post_body() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let server = phone_speech_server().await;
+    let mut stream = tokio::net::TcpStream::connect(server.addr).await.unwrap();
+    stream
+        .write_all(
+            concat!(
+                "POST /api/speech/live/v2/sessions HTTP/1.1\r\n",
+                "Host: localhost\r\nx-test-phone: owner\r\nContent-Length: 2\r\n\r\n{"
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while server.gate.closed.receiver_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+        server.gate.close_all();
+        let mut status = String::new();
+        BufReader::new(stream).read_line(&mut status).await.unwrap();
+        assert!(status.starts_with("HTTP/1.1 403 "));
+    })
+    .await
+    .expect("revocation must not wait for the rest of the body");
+    server.wait_for_teardown().await;
+}
+
+#[tokio::test]
+async fn phone_live_v2_wrong_device_cannot_consume_attachment_and_gate_closes_the_call() {
+    let server = phone_speech_server().await;
+    let started = server.start_v2("owner").await;
+    let id = started.session_id.as_str();
+    server
+        .expect_ws_denied("operator", id, StatusCode::NOT_FOUND)
+        .await;
+    server
+        .expect_ws_denied("verified", id, StatusCode::NOT_FOUND)
+        .await;
+    let _socket = server.attach_owner(&started).await;
+    server.gate.close_all();
+    server.wait_for_teardown().await;
+    server
+        .expect_ws_denied("owner", id, StatusCode::SERVICE_UNAVAILABLE)
+        .await;
+}
+
+#[tokio::test]
+async fn phone_live_v2_verified_clients_must_match_both_device_and_key() {
+    let server = phone_speech_server().await;
+    let started = server.start_v2("verified").await;
+    for who in ["verified-new-key", "verified-other-id"] {
+        server
+            .expect_ws_denied(who, started.session_id.as_str(), StatusCode::NOT_FOUND)
+            .await;
+    }
+    server.gate.close_all();
+    server.wait_for_teardown().await;
+}
+
+#[tokio::test]
+async fn phone_live_v2_scope_loss_before_attachment_reaps_the_call_even_if_regranted() {
+    let server = phone_speech_server().await;
+    let started = server.start_v2("operator").await;
+    assert_eq!(server.speech.live_voice().active_session_count(), 1);
+    assert!(!server.phones.rows().iter().any(|p| p.connected));
+    server.phones.add_phone_with_grant_for_test(
+        OPERATOR.0,
+        OPERATOR.1,
+        PhoneTrustLevel::Owner,
+        vec!["orchestration:read".into()],
+    );
+    server.wait_for_teardown().await;
+    server.phones.add_phone_for_test(OPERATOR.0, OPERATOR.1);
+    server
+        .expect_ws_denied(
+            "operator",
+            started.session_id.as_str(),
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn phone_live_v2_noise_key_replacement_revokes_an_attached_call() {
+    let server = phone_speech_server().await;
+    let started = server.start_v2("owner").await;
+    let id = started.session_id.as_str();
+    let _socket = server.attach_owner(&started).await;
+    server.phones.add_phone_for_test(OWNER.0, OPERATOR.1);
+    server.wait_for_teardown().await;
+    server
+        .expect_ws_denied("owner", id, StatusCode::FORBIDDEN)
+        .await;
+    server
+        .expect_ws_denied("wrong-key", id, StatusCode::NOT_FOUND)
+        .await;
 }
 
 #[tokio::test]
@@ -860,6 +1126,9 @@ async fn temporary_web_session_is_strictly_read_only_across_ws_and_http_and_revo
         ("POST", "/api/account/delete"),
         ("POST", PHONE_VOICE_PREWARM_PATH),
         ("POST", PHONE_VOICE_TRANSCRIBE_PATH),
+        ("GET", "/api/speech/live/v2/capabilities"),
+        ("POST", "/api/speech/live/v2/sessions"),
+        ("GET", "/ws/speech/live/v2/unknown"),
     ] {
         let req = match method {
             "GET" => http.get(format!("http://{addr}{path}")),
@@ -933,5 +1202,228 @@ fn phones_read_the_appearance_and_answer_a_review_only_under_their_scopes() {
             PhoneFramePolicy::LocalUiOnly
         );
         assert!(!phone_frame_allowed_for_scopes(&desktop_only, &full));
+    }
+}
+
+mod live_port {
+    use super::*;
+    use crate::speech::live_action::*;
+    use goat2_contracts::{
+        LiveV2Code, LiveV2Features, LiveV2Id, LiveV2Input, LiveV2Scope, LiveV2Work, LiveV2WorkState,
+    };
+    use goat2_host_mesh::caller_authority::{self, CallerAuthority, CallerOrigin};
+    use std::sync::Mutex;
+    use tokio::time::timeout;
+
+    #[derive(Default)]
+    struct TestPort {
+        calls: Mutex<Vec<(String, bool)>>,
+        authority: Mutex<Option<CallerAuthority>>,
+        updates: Mutex<Option<mpsc::Sender<LiveUpdate>>>,
+        ended: Mutex<Option<LivePrincipal>>,
+    }
+    impl TestPort {
+        fn record(&self, name: &str) {
+            let scoped = caller_authority::current().is_some()
+                && caller_authority::origin() == CallerOrigin::Remote;
+            self.calls
+                .lock()
+                .unwrap()
+                .push((name.to_owned(), scoped && caller_authority::still_allowed()));
+        }
+    }
+    #[async_trait::async_trait]
+    impl LiveActionPort for TestPort {
+        async fn resolve(
+            &self,
+            principal: &LivePrincipal,
+            revision: u32,
+            target: &LiveV2Id,
+        ) -> LiveResult<LiveScope> {
+            self.record("resolve");
+            Ok(LiveScope {
+                principal: principal.clone(),
+                revision,
+                selected: target.clone(),
+                target: target.clone(),
+                host: LiveV2Id::new("local").unwrap(),
+                project: None,
+                kind: LiveV2Scope::Thread,
+            })
+        }
+        async fn authorize(&self, _: &LiveScope, _: LivePermission) -> LiveResult<()> {
+            self.record("authorize");
+            Ok(())
+        }
+        async fn capabilities(&self, _: &LiveScope) -> LiveResult<LiveV2Features> {
+            self.record("capabilities");
+            Ok(LiveV2Features {
+                work_scopes: vec![LiveV2Scope::Thread],
+                can_type: false,
+                can_save_summary: false,
+                observations: vec![],
+                playback_feedback: false,
+            })
+        }
+        async fn subscribe(&self, _: &LiveScope) -> LiveResult<LiveSubscription> {
+            self.record("subscribe");
+            let (tx, rx) = LiveSubscription::channel();
+            *self.updates.lock().unwrap() = Some(tx);
+            Ok(rx)
+        }
+        async fn read(&self, _: &LiveScope, _: LiveRead) -> LiveResult<LiveV2Work> {
+            panic!("read proposals use propose")
+        }
+        async fn propose(
+            &self,
+            scope: &LiveScope,
+            event: &LiveV2Id,
+            goal: &LiveV2Input,
+        ) -> LiveResult<LiveV2Work> {
+            tokio::task::yield_now().await;
+            self.record(goal.as_str());
+            *self.authority.lock().unwrap() = caller_authority::current();
+            Ok(LiveV2Work {
+                job_id: event.clone(),
+                revision: 1,
+                state: LiveV2WorkState::Proposed,
+                target_ref: scope.target.clone(),
+                title: goal.clone(),
+                activity: None,
+                summary: None,
+                links: vec![],
+                request_id: None,
+                actions: vec![],
+                notice_id: None,
+                result_code: None,
+            })
+        }
+        async fn decide(
+            &self,
+            _: &LiveScope,
+            _: &LiveV2Id,
+            _: &LiveV2Id,
+            _: bool,
+        ) -> LiveResult<LiveV2Work> {
+            Err(LiveV2Code::NotAllowed)
+        }
+        async fn cancel(
+            &self,
+            _: &LiveScope,
+            _: &LiveV2Id,
+            _: &LiveV2Id,
+        ) -> LiveResult<LiveV2Work> {
+            Err(LiveV2Code::NotAllowed)
+        }
+        async fn disconnect(&self, p: &LivePrincipal) {
+            self.record("disconnect");
+            *self.ended.lock().unwrap() = Some(p.clone());
+        }
+    }
+
+    #[tokio::test]
+    async fn phone_live_authority_follows_spawned_proposals_and_revokes_on_read_loss() {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        let server = phone_speech_server().await;
+        let port = Arc::new(TestPort::default());
+        assert!(server.speech.attach_live_action_port(port.clone()).is_ok());
+        let started = server.start_v2("owner").await;
+        use goat2_contracts::{LiveV2Notice, LiveV2Payload, LiveV2ServerFrame};
+        let mut socket = server.attach_owner(&started).await;
+        for (n, path) in [
+            "thread.list",
+            "repo.map",
+            "host.status",
+            "memory.search",
+            "pull_request.list",
+            "device.screenshot",
+            "mcp_server.list",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let frame = json!({"sessionId":started.session_id,"epoch":started.epoch,"scopeRevision":1,"clientEventId":format!("event-{n}"),
+                "kind":"provider_event","args":{"type":"tool_proposal","targetRef":"thread:thr-mobile-live","goal":path,"callId":format!("call-{n}")}});
+            socket.send(Message::text(frame.to_string())).await.unwrap();
+            let msg = timeout(Duration::from_secs(3), socket.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let frame = LiveV2ServerFrame::decode(&msg.into_data()).unwrap();
+            let LiveV2Payload::Work(mut work) = frame.payload else {
+                panic!("expected a work proposal")
+            };
+            assert_eq!(work.state, LiveV2WorkState::Proposed);
+            assert_eq!(work.title.as_str(), path);
+            if path == "host.status" {
+                // Only a port update may mark this proposal successful.
+                let updates = port.updates.lock().unwrap().clone().unwrap();
+                work.revision += 1;
+                work.state = LiveV2WorkState::Succeeded;
+                updates.send(LiveUpdate::Work(work.clone())).await.unwrap();
+                let notice = LiveV2Notice {
+                    notice_id: LiveV2Id::new("notice").unwrap(),
+                    job_id: work.job_id.clone(),
+                    text: LiveV2Input::new("status ready").unwrap(),
+                };
+                updates
+                    .send(LiveUpdate::Notice(notice.clone()))
+                    .await
+                    .unwrap();
+                for n in 0..2 {
+                    let data = timeout(Duration::from_secs(3), socket.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .into_data();
+                    let payload = LiveV2ServerFrame::decode(&data).unwrap().payload;
+                    if n == 0 {
+                        assert_eq!(payload, LiveV2Payload::Work(work.clone()));
+                    } else {
+                        assert!(
+                            matches!(payload, LiveV2Payload::Snapshot(s) if s.notices.as_slice() == std::slice::from_ref(&notice) && s.jobs.contains(&work))
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            port.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(_, allowed)| *allowed)
+        );
+        let authority = port
+            .authority
+            .lock()
+            .unwrap()
+            .take()
+            .expect("scoped proposal");
+        server.phones.add_phone_with_grant_for_test(
+            OWNER.0,
+            OWNER.1,
+            PhoneTrustLevel::Owner,
+            vec!["orchestration:operate".into()],
+        );
+        assert!(
+            !authority
+                .clone()
+                .sync_scope(caller_authority::still_allowed)
+        );
+        server.wait_for_teardown().await;
+        assert!(port.updates.lock().unwrap().as_ref().unwrap().is_closed());
+        let principal = port.ended.lock().unwrap().clone().unwrap();
+        assert_eq!(principal.subject.as_str(), format!("phone:{}", OWNER.0));
+        assert_eq!(principal.session, started.session_id);
+        assert_eq!(
+            port.calls.lock().unwrap().last(),
+            Some(&("disconnect".to_owned(), false))
+        );
+        server.phones.add_phone_for_test(OWNER.0, OWNER.1);
+        assert!(!authority.sync_scope(caller_authority::still_allowed));
     }
 }

@@ -4,17 +4,23 @@
 //! `require_paired_phone` (Pen 2 Noise proof + `Phones::lists`) and
 //! `require_phone_speech_scope` (`orchestration:operate`).
 //!
-//! Paired phone sessions always run with `remote_audio = Some(true)` so a mobile call
-//! never contends with the host machine's local hardware microphone capture lock, and
-//! every WebSocket attaches `spawn_phone_cancel_watcher` so phone revocation or
-//! `PhoneGate` closure stops the host Live Voice session immediately.
+//! Live v2 additionally requires orchestration:read for the action stream.
+//! A mobile call uses remote audio. V1 watches the socket, while v2 starts watching
+//! the grant at POST so revocation also covers negotiation and the wait for attachment.
 
+use crate::speech::live_action::{
+    LiveActionPort, LivePermission, LivePrincipal, LiveRead, LiveResult, LiveScope,
+    LiveSubscription,
+};
 use axum::extract::Query;
+use goat2_contracts::{LiveV2Code, LiveV2Features, LiveV2Id, LiveV2Input, LiveV2Work};
 use goat2_contracts::{LiveVoiceBargeInRequest, LiveVoiceSessionStartRequest};
+use goat2_host_mesh::caller_authority::{self, CallerAuthority, CallerOrigin};
 use serde::Deserialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::speech::realtime::{
-    MAX_LIVE_CONTROL_BODY_BYTES, map_live_error, run_live_ws_with_cancel,
+    MAX_LIVE_CONTROL_BODY_BYTES, map_live_error, run_live_ws_with_cancel, v2,
 };
 
 use super::*;
@@ -33,13 +39,244 @@ fn live_json_error(status: StatusCode, code: &'static str, message: impl Into<St
         .into_response()
 }
 
+fn speech_unavailable() -> Response {
+    live_json_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "speech_unavailable",
+        "Speech service is not available on this host.",
+    )
+}
+
+pub(super) async fn phone_live_v2_capabilities(
+    State(app): State<PhoneApp>,
+    ConnectInfo(PhoneAddr(delivery)): ConnectInfo<PhoneAddr>,
+) -> Response {
+    if !live_allowed(&app.phones, &delivery) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(service) = app.services.speech.as_ref() else {
+        return speech_unavailable();
+    };
+    axum::Json(v2::capabilities(service)).into_response()
+}
+
+// Task locals do not cross the actor's Tokio spawns. Bind authority to this
+// call's port so even a later decision or scope switch re-enters the grant.
+struct PhoneLivePort {
+    port: Arc<dyn LiveActionPort>,
+    authority: CallerAuthority,
+    active: Arc<AtomicBool>,
+}
+
+fn live_allowed(phones: &Phones, delivery: &PhoneDeliveryClient) -> bool {
+    matches!(delivery, PhoneDeliveryClient::Client(_))
+        && delivery_session_grant(phones, delivery).is_some_and(|(_, scopes)| {
+            scopes.iter().any(|scope| scope == PHONE_SPEECH_SCOPE)
+                && scopes.iter().any(|scope| scope == "orchestration:read")
+        })
+}
+
+impl PhoneLivePort {
+    fn new(
+        port: Arc<dyn LiveActionPort>,
+        app: &PhoneApp,
+        delivery: Arc<PhoneDeliveryClient>,
+    ) -> Self {
+        let gate = app.gate.clone();
+        let phones = app.phones.clone();
+        let active = Arc::new(AtomicBool::new(true));
+        let live = active.clone();
+        let authority = CallerAuthority::new(move || {
+            live.load(Ordering::Acquire) && !gate.is_closed() && live_allowed(&phones, &delivery)
+        });
+        Self {
+            port,
+            authority,
+            active,
+        }
+    }
+
+    async fn run<T>(&self, operation: impl Future<Output = LiveResult<T>>) -> LiveResult<T> {
+        let checked = async {
+            if !caller_authority::still_allowed() {
+                return Err(LiveV2Code::Revoked);
+            }
+            let result = operation.await;
+            if !caller_authority::still_allowed() {
+                return Err(LiveV2Code::Revoked);
+            }
+            result
+        };
+        caller_authority::with_origin(CallerOrigin::Remote, self.authority.clone().scope(checked))
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl LiveActionPort for PhoneLivePort {
+    async fn resolve(
+        &self,
+        principal: &LivePrincipal,
+        revision: u32,
+        target: &LiveV2Id,
+    ) -> LiveResult<LiveScope> {
+        self.run(self.port.resolve(principal, revision, target))
+            .await
+    }
+    async fn authorize(&self, scope: &LiveScope, permission: LivePermission) -> LiveResult<()> {
+        self.run(self.port.authorize(scope, permission)).await
+    }
+    async fn capabilities(&self, scope: &LiveScope) -> LiveResult<LiveV2Features> {
+        self.run(self.port.capabilities(scope)).await
+    }
+    async fn subscribe(&self, scope: &LiveScope) -> LiveResult<LiveSubscription> {
+        self.run(self.port.subscribe(scope)).await
+    }
+    async fn read(&self, scope: &LiveScope, request: LiveRead) -> LiveResult<LiveV2Work> {
+        self.run(self.port.read(scope, request)).await
+    }
+    async fn propose(
+        &self,
+        scope: &LiveScope,
+        event: &LiveV2Id,
+        goal: &LiveV2Input,
+    ) -> LiveResult<LiveV2Work> {
+        self.run(self.port.propose(scope, event, goal)).await
+    }
+    async fn decide(
+        &self,
+        scope: &LiveScope,
+        event: &LiveV2Id,
+        request: &LiveV2Id,
+        approve: bool,
+    ) -> LiveResult<LiveV2Work> {
+        self.run(self.port.decide(scope, event, request, approve))
+            .await
+    }
+    async fn cancel(
+        &self,
+        scope: &LiveScope,
+        event: &LiveV2Id,
+        job: &LiveV2Id,
+    ) -> LiveResult<LiveV2Work> {
+        self.run(self.port.cancel(scope, event, job)).await
+    }
+    async fn save_summary(
+        &self,
+        scope: &LiveScope,
+        event: &LiveV2Id,
+        summary: &LiveV2Input,
+    ) -> LiveResult<()> {
+        self.run(self.port.save_summary(scope, event, summary))
+            .await
+    }
+    async fn disconnect(&self, principal: &LivePrincipal) {
+        // Revocation must invalidate outstanding checks, and must never
+        // suppress cleanup of pending observations or approvals.
+        self.active.store(false, Ordering::Release);
+        caller_authority::with_origin(
+            CallerOrigin::Remote,
+            self.authority
+                .clone()
+                .scope(self.port.disconnect(principal)),
+        )
+        .await;
+    }
+}
+
+/// Subscribe before rechecking the live grant. For a listed phone, session_grant
+/// checks membership and the exact Noise key under the same lock as the scopes.
+fn phone_live_v2_access(
+    app: &PhoneApp,
+    delivery: Arc<PhoneDeliveryClient>,
+    socket: bool,
+) -> Result<(v2::Owner, watch::Receiver<bool>), StatusCode> {
+    let PhoneDeliveryClient::Client(client) = delivery.as_ref() else {
+        return Err(StatusCode::FORBIDDEN);
+    };
+    let phones = app.phones.clone();
+    let mut gate = app.gate.subscribe();
+    let mut membership = phones.watch_membership();
+    if *gate.borrow() {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    if !live_allowed(&phones, &delivery) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let guard = if socket && !client.account_verified {
+        Some(
+            phones
+                .connect(&client.id, &client.noise_pub)
+                .ok_or(StatusCode::FORBIDDEN)?,
+        )
+    } else {
+        None
+    };
+    let owner = v2::Owner::phone(&client.id, &client.noise_pub);
+    let (tx, rx) = watch::channel(false);
+    // The actor retains the receiver after POST. A rejected start or upgrade
+    // drops it immediately, and a successful upgrade keeps the guard until teardown.
+    tokio::spawn(async move {
+        let _guard = guard;
+        loop {
+            tokio::select! {
+                _ = tx.closed() => return,
+                _ = gate.changed() => break,
+                result = membership.changed() => {
+                    if result.is_err() || !live_allowed(&phones, &delivery) {
+                        break;
+                    }
+                }
+            }
+        }
+        tx.send_replace(true);
+        tx.closed().await;
+    });
+    Ok((owner, rx))
+}
+
+pub(super) async fn phone_live_v2_start(
+    State(app): State<PhoneApp>,
+    ConnectInfo(PhoneAddr(delivery)): ConnectInfo<PhoneAddr>,
+    body: Body,
+) -> Response {
+    let Some(service) = app.services.speech.clone() else {
+        return speech_unavailable();
+    };
+    let (owner, mut cancel) = match phone_live_v2_access(&app, delivery.clone(), false) {
+        Ok(access) => access,
+        Err(status) => return status.into_response(),
+    };
+    // start_http handles cancellation during negotiation. Also interrupt a
+    // stalled upload before it can finish reading the request body.
+    tokio::select! {
+        biased;
+        response = v2::start_http(service, owner, body, Some(cancel.clone()), |port| {
+            Arc::new(PhoneLivePort::new(port, &app, delivery))
+        }) => response,
+        _ = cancel.changed() => StatusCode::FORBIDDEN.into_response(),
+    }
+}
+
+pub(super) async fn phone_live_v2_upgrade(
+    State(app): State<PhoneApp>,
+    ConnectInfo(PhoneAddr(delivery)): ConnectInfo<PhoneAddr>,
+    Path(session_id): Path<String>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let Some(service) = app.services.speech.clone() else {
+        return speech_unavailable();
+    };
+    let (owner, cancel) = match phone_live_v2_access(&app, delivery, true) {
+        Ok(access) => access,
+        Err(status) => return status.into_response(),
+    };
+    v2::upgrade(service, owner, session_id, ws, Some(cancel))
+}
+
 pub(super) async fn phone_live_capabilities(State(app): State<PhoneApp>) -> Response {
     let Some(service) = app.services.speech.as_ref() else {
-        return live_json_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "speech_unavailable",
-            "Speech service is not available on this host.",
-        );
+        return speech_unavailable();
     };
     axum::Json(service.live_voice().capabilities(service)).into_response()
 }
