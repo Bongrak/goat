@@ -1,14 +1,25 @@
 import { Suspense, lazy, useState, type ReactNode } from "react";
-import type { ThreadCard } from "@goat2/contracts-rs";
+import type { LogLine, ThreadCard } from "@goat2/contracts-rs";
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
 import { useOptionalHostClient } from "../host/HostProvider.tsx";
 import { useHostCapability } from "../host/hostCapabilityHook.ts";
-import { codexHooksBannerItem } from "./codexHooksBannerItem.tsx";
-import { useCodexHooks } from "./store.ts";
+import { codexHooksBannerItem, codexHooksLoadFailedBannerItem } from "./codexHooksBannerItem.tsx";
+import { signalCodexHooksRefresh, useCodexHooks } from "./store.ts";
 
 const LazyCodexHookReviewModal = lazy(() => import("./CodexHookReviewModal.tsx"));
 
+/** How many hook refusals for missing approval ("hook approval required", Codex 0.178) the thread shows: each new one
+ * makes the banner list again, so a plugin that changed while GOAT runs is offered for review without a reload. */
+export const codexHooksRefreshSignal = (lines: ReadonlyArray<LogLine>): string =>
+  String(
+    lines.filter(
+      (line) => line.type === "item.completed" && "message" in line.item && /hook approval required/i.test(String(line.item.message)),
+    ).length,
+  );
+
 export interface CodexHooksBannerHookInput {
+  /** Changes when the thread shows another Codex hook refused for missing approval: the banner lists again. */
+  readonly refreshSignal: string;
   readonly threadId: string;
   readonly card: ThreadCard;
   readonly resolvedProviderDriver: string | { readonly acpRegistry: { readonly agentId: string } } | null | undefined;
@@ -47,6 +58,7 @@ export function useCodexHooksBanner(input: CodexHooksBannerHookInput): CodexHook
     : null;
 
   const hooksState = useCodexHooks(client, scope, enabled);
+  if (client && scope) signalCodexHooksRefresh(client, scope, input.refreshSignal);
   const result = hooksState.snapshot.result;
   const shouldShow =
     enabled &&
@@ -55,6 +67,7 @@ export function useCodexHooksBanner(input: CodexHooksBannerHookInput): CodexHook
     result.bypassHookTrust !== true &&
     hooksState.pendingBannerHooks.length > 0 &&
     !hooksState.isBannerDismissed;
+  const loadError = enabled && input.refreshSignal !== "0" && result === null ? hooksState.snapshot.error : null;
 
   const bannerItem = shouldShow
     ? codexHooksBannerItem({
@@ -69,7 +82,9 @@ export function useCodexHooksBanner(input: CodexHooksBannerHookInput): CodexHook
         onReview: () => setModalOpen(true),
         onDismiss: () => hooksState.dismissBanner(),
       })
-    : null;
+    : loadError
+      ? codexHooksLoadFailedBannerItem(input.threadId, loadError, () => void hooksState.reload())
+      : null;
 
   const modal =
     modalOpen && hooksState.pendingReviewHooks.length > 0 ? (

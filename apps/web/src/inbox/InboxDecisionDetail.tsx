@@ -27,6 +27,7 @@ import { dockRequests } from "../dock/requests.ts";
 import { inboxCardRows, type InboxCardRow } from "./feed";
 import { DecisionCardBody } from "./InboxDecisionCard";
 import { ApprovalCardBody, HandoffCardBody, QuestionCardBody } from "./InboxRequestCards";
+import { CodexHooksInboxPanel, codexHooksInboxTarget } from "../codexHooks/CodexHooksInboxPanel.tsx";
 import {
   buildInboxEntries,
   decisionAge,
@@ -167,19 +168,34 @@ function SelectedItemDetail({
     decisionFreeText: live.decisionFreeText !== false,
   });
 
+  const codexHooks =
+    item.kind === "approval"
+      ? codexHooksInboxTarget({
+          threadId: meta.threadId,
+          machine: meta.machine,
+          card,
+          requestId: meta.requestId,
+          hostRequestKind: meta.hostItem?.pending?.approval?.kind,
+          liveApprovals: effectiveDock?.approvals ?? [],
+          summary: item.request.detail ?? meta.hostItem?.title,
+          truncated: meta.truncated,
+        })
+      : null;
+
   const submitToHost = async (
     body:
       | { readonly outcome: string }
       | { readonly outcome: "answered"; readonly answers: Record<string, string | string[]> }
       | { readonly outcome: "answered"; readonly text: string }
       | { readonly outcome: "decided"; readonly optionId: string },
+    requestIdOverride?: string,
   ) => {
     if (submitting) return;
     setSubmitting(true);
     setError(null);
     const result = await resolveInboxSubmission({
       threadId: meta.threadId,
-      requestId: decisionView?.requestId ?? meta.requestId,
+      requestId: requestIdOverride ?? decisionView?.requestId ?? meta.requestId,
       machine: meta.machine,
       body,
       hostClient,
@@ -288,6 +304,18 @@ function SelectedItemDetail({
               onSubmit={(body) => submitToHost(body)}
               onSkip={() => onSkip(item.id)}
               onOpenThread={() => onOpenThread(meta.threadId)}
+            />
+          ) : item.kind === "approval" && codexHooks ? (
+            <CodexHooksInboxPanel
+              key={item.id}
+              target={codexHooks}
+              requestId={codexHooks.requestId ?? meta.requestId}
+              createdAt={item.createdAt}
+              nowMs={nowMs}
+              submitting={submitting}
+              onDecline={() => {
+                if (codexHooks.requestId !== null) void submitToHost({ outcome: "decline" }, codexHooks.requestId);
+              }}
             />
           ) : item.kind === "approval" ? (
             <ApprovalCardBody

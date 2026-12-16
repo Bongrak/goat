@@ -20,7 +20,10 @@ export const ComposerPendingApprovalPanel = memo(function ComposerPendingApprova
   pendingCount,
   className,
 }: ComposerPendingApprovalPanelProps) {
-  const Detail = approval.requestKind === "mcp-elicitation" ? "span" : "code";
+  // GOAT 2: the Codex engine's hook trust notice reads as an app permission; its prompt names the hooks.
+  const hooks = String(approval.requestKind) === "codex-hooks";
+  const permission = hooks || approval.requestKind === "permission";
+  const Detail = hooks || approval.requestKind === "mcp-elicitation" ? "span" : "code";
   const fallbackLabel =
     approval.requestKind === "mcp-elicitation"
       ? "App access approval"
@@ -28,7 +31,7 @@ export const ComposerPendingApprovalPanel = memo(function ComposerPendingApprova
         ? "Command approval"
         : approval.requestKind === "file-read"
           ? "File read approval"
-          : approval.requestKind === "permission"
+          : permission
             ? "App permission approval"
             : "File change approval";
   const detailAriaLabel =
@@ -38,7 +41,7 @@ export const ComposerPendingApprovalPanel = memo(function ComposerPendingApprova
         ? "Command"
         : approval.requestKind === "file-read"
           ? "File to read"
-          : approval.requestKind === "permission"
+          : permission
             ? "Permission request"
             : "File change";
 

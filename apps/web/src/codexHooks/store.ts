@@ -46,6 +46,7 @@ interface ScopeRecord {
   snapshot: CodexHooksStoreSnapshot;
   inFlightList: Promise<void> | null;
   reqSeq: number;
+  refreshSignal: string | null;
 }
 
 interface ClientStore {
@@ -84,6 +85,7 @@ function getOrCreateRecord(client: HostClient, scope: CodexHooksCommandScope): S
     snapshot: EMPTY_SNAPSHOT,
     inFlightList: null,
     reqSeq: 0,
+    refreshSignal: null,
   };
   store.scopes.set(key, record);
   return record;
@@ -230,6 +232,18 @@ export function dismissCodexHooksBannerForScope(
 ): void {
   const record = getOrCreateRecord(client, scope);
   emitRecord(record, { dismissedSignature: signature });
+}
+
+/** A new hook refusal in the thread (the signal changed after the first render): list the scope again once. */
+export function signalCodexHooksRefresh(client: HostClient, scope: CodexHooksCommandScope, signal: string): void {
+  const record = getOrCreateRecord(client, scope);
+  const previous = record.refreshSignal;
+  record.refreshSignal = signal;
+  if (previous !== null && previous !== signal) {
+    queueMicrotask(() => {
+      if (record.refreshSignal === signal && record.listeners.size > 0) void refreshCodexHooksScope(client, scope, true);
+    });
+  }
 }
 
 export interface UseCodexHooksHandle {
