@@ -184,7 +184,7 @@ impl AutoUpdateRunner {
             }
         } else if role == Some(Role::Home) && local.iter().any(|c| c.kind == ItemKind::OpenCodex) {
             check = self.updater.check_with_force(true, None, true).await;
-            let children: Vec<String> = check
+            let mut children: Vec<String> = check
                 .runtimes
                 .iter()
                 .filter(|e| {
@@ -194,6 +194,9 @@ impl AutoUpdateRunner {
                 })
                 .map(|e| target_id_of(&e.id, &e.runtime).to_owned())
                 .collect();
+            // A Child reads the fleet through its Hub: a machine linked to this Home but not yet to the Hub is not
+            // in that view, and may be one of its Children at work.
+            children.extend(self.updater.members_outside_hub_view(&check).await);
             children_busy = Some(0);
             for child in &children {
                 children_busy = match (children_busy, self.host.machine_busy(child).await) {
@@ -278,6 +281,8 @@ impl AutoUpdateRunner {
             };
             return self.finish(state(switches, follows_home, outcome, detail, now, next));
         }
+        let reasons = self.lock().gave_up_reasons.clone();
+        let mut needs = held_needs(&plan.held, &reasons);
         if plan.apply.is_empty() {
             // Say why runtimes wait only when one is held back for it: an unread Home turns this
             // Child's runtime switch off (effective_switches). Other reasons (gave up) show as such.
@@ -286,30 +291,36 @@ impl AutoUpdateRunner {
                 .iter()
                 .any(|(c, h)| c.kind != ItemKind::Server && *h == Held::SwitchedOff);
             if let Some(detail) = home_unread.filter(|_| held_for_home) {
-                return self.finish(state(
-                    switches,
-                    None,
-                    FleetAutoUpdateOutcome::Waiting,
-                    Some(detail),
-                    now,
-                    Some(now + policy::ACTIVATION_INTERVAL_MS),
+                return self.finish(with_needs(
+                    state(
+                        switches,
+                        None,
+                        FleetAutoUpdateOutcome::Waiting,
+                        Some(detail),
+                        now,
+                        Some(now + policy::ACTIVATION_INTERVAL_MS),
+                    ),
+                    &needs,
                 ));
             }
-            let reasons = self.lock().gave_up_reasons.clone();
+
             let held = held_state(switches, follows_home.clone(), &plan.held, &reasons, now);
             if let Some(detail) =
                 partial_failure.filter(|_| held.outcome == FleetAutoUpdateOutcome::UpToDate)
             {
-                return self.finish(state(
-                    switches,
-                    follows_home,
-                    FleetAutoUpdateOutcome::Waiting,
-                    Some(detail),
-                    now,
-                    Some(now + policy::ACTIVATION_INTERVAL_MS),
+                return self.finish(with_needs(
+                    state(
+                        switches,
+                        follows_home,
+                        FleetAutoUpdateOutcome::Waiting,
+                        Some(detail),
+                        now,
+                        Some(now + policy::ACTIVATION_INTERVAL_MS),
+                    ),
+                    &needs,
                 ));
             }
-            return self.finish(held);
+            return self.finish(with_needs(held, &needs));
         }
 
         let (servers, runtimes): (Vec<Candidate>, Vec<Candidate>) = plan
@@ -384,7 +395,7 @@ impl AutoUpdateRunner {
                                     super::super::runtime_update_failure::needs_person(&error)
                                 {
                                     tracing::warn!(%error, "auto-update: {} needs a person", candidate.label);
-                                    failed.push(format!("{}: {action}", candidate.label));
+                                    needs.push(format!("{}: {action}", candidate.label));
                                     gave_up.push((candidate, action));
                                     continue;
                                 }
@@ -434,13 +445,16 @@ impl AutoUpdateRunner {
                     record.last_failure = Some(failure.clone());
                     summary = format!("{summary}; {failure}");
                 }
-                record.last = Some(state(
-                    switches,
-                    follows_home.clone(),
-                    FleetAutoUpdateOutcome::Updating,
-                    Some(summary),
-                    now,
-                    None,
+                record.last = Some(with_needs(
+                    state(
+                        switches,
+                        follows_home.clone(),
+                        FleetAutoUpdateOutcome::Updating,
+                        Some(summary),
+                        now,
+                        None,
+                    ),
+                    &needs,
                 ));
                 let snapshot = record.clone();
                 drop(record);
@@ -483,7 +497,9 @@ impl AutoUpdateRunner {
 
         drop(hold);
         let next = self.record(&outcomes, &gave_up, now);
-        let (outcome, detail) = if failed.is_empty() {
+        let (outcome, detail) = if failed.is_empty() && done.is_empty() {
+            (FleetAutoUpdateOutcome::UpToDate, String::new())
+        } else if failed.is_empty() {
             (FleetAutoUpdateOutcome::Updated, done.join(", "))
         } else if done.is_empty() {
             (FleetAutoUpdateOutcome::Failed, failed.join("; "))
@@ -494,15 +510,18 @@ impl AutoUpdateRunner {
             )
         };
         if outcome == FleetAutoUpdateOutcome::Failed {
-            self.lock().last_failure = Some(detail.clone());
+            self.lock().last_failure = Some(failed.join("; "));
         }
-        self.finish(state(
-            switches,
-            follows_home,
-            outcome,
-            Some(detail),
-            now,
-            next,
+        self.finish(with_needs(
+            state(
+                switches,
+                follows_home,
+                outcome,
+                (!detail.is_empty()).then_some(detail),
+                now,
+                next,
+            ),
+            &needs,
         ))
     }
 

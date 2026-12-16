@@ -95,8 +95,11 @@ export function isHubUpdatePending(
 ): boolean {
   if (desktopAppNeedsUpdate) return true;
   if (!check) return false;
+  // A Child reads the fleet through its Hub (a remote `isHome` row): that Hub, not this machine, goes first.
+  const remoteHub = check.appAndServers.some((item) => item.isHome === true && !isThisMachineItem(item));
   return check.appAndServers.some((item) => {
     if (!isHubAppOrServerItem(item) || isDesktopManagedAppItem(item)) return false;
+    if (remoteHub && item.isHome !== true) return false;
     const progress = rowProgress[item.id];
     if (progress?.status === "succeeded" || progress?.status === "skipped") return false;
     return (
@@ -310,6 +313,8 @@ export interface RuntimeMachineGroup {
   readonly offline: boolean;
   /** Why the machine could not be checked, in the host's words. */
   readonly status: string | null;
+  /** The status only says this machine reads the fleet through that machine, its Hub, which did not answer: calm. */
+  readonly hubNotice?: boolean;
   /** The machine's GOAT server is older than the release. */
   readonly serverUpdate: { readonly currentVersion: string | null; readonly targetVersion: string } | null;
   /** What the machine's automatic updates did last, as its host published it. */
@@ -351,6 +356,15 @@ export function fleetMachineName(check: FleetUpdateCheckResult, host: string): s
  * first, then an OpenCodex Home before the rest of the fleet, which is the order updates run in.
  * A machine that could not be checked gets a section too, so its status shows once.
  */
+/** Reasons a Child gives when the Hub it reads the fleet through could not answer (goat2-contracts FleetHostErrorReason). */
+const HUB_REASONS: ReadonlySet<string> = new Set(["hub_unreachable", "hub_too_old"]);
+
+/** What a machine's Retry checks again: the whole fleet for a Hub notice (the Hub answers for every other machine). */
+export function retryScope(check: FleetUpdateCheckResult | null, host: string): { readonly hosts?: ReadonlyArray<string> } {
+  const hub = (check?.errors ?? []).some((entry) => entry.host === host && HUB_REASONS.has(entry.reason ?? ""));
+  return hub ? {} : { hosts: [host] };
+}
+
 export function groupRuntimeItemsByMachine(
   check: FleetUpdateCheckResult | null,
   /** Words one machine's check problem (by its `reason` when known); the host's text otherwise. */
@@ -386,7 +400,8 @@ export function groupRuntimeItemsByMachine(
       (entry) => entry.kind === "server" && entry.status === "update_available" && (entry.targetVersion?.trim() ?? "") !== "",
     );
     const role = items.map(openCodexRoleOf).find((value) => value !== null) ?? null;
-    const statuses = [...new Set((errorsByHost.get(host) ?? []).map((entry) => describe(entry, name)))];
+    const errors = errorsByHost.get(host) ?? [];
+    const statuses = [...new Set(errors.map((entry) => describe(entry, name)))];
     groups.push({
       key: host,
       name,
@@ -395,6 +410,7 @@ export function groupRuntimeItemsByMachine(
       items,
       offline: timedOut.has(host),
       status: statuses.length > 0 ? statuses.join(" ") : null,
+      ...(errors.length > 0 && errors.every((entry) => HUB_REASONS.has(entry.reason ?? "")) ? { hubNotice: true } : {}),
       serverUpdate: server
         ? { currentVersion: server.currentVersion ?? null, targetVersion: server.targetVersion ?? "" }
         : null,
