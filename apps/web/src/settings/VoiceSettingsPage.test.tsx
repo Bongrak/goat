@@ -28,6 +28,12 @@ function render(node: ReturnType<typeof createElement>) {
   return host;
 }
 
+/** Unmounts the page a test rendered, so the same test can render it again for another host. */
+function unmountRendered(): void {
+  cleanup?.();
+  cleanup = null;
+}
+
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
     await Promise.resolve();
@@ -317,5 +323,75 @@ describe("VoiceSettingsMain", () => {
     // The hidden clipboard copy exists only in the macOS desktop app; the browser shows no switch.
     expect(host.querySelector('[data-voice-toggle="stealth-paste-handoff"]')).toBeNull();
     expect(host.querySelector("[data-voice-live-byok-select]")).toBeNull();
+  });
+
+  it("offers the connection and voice controls on a host whose only usable Live connection is on the v2 wire", async () => {
+    window.goat2Host = { wsUrl: "ws://127.0.0.1:3873/ws", token: "tok-voice" };
+    // The v2 wire is behind its rollout switch; this is a browser that has it on.
+    localStorage.setItem("goat2:live-v2", "1");
+    const unavailable = (transport: string) => ({ transport, available: false, authPolicy: "local_only", byokProviders: [], voices: [] });
+    const liveVoice = {
+      consumerOauthProxyingAllowed: false,
+      modes: ["thread_live", "bot_live"],
+      // No v1 connection can be used on this host.
+      transports: ["codex_webrtc_v3_byos", "byok_realtime", "composable_pipeline"].map(unavailable),
+      activeSessionCount: 0,
+      maxConcurrentSessions: 4,
+    };
+    const status = {
+      backendAttached: true,
+      state: "ready",
+      accelerator: { gpuAvailable: false, activeBackend: { kind: "cpu" }, fallbackActive: false, recentCrashCount: 0 },
+      activeSessions: 0,
+      models: [],
+      liveVoice,
+    };
+    // The host as it answers: the v2 descriptor on its own route, beside the v1 capabilities and the status.
+    const hostWith = (liveV2: unknown) => async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith("/api/speech/live/v2/capabilities") ? liveV2 : url.endsWith("/api/speech/live/capabilities") ? liveVoice : status;
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    };
+    const descriptor = { transports: ["gemini_pcm"], providers: ["gemini"], canType: true, canSaveSummary: false, workScopes: ["thread"], playbackFeedback: false, observations: [] };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(hostWith(descriptor));
+    const host = render(createElement(VoiceSettingsMain));
+    await flushMicrotasks();
+
+    const select = host.querySelector<HTMLSelectElement>("[data-voice-live-transport-select]");
+    expect(select).not.toBeNull();
+    const option = (value: string) => select?.querySelector<HTMLOptionElement>('option[value="' + value + '"]');
+    // Gemini is the one connection this host offers; the others are listed as unavailable.
+    expect(option("gemini_live")).not.toBeNull();
+    expect(option("gemini_live")?.disabled).toBe(false);
+    expect(option("byok_realtime")?.disabled).toBe(true);
+    expect(option("composable_pipeline")?.disabled).toBe(true);
+    expect(host.querySelector("[data-voice-live-voice-select]")).not.toBeNull();
+    act(() => {
+      if (select) {
+        select.value = "gemini_live";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    expect(JSON.stringify(localStorage)).toContain("gemini_live");
+    unmountRendered();
+
+    // A v2 descriptor that offers the OpenAI route enables that connection even without its v1 entry, and a
+    // descriptor the host marked unavailable offers nothing.
+    resetSpeechStatusForTest();
+    localStorage.clear();
+    localStorage.setItem("goat2:live-v2", "1");
+    fetchSpy.mockImplementation(hostWith({ ...descriptor, transports: ["openai_webrtc"], providers: ["openai"] }));
+    const second = render(createElement(VoiceSettingsMain));
+    await flushMicrotasks();
+    const secondSelect = second.querySelector<HTMLSelectElement>("[data-voice-live-transport-select]");
+    expect(secondSelect?.querySelector<HTMLOptionElement>('option[value="byok_realtime"]')?.disabled).toBe(false);
+    expect(secondSelect?.querySelector('option[value="gemini_live"]')).toBeNull();
+    unmountRendered();
+
+    resetSpeechStatusForTest();
+    fetchSpy.mockImplementation(hostWith({ ...descriptor, transports: [], providers: [], unavailableReason: "transport_unavailable" }));
+    const third = render(createElement(VoiceSettingsMain));
+    await flushMicrotasks();
+    expect(third.querySelector("[data-voice-live-transport-select]")).toBeNull();
   });
 });

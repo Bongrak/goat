@@ -6,11 +6,8 @@ import type { LiveVoiceMode } from "@goat2/contracts-rs";
 import { ComposerPrimaryActionButton } from "../composer/ComposerPrimaryActionButton.tsx";
 import { useComposerLiveAction } from "./useComposerLiveAction.ts";
 import { LiveVoiceOrbHost } from "./LiveVoiceOrbHost.tsx";
-import {
-  getLiveVoiceSnapshot,
-  resetLiveVoiceCapabilitiesForTest,
-  stopLiveVoiceSession,
-} from "./liveVoiceSession.ts";
+import { resetLiveVoiceCapabilitiesForTest } from "./liveVoiceCapabilities.ts";
+import { getLiveVoiceSnapshot, startLiveVoiceSession, stopLiveVoiceSession } from "./liveVoiceSession.ts";
 import {
   DEFAULT_LIVE_VOICE_PREFERENCES,
   writeLiveVoicePreferences,
@@ -84,6 +81,7 @@ describe("Unified Live Voice composer action & persistent Orb", () => {
       wsUrl: "ws://127.0.0.1:47123/ws",
       token: "ui-token",
     };
+    FakeSocket.instances = [];
     vi.stubGlobal("WebSocket", FakeSocket);
   });
 
@@ -193,10 +191,13 @@ describe("Unified Live Voice composer action & persistent Orb", () => {
     await tick();
     await tick();
 
-    const orbStage = host.querySelector("[data-live-voice-orb-stage]");
-    expect(orbStage).not.toBeNull();
-    expect(orbStage?.getAttribute("data-live-voice-mode")).toBe("bot_live");
-    expect(orbStage?.textContent).toContain("Bot Live");
+    const panel = host.querySelector("[data-live-voice-panel]");
+    expect(panel).not.toBeNull();
+    expect(panel?.getAttribute("data-live-voice-mode")).toBe("bot_live");
+    // A side panel, not a dialog: nothing modal sits over the workspace.
+    expect(panel?.tagName).toBe("ASIDE");
+    expect(panel?.getAttribute("aria-modal")).toBeNull();
+    expect(host.querySelector("[data-live-voice-stop]")?.textContent).toContain("End");
     expect(getLiveVoiceSnapshot().turnId).toBe(1);
 
     // 3. Switching to another thread/draft keeps the Live session alive and morphs primary button to Send
@@ -213,10 +214,165 @@ describe("Unified Live Voice composer action & persistent Orb", () => {
     expect(getLiveVoiceSnapshot().sessionId).toBe("live-session-1");
     expect(host.querySelector("[data-composer-primary-action]")?.getAttribute("data-action-state")).toBe("send-ready");
 
-    // 4. Barge-in advances turnId monotonically
+    // 4. Stop speaking is offered only while there is a reply to stop, and advances turnId monotonically
     const bargeBtn = host.querySelector<HTMLButtonElement>("[data-live-voice-barge-in]");
+    expect(bargeBtn?.getAttribute("aria-disabled")).toBe("true");
+    act(() => bargeBtn?.click());
+    await tick();
+    expect(getLiveVoiceSnapshot().turnId).toBe(1);
+    act(() => FakeSocket.instances.at(-1)?.emit({ type: "state_changed", sessionId: "live-session-1", turnId: 1, state: "speaking" }));
+    await tick();
+    expect(bargeBtn?.getAttribute("aria-disabled")).toBe("false");
     act(() => bargeBtn?.click());
     await tick();
     expect(getLiveVoiceSnapshot().turnId).toBe(2);
   });
 });
+
+
+// Regressions reproduced on the base (6a01df57431) before the Live panel rewrite: BYOS deltas replaced the caption,
+// a barge-in left the reply audio at volume 0, and a dropped socket removed the whole UI.
+describe("Live captions, barge-in audio and a dropped socket", () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const audios: Array<{ volume: number; srcObject: unknown }> = [];
+  let peers: Array<{ ontrack: ((event: { streams: unknown[] }) => void) | null }> = [];
+
+  beforeEach(() => {
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    resetLiveVoiceCapabilitiesForTest();
+    localStorage.clear();
+    writeLiveVoicePreferences({ ...DEFAULT_LIVE_VOICE_PREFERENCES, liveTransport: "codex_webrtc_v3_byos" });
+    (window as { goat2Host?: unknown }).goat2Host = { wsUrl: "ws://127.0.0.1:47123/ws", token: "ui-token" };
+    FakeSocket.instances = [];
+    audios.length = 0;
+    peers = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal(
+      "Audio",
+      class {
+        volume = 1;
+        autoplay = false;
+        srcObject: unknown = null;
+        pause = vi.fn();
+        constructor() {
+          audios.push(this);
+        }
+      },
+    );
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class {
+        ontrack: ((event: { streams: unknown[] }) => void) | null = null;
+        constructor() {
+          peers.push(this);
+        }
+        createDataChannel() {
+          return { readyState: "connecting", close: vi.fn(), send: vi.fn() };
+        }
+        addTrack = vi.fn();
+        createOffer = vi.fn(async () => ({ type: "offer", sdp: "v=0\r\na=offer\r\n" }));
+        setLocalDescription = vi.fn(async () => {});
+        setRemoteDescription = vi.fn(async () => {});
+        close = vi.fn();
+      },
+    );
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn(async () => {
+          const track = { stop: vi.fn(), enabled: true };
+          return { getAudioTracks: () => [track], getTracks: () => [track] };
+        }),
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.endsWith("/api/speech/live/capabilities")) {
+          return json({
+            consumerOauthProxyingAllowed: false,
+            modes: ["thread_live", "bot_live"],
+            transports: [{ transport: "codex_webrtc_v3_byos", available: true, authPolicy: "official_app_server_only", byokProviders: [], voices: ["marin"] }],
+            activeSessionCount: 0,
+            maxConcurrentSessions: 4,
+          });
+        }
+        if (url.endsWith("/api/speech/live/sessions")) {
+          return json({ sessionId: "live-byos-1", mode: "thread_live", transport: "codex_webrtc_v3_byos", state: "listening", turnId: 1, sdpAnswer: "v=0\r\na=answer\r\n", voices: ["marin"], authPolicy: "official_app_server_only", consumerOauthProxyingAllowed: false }, 201);
+        }
+        if (url.endsWith("/auth/ws-ticket")) return json({ ticket: "t-byos" });
+        return json({ ok: true });
+      }),
+    );
+  });
+
+  afterEach(async () => {
+    await stopLiveVoiceSession();
+    act(() => root.unmount());
+    host.remove();
+    resetLiveVoiceCapabilitiesForTest();
+    vi.unstubAllGlobals();
+    delete (window as { goat2Host?: unknown }).goat2Host;
+    delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+    localStorage.clear();
+  });
+
+  async function startByos(): Promise<FakeSocket> {
+    act(() => root.render(createElement(LiveVoiceOrbHost, null)));
+    await act(async () => {
+      await startLiveVoiceSession({ scopeKey: "thr-1", mode: "thread_live", threadId: "thr-1" });
+    });
+    await tick();
+    const socket = FakeSocket.instances[0];
+    if (!socket) throw new Error("the live event socket did not open");
+    return socket;
+  }
+  const emit = async (socket: FakeSocket, event: object) => {
+    act(() => socket.emit({ sessionId: "live-byos-1", ...event }));
+    await tick();
+  };
+  // The transcript commits to React at most every 50 ms: wait for the text, never for a fixed time.
+  const shows = (text: string) => vi.waitFor(() => expect(captions()).toContain(text));
+  const captions = () => host.querySelector("[data-live-voice-captions]")?.textContent ?? "";
+
+  it("appends Codex deltas into one caption and keeps every word", async () => {
+    const socket = await startByos();
+    for (const delta of ["one", " two", " three."]) {
+      await emit(socket, { type: "transcript_delta", turnId: 1, role: "assistant", delta });
+    }
+    await shows("one two three.");
+    await emit(socket, { type: "transcript_done", turnId: 1, role: "assistant", text: "one two three." });
+    await shows("one two three.");
+  });
+
+  it("plays the next reply at full volume after a barge-in cut", async () => {
+    const socket = await startByos();
+    act(() => peers[0]?.ontrack?.({ streams: [{}] }));
+    const audio = audios[0];
+    if (!audio) throw new Error("no reply audio element was created");
+    await emit(socket, { type: "transcript_delta", turnId: 1, role: "assistant", delta: "A long reply" });
+    await emit(socket, { type: "barge_in_ack", cancelledTurnId: 1, activeTurnId: 2, reason: "user_interrupt" });
+    expect(audio.volume).toBe(0);
+    // The cancelled reply ends, then the next reply starts on the new turn.
+    await emit(socket, { type: "transcript_done", turnId: 2, role: "assistant", text: "A long reply" });
+    await emit(socket, { type: "transcript_delta", turnId: 2, role: "assistant", delta: "Sure." });
+    expect(audio.volume).toBe(1);
+  });
+
+  it("keeps the conversation on screen when the event socket drops", async () => {
+    const socket = await startByos();
+    await emit(socket, { type: "transcript_done", turnId: 1, role: "user", text: "What failed in CI?" });
+    await shows("What failed in CI?");
+    act(() => socket.onclose?.());
+    await tick();
+    expect(captions()).toContain("What failed in CI?");
+    // One automatic reconnect on the same target; the call was never idle in between.
+    expect(getLiveVoiceSnapshot().state).not.toBe("idle");
+    expect(FakeSocket.instances.length).toBe(2);
+    await vi.waitFor(() => expect(host.querySelector("[data-live-marker='reconnected']")).not.toBeNull());
+  });
+});
+

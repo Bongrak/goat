@@ -21,10 +21,13 @@ import {
   type LiveVoicePreferences,
 } from "../voice/liveVoicePreferences.ts";
 import {
+  getLiveVoiceCapabilitiesSnapshot,
+  liveV2DescriptorOf,
   refreshLiveVoiceCapabilities,
   resetLiveVoiceCapabilitiesForTest,
   useLiveVoiceCapabilities,
 } from "../voice/liveVoiceCapabilities.ts";
+import { pickLiveV2Transport } from "../voice/liveVoiceV2.ts";
 import { canCopyDictationHiddenFromHistory } from "../voice/dictationPasteHandoff.ts";
 import { SETTINGS_VOICE_PATH } from "./SettingsMode.tsx";
 import { subscribeDesktopHostEndpoint } from "../host/desktopHostEndpoint.ts";
@@ -144,6 +147,11 @@ export function refreshSpeechStatus(fetchImpl: typeof fetch = fetch): Promise<vo
         result.kind === "offline"
           ? { phase: "offline" }
           : { phase: "loaded", status: result.status };
+      // The status names only the v1 connections. On a host that has Live at all, the capabilities store is
+      // asked once for the rest (the v2 descriptor has its own route), so the Live card shows what can be used.
+      if (result.kind === "ok" && result.status.liveVoice && getLiveVoiceCapabilitiesSnapshot().phase === "idle") {
+        void refreshLiveVoiceCapabilities(fetchImpl);
+      }
     })
     .catch((err: unknown) => {
       statusSnapshot = {
@@ -307,10 +315,18 @@ export function VoiceSettingsMain({ embedded = false }: { readonly embedded?: bo
         ? statusState.previous
         : null;
   const liveCaps = explicitLiveCaps ?? payload?.liveVoice ?? null;
-  const hasLiveTransportAvailable =
-    liveCaps !== null && liveCaps.transports.some((entry) => entry.available);
+  // The host's Live v2 descriptor comes from its own route; the capabilities store loads it with the v1 answer.
+  const liveV2 = liveV2DescriptorOf(liveCapsState);
+  // A connection can be used on either wire: its v1 entry is available, or the v2 descriptor offers its twin.
+  // A host that offers Live only on v2 (Gemini alone, for one) still gets its connection and voice controls.
   const liveTransportAvailable = (transport: LiveVoiceTransportKind) =>
-    liveCaps?.transports.some((entry) => entry.transport === transport && entry.available) === true;
+    liveCaps?.transports.some((entry) => entry.transport === transport && entry.available) === true ||
+    pickLiveV2Transport(transport, liveV2) !== null;
+  const geminiLiveOffered = pickLiveV2Transport("gemini_live", liveV2) === "gemini_pcm";
+  const hasLiveTransportAvailable =
+    liveCaps !== null &&
+    (liveCaps.transports.some((entry) => entry.available) ||
+      (liveV2 !== null && liveV2.unavailableReason === undefined && liveV2.transports.length > 0));
   const canCopyDictation = canCopyDictationHiddenFromHistory();
   const availableVoices =
     liveCaps?.transports.find((entry) => entry.voices.length > 0)?.voices ?? LIVE_VOICE_CHOICES;
@@ -683,6 +699,12 @@ export function VoiceSettingsMain({ embedded = false }: { readonly embedded?: bo
                   <option value="composable_pipeline" disabled={!liveTransportAvailable("composable_pipeline")}>
                     {webT("settings.voice.live.transportComposable")}
                   </option>
+                  {/* A paid provider is never picked by "Auto": it is listed only where the host offers it. */}
+                  {geminiLiveOffered ? (
+                    <option value="gemini_live" data-voice-live-gemini="">
+                      {webT("settings.voice.live.transportGemini")}
+                    </option>
+                  ) : null}
                 </select>
               </SettingRow>
 
