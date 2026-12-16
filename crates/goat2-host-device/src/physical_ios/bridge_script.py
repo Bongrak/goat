@@ -3530,17 +3530,18 @@ class DeviceBridgeManager:
             validate_lan_wifi_host(wifi_host)
         return await _maybe_await(self.transport_adapter.pair_wifi(udid, wifi_host=wifi_host))
 
-    async def _enforce_sidecar_foreground_guard(self, udid, block_sensitive_apps=None):
+    async def _enforce_sidecar_foreground_guard(self, udid, block_sensitive_apps=None, operator_input=False):
         """Final fail-closed authorization check under the per-UDID sidecar lock.
 
-        Fails closed on locked/unknown lock state and incoming calls. Sensitive-app
-        foreground blocking is opt-in (default False for hands-free execution) and
-        enforced whenever enabled globally or on the request.
+        Agent input fails closed on locked/unknown screens and incoming calls. Authenticated
+        operator input (the person) proceeds on both, so the person can unlock, authenticate and
+        answer calls. Sensitive-app foreground blocking is opt-in (default False for hands-free
+        execution) and follows the request; the host never requests it for operator input.
         """
         fg = await _maybe_await(self.transport_adapter.foreground_state(udid))
-        if not isinstance(fg, dict) or fg.get("locked") is not False:
+        if not isinstance(fg, dict) or (not operator_input and fg.get("locked") is not False):
             raise BridgeError(409, "device_locked", "Device is locked")
-        if fg.get("incomingCallDetected"):
+        if not operator_input and fg.get("incomingCallDetected"):
             raise BridgeError(409, "incoming_call_active", "Incoming call is active")
         effective_block = (
             self.block_sensitive_apps
@@ -3552,7 +3553,7 @@ class DeviceBridgeManager:
             raise BridgeError(403, "blocked_bundle", "App is blocked")
 
     async def send_input(
-        self, udid, command, orientation="rot0", control_epoch=None, block_sensitive_apps=None
+        self, udid, command, orientation="rot0", control_epoch=None, block_sensitive_apps=None, operator_input=False
     ):
         udid = validate_udid(udid)
         self._check_control_epoch(udid, control_epoch)
@@ -3560,7 +3561,7 @@ class DeviceBridgeManager:
         async with self.lock_for(udid):
             check()
             await self._enforce_sidecar_foreground_guard(
-                udid, block_sensitive_apps=block_sensitive_apps
+                udid, block_sensitive_apps=block_sensitive_apps, operator_input=operator_input
             )
             check()
             fn = self.transport_adapter.send_input
@@ -3570,7 +3571,9 @@ class DeviceBridgeManager:
             else:
                 await _maybe_await(fn(udid, command, orientation=orientation))
 
-    async def launch_app(self, udid, bundle_id, control_epoch=None, block_sensitive_apps=None):
+    async def launch_app(
+        self, udid, bundle_id, control_epoch=None, block_sensitive_apps=None, operator_input=False
+    ):
         udid = validate_udid(udid)
         effective_block = (
             self.block_sensitive_apps
@@ -3584,7 +3587,7 @@ class DeviceBridgeManager:
         async with self.lock_for(udid):
             check()
             await self._enforce_sidecar_foreground_guard(
-                udid, block_sensitive_apps=effective_block
+                udid, block_sensitive_apps=effective_block, operator_input=operator_input
             )
             check()
             fn = self.transport_adapter.launch_app
@@ -4013,6 +4016,7 @@ class BridgeServer:
                         bundle,
                         control_epoch=payload.get("controlEpoch"),
                         block_sensitive_apps=payload.get("blockSensitiveApps"),
+                        operator_input=payload.get("operatorInput") is True,
                     )
                     await self._response(writer, 200, {"ok": True})
                 elif method == "POST" and action == "input":
@@ -4033,6 +4037,7 @@ class BridgeServer:
                             udid,
                             cmd,
                             orientation=str(payload.get("orientation", "rot0")),
+                            operator_input=payload.get("operatorInput") is True,
                             control_epoch=epoch,
                             block_sensitive_apps=block_sensitive,
                         )

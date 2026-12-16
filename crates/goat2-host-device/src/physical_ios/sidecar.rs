@@ -1162,6 +1162,23 @@ impl PhysicalIosBackend for SidecarBackend {
         control_epoch: u64,
         orientation: Orientation,
     ) -> SidecarResult<()> {
+        self.send_input_for(
+            udid,
+            command,
+            control_epoch,
+            orientation,
+            super::InputSource::Agent,
+        )
+        .await
+    }
+    async fn send_input_for(
+        &self,
+        udid: &str,
+        command: PhysicalInputCommand,
+        control_epoch: u64,
+        orientation: Orientation,
+        source: super::InputSource,
+    ) -> SidecarResult<()> {
         let normalized = match normalize_physical_input_command(command) {
             PhysicalInputCommand::Button { name } if name == "app-switcher" => {
                 PhysicalInputCommand::Swipe {
@@ -1194,7 +1211,10 @@ impl PhysicalIosBackend for SidecarBackend {
         };
         let command = serde_json::to_value(normalized)
             .map_err(|_| PhysicalIosError::InvalidInput("Invalid input".into()))?;
-        let body = json!({"command": command, "controlEpoch": control_epoch, "blockSensitiveApps": self.block_sensitive_apps.load(Ordering::Acquire), "orientation": orientation.hid_rotation()});
+        let operator = source == super::InputSource::Operator;
+        // Sensitive-app blocking guards agents only; the person may use any app.
+        let block_sensitive = !operator && self.block_sensitive_apps.load(Ordering::Acquire);
+        let body = json!({"command": command, "operatorInput": operator, "controlEpoch": control_epoch, "blockSensitiveApps": block_sensitive, "orientation": orientation.hid_rotation()});
         self.post_device(udid, "input", Some(body)).await
     }
     async fn send_live_touch(
@@ -1203,6 +1223,23 @@ impl PhysicalIosBackend for SidecarBackend {
         event: PhysicalLiveTouchEvent,
         control_epoch: u64,
         orientation: Orientation,
+    ) -> SidecarResult<()> {
+        self.send_live_touch_for(
+            udid,
+            event,
+            control_epoch,
+            orientation,
+            super::InputSource::Agent,
+        )
+        .await
+    }
+    async fn send_live_touch_for(
+        &self,
+        udid: &str,
+        event: PhysicalLiveTouchEvent,
+        control_epoch: u64,
+        orientation: Orientation,
+        source: super::InputSource,
     ) -> SidecarResult<()> {
         let canonical = validate_udid(udid)?;
         match event {
@@ -1245,7 +1282,8 @@ impl PhysicalIosBackend for SidecarBackend {
                     }
                     _ => PhysicalInputCommand::Tap { x, y },
                 };
-                self.send_input(udid, cmd, control_epoch, orientation).await
+                self.send_input_for(udid, cmd, control_epoch, orientation, source)
+                    .await
             }
             PhysicalLiveTouchEvent::TouchCancel { contact_id } => {
                 self.live_touches
@@ -1262,7 +1300,19 @@ impl PhysicalIosBackend for SidecarBackend {
         bundle_id: &str,
         control_epoch: u64,
     ) -> SidecarResult<()> {
-        let body = json!({"bundleId": validate_bundle_id(bundle_id)?, "controlEpoch": control_epoch, "blockSensitiveApps": self.block_sensitive_apps.load(Ordering::Acquire)});
+        self.launch_app_for(udid, bundle_id, control_epoch, super::InputSource::Agent)
+            .await
+    }
+    async fn launch_app_for(
+        &self,
+        udid: &str,
+        bundle_id: &str,
+        control_epoch: u64,
+        source: super::InputSource,
+    ) -> SidecarResult<()> {
+        let operator = source == super::InputSource::Operator;
+        let block_sensitive = !operator && self.block_sensitive_apps.load(Ordering::Acquire);
+        let body = json!({"bundleId": validate_bundle_id(bundle_id)?, "controlEpoch": control_epoch, "blockSensitiveApps": block_sensitive, "operatorInput": operator});
         self.post_device(udid, "launch", Some(body)).await
     }
     async fn revoke_control(&self, udid: &str, epoch: u64) -> Result<(), PhysicalIosError> {
