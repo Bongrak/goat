@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use goat2_contracts::{BoardId, CreationSource, InputMode};
 use goat2_host_ports::board::{BoardEffects, BoardService, PostOutcome, TombstoneOutcome};
-use goat2_host_ports::thread_rules::{BoardWake, ChildResult};
+use goat2_host_ports::thread_rules::{self, BoardWake, ChildResult};
 
 use super::*;
 
@@ -140,7 +140,9 @@ impl BoardEffects for Listener {
 
 impl Actor {
     /// [Msg::BoardWake]: automatic, admitted once per request id, never releasing a Stop or usage-limit
-    /// hold. Only the typed fast path steers a running turn, and only with no hold or open request.
+    /// hold. A board with a wake still queued keeps that one row (made urgent by an urgent wake).
+    /// Only an urgent wake, or any wake during a goal run, steers into a running turn; any other
+    /// waits for the turn to end, so a working turn is not interrupted.
     pub(super) async fn board_wake(
         &mut self,
         mut input: NewInput,
@@ -149,16 +151,71 @@ impl Actor {
         if let Some(ack) = self.prior_wake(&input.client_request_id).await? {
             return Ok(ack);
         }
-        let open =
-            (self.host.inner.store.fold(&self.id)).is_none_or(|f| !f.open_requests.is_empty());
-        let steer =
-            urgent && !self.held && !self.has_open_usage_limit() && !open && self.wake_steers_now();
+        let mut queued = self.pending().into_iter();
+        let joins = queued.find(|q| thread_rules::same_board_wake(q, &input.text));
+        if let Some(q) = joins.filter(|_| !self.bot_conversation) {
+            if urgent {
+                self.urgent_wakes.push(q.input_id.clone());
+            }
+            self.steer_board_wakes().await; // the row goes in now if it may and nothing holds it
+            return Ok(InputAck {
+                input_id: q.input_id,
+                run_id: None,
+            });
+        }
+        let steer = (urgent || self.goal_run()) && self.wake_may_steer();
         input.mode = Some(if steer {
             InputMode::Steer
         } else {
             InputMode::Followup
         });
-        self.accept_with(input, Vec::new(), true).await
+        // As for a watch wake: a steer the engine refuses as unowned goes back to the queue.
+        self.steering_watch_wake = steer;
+        let accepted = self.accept_with(input, Vec::new(), true).await;
+        self.steering_watch_wake = false;
+        if let (true, Ok(ack)) = (urgent, &accepted) {
+            self.urgent_wakes.push(ack.input_id.clone());
+        }
+        accepted
+    }
+
+    /// A goal run: the provider reports a goal (Codex), or the running run carries a person's own
+    /// `/goal` ([thread_rules::starts_goal]; never a report, child or system input).
+    fn goal_run(&self) -> bool {
+        let card = self.host.inner.store.card(&self.id);
+        matches!(&self.phase, Phase::Running(r) if r.digest_capture.person_goal)
+            || card.is_some_and(|c| goat2_host_ports::core::persistence::goal_busy(&c))
+    }
+
+    /// A board wake steers only into a started turn that steers ([Self::wake_steers_now]: not a
+    /// bot, not stopping), with no Stop hold, usage limit or open request.
+    fn wake_may_steer(&self) -> bool {
+        !self.held
+            && !self.has_open_usage_limit()
+            && self.wake_steers_now()
+            && (self.host.inner.store.fold(&self.id)).is_some_and(|f| f.open_requests.is_empty())
+    }
+
+    /// At each finished item or usage report of the running turn: queued board wakes that may steer
+    /// (urgent ones; all of them in a goal run) and are no longer held go in, oldest first.
+    pub(super) async fn steer_board_wakes(&mut self) {
+        if !self.wake_may_steer() {
+            return;
+        }
+        let (all, mut wakes) = (self.goal_run(), self.pending());
+        self.urgent_wakes
+            .retain(|id| wakes.iter().any(|q| &q.input_id == id));
+        let urgent = &self.urgent_wakes;
+        wakes.retain(|q| thread_rules::is_board_wake(q) && (all || urgent.contains(&q.input_id)));
+        for wake in &wakes {
+            self.steering_watch_wake = true;
+            let steered = self.wake_may_steer()
+                && (self.steer_now(wake, false).await).is_ok_and(|r| r.is_some());
+            self.steering_watch_wake = false;
+            if !steered {
+                break;
+            }
+        }
     }
 
     /// The ack of an input already accepted under `request`: concurrent sweeps can find the same

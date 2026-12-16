@@ -371,6 +371,23 @@ pub fn is_board_wake(input: &QueuedInput) -> bool {
         && (input.text).starts_with(goat2_board::wake::BOARD_WAKE_TEXT_PREFIX)
 }
 
+/// Whether a board wake with `text` joins `queued`, a board wake still waiting for the same board
+/// ([goat2_board::wake::wake_joins]), so a board keeps at most one waiting row.
+pub fn same_board_wake(queued: &QueuedInput, text: &str) -> bool {
+    is_board_wake(queued) && goat2_board::wake::wake_joins(&queued.text, text)
+}
+
+/// A person's own `/goal <objective>` or `/goal resume` (source `User`, typed by them): a run that
+/// carries one is a goal run on any engine. Text from a report, a child, another thread or the host
+/// never counts, even when it starts with `/goal`.
+pub fn starts_goal(input: &QueuedInput) -> bool {
+    use goat2_engine_api::CodexGoalCommand::{Resume, Set};
+    let goal = goat2_engine_api::codex_goal_command(&input.text);
+    input.source == InputSource::User
+        && crate::core::queue_policy::is_person_queued(input)
+        && matches!(goal, Some(Set(_) | Resume))
+}
+
 /// v1 `settlementAdmission`. `running`: a run is going, starting or waiting for a slot (v1
 /// `preparing | starting | running | waiting`). `pending`: inputs still queued;
 /// `continuations`: which of them are engine continuations; `engine_requests`: open requests
@@ -425,4 +442,85 @@ pub enum BoardWakeAdmit {
     Deliver(Option<Box<dyn BoardWakeTicket>>),
     Hold,
     Drop,
+}
+
+#[cfg(test)]
+mod board_wake_tests {
+    use super::*;
+
+    #[test]
+    fn a_board_wake_joins_only_a_queued_wake_for_the_same_board() {
+        let queued = |text: &str, source: InputSource| -> QueuedInput {
+            serde_json::from_value(serde_json::json!({
+                "inputId": "in_1", "text": text, "mode": "followup", "source": source,
+                "creationSource": "server"
+            }))
+            .unwrap()
+        };
+        let a1 = "[board wake] Board brd_thr_a has event bev_1 for you. Read it with board.read.";
+        let a2 = "[board wake] Board brd_thr_a has event bev_3 for you. Read it with board.read.";
+        let wait = "[board wake] Your board.wait on board brd_thr_a has a matching event after seq 3. Read it with board.read.";
+        let b1 = "[board wake] Board brd_thr_b has event bev_2 for you. Read it with board.read.";
+        assert!(same_board_wake(&queued(a1, InputSource::System), a2));
+        assert!(!same_board_wake(&queued(a1, InputSource::System), b1));
+        assert!(!same_board_wake(&queued(a1, InputSource::System), wait));
+        // A person's message that only looks like a wake is never joined.
+        assert!(!same_board_wake(&queued(a1, InputSource::User), a2));
+        assert!(!same_board_wake(&queued("hello", InputSource::System), a2));
+    }
+
+    #[test]
+    fn only_a_persons_own_goal_command_starts_a_goal_run() {
+        let input = |text: &str, source: InputSource, extra: serde_json::Value| -> QueuedInput {
+            let mut value = serde_json::json!({
+                "inputId": "in_1", "text": text, "mode": "followup", "source": source
+            });
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::from_value(value).unwrap()
+        };
+        let none = serde_json::json!({});
+        assert!(starts_goal(&input(
+            "/goal ship it",
+            InputSource::User,
+            none.clone()
+        )));
+        assert!(starts_goal(&input(
+            " /goal resume",
+            InputSource::User,
+            none.clone()
+        )));
+        for text in [
+            "/goal",
+            "/goal pause",
+            "/goal clear",
+            "/goals x",
+            "ship /goal x",
+        ] {
+            assert!(
+                !starts_goal(&input(text, InputSource::User, none.clone())),
+                "{text}"
+            );
+        }
+        let child = InputSource::Child {
+            thread_id: goat2_contracts::ThreadId::new("thr_child"),
+        };
+        for source in [InputSource::System, child] {
+            assert!(!starts_goal(&input("/goal ship it", source, none.clone())));
+        }
+        let agent = serde_json::json!({"createdBy": "agent"});
+        assert!(!starts_goal(&input(
+            "/goal ship it",
+            InputSource::User,
+            agent
+        )));
+        let peer = serde_json::json!({"senderThreadId": "thr_peer"});
+        assert!(!starts_goal(&input(
+            "/goal ship it",
+            InputSource::User,
+            peer
+        )));
+    }
 }

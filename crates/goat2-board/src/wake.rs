@@ -17,6 +17,25 @@ use crate::delivery::DeliveryIntent;
 pub const BOARD_WAKE_TEXT_PREFIX: &str = "[board wake] ";
 /// Starts the request id of every board wake input.
 pub const BOARD_WAKE_REQUEST_PREFIX: &str = "board-wake:";
+/// Starts a delivery wake's text after [BOARD_WAKE_TEXT_PREFIX] ([BoardWake::delivery]); the wake
+/// of a wait ([BoardWake::waiter], [BoardWake::timeout]) starts otherwise.
+const DELIVERY_TEXT: &str = "Board ";
+
+/// The board a delivery wake's text names, read from the queued entry alone (also after a restart).
+fn delivery_board(text: &str) -> Option<&str> {
+    let rest = (text.strip_prefix(BOARD_WAKE_TEXT_PREFIX)?).strip_prefix(DELIVERY_TEXT)?;
+    let board = rest.split_whitespace().next()?;
+    board
+        .starts_with(goat2_contracts::BOARD_ID_PREFIX)
+        .then_some(board)
+}
+
+/// Whether a delivery wake with this text may join a delivery wake still queued for the same board:
+/// one board.read reads every new event of the board, so the board keeps one such row. The wake of a
+/// wait (matched or timed out) tells that wait's own outcome, so it keeps its own row.
+pub fn wake_joins(queued: &str, text: &str) -> bool {
+    delivery_board(queued).is_some_and(|board| delivery_board(text) == Some(board))
+}
 
 /// Internal policy; the parent policy wire format is unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,7 +216,7 @@ impl BoardWake {
                 delivery.event_id, delivery.member_id
             ),
             text: format!(
-                "{BOARD_WAKE_TEXT_PREFIX}Board {board_id} has event {} for you. Read it with board.read.",
+                "{BOARD_WAKE_TEXT_PREFIX}{DELIVERY_TEXT}{board_id} has event {} for you. Read it with board.read.",
                 delivery.event_id
             ),
             urgent: delivery.urgent,
@@ -292,5 +311,52 @@ impl crate::store::PostOutcome {
         let waiters = (woken.into_iter())
             .map(|(waiter, thread)| BoardWake::waiter(board_id, waiter, thread, event));
         merge_wakes(deliveries.chain(waiters).collect())
+    }
+}
+
+#[cfg(test)]
+mod wake_text_tests {
+    use super::*;
+
+    #[test]
+    fn only_delivery_wakes_of_one_board_join() {
+        let board = BoardId::for_owner(&ThreadId::new("thr_owner"));
+        let thread = ThreadId::new("thr_member");
+        let waiter: BoardWaiterView = serde_json::from_value(serde_json::json!({
+            "waiterId": "bwt_1", "memberId": "bmb_1", "afterSeq": 4,
+            "membershipGeneration": 1, "expiresAtMs": 9
+        }))
+        .unwrap();
+        let delivery = DeliveryIntent {
+            event_id: serde_json::from_value(serde_json::json!("bev_1")).unwrap(),
+            member_id: waiter.member_id.clone(),
+            thread_key: thread.clone(),
+            urgent: false,
+        };
+        let first = BoardWake::delivery(&board, &delivery);
+        let later = DeliveryIntent {
+            event_id: serde_json::from_value(serde_json::json!("bev_2")).unwrap(),
+            ..delivery.clone()
+        };
+        let later = BoardWake::delivery(&board, &later);
+        let matched = BoardWake::waiter(&board, &waiter, &thread, None);
+        let timeout = BoardWake::timeout(&board, &waiter, &thread);
+        assert_eq!(delivery_board(&first.text), Some(board.as_str()));
+        assert!(wake_joins(&first.text, &later.text));
+        // A wait's wake keeps its own row: it tells that the wait matched or timed out.
+        for wait in [&matched, &timeout] {
+            assert_eq!(delivery_board(&wait.text), None, "{}", wait.text);
+            assert!(!wake_joins(&first.text, &wait.text));
+            assert!(!wake_joins(&wait.text, &first.text));
+            assert!(!wake_joins(&wait.text, &wait.text));
+        }
+        let other = BoardId::for_owner(&ThreadId::new("thr_other"));
+        let elsewhere = BoardWake::delivery(&other, &delivery);
+        assert!(!wake_joins(&first.text, &elsewhere.text));
+        assert!(!wake_joins("[board wake] Board x", "[board wake] Board x"));
+        assert!(!wake_joins(
+            "Board brd_a has event",
+            "Board brd_a has event"
+        ));
     }
 }

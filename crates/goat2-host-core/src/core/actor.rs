@@ -321,6 +321,8 @@ struct RunDigestCapture {
     system_inputs: Vec<InputId>,
     /// Whether a person's own message started the run (its first input), set once.
     started_by_person: Option<bool>,
+    /// A person's own `/goal` came in with the run ([thread_rules::starts_goal]): a goal run.
+    person_goal: bool,
 }
 
 impl RunDigestCapture {
@@ -345,6 +347,7 @@ impl RunDigestCapture {
         use crate::memory::boilerplate::TurnOriginKind;
         let person = || crate::core::queue_policy::is_person_queued(q);
         self.started_by_person.get_or_insert_with(person);
+        self.person_goal |= goat2_host_ports::thread_rules::starts_goal(q);
         let origin = if matches!(q.source, InputSource::Child { .. }) {
             TurnOriginKind::SubagentWorker
         } else if q.created_by == Some(goat2_contracts::Actor::Agent)
@@ -795,6 +798,9 @@ struct Actor {
     /// Set while a pull request watch update is admitted as a steer: an engine refusal of it
     /// requeues it for the next turn (as a decline does) instead of dropping the update.
     steering_watch_wake: bool,
+    /// Queued urgent board wakes (deferred by a hold or the engine): steered in at the running
+    /// turn's next item or usage report. Not kept across a restart, where the queue runs anyway.
+    urgent_wakes: Vec<InputId>,
     /// Set when a write to this thread's log fails. A failed write can leave the store refusing
     /// writes until restart, and an engine request nobody can see must not wait: the fenced
     /// thread stops its engine session and starts no run until the host restarts.

@@ -1,9 +1,11 @@
 //! Board actor wake (P0-01, P0-02, P0-06) on the fake engine: a routine child or launch result goes
 //! to a board_only parent's board without waking the parent (live, through a launch, and in restart
 //! recovery), an explicit legacy wake request still wakes, a board wake never releases a person's
-//! Stop or usage-limit hold (live and after a restart), only typed urgency steers a running turn, a
-//! parked board.wait wakes on a matching post and after a restart, and an upgrade with many
-//! historical threads creates no board and wakes nothing.
+//! Stop or usage-limit hold (live and after a restart), only typed urgency steers a normal running
+//! turn (any wake steers into a goal run, at once or at its next item or usage report), routine wakes
+//! wait for a normal turn to end in one queued row per board, a parked board.wait wakes on a
+//! matching post and after a restart, and an upgrade with many historical threads creates no board
+//! and wakes nothing.
 
 // Links goat2-host-testkit: its pre-main constructor runs every git of this binary with the test config.
 use goat2_host_mcp_dispatch::HostMcp as _;
@@ -675,12 +677,14 @@ async fn only_typed_urgency_steers_a_running_member() {
         "bw-u2",
     )
     .await;
-    eventually("second wake queued", || {
-        accepted(&t, &member, "board-wake:").len() == 2
+    // It joins the queued row of its board (one row per board) and steers nothing.
+    eventually("second wake joined", || {
+        (store(&t).owed_wakes(&BoardId::for_owner(&owner)).unwrap()).is_empty()
     })
     .await;
+    assert_eq!(accepted(&t, &member, "board-wake:").len(), 1);
     assert_eq!(steers(&t, &member), 0);
-    // A typed urgent blocked event takes the fast path.
+    // A typed urgent blocked event takes the fast path: the board's queued row is steered in.
     person_post(
         &t,
         &owner,
@@ -692,9 +696,18 @@ async fn only_typed_urgency_steers_a_running_member() {
     )
     .await;
     eventually("fast path steered", || steers(&t, &member) == 1).await;
-    assert_eq!(
-        accepted(&t, &member, "board-wake:")[2].mode,
-        InputMode::Steer
+    let row = accepted(&t, &member, "board-wake:")[0].input_id.clone();
+    let steered = (t.fake.calls().into_iter()).any(|c| {
+        matches!(c, FakeCall::Steer { thread_id, input_ids, .. } if thread_id == member && input_ids == [row.to_string()])
+    });
+    assert!(steered, "the joined row is the one steered");
+    assert!(
+        t.host
+            .store()
+            .fold(&member)
+            .unwrap()
+            .queued_inputs
+            .is_empty()
     );
 }
 
@@ -1234,4 +1247,338 @@ async fn a_post_to_a_waiting_owner_wakes_it_once() {
         1,
         "one [board wake] input"
     );
+}
+
+async fn wake_fixture(no_steering: bool, text: &str) -> (T, ThreadId, ThreadId, BoardMemberId) {
+    let t = setup().await;
+    if no_steering {
+        t.fake.without_steering();
+    }
+    let owner = start_user_thread(&t, "wake-test-owner", None).await;
+    create_board(&t, &owner, Wake::BoardOnly);
+    let member = start_user_thread(&t, "wake-test-member", Some(text)).await;
+    eventually("member running", || running(&t, &member)).await;
+    let member_id = add_member(&t, &owner, &member);
+    (t, owner, member, member_id)
+}
+
+/// Records a provider goal. Also an ordering barrier: the actor takes engine events in order, so
+/// once the card shows this objective every event emitted before it was handled.
+async fn wake_goal(t: &T, member: &ThreadId, status: &str, objective: &str) {
+    let goal =
+        serde_json::from_value(serde_json::json!({"objective":objective,"status":status})).unwrap();
+    assert!(
+        t.fake
+            .emit(member, EngineEvent::GoalUpdated { goal: Some(goal) })
+    );
+    eventually("goal update processed", || {
+        t.host
+            .store()
+            .card(member)
+            .is_some_and(|c| c.goal.is_some_and(|g| g.objective == objective))
+    })
+    .await;
+}
+
+/// A usage report of the running turn (Codex: one per model call).
+fn usage_tick(t: &T, member: &ThreadId) {
+    let usage = serde_json::from_value(serde_json::json!({"usedTokens": 1})).unwrap();
+    let turn_id = t.fake.active_turn(member);
+    assert!(
+        t.fake
+            .emit(member, EngineEvent::TokenUsage { turn_id, usage })
+    );
+}
+
+/// A finished item of the running turn (every engine).
+fn item_tick(t: &T, member: &ThreadId, n: usize) {
+    let turn_id = t.fake.active_turn(member).unwrap();
+    let id = goat2_contracts::ItemId::new(format!("tick-{n}"));
+    let item = goat2_host::engine::fake::assistant_item(member, &id, &turn_id, "working");
+    let item = Box::new(item);
+    assert!(t.fake.emit(
+        member,
+        EngineEvent::ItemCompleted {
+            turn_id,
+            item,
+            locator: None
+        }
+    ));
+}
+
+/// Posts a wake to the member (urgent: a typed urgent blocked event, the board's fast path) and
+/// waits until its board confirmed it (logged, or joined to a wake already queued for that board).
+async fn post_wake(
+    t: &T,
+    owner: &ThreadId,
+    member: &ThreadId,
+    to: &BoardMemberId,
+    key: &str,
+    urgent: bool,
+) {
+    let before = accepted(t, member, "board-wake:").len();
+    let kind = if urgent {
+        BoardEventKind::Blocked
+    } else {
+        BoardEventKind::Progress
+    };
+    person_post(t, owner, kind, "news", &[to], urgent, key).await;
+    eventually("wake confirmed", || {
+        (store(t).owed_wakes(&BoardId::for_owner(owner)).unwrap()).is_empty()
+            && (before..=before + 1).contains(&accepted(t, member, "board-wake:").len())
+    })
+    .await;
+}
+
+fn queued_wakes(t: &T, member: &ThreadId) -> Vec<goat2_contracts::QueuedInput> {
+    t.host.store().fold(member).unwrap().queued_inputs
+}
+
+fn open_requests(t: &T, member: &ThreadId) -> usize {
+    t.host.store().fold(member).unwrap().open_requests.len()
+}
+
+#[tokio::test]
+async fn routine_board_wakes_wait_for_a_normal_turn_to_end_in_one_row_per_board() {
+    let (t, owner, member, member_id) = wake_fixture(false, "work").await;
+    let other = start_user_thread(&t, "wake-test-other", None).await;
+    create_board(&t, &other, Wake::BoardOnly);
+    let other_member = add_member(&t, &other, &member);
+    for key in ["busy-1", "busy-2", "busy-3"] {
+        post_wake(&t, &owner, &member, &member_id, key, false).await;
+    }
+    post_wake(&t, &other, &member, &other_member, "busy-other", false).await;
+    item_tick(&t, &member, 1);
+    usage_tick(&t, &member);
+    wake_goal(&t, &member, "paused", "barrier").await;
+    // Not steered into the working turn; three events of one board are one queued row.
+    assert_eq!(steers(&t, &member), 0);
+    let queued = queued_wakes(&t, &member);
+    assert_eq!(queued.len(), 2, "{queued:#?}");
+    assert!(queued.iter().all(|q| q.mode == InputMode::Followup));
+    assert_eq!(turns(&t, &member), 1);
+    t.fake.finish_turn(&member, "done");
+    // The turn's end delivers them as the next runs, oldest first, never as steers.
+    let ran = |row: &goat2_contracts::QueuedInput| {
+        (t.fake.calls().into_iter()).any(|c| {
+            matches!(c, FakeCall::Turn { thread_id, input_ids, .. }
+                if thread_id == member && input_ids.contains(&row.input_id.to_string()))
+        })
+    };
+    eventually("the next run takes the first board's row", || {
+        ran(&queued[0])
+    })
+    .await;
+    t.fake.finish_turn(&member, "done");
+    eventually("then the other board's row", || ran(&queued[1])).await;
+    assert_eq!(steers(&t, &member), 0);
+}
+
+#[tokio::test]
+async fn an_urgent_board_wake_steers_into_a_normal_turn() {
+    let (t, owner, member, member_id) = wake_fixture(false, "work").await;
+    post_wake(&t, &owner, &member, &member_id, "urgent", true).await;
+    eventually("steered", || steers(&t, &member) == 1).await;
+    assert_eq!(
+        accepted(&t, &member, "board-wake:")[0].mode,
+        InputMode::Steer
+    );
+    assert!(queued_wakes(&t, &member).is_empty());
+    assert_eq!(turns(&t, &member), 1, "no wake interrupts or starts a turn");
+}
+
+#[tokio::test]
+async fn a_board_wake_steers_into_a_codex_goal_run_and_a_queued_one_follows_at_the_next_usage() {
+    let (t, owner, member, member_id) = wake_fixture(false, "work").await;
+    // Queued in a normal turn, before the goal is active.
+    post_wake(&t, &owner, &member, &member_id, "before-goal", false).await;
+    assert_eq!(queued_wakes(&t, &member).len(), 1);
+    wake_goal(&t, &member, "active", "ship").await;
+    usage_tick(&t, &member);
+    eventually("queued wake steered", || {
+        steers(&t, &member) == 1 && queued_wakes(&t, &member).is_empty()
+    })
+    .await;
+    // A later routine wake of the goal run steers at once.
+    post_wake(&t, &owner, &member, &member_id, "in-goal", false).await;
+    eventually("steered", || steers(&t, &member) == 2).await;
+    assert_eq!(
+        accepted(&t, &member, "board-wake:")[1].mode,
+        InputMode::Steer
+    );
+    assert_eq!(turns(&t, &member), 1);
+}
+
+#[tokio::test]
+async fn a_board_wake_steers_into_a_goal_run_a_person_started_on_any_engine() {
+    // No provider goal on the card (an Antigravity /goal prompt): the run's own /goal input counts.
+    let (t, owner, member, member_id) = wake_fixture(false, "/goal ship the release").await;
+    assert!(t.host.store().card(&member).unwrap().goal.is_none());
+    post_wake(&t, &owner, &member, &member_id, "goal-turn", false).await;
+    eventually("steered", || steers(&t, &member) == 1).await;
+    assert_eq!(
+        accepted(&t, &member, "board-wake:")[0].mode,
+        InputMode::Steer
+    );
+    assert!(queued_wakes(&t, &member).is_empty());
+}
+
+#[tokio::test]
+async fn an_open_request_holds_an_urgent_board_wake_until_an_item_after_it_closes() {
+    let (t, owner, member, member_id) = wake_fixture(false, "work").await;
+    let opened = EngineEvent::RequestOpened {
+        turn_id: t.fake.active_turn(&member).unwrap(),
+        key: "approval".into(),
+        item_id: None,
+        kind: RequestKind::Approval,
+        summary: "approval".into(),
+        item: None,
+    };
+    assert!(t.fake.emit(&member, opened));
+    eventually("request open", || open_requests(&t, &member) == 1).await;
+    post_wake(&t, &owner, &member, &member_id, "req-routine", false).await;
+    // An urgent event joins the routine row and makes it urgent.
+    post_wake(&t, &owner, &member, &member_id, "req-urgent", true).await;
+    usage_tick(&t, &member);
+    wake_goal(&t, &member, "paused", "barrier").await;
+    assert_eq!(steers(&t, &member), 0, "an open request holds the wake");
+    assert_eq!(queued_wakes(&t, &member).len(), 1);
+    let key = "approval".into();
+    assert!(t.fake.emit(&member, EngineEvent::RequestClosed { key }));
+    eventually("request closed", || open_requests(&t, &member) == 0).await;
+    item_tick(&t, &member, 2);
+    eventually("wake steered", || {
+        steers(&t, &member) == 1 && queued_wakes(&t, &member).is_empty()
+    })
+    .await;
+    assert_eq!(turns(&t, &member), 1);
+}
+
+#[tokio::test]
+async fn a_stop_hold_keeps_board_wakes_held_in_one_row_per_board() {
+    let (t, owner, member, member_id) = wake_fixture(false, "work").await;
+    let other = start_user_thread(&t, "wake-test-other", None).await;
+    create_board(&t, &other, Wake::BoardOnly);
+    let other_member = add_member(&t, &other, &member);
+    let stop = ClientFrame::StopThread {
+        machine: None,
+        req_id: "stop".into(),
+        client_request_id: "stop".into(),
+        thread_id: member.clone(),
+    };
+    t.host.command(stop).await.unwrap();
+    eventually("stopped and held", || {
+        !running(&t, &member) && t.host.is_queue_held(&member)
+    })
+    .await;
+    let before = turns(&t, &member);
+    for (key, urgent) in [("held-1", false), ("held-2", false), ("held-3", true)] {
+        post_wake(&t, &owner, &member, &member_id, key, urgent).await;
+    }
+    post_wake(&t, &other, &member, &other_member, "held-other", false).await;
+    let queued = queued_wakes(&t, &member);
+    assert_eq!(queued.len(), 2, "{queued:#?}");
+    assert_eq!(accepted(&t, &member, "board-wake:").len(), 2);
+    assert!(queued.iter().all(|q| q.mode == InputMode::Followup));
+    assert_eq!(turns(&t, &member), before);
+    assert_eq!(steers(&t, &member), 0);
+    assert!(
+        t.host.is_queue_held(&member),
+        "a board wake never releases a Stop"
+    );
+}
+
+#[tokio::test]
+async fn a_declined_board_wake_stays_queued_and_is_steered_at_the_next_usage_report() {
+    use goat2_host::engine::SteerResult;
+    let (t, owner, member, member_id) = wake_fixture(false, "work").await;
+    wake_goal(&t, &member, "active", "ship").await;
+    for _ in 0..2 {
+        let reason = "busy".into();
+        t.fake
+            .push_steer_result(&member, SteerResult::Declined { reason });
+    }
+    post_wake(&t, &owner, &member, &member_id, "declined", false).await;
+    eventually("declined back to the queue", || {
+        steers(&t, &member) == 1 && queued_wakes(&t, &member).len() == 1
+    })
+    .await;
+    assert_eq!(queued_wakes(&t, &member)[0].mode, InputMode::Followup);
+    // A second wake for the board joins the queued row, which is tried again (declined again).
+    post_wake(&t, &owner, &member, &member_id, "declined-2", false).await;
+    eventually("joined and retried", || steers(&t, &member) == 2).await;
+    assert_eq!(queued_wakes(&t, &member).len(), 1, "one row for the board");
+    assert_eq!(accepted(&t, &member, "board-wake:").len(), 1);
+    usage_tick(&t, &member);
+    eventually("wake retried", || {
+        steers(&t, &member) == 3 && queued_wakes(&t, &member).is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_urgent_board_wake_the_engine_refuses_as_unowned_stays_queued_and_is_retried() {
+    use goat2_host::engine::SteerResult;
+    let (t, owner, member, member_id) = wake_fixture(false, "work").await;
+    let reason = "not ours".into();
+    t.fake
+        .push_steer_result(&member, SteerResult::RefusedUnowned { reason });
+    post_wake(&t, &owner, &member, &member_id, "unowned", true).await;
+    eventually("declined back to the queue", || {
+        steers(&t, &member) == 1 && queued_wakes(&t, &member).len() == 1
+    })
+    .await;
+    let id = accepted(&t, &member, "board-wake:")[0].input_id.clone();
+    let declined = |e: &LogEvent| {
+        matches!(e, LogEvent::InputDelivered(d)
+            if d.input_id == id && d.outcome == goat2_contracts::DeliveryOutcome::Declined)
+    };
+    assert!(events(&t, &member).iter().any(declined));
+    item_tick(&t, &member, 1);
+    eventually("retried", || {
+        steers(&t, &member) == 2 && queued_wakes(&t, &member).is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_engine_that_cannot_steer_keeps_one_queued_board_wake() {
+    let (t, owner, member, member_id) = wake_fixture(true, "work").await;
+    post_wake(&t, &owner, &member, &member_id, "ns-1", false).await;
+    post_wake(&t, &owner, &member, &member_id, "ns-2", true).await;
+    item_tick(&t, &member, 1);
+    wake_goal(&t, &member, "paused", "barrier").await;
+    assert_eq!(steers(&t, &member), 0);
+    let queued = queued_wakes(&t, &member);
+    assert_eq!(queued.len(), 1, "{queued:#?}");
+    assert_eq!(queued[0].mode, InputMode::Followup);
+}
+
+#[tokio::test]
+async fn a_goal_command_from_another_thread_does_not_make_a_goal_run() {
+    let t = setup().await;
+    let parent = start_user_thread(&t, "goal-parent", Some("work")).await;
+    eventually("parent running", || running(&t, &parent)).await;
+    let me = caller(&t, &parent).await;
+    let input = ThreadStartMcpInput {
+        capabilities: None,
+        interaction_mode: None,
+        task: "/goal ship the release".into(),
+        mode: None,
+        ..thread_start_input("")
+    };
+    let SurfaceResult::Ok { value, .. } = t.host.mcp().thread_start(&me, input).await else {
+        panic!("child not started")
+    };
+    let child = ThreadId::new(value["started"]["childThreadId"].as_str().unwrap());
+    eventually("child running", || running(&t, &child)).await;
+    let owner = start_user_thread(&t, "goal-board-owner", None).await;
+    create_board(&t, &owner, Wake::BoardOnly);
+    let member_id = add_member(&t, &owner, &child);
+    post_wake(&t, &owner, &child, &member_id, "agent-goal", false).await;
+    item_tick(&t, &child, 1);
+    wake_goal(&t, &child, "paused", "barrier").await;
+    // Only a person's own /goal makes a goal run: this routine wake waits for the turn to end.
+    assert_eq!(steers(&t, &child), 0);
+    assert_eq!(queued_wakes(&t, &child).len(), 1);
 }
