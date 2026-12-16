@@ -635,6 +635,8 @@ async fn synchronized_peer_cards_never_become_local_work() {
     assert!(b.host.set_remote_links(links.clone()).is_ok());
     let mut card = b.target(&t).unwrap().0;
     card.id = ThreadId::new("remote-thread");
+    card.has_delivered_conversation = Some(true);
+    card.latest_answer_excerpt = "peer answer sk-proj-ABCDEFGHIJKLMNOP1234".into();
     let hub = links.hub();
     let mut feed = hub
         .attach(goat2_contracts::MachineRef {
@@ -654,6 +656,7 @@ async fn synchronized_peer_cards_never_become_local_work() {
     let target = Id::new("thread:remote-thread").unwrap();
     let scope = b.resolve(&p, 1, &target).await.unwrap();
     assert_eq!(scope.host.as_str(), "peer:peer-a");
+    assert!(b.initial_context(&scope).await.unwrap().is_empty());
     assert_eq!(
         b.propose(&scope, &fresh(), &input("do work")).await,
         Err(Code::NotAllowed)
@@ -672,12 +675,14 @@ async fn synchronized_peer_cards_never_become_local_work() {
     assert_eq!(read.state, State::Succeeded);
     card.card_seq += 1;
     card.title = "updated".into();
+    card.has_delivered_conversation = Some(false);
     feed.apply(|cards| (cards.changed(card.clone()), ()));
     tokio::time::timeout(Duration::from_secs(4), async {
         while !matches!(sub.recv().await.unwrap(), LiveUpdate::Resync) {}
     })
     .await
     .unwrap();
+    assert!(b.initial_context(&scope).await.unwrap().is_empty());
     feed.set_reachable(false);
     assert_eq!(
         b.authorize(&scope, LivePermission::Read).await,
@@ -736,7 +741,12 @@ async fn phone_reads_require_live_transport_authority() {
     let mut another = p.clone();
     another.session = fresh();
     let scope = guard.scope(b.resolve(&another, 1, &t)).await.unwrap();
+    let mut subscription = b.subscribe(&scope).await.unwrap();
     active.store(false, Ordering::Release);
+    assert!(matches!(
+        subscription.initial_context().await,
+        Err(Code::Revoked)
+    ));
     assert_eq!(
         b.propose(&scope, &fresh(), &input("thread.status")).await,
         Err(Code::Revoked)
@@ -803,5 +813,86 @@ async fn explicit_read_proposals_are_idempotent_and_publish_work() {
             .is_empty()
     );
     b.disconnect(&p).await;
+    b.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn startup_context_is_limited_to_the_selected_bot_chat() {
+    use goat2_contracts::{BotChatTabAction, LiveV2Role};
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeEngine::new(FakeScript {
+        auto_finish: false,
+        ..Default::default()
+    });
+    let (b, p, _) = with_engine(dir.path(), fake.clone()).await;
+    let bot = b
+        .host
+        .bots()
+        .into_iter()
+        .find(|b| b.archived_at.is_none())
+        .unwrap();
+    let main = Id::new(format!("bot:{}", bot.bot_id.as_str())).unwrap();
+    let scope = b.resolve(&p, 1, &main).await.unwrap();
+    assert!(b.initial_context(&scope).await.unwrap().is_empty());
+    let tab_scope = {
+        let thread = b
+            .host
+            .command(ClientFrame::BotChatTab {
+                bot_id: bot.bot_id.clone(),
+                action: BotChatTabAction::Open {
+                    title: Some("Second chat".into()),
+                    model_selection: None,
+                },
+                req_id: "open".into(),
+                client_request_id: Uuid::new_v4().to_string(),
+            })
+            .await
+            .unwrap()
+            .thread_id
+            .unwrap();
+        let tab = Id::new(format!("{}:thread:{}", main.as_str(), thread.as_str())).unwrap();
+        let mut other = p.clone();
+        other.session = fresh();
+        b.resolve(&other, 1, &tab).await.unwrap()
+    };
+    for (scope, message) in [(scope, "first chat"), (tab_scope, "second chat")] {
+        let thread = ThreadId::new(scope.target.as_str());
+        let proposal = b.propose(&scope, &fresh(), &input(message)).await.unwrap();
+        b.decide(&scope, &fresh(), &proposal.request_id.unwrap(), true)
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while fake.active_turn(&thread).is_none() {
+                tokio::task::yield_now().await;
+            }
+            // Bot prompts can exceed the card excerpt. Emit a known answer.
+            assert!(fake.finish_turn(&thread, &format!("reply to {message}")));
+            while !b
+                .host
+                .store()
+                .card(&thread)
+                .unwrap()
+                .latest_answer_excerpt
+                .contains(message)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let mut subscription = b.subscribe(&scope).await.unwrap();
+        let items = subscription.initial_context().await.unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(
+            items[0]
+                .text
+                .contains(&b.host.store().card(&thread).unwrap().title)
+        );
+        assert_eq!(items[1].role, LiveV2Role::User);
+        assert_eq!(items[1].text, message);
+        assert_eq!(items[2].role, LiveV2Role::Assistant);
+        assert!(items[2].text.contains(message));
+        assert!(subscription.initial_context().await.unwrap().is_empty());
+    }
     b.host.shutdown().await;
 }

@@ -5,6 +5,8 @@
 //! `OPENAI_API_KEY` signs the `/v1/realtime/calls` request; the browser only ever sees the
 //! SDP answer. Consumer OAuth tokens are structurally refused before any network request.
 
+mod sideband;
+use super::ThreadRealtimeInitialItem;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -27,6 +29,7 @@ pub struct ByokSessionRequest {
     pub model: Option<String>,
     pub voice: Option<String>,
     pub sdp_offer: Option<String>,
+    pub initial_items: Vec<ThreadRealtimeInitialItem>,
 }
 
 /// Errors produced by [`ByokRealtimeBroker`].
@@ -101,10 +104,14 @@ fn openai_calls_multipart(
     sdp_offer: &str,
     model: &str,
     voice: Option<&str>,
+    with_history: bool,
 ) -> Vec<u8> {
     let mut session = json!({ "type": "realtime", "model": model });
     if let Some(voice) = voice {
         session["audio"] = json!({ "output": { "voice": voice } });
+    }
+    if with_history {
+        session["instructions"] = json!(super::COORDINATOR_CONTEXT_PROMPT);
     }
     let mut body = String::new();
     body.push_str(&format!(
@@ -126,6 +133,7 @@ impl HttpByokRealtimeBroker {
         model: &str,
         voice: Option<&str>,
         sdp_offer: &str,
+        items: &[ThreadRealtimeInitialItem],
     ) -> Result<LiveVoiceByokHandshake, ByokRealtimeError> {
         let boundary = format!("goat-live-voice-{}", uuid::Uuid::new_v4().simple());
         let resp = self
@@ -137,7 +145,13 @@ impl HttpByokRealtimeBroker {
                 reqwest::header::CONTENT_TYPE,
                 format!("multipart/form-data; boundary={boundary}"),
             )
-            .body(openai_calls_multipart(&boundary, sdp_offer, model, voice))
+            .body(openai_calls_multipart(
+                &boundary,
+                sdp_offer,
+                model,
+                voice,
+                !items.is_empty(),
+            ))
             .send()
             .await
             .map_err(|_| {
@@ -151,6 +165,7 @@ impl HttpByokRealtimeBroker {
                 status: status.as_u16(),
             });
         }
+        let location = resp.headers().get(reqwest::header::LOCATION).cloned();
         let sdp_answer = resp
             .text()
             .await
@@ -159,6 +174,9 @@ impl HttpByokRealtimeBroker {
             return Err(ByokRealtimeError::InvalidResponse(
                 "upstream did not return a valid SDP answer".into(),
             ));
+        }
+        if !items.is_empty() {
+            sideband::seed(key, location.as_ref(), items).await?;
         }
         Ok(LiveVoiceByokHandshake::WebrtcSdp { sdp_answer })
     }
@@ -195,7 +213,8 @@ impl ByokRealtimeBroker for HttpByokRealtimeBroker {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .ok_or(ByokRealtimeError::MissingSdpOffer)?;
-        self.negotiate_openai(&key, model, voice, sdp).await
+        self.negotiate_openai(&key, model, voice, sdp, &request.initial_items)
+            .await
     }
 }
 
@@ -222,6 +241,7 @@ mod tests {
             "v=0\r\na=offer\r\n",
             "gpt-realtime",
             Some("marin"),
+            true,
         ))
         .expect("utf8");
         assert!(body.starts_with("--b0\r\nContent-Disposition: form-data; name=\"sdp\"\r\n"));
@@ -237,12 +257,19 @@ mod tests {
             serde_json::from_str(&body[session_start..session_end]).expect("session json");
         assert_eq!(
             session,
-            json!({ "type": "realtime", "model": "gpt-realtime", "audio": { "output": { "voice": "marin" } } })
+            json!({ "type": "realtime", "instructions":super::super::COORDINATOR_CONTEXT_PROMPT, "model": "gpt-realtime", "audio": { "output": { "voice": "marin" } } })
         );
         assert!(!body.contains("sk-"));
 
-        let no_voice = String::from_utf8(openai_calls_multipart("b1", "v=0", "gpt-realtime", None))
-            .expect("utf8");
+        let no_voice = String::from_utf8(openai_calls_multipart(
+            "b1",
+            "v=0",
+            "gpt-realtime",
+            None,
+            false,
+        ))
+        .expect("utf8");
         assert!(!no_voice.contains("\"audio\""));
+        assert!(!no_voice.contains("instructions"));
     }
 }
