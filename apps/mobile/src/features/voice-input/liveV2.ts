@@ -14,16 +14,24 @@ import type { RtcBridge, RtcControls } from "./liveRtc";
 import { checkCall, LiveFailure, refusalCause, type SpeechIO, type SpeechSocket } from "./liveSpeech";
 
 /**
- * Live v2 is split across lanes and ships behind this build switch until the last piece lands:
- * the paired speech tunnel does not carry the v2 socket route yet. Off: no v2 request is made.
+ * Live v2 is opt-in for a build (EXPO_PUBLIC_LIVE_V2=1) until the host gives a v2 session the
+ * thread context the v1 route sends (title and recent messages): a v2 Codex session starts
+ * without it today. Off: no v2 request is made. On: a computer that does not offer a usable v2
+ * to this phone keeps the v1 routes.
  */
 export function liveV2Enabled() {
   return process.env.EXPO_PUBLIC_LIVE_V2 === "1";
 }
 
+// The host's own bounds (crates/goat2-contracts/src/live_voice_v2.rs). A tighter bound here
+// would drop a frame the host is allowed to send, and a dropped frame costs a resync.
 const MAX_FRAME = 256 * 1024;
-const MAX_TEXT = 64 * 1024;
-const ID = /^[a-zA-Z0-9_.:-]{1,128}$/;
+const MAX_ID = 256;
+const MAX_TEXT = 8192;
+const MAX_SDP = 65_536;
+const MAX_CARDS = 64;
+// The one id that becomes part of a socket path: the speech tunnel's own alphabet.
+const SOCKET_ID = /^[a-zA-Z0-9_.-]{1,128}$/;
 const one = <T extends string>(...values: T[]) => {
   const set = new Set<string>(values);
   return (value: unknown): value is T => typeof value === "string" && set.has(value);
@@ -84,11 +92,46 @@ const code = one(
 type Json = Record<string, unknown>;
 const object = (value: unknown): value is Json =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-const id = (value: unknown): value is string => typeof value === "string" && ID.test(value);
+/** At most max Unicode scalar values, the way the host counts a string. */
+function within(value: string, max: number) {
+  if (value.length <= max) return true;
+  if (value.length > max * 2) return false;
+  let points = value.length;
+  for (let i = 0; i < value.length - 1; i++) {
+    const lead = value.charCodeAt(i);
+    const trail = value.charCodeAt(i + 1);
+    if (lead >= 0xd800 && lead <= 0xdbff && trail >= 0xdc00 && trail <= 0xdfff) {
+      points--;
+      i++;
+    }
+  }
+  return points <= max;
+}
+/** The encoded size of a frame, as the host caps it. */
+function fits(raw: string, maxBytes: number) {
+  if (raw.length > maxBytes) return false;
+  if (raw.length * 3 <= maxBytes) return true;
+  let bytes = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const unit = raw.charCodeAt(i);
+    bytes += unit < 0x80 ? 1 : unit < 0x800 ? 2 : unit >= 0xd800 && unit <= 0xdfff ? 2 : 3;
+    if (bytes > maxBytes) return false;
+  }
+  return true;
+}
+/** An opaque host id: any non-blank text within the contract bound. It never names a route. */
+const id = (value: unknown): value is string =>
+  typeof value === "string" && value.trim() !== "" && within(value, MAX_ID);
+const socketId = (value: unknown): value is string =>
+  typeof value === "string" && SOCKET_ID.test(value) && value !== "." && value !== "..";
 const count = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+/** A sequence, a revision or a duration: the host's u32. */
+const u32 = (value: unknown): value is number => count(value) && value <= 0xffff_ffff;
 const text = (value: unknown, max = MAX_TEXT): value is string =>
-  typeof value === "string" && value.length <= max;
+  typeof value === "string" && within(value, max);
+/** A title, a label or a notice: never blank. */
+const input = (value: unknown): value is string => text(value) && value.trim() !== "";
 const optional = (value: unknown, check: (value: unknown) => boolean) =>
   value === undefined || check(value);
 const list = (value: unknown, check: (value: unknown) => boolean, max = 256): value is unknown[] =>
@@ -131,28 +174,30 @@ export function liveV2Usable(capabilities: LiveV2Capabilities | null) {
 export function decodeLiveV2Started(body: string): LiveV2Started | null {
   let value: unknown;
   try {
-    value = body.length <= MAX_FRAME ? JSON.parse(body) : null;
+    value = fits(body, MAX_FRAME) ? JSON.parse(body) : null;
   } catch {
     return null;
   }
   if (
     !object(value) ||
-    !id(value.sessionId) ||
+    !socketId(value.sessionId) ||
     !id(value.epoch) ||
-    !count(value.scopeRevision) ||
+    !u32(value.scopeRevision) ||
     !features(value.acceptedFeatures) ||
     !count(value.expiresAt) ||
     value.expiresAt === 0 ||
     !object(value.media) ||
     value.media.kind !== "codex_webrtc" ||
-    !text(value.media.answer, 96_000) ||
+    !text(value.media.answer, MAX_SDP) ||
     !value.media.answer
   )
     return null;
   return value as unknown as LiveV2Started;
 }
 
-function caption(value: unknown): boolean {
+// As the host validates a caption: only assistant output is interrupted, and a segment that
+// adds or replaces text (or any segment of a snapshot) carries its text.
+function caption(value: unknown, complete = false): boolean {
   return (
     object(value) &&
     id(value.turnId) &&
@@ -160,12 +205,14 @@ function caption(value: unknown): boolean {
     id(value.utteranceId) &&
     role(value.role) &&
     op(value.op) &&
-    count(value.rev) &&
+    u32(value.rev) &&
+    (value.op !== "interrupt" || value.role === "assistant") &&
+    (!(complete || value.op === "append" || value.op === "replace") || value.text !== undefined) &&
     optional(value.outputGeneration, id) &&
     optional(value.text, text) &&
     optional(value.reason, id) &&
-    optional(value.heardMs, count) &&
-    optional(value.heardChars, count) &&
+    optional(value.heardMs, u32) &&
+    optional(value.heardChars, u32) &&
     optional(value.clientEventId, id)
   );
 }
@@ -173,14 +220,18 @@ function work(value: unknown): boolean {
   return (
     object(value) &&
     id(value.jobId) &&
-    count(value.revision) &&
+    u32(value.revision) &&
     workState(value.state) &&
     id(value.targetRef) &&
-    text(value.title, 512) &&
+    input(value.title) &&
     optional(value.activity, activity) &&
     optional(value.summary, text) &&
-    list(value.links, (l) => object(l) && linkKind(l.kind) && id(l.targetRef) && text(l.label, 512), 16) &&
-    list(value.actions, action, 8) &&
+    list(
+      value.links,
+      (l) => object(l) && linkKind(l.kind) && id(l.targetRef) && input(l.label),
+      MAX_CARDS,
+    ) &&
+    list(value.actions, action, MAX_CARDS) &&
     optional(value.requestId, id) &&
     optional(value.noticeId, id) &&
     optional(value.resultCode, id)
@@ -206,12 +257,12 @@ function payload(value: unknown): boolean {
       return (
         code(value.code) &&
         typeof value.recoverable === "boolean" &&
-        optional(value.retryAfterMs, count)
+        optional(value.retryAfterMs, u32)
       );
     case "snapshot": {
-      const segment = (s: unknown) => object(s) && count(s.firstSeq) && caption(s.caption);
+      const segment = (s: unknown) => object(s) && u32(s.firstSeq) && caption(s.caption, true);
       return (
-        count(value.throughSeq) &&
+        u32(value.throughSeq) &&
         list(value.activeSegments, segment) &&
         list(value.recentFinals, segment) &&
         list(value.jobs, work) &&
@@ -219,7 +270,7 @@ function payload(value: unknown): boolean {
           value.generations,
           (g) => object(g) && id(g.turnId) && id(g.outputGeneration) && typeof g.cut === "boolean",
         ) &&
-        list(value.notices, (n) => object(n) && id(n.noticeId) && id(n.jobId) && text(n.text, 2048))
+        list(value.notices, (n) => object(n) && id(n.noticeId) && id(n.jobId) && input(n.text))
       );
     }
     default:
@@ -235,7 +286,7 @@ export function decodeLiveV2Frame(
   raw: string,
   binding: { readonly sessionId: string; readonly epoch: string },
 ): LiveV2ServerFrame | null {
-  if (typeof raw !== "string" || raw.length > MAX_FRAME) return null;
+  if (typeof raw !== "string" || !fits(raw, MAX_FRAME)) return null;
   let value: unknown;
   try {
     value = JSON.parse(raw);
@@ -247,8 +298,8 @@ export function decodeLiveV2Frame(
     value.v !== 2 ||
     value.sessionId !== binding.sessionId ||
     value.epoch !== binding.epoch ||
-    !count(value.seq) ||
-    !count(value.scopeRevision) ||
+    !u32(value.seq) ||
+    !u32(value.scopeRevision) ||
     !payload(value.payload)
   )
     return null;
@@ -269,6 +320,30 @@ export function liveV2CallPhase(phase: LiveV2Phase, runningWork: number): LiveCa
       return "listening";
   }
 }
+/**
+ * The label of a session, read from the reducer: its last accepted phase frame, or, after a
+ * snapshot (which carries no phase), what the snapshot restored. A frame the reducer did not
+ * take never reaches this. settled: a cut whose "stopped" moment has passed.
+ */
+export function liveV2StatePhase(state: LiveTimeline, settled?: LiveV2Phase): LiveCallPhase {
+  let running = 0;
+  for (const item of state.items)
+    if (item.kind === "activity" && item.state === "running") running++;
+  const open = state.items.findLast(
+    (item) => item.kind === "utterance" && (item.state === "interim" || item.state === "streaming"),
+  );
+  const quiet = running > 0 ? "working" : "listening";
+  // Words of the person that are still arriving: the Codex transport reports them as captions
+  // only, with no phase frame, so an older idle or cut phase must not hide them.
+  // (A row the reducer only reserved has no words yet; a word it still holds back counts.)
+  if (open?.kind === "utterance" && open.role === "user" && (open.text || open.held || open.source))
+    return "user";
+  if (state.phase) {
+    const label = liveV2CallPhase(state.phase, running);
+    return label === "interrupted" && state.phase === settled ? quiet : label;
+  }
+  return open?.kind === "utterance" && open.role === "assistant" ? "speaking" : quiet;
+}
 /** Null: the person ended the call; that is not an error. */
 export function liveV2Cause(value: string): LiveErrorCause | null {
   switch (value) {
@@ -284,6 +359,10 @@ export function liveV2Cause(value: string): LiveErrorCause | null {
       return value;
     case "revoked":
       return "not_allowed";
+    // The host ended this session because what it was bound to moved. The call dropped; the
+    // person starts a new one, which is a fresh session for the target on screen.
+    case "scope_changed":
+      return "disconnected";
     default:
       return "start_failed";
   }
@@ -322,23 +401,42 @@ export interface LiveV2Host {
   /** A fresh reducer for this epoch; earlier epochs stay on screen as history. */
   readonly begin: (binding: LiveV2Binding) => void;
   readonly timeline: () => LiveTimeline;
+  /** Calls back after the reducer state changed, including on its own ticks. */
+  readonly watch: (listener: () => void) => () => void;
   readonly session: (session: LiveV2Session | null) => void;
 }
 
 const start = "/api/speech/live/v2/sessions";
+// "Stopped" is shown for a moment, then the call is listening again (as on the v1 route).
+const INTERRUPTED_MS = 1200;
 
-/** The host resolves a call target from "thread:<id>" or "bot:<id>"; an id holds no colon. */
+const part = (value: string) => value !== "" && value.trim() === value && !value.includes(":");
+/**
+ * The host resolves "thread:<thread>", "bot:<bot>:thread:<thread>" (that bot's open tab) and
+ * "bot:<bot>" (the bot's own session thread). A bot call names the tab on screen, so the host
+ * never binds it to another thread of that bot. Null: this target cannot be addressed, and it
+ * is not replaced by a wider one.
+ */
 export function liveV2TargetRef(target: { readonly threadId: string; readonly botId?: string }) {
-  const name = target.botId ?? String(target.threadId);
-  return name && !name.includes(":") && name.trim() === name
-    ? (target.botId ? "bot:" : "thread:") + name
-    : null;
+  const thread = String(target.threadId);
+  const bot = target.botId;
+  let ref: string;
+  if (bot === undefined) {
+    if (!part(thread)) return null;
+    ref = "thread:" + thread;
+  } else if (!part(bot)) return null;
+  else if (thread === "") ref = "bot:" + bot;
+  else if (!part(thread)) return null;
+  else ref = "bot:" + bot + ":thread:" + thread;
+  return within(ref, MAX_ID) ? ref : null;
 }
 /** A refused start carries a coded status; anything else falls back to the HTTP status. */
 function startRefusal(status: number, body: string): LiveErrorCause {
   try {
     const value: unknown = JSON.parse(body);
-    if (object(value) && code(value.code)) return liveV2Cause(value.code) ?? "start_failed";
+    // Nothing was established yet, so a scope refusal at start is a refusal, not a drop.
+    if (object(value) && code(value.code) && value.code !== "scope_changed")
+      return liveV2Cause(value.code) ?? "start_failed";
   } catch {
     // Not a coded reply.
   }
@@ -347,6 +445,8 @@ function startRefusal(status: number, body: string): LiveErrorCause {
 
 // The host is the only consumer of what is said in a v2 session: it records the order, runs the
 // work and reports it. This path never sends an utterance to the thread itself.
+// "unsupported": this phone has no WebRTC, reported before any offer, microphone or start. Only
+// then may the caller use another route; a refused or established session never moves.
 export function runLiveV2(io: SpeechIO, host: LiveV2Host) {
   checkCall(io);
   let socket: SpeechSocket | undefined;
@@ -355,10 +455,16 @@ export function runLiveV2(io: SpeechIO, host: LiveV2Host) {
   let offered = false;
   let connected = false;
   let closed = false;
+  let unsupported = false;
   let generation: string | undefined;
+  // The generation the person stopped. It stays silent even when the host names it again.
+  let stopped: string | undefined;
   let cut = false;
   let resyncFrom = -1;
   let cause: LiveFailure | undefined;
+  let shown: LiveCallPhase | undefined;
+  let settled: LiveV2Phase | undefined;
+  let calm: ReturnType<typeof setTimeout> | undefined;
   const decided = new Set<string>();
   // Open requests come from the reducer, so they survive a resync snapshot.
   const openRequests = () =>
@@ -377,12 +483,44 @@ export function runLiveV2(io: SpeechIO, host: LiveV2Host) {
     if (!binding || !socket) return Promise.resolve();
     return socket.control(liveV2Control(binding, body, uuidv4())).catch(() => undefined);
   };
-  return new Promise<"ended">((resolve, reject) => {
-    const finish = (reason: LiveErrorCause | null = "disconnected") => {
+  // The label follows the reducer, and only once media is up: the host sends a snapshot as soon
+  // as the socket attaches, and a label before that would call an unfinished start connected.
+  const publish = () => {
+    if (!connected || closed) return;
+    const state = host.timeline();
+    const next = liveV2StatePhase(state, settled);
+    if (next === "interrupted" && state.phase && calm === undefined) {
+      const moment = state.phase;
+      calm = setTimeout(() => {
+        calm = undefined;
+        settled = moment;
+        publish();
+      }, INTERRUPTED_MS);
+    }
+    if (next === shown) return;
+    shown = next;
+    io.phase(next);
+  };
+  return new Promise<"ended" | "unsupported">((resolve, reject) => {
+    // A cut the person asked for belongs to its generation. Only another one that is really
+    // playing lifts it; a snapshot that names no playing generation, or the stopped one
+    // again, leaves the sound off.
+    const playing = (next: string | undefined) => {
+      if (cut && next !== undefined && next !== stopped) {
+        cut = false;
+        peer.send({ cut: false });
+      }
+      generation = next;
+    };
+    // dropped: the session went silent (socket or media) with no word from the host. Only that
+    // may be retried by the caller. What the host says on purpose is final, whatever its code.
+    const finish = (reason: LiveErrorCause | null = "disconnected", dropped = false) => {
       if (closed) return;
       closed = true;
-      if (reason !== null) cause ??= new LiveFailure(reason, connected && reason === "disconnected");
+      if (reason !== null)
+        cause ??= new LiveFailure(reason, dropped && connected && reason === "disconnected");
       clearTimeout(timer);
+      clearTimeout(calm);
       io.signal.removeEventListener("abort", ended);
       for (const sub of subscriptions) sub.remove();
       peer.send({ stop: true });
@@ -397,7 +535,7 @@ export function runLiveV2(io: SpeechIO, host: LiveV2Host) {
         .then(() => control({ kind: "stop", args: {} }))
         .then(() => socket?.close());
       void leaving.then(() => {
-        if (io.signal.aborted || !cause) resolve("ended");
+        if (io.signal.aborted || !cause) resolve(unsupported ? "unsupported" : "ended");
         else reject(cause);
       }, reject);
     };
@@ -435,39 +573,51 @@ export function runLiveV2(io: SpeechIO, host: LiveV2Host) {
       host.session(session);
       const { speaker, muted } = host.controls();
       peer.send({ answer, speaker, mute: muted });
-      subscriptions.push(
+      // One at a time: a socket may deliver a waiting frame or its close while it is being
+      // subscribed to, and what is registered after that end is removed at once.
+      const keep = (subscription: { remove(): void }) => {
+        if (closed) subscription.remove();
+        else subscriptions.push(subscription);
+      };
+      keep({ remove: host.watch(publish) });
+      keep(
         opened.messages((raw) => {
           if (closed || !binding) return;
           if (!io.valid()) return finish("start_failed");
           const frame = decodeLiveV2Frame(raw, binding);
           if (!frame) return;
+          const before = host.timeline();
           io.transcript({ kind: "frame", frame, atMs: liveNow() });
           const state = host.timeline();
           binding = { ...binding, scopeRevision: Math.max(binding.scopeRevision, state.scopeRevision) };
           const p = frame.payload;
+          // The host ends the session here whether or not the reducer could place the frame.
           if (p.kind === "closed") return finish(liveV2Cause(p.code));
           if (p.kind === "error" && !p.recoverable) return finish(liveV2Cause(p.code) ?? "start_failed");
-          if (p.kind === "phase") {
-            if (p.output === "playing" && p.outputGeneration) {
-              if (cut && p.outputGeneration !== generation) {
-                cut = false;
-                peer.send({ cut: false });
-              }
-              generation = p.outputGeneration;
-            }
-            let running = 0;
-            for (const item of state.items)
-              if (item.kind === "activity" && item.state === "running") running++;
-            io.phase(liveV2CallPhase(p, running));
-          }
           // One request per gap. The reducer shows nothing past the gap until the snapshot.
           if (state.needsResync && resyncFrom !== state.seq) {
             resyncFrom = state.seq;
             void control({ kind: "resync", args: { afterSeq: state.seq } });
           }
+          // What the reducer did not take (a gap, a repeat, an older scope) changes nothing here.
+          if (state.needsResync || frame.scopeRevision < before.scopeRevision) return;
+          if (p.kind === "snapshot") {
+            // The reducer takes a snapshot at or past its own position, or at the same position
+            // when it asked for one. It restores the playing generation as the host's socket does.
+            const recovering = before.needsResync || before.seq === 0;
+            if (state.seq !== p.throughSeq || (p.throughSeq <= before.seq && !recovering)) return;
+            resyncFrom = -1;
+            const last = p.generations.at(-1);
+            playing(last && !last.cut ? last.outputGeneration : undefined);
+          } else {
+            if (state.seq !== frame.seq || frame.seq <= before.seq) return;
+            if (p.kind === "phase" && p.output === "playing" && p.outputGeneration)
+              playing(p.outputGeneration);
+          }
+          publish();
         }),
-        opened.closed(() => finish()),
       );
+      if (!closed) keep(opened.closed(() => finish("disconnected", true)));
     };
     const session: LiveV2Session = {
       decide(requestId, approve) {
@@ -481,6 +631,7 @@ export function runLiveV2(io: SpeechIO, host: LiveV2Host) {
       interrupt() {
         if (!generation || closed) return;
         cut = true;
+        stopped = generation;
         peer.send({ cut: true });
         void control({ kind: "interrupt", args: { outputGeneration: generation } });
       },
@@ -499,14 +650,21 @@ export function runLiveV2(io: SpeechIO, host: LiveV2Host) {
       send(command) {
         post?.(encodeMediaCommand(command));
       },
-      fail: () => finish(),
+      fail: () => finish("disconnected", true),
       interrupt: () => session.interrupt(),
       receive(raw) {
         if (closed) return;
         if (!io.valid()) return finish("start_failed");
         const message = decodeMediaEvent(raw);
-        if (!message || message.kind === "unsupported") return finish(message ? "start_failed" : "disconnected");
-        if (message.kind === "failed") return finish(message.reason ?? "disconnected");
+        if (!message) return finish("disconnected", true);
+        if (message.kind === "unsupported") {
+          if (offered) return finish("start_failed");
+          // No peer, no microphone and no start exist yet: the caller may use another route.
+          unsupported = true;
+          return finish(null);
+        }
+        if (message.kind === "failed")
+          return message.reason ? finish(message.reason) : finish("disconnected", true);
         if (message.kind === "offer") {
           if (offered) return;
           offered = true;
@@ -515,10 +673,13 @@ export function runLiveV2(io: SpeechIO, host: LiveV2Host) {
             finish(error instanceof LiveFailure ? error.code : "start_failed"),
           );
         } else if (message.kind === "connected") {
-          if (!socket) return;
+          if (!socket || connected) return;
           connected = true;
           clearTimeout(timer);
+          // Once: this is what completes a start or a reconnect. Then the reducer's own state.
+          shown = "listening";
           io.phase("listening");
+          publish();
         } else io.level(host.controls().muted ? 0 : message.rms);
       },
     };
