@@ -1,3 +1,4 @@
+import { folderStartLocation, noProjectStartLocation, normalizeStartFolderPath, rememberNewTaskStartLocation } from "./new-task-start-locations";
 import { isDraftThreadRoute } from "./thread-route-state";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -175,6 +176,49 @@ function NewTaskHeader(props: {
   );
 }
 
+/** A place a new thread can start without a registered project (No project, Folder path), in the picker's row style. */
+function StartLocationRow(props: {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly icon: "text.bubble" | "folder";
+  readonly onPress: () => void;
+}) {
+  if (Platform.OS === "android") {
+    return (
+      <NavigationRow
+        className="bg-grouped-card"
+        accessibilityLabel={props.title}
+        title={props.title}
+        subtitle={props.subtitle}
+        subtitleNumberOfLines={1}
+        onPress={props.onPress}
+        leading={
+          <SymbolView name={props.icon} size={22} tintColorClassName="accent-icon-muted" type="monochrome" />
+        }
+      />
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.title}
+      onPress={props.onPress}
+      className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
+    >
+      <View className="h-7 w-7 items-center justify-center">
+        <SymbolView name={props.icon} size={18} tintColorClassName="accent-icon-muted" type="monochrome" />
+      </View>
+      <View className="min-w-0 flex-1">
+        <Text className="text-base font-goat-bold leading-snug">{props.title}</Text>
+        <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
+          {props.subtitle}
+        </Text>
+      </View>
+      <SymbolView name="chevron.right" size={14} tintColorClassName="accent-chevron" type="monochrome" />
+    </Pressable>
+  );
+}
+
 export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
   const gt = useSafeGT();
   const projects = useProjects();
@@ -333,9 +377,18 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     ) ??
     scratchEnvironments[0] ??
     null;
-  // A fleet machine's project list offers no paired machine's folder for threads without a project.
-  const canStartScratch =
-    scratchEnvironment !== null && reservedDestinationProject === null && choosingOn === null;
+  // Where No project and Folder path start: the fleet machine being chosen, else the selected paired machine, else the
+  // first connected one. Every machine takes both, registered projects or not.
+  const startTarget = reservedDestinationProject
+    ? null
+    : (choosingOn ??
+      connectedEnvironments.find(
+        (environment) =>
+          environment.environmentId === selectedEnvironmentId &&
+          environment.connectionState === "connected",
+      ) ??
+      connectedEnvironments.find((environment) => environment.connectionState === "connected") ??
+      null);
   const scratchStartInFlightRef = useRef(false);
 
   async function selectProject(project: EnvironmentProject): Promise<void> {
@@ -417,6 +470,39 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     scratchStartInFlightRef.current = false;
   }
 
+  function selectStartLocation(project: EnvironmentProject) {
+    rememberNewTaskStartLocation(project);
+    void selectProject(project);
+  }
+  function startInFolder() {
+    if (!startTarget) return;
+    const target = startTarget;
+    Dialog.prompt({
+      title: gt("Folder path"),
+      message: gt("Enter a folder on {machine}. The thread starts there.", {
+        machine: target.environmentLabel,
+      }),
+      placeholder: gt("~/project"),
+      initialValue: "",
+      confirmText: gt("Start here"),
+      onConfirm: (raw) => {
+        const normalized = normalizeStartFolderPath(raw);
+        if (!normalized.ok) {
+          if (normalized.reason === "empty") {
+            Dialog.alert(gt("Enter a folder path"), gt("The folder path cannot be empty."));
+          } else {
+            Dialog.alert(
+              gt("Enter a full folder path"),
+              gt("Start with /, ~ or a drive letter such as C:\\."),
+            );
+          }
+          return;
+        }
+        selectStartLocation(folderStartLocation(target.environmentId, normalized.path));
+      },
+    });
+  }
+
   useEffect(() => {
     const destination = incomingShare?.destination;
     if (!destination) {
@@ -492,57 +578,23 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               />
             </View>
           ) : null}
-          {canStartScratch && projectRows.length > 0 ? (
-            Platform.OS === "android" ? (
-              <View collapsable={false} className="overflow-hidden rounded-[28px] bg-grouped-card">
-                <NavigationRow
-                  className="bg-grouped-card"
-                  title={gt("No project")}
-                  subtitle={gt("Start a task without a project")}
-                  onPress={() => void startScratch()}
-                  leading={
-                    <SymbolView
-                      name="text.bubble"
-                      size={22}
-                      tintColorClassName="accent-icon-muted"
-                      type="monochrome"
-                    />
-                  }
-                />
+          {startTarget ? (
+            <View
+              collapsable={false}
+              className={
+                Platform.OS === "android"
+                  ? "overflow-hidden rounded-[28px] bg-grouped-card"
+                  : "overflow-hidden rounded-[24px] bg-grouped-card"
+              }
+            >
+              <StartLocationRow title={gt("No project")} subtitle={gt("Start in the default folder on {machine}", { machine: startTarget.environmentLabel })} icon="text.bubble" onPress={() => {
+                if (choosingOn === null && scratchEnvironment?.environmentId === startTarget.environmentId) void startScratch();
+                else selectStartLocation(noProjectStartLocation(startTarget.environmentId));
+              }} />
+              <View className="border-t border-border-subtle">
+                <StartLocationRow title={gt("Folder path")} subtitle={gt("Start in any folder on {machine}", { machine: startTarget.environmentLabel })} icon="folder" onPress={() => startInFolder()} />
               </View>
-            ) : (
-              <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={gt("No project")}
-                  onPress={() => void startScratch()}
-                  className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
-                >
-                  <View className="h-7 w-7 items-center justify-center">
-                    <SymbolView
-                      name="text.bubble"
-                      size={18}
-                      tintColorClassName="accent-icon-muted"
-                      type="monochrome"
-                    />
-                  </View>
-                  <View className="min-w-0 flex-1">
-                    <Text className="text-base font-goat-bold leading-snug">
-                      {gt("No project")}
-                    </Text>
-                    <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
-                      {gt("Start a task without a project")}
-                    </Text>
-                  </View>
-                  <SymbolView
-                    name="chevron.right"
-                    size={14}
-                    tintColorClassName="accent-chevron"
-                    type="monochrome"
-                  />
-                </Pressable>
-              </View>
-            )
+            </View>
           ) : null}
           {projectRows.length === 0 ? (
             <View
@@ -556,10 +608,14 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 <AppActivityIndicator colorClassName="accent-icon-muted" />
               ) : null}
               <Text className="text-center text-lg font-goat-bold text-foreground">
-                {projectEmptyState.title}
+                {startTarget && !projectEmptyState.loading
+                  ? gt("No projects on {machine}", { machine: startTarget.environmentLabel })
+                  : projectEmptyState.title}
               </Text>
               <Text className="text-center text-sm leading-normal text-foreground-muted">
-                {projectEmptyState.detail}
+                {startTarget && !projectEmptyState.loading
+                  ? gt("Start with No project or a folder path, or add a project.")
+                  : projectEmptyState.detail}
               </Text>
               {Platform.OS === "android" ? (
                 <>
@@ -572,13 +628,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                         : navigation.navigate("ConnectionsNew")
                     }
                   />
-                  {canStartScratch ? (
-                    <Button
-                      label={gt("Start without a project")}
-                      tone="secondary"
-                      onPress={() => void startScratch()}
-                    />
-                  ) : null}
                 </>
               ) : !catalogState.hasReadyEnvironment ? (
                 <View className="mt-1">
@@ -597,13 +646,6 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       onPress={addProject}
                     />
                   </View>
-                  {canStartScratch ? (
-                    <Button
-                      label={gt("Start without a project")}
-                      tone="secondary"
-                      onPress={() => void startScratch()}
-                    />
-                  ) : null}
                 </>
               )}
             </View>
