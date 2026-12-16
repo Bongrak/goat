@@ -302,12 +302,11 @@ pub fn discover_grok_candidates(
 ) -> Vec<GrokBinaryCandidate> {
     const NAMES: [&str; 3] = ["grok", "cursor-agent", "agent"];
     let mut dirs: Vec<PathBuf> = path_env
-        .map(goat2_engine_api::path_env::split_paths)
+        .map(goat2_engine_api::path_env::executable_folders)
         .into_iter()
         .flatten()
-        .filter(|d| !d.as_os_str().is_empty())
         .collect();
-    if let Some(home) = user_home {
+    if let Some(home) = user_home.filter(|home| home.is_absolute()) {
         for extra in [
             home.join(".grok").join("bin"),
             home.join(".local").join("bin"),
@@ -322,8 +321,14 @@ pub fn discover_grok_candidates(
     let mut rank = 0usize;
     for dir in dirs {
         for name in NAMES {
-            let candidate = dir.join(name);
-            if seen_paths.insert(candidate.clone()) && candidate.exists() {
+            // Windows installs native Grok aliases. Never open an extensionless
+            // POSIX launcher as a version probe.
+            let candidate = if cfg!(windows) {
+                dir.join(format!("{name}.exe"))
+            } else {
+                dir.join(name)
+            };
+            if seen_paths.insert(candidate.clone()) && candidate.is_file() {
                 candidates.push(GrokBinaryCandidate {
                     alias: name.to_owned(),
                     path: candidate,

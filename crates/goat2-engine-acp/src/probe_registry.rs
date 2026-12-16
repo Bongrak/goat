@@ -517,6 +517,10 @@ pub fn classify_probe_failure(
         },
         message: if authentication_failed {
             "The ACP agent could not complete authentication.".into()
+        } else if failure.initialize_raw.is_none()
+            && let Some(cause) = goat2_engine_api::cli::node_startup_cause(&failure.message)
+        {
+            cause
         } else {
             "The ACP agent could not create a test session.".into()
         },
@@ -1047,12 +1051,22 @@ pub async fn check_registry_provider_status(
             );
         }
     };
-    let mut env: BTreeMap<String, String> = command.env.iter().cloned().collect();
+    let mut env = BTreeMap::new();
+    for (name, value) in &command.env {
+        super::support::set_env(&mut env, name.clone(), value.clone());
+    }
     super::support::provider_probe_environment(&mut env);
     let spec = probe_spec(
         &cwd,
         Some(LaunchSpec {
-            binary: Some(resolved.clone()),
+            // Keep PATH searches open until the ACP initialize handshake.
+            binary: Some(
+                if command.program.file_name() == Some(command.program.as_os_str()) {
+                    command.program.clone()
+                } else {
+                    resolved.clone()
+                },
+            ),
             args: args.clone(),
             env,
         }),
@@ -1064,7 +1078,16 @@ pub async fn check_registry_provider_status(
         .discovery_deadline
         .map_or(local_deadline, |outer| outer.min(local_deadline));
     let probe_factory = factory.clone().for_probe();
-    let opened = probe_factory.open_probe_within(spec, timeout).await;
+    let mut launched = None;
+    let opened = probe_factory
+        .open_probe_reporting_program(spec, timeout, &mut launched)
+        .await;
+    let actual = launched
+        .as_deref()
+        .filter(|path| path.is_absolute())
+        .unwrap_or(&resolved);
+    let binary_path = Some(actual.to_string_lossy().into_owned());
+    let program = actual.to_string_lossy();
     match opened {
         Ok(session) => {
             let probe = read_probe_session(
