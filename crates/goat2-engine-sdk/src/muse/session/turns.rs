@@ -257,16 +257,16 @@ fn stop_admitted(inner: &Arc<Inner>, turn_id: &str) {
 
 /// index.ts `startTurn` `catch`: a refusal is declined, anything else may have reached Muse.
 fn admission_failed(inner: &Arc<Inner>, error: &MspError, sent: bool) -> TurnStartResult {
-    let never_sent = matches!(
+    let not_admitted = matches!(
         error,
-        MspError::Cancelled | MspError::SendRefused | MspError::NotSent(_)
+        MspError::Cancelled | MspError::SendRefused | MspError::NotSent(_) | MspError::Size(_)
     );
     {
         let mut state = inner.lock();
         let turn = state.active.take();
-        // Nothing reached Muse: a held wake this start adopted is offered again (its native turn still
+        // No input was admitted. Offer an adopted wake again (its native turn still
         // runs), and what arrived meanwhile is handled as if no turn were starting.
-        if never_sent && let Some(turn) = turn {
+        if not_admitted && let Some(turn) = turn {
             if let Some(id) = turn.adopted_wake.clone()
                 && state.wake.is_none()
                 && !state.closed
@@ -293,6 +293,7 @@ fn admission_failed(inner: &Arc<Inner>, error: &MspError, sent: bool) -> TurnSta
     }
     // P0-01.8: refused by the send gate, or never written: nothing reached Muse.
     match error {
+        MspError::Size(error) => return declined(&error.to_string()),
         MspError::Cancelled => return declined("Muse turn was stopped before it started"),
         MspError::SendRefused => return declined(SEND_REFUSED_MEMORY_WITHDRAWN),
         MspError::NotSent(reason) => return declined(reason),
@@ -407,6 +408,9 @@ pub(super) async fn steer(
             }));
             SteerResult::Accepted
         }
+        Err(MspError::Size(error)) => SteerResult::Declined {
+            reason: error.to_string(),
+        },
         Err(MspError::SendRefused) => SteerResult::Declined {
             reason: SEND_REFUSED_MEMORY_WITHDRAWN.into(),
         },

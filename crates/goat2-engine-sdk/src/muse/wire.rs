@@ -20,6 +20,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::ChildStdin;
 use tokio::sync::mpsc;
 
+use crate::inline_image::{Recovery, SizeError, too_large};
 use crate::jsonl::{
     CANCELLED_BEFORE_WRITE, CallError, Connection, Dialect, Inbound, RemoteError, WriteCancel,
 };
@@ -122,8 +123,18 @@ fn remote_error(error: &Value) -> RemoteError {
         .and_then(Value::as_str);
     match (code_ok, message, kind) {
         (true, Some(message), Some(kind)) => RemoteError {
+            // A nested status describes the upstream request, not whether
+            // this command was admitted. Preserve the protocol's verdict.
             code: Some(kind.to_string()),
-            message: message.to_string(),
+            message: if ADMISSION_REFUSALS.contains(&kind)
+                && (error["code"] == 413
+                    || error["data"]["status"] == 413
+                    || error["data"]["statusCode"] == 413)
+            {
+                "HTTP 413".to_owned()
+            } else {
+                message.to_string()
+            },
         },
         (true, Some(_), None) => protocol_violation("MSP error response has no data.kind"),
         _ => protocol_violation("error response has an invalid error object"),
@@ -162,6 +173,7 @@ pub(crate) enum MspInbound {
 /// never shown to the person (engine-helper failures.ts).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MspError {
+    Size(SizeError),
     Remote {
         kind: String,
         message: String,
@@ -221,6 +233,7 @@ impl MspError {
 
     fn text(&self) -> String {
         match self {
+            Self::Size(error) => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
             Self::Timeout => "Muse operation timed out".to_string(),
             Self::Transport(reason) | Self::NotSent(reason) | Self::Protocol(reason) => {
@@ -392,7 +405,8 @@ impl MspClient {
     ) -> Result<Value, MspError> {
         let command_id = options.command_id.clone().unwrap_or_else(mint_command_id);
         params.insert("commandId".into(), json!(command_id));
-        let params = Value::Object(params);
+        let mut params = Value::Object(params);
+        let mut recovery = Recovery::default();
         let deadline = tokio::time::Instant::now() + options.timeout;
         let attempts = options.max_attempts.max(1);
         let mut attempt = 1;
@@ -402,7 +416,7 @@ impl MspClient {
                 return Err(MspError::Timeout);
             }
             let id = self.next_id();
-            let frame = Self::frame(&id, method, Some(params.clone()));
+            let mut frame = Self::frame(&id, method, Some(params));
             let key = format!("s:{id}");
             // A memory-gated record waits for its permit; anything else is bounded and never queues behind it.
             let cancel = options.cancel.as_deref();
@@ -419,6 +433,7 @@ impl MspClient {
                 }
             }
             .map_err(MspError::from_call);
+            params = frame["params"].take();
             match answer {
                 Ok(ack) => {
                     if let Some(echo) = ack.get("commandId")
@@ -429,6 +444,18 @@ impl MspClient {
                         )));
                     }
                     return Ok(ack);
+                }
+                Err(MspError::Remote { kind, message })
+                    if matches!(method, "turn/start" | "turn/steer")
+                        && ADMISSION_REFUSALS.contains(&kind.as_str())
+                        && (kind == "inputTooLarge" || too_large(&message)) =>
+                {
+                    // This rejection admitted nothing. Keep the command identity and acquire
+                    // a fresh permit on the next write. A local resize timeout is a decline.
+                    params = tokio::time::timeout_at(deadline, recovery.shrink(params))
+                        .await
+                        .map_err(|_| MspError::Size(SizeError::Processing))?
+                        .map_err(MspError::Size)?;
                 }
                 Err(error) if error.is_retryable_nothing_admitted() && attempt < attempts => {
                     let wait = retry_delay(attempt)
