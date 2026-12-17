@@ -62,10 +62,13 @@ fn has_positive_visible_area(entry: &Value) -> bool {
     {
         return area.is_finite() && area > 0.0;
     }
-    if let Some(bounds) = obj.get("bounds").and_then(Value::as_object) {
-        let w = bounds.get("width").and_then(Value::as_f64).unwrap_or(0.0);
-        let h = bounds.get("height").and_then(Value::as_f64).unwrap_or(0.0);
-        return w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0;
+    if let Some(bounds) = obj.get("bounds").and_then(Value::as_object)
+        && let (Some(w), Some(h)) = (
+            bounds.get("width").and_then(Value::as_f64),
+            bounds.get("height").and_then(Value::as_f64),
+        )
+    {
+        return w > 0.0 && h > 0.0;
     }
     // Fail closed when a visible-window record omits explicit geometry.
     true
@@ -106,6 +109,41 @@ fn entry_is_secure(entry: &Value) -> bool {
     })
 }
 
+// A bundle can own a status glyph without exposing its window. Size alone would
+// also exempt small previews. Require a chrome role and a complete top-band box.
+fn is_status_icon(entry: &Value) -> bool {
+    const BAND: f64 = 48.0;
+    let Some(obj) = entry.as_object() else {
+        return false;
+    };
+    if !matches!(
+        str_field(obj, &["role", "type"]),
+        Some("status_bar_icon" | "status_bar" | "system_icon" | "icon")
+    ) || entry_is_secure(entry)
+        || bool_field(
+            obj,
+            &["isSensitive", "is_sensitive", "isPrivate", "is_private"],
+        )
+        || ["title", "text", "body", "value", "label"]
+            .iter()
+            .any(|key| {
+                obj.get(*key)
+                    .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
+            })
+    {
+        return false;
+    }
+    let Some(bounds) = obj.get("bounds").or_else(|| obj.get("bbox")) else {
+        return false;
+    };
+    let [Some(x), Some(y), Some(w), Some(h)] =
+        ["x", "y", "width", "height"].map(|key| bounds.get(key).and_then(Value::as_f64))
+    else {
+        return false;
+    };
+    x >= 0.0 && y >= 0.0 && w > 0.0 && w <= BAND && h > 0.0 && y + h <= BAND
+}
+
 fn is_recents_or_switcher_context(obj: &serde_json::Map<String, Value>) -> bool {
     if bool_field(
         obj,
@@ -114,6 +152,8 @@ fn is_recents_or_switcher_context(obj: &serde_json::Map<String, Value>) -> bool 
             "in_recents",
             "recentsActive",
             "recents_active",
+            "recentsVisible",
+            "recents_visible",
             "appSwitcherActive",
             "app_switcher_active",
         ],
@@ -332,7 +372,7 @@ pub fn detect_sensitive_surface_leak(
     }
 
     // 2. Recents / App Switcher preview cards.
-    let in_recents = is_recents_or_switcher_context(obj);
+    let in_overview = is_recents_or_switcher_context(obj) || is_launcher_bundle(fg);
     for key in ["recentApps", "recent_apps", "recents", "cards"] {
         if let Some(items) = obj.get(key).and_then(Value::as_array) {
             for item in items {
@@ -369,11 +409,14 @@ pub fn detect_sensitive_surface_leak(
                 }
                 let denied_bundle = entry_bundle_id(item).is_some_and(|b| guard.is_denied(b));
                 if denied_bundle || entry_is_secure(item) {
-                    if in_recents || is_launcher_bundle(fg) {
+                    if in_overview {
                         return Some(SensitiveSurfaceLeak {
                             code: "recents_sensitive_preview",
                             reason: "a sensitive app card is visible in Recents or launcher overview",
                         });
+                    }
+                    if is_status_icon(item) {
+                        continue;
                     }
                     return Some(SensitiveSurfaceLeak {
                         code: "sensitive_window_visible",
@@ -424,7 +467,10 @@ pub fn detect_sensitive_surface_leak(
                         .filter_map(|k| m.get(*k).and_then(Value::as_str))
                         .any(contains_sensitive_notification_text)
                 });
-                if denied_bundle || flagged_sensitive || (shade_open && sensitive_text) {
+                if (denied_bundle && (in_overview || !is_status_icon(item)))
+                    || flagged_sensitive
+                    || (shade_open && sensitive_text)
+                {
                     return Some(SensitiveSurfaceLeak {
                         code: "sensitive_notification_shade",
                         reason: "notification shade or overlay exposes sensitive app or authentication content",
@@ -440,7 +486,9 @@ pub fn detect_sensitive_surface_leak(
             let Some(m) = el.as_object() else {
                 continue;
             };
-            if entry_bundle_id(el).is_some_and(|b| guard.is_denied(b)) {
+            if entry_bundle_id(el).is_some_and(|b| guard.is_denied(b))
+                && (in_overview || !is_status_icon(el))
+            {
                 return Some(SensitiveSurfaceLeak {
                     code: "sensitive_notification_shade",
                     reason: "notification shade contains an element from a sensitive app",
