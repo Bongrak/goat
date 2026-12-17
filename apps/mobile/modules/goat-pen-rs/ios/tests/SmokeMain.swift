@@ -154,6 +154,7 @@ struct SmokeMain {
     compiledRelays()
     try wave2BatcherAndFleetSmoke()
     try PairingSmoke.run()
+    try sleepIngressSmoke()
     print("smoke: ok")
   }
 
