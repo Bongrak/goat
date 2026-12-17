@@ -101,6 +101,29 @@ let publishedSummary: LiveTimelineSummary = EMPTY_SUMMARY;
 let publishedRows: readonly LiveTimelineRow[] = [];
 const listeners = new Set<() => void>();
 
+/**
+ * Grows each time the call's target or session changes. Every row keeps the generation it first appeared in (a
+ * reservation filled late keeps the one it started in), so "said to the current target" never depends on a marker
+ * staying on screen or on timestamps. Archived rows get new ids and no generation.
+ */
+let scopeGeneration = 0;
+const rowGeneration = new Map<string, number>();
+/** Past its bound the map stops answering for the rest of the call: no line offers a fix (fail closed). */
+let generationLost = false;
+
+export function liveScopeGeneration(): number {
+  return scopeGeneration;
+}
+
+export function liveRowGeneration(id: string): number | undefined {
+  return generationLost ? undefined : rowGeneration.get(id);
+}
+
+/** The current scope generation as a render input, so rows re-render (and drop a stale fix) when the target changes. */
+export function useLiveScopeGeneration(): number {
+  return useSyncExternalStore(subscribe, liveScopeGeneration, liveScopeGeneration);
+}
+
 /** Monotonic clock for the reducer; never the wall clock. */
 export function liveTimelineNow(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
@@ -200,6 +223,16 @@ export function dispatchLiveTimeline(event: LiveTimelineEvent): LiveTimeline {
   const next = reduceLiveTimeline(live, event);
   if (next === live) return live;
   live = next;
+  // Only the person's lines can be corrected, so only they are tracked, and none is forgotten during a call: a
+  // reservation that settles late keeps the generation it started in, however many rows arrive meanwhile (the reducer
+  // may drop its segment, the id is still known). A new call starts empty.
+  for (const item of next.items) {
+    if (item.kind === "utterance" && item.role === "user" && !rowGeneration.has(item.id)) rowGeneration.set(item.id, scopeGeneration);
+  }
+  if (rowGeneration.size > 50_000) {
+    rowGeneration.clear();
+    generationLost = true;
+  }
   scheduleFlush();
   scheduleCommit();
   return live;
@@ -265,6 +298,7 @@ export function settleLiveActivity(id: string, patch: Pick<LiveActivity, "activi
 
 export function addLiveMarker(marker: LiveMarker["marker"], label?: string): void {
   markerSerial += 1;
+  if (marker === "target_changed") scopeGeneration += 1;
   dispatchLiveTimeline({
     kind: "marker",
     marker: { kind: "marker", id: "marker-" + markerSerial, marker, atMs: liveTimelineNow(), ...(label ? { label } : {}) },
@@ -293,6 +327,9 @@ function archived(state: LiveTimeline): LiveTimelineItem[] {
 /** A new call: nothing of the previous one stays. */
 export function resetLiveTimeline(binding?: LiveTimelineBinding): void {
   history = [];
+  scopeGeneration += 1;
+  rowGeneration.clear();
+  generationLost = false;
   live = createLiveTimeline(binding);
   scheduleFlush();
   publish();
@@ -304,6 +341,7 @@ export function resetLiveTimeline(binding?: LiveTimelineBinding): void {
  */
 export function rolloverLiveTimeline(binding?: LiveTimelineBinding): void {
   history = [...history, ...archived(live)].slice(-MAX_ITEMS);
+  scopeGeneration += 1;
   live = createLiveTimeline(binding);
   scheduleFlush();
   publish();
@@ -312,6 +350,7 @@ export function rolloverLiveTimeline(binding?: LiveTimelineBinding): void {
 /** The call ended and stays on screen: open rows close and waiting approvals are declined. */
 export function endLiveTimeline(): void {
   history = [...history, ...archived(live)].slice(-MAX_ITEMS);
+  scopeGeneration += 1;
   live = { ...createLiveTimeline(), closed: true };
   scheduleFlush();
   publish();

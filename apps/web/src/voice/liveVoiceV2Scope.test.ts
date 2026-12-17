@@ -14,6 +14,12 @@ import {
   triggerLiveVoiceBargeIn,
 } from "./liveVoiceSession.ts";
 import { FakeSocket } from "./voiceTestFakes.ts";
+import { rowIsInCurrentScope, sendLiveVoiceCorrection } from "./liveVoiceCorrection.ts";
+import { addLiveMarker, dispatchLiveTimeline, getLiveTimelineItems, liveTimelineNow, resetLiveTimeline, rolloverLiveTimeline } from "./liveVoiceTimeline.ts";
+import { evaluateLiveVoiceToolCall } from "./liveVoiceContext.ts";
+import { readLiveVoiceThreadPreview, recentLiveVoiceTargets } from "./liveVoicePanelData.ts";
+import { liveBotSwitchTarget } from "./liveVoiceHeaderTarget.ts";
+import { liveTargetIsRemote } from "./liveVoiceV2Binding.ts";
 import { LiveV2Channel, liveV2TargetRef, parseLiveV2Capabilities, pickLiveV2Transport, type LiveV2Effect } from "./liveVoiceV2.ts";
 import { LiveV2ProviderQueue } from "./liveVoiceV2ProviderQueue.ts";
 
@@ -278,6 +284,8 @@ describe("a running v2 call on a moving target (v2 host)", () => {
     "thr-3": { id: "thr-3", kind: "user" },
     "bot-chat": { id: "bot-chat", kind: "bot", botId: "main" },
     "peer-thr": { id: "peer-thr", kind: "user", machine: { nodeId: "node-7", name: "studio" } },
+    ':remote:["node-7","peer-raw"]': { id: "peer-raw", kind: "user", machine: { nodeId: "node-7", name: "studio" } },
+    ':remote:["hub-1","hub-chat"]': { id: "hub-chat", kind: "bot", botId: "hub-main", machine: { nodeId: "hub-1", name: "hub" } },
   };
   let unregister: () => void = () => {};
   beforeEach(() => {
@@ -313,7 +321,7 @@ describe("a running v2 call on a moving target (v2 host)", () => {
   const hostFrame = (seq: number, payload: object, extra: object = {}) => ({ v: 2, sessionId: "v2-1", epoch: "e1", seq, scopeRevision: 1, payload, ...extra });
 
   /** A v2 thread call on the on-device route, with the host's answers recorded. */
-  async function startMovableCall(preference: "composable_pipeline" | "gemini_live" = "composable_pipeline", transport = "local_stt") {
+  async function startMovableCall(preference: "composable_pipeline" | "gemini_live" = "composable_pipeline", transport = "local_stt", canType = false) {
     writeLiveVoicePreferences({ ...DEFAULT_LIVE_VOICE_PREFERENCES, liveTransport: preference });
     const media = transport === "gemini_pcm" ? { kind: "gemini_pcm", format: "pcm16", sampleRateHz: 24_000 } : started.media;
     const starts: string[] = [];
@@ -324,7 +332,7 @@ describe("a running v2 call on a moving target (v2 host)", () => {
         if (url.endsWith("/api/speech/live/capabilities")) return json(capabilitiesWith("composable_pipeline"));
         if (url.endsWith("/api/speech/live/v2/sessions")) {
           starts.push((JSON.parse(String(init?.body)) as { targetRef: string }).targetRef);
-          return json({ ...started, media, sessionId: "v2-" + starts.length }, 201);
+          return json({ ...started, acceptedFeatures: { ...started.acceptedFeatures, canType }, media, sessionId: "v2-" + starts.length }, 201);
         }
         if (url.endsWith("/api/speech/live/sessions")) return json({ sessionId: "v1-1", mode: "thread_live", transport: "composable_pipeline", state: "listening", turnId: 1, voices: ["marin"], authPolicy: "local_only", consumerOauthProxyingAllowed: false }, 201);
         if (url.endsWith("/auth/ws-ticket")) return json({ ticket: "t" });
@@ -351,12 +359,57 @@ describe("a running v2 call on a moving target (v2 host)", () => {
     expect(getLiveVoiceSnapshot()).toMatchObject({ protocol: 2, state: "listening", activeThreadId: "bot-chat", errorCause: null });
   });
 
-  it("restarts instead of moving to a thread a peer machine holds, whose scope the host would not keep", async () => {
+  it("never names a thread a peer machine holds on v2: the host would bind whichever machine holds that id now", async () => {
     const { starts, socket } = await startMovableCall();
     expect(followLiveVoiceThread("peer-thr", "On the studio")).toBe(true);
     for (let i = 0; i < 6; i += 1) await flushPromises();
     expect(kinds(socket)).not.toContain("select_scope");
-    expect(starts).toEqual(["thread:thr-1", "thread:peer-thr"]);
+    // Before: a v2 start for "thread:peer-thr", which the host resolves to its current holder, not the machine asked for.
+    expect(starts).toEqual(["thread:thr-1"]);
+    expect(getLiveVoiceSnapshot()).toMatchObject({ state: "error", errorCause: "remote_machine" });
+  });
+
+  // How this page keys a card another machine holds (host/threadIdentity.ts threadKey).
+  const remoteKey = ':remote:["node-7","peer-raw"]';
+  const remoteBotKey = ':remote:["hub-1","hub-chat"]';
+
+  it("ends a call that follows into a thread another machine holds instead of binding a same-id thread", async () => {
+    const { starts } = await startMovableCall();
+    expect(followLiveVoiceThread(remoteKey, "On the studio")).toBe(true);
+    for (let i = 0; i < 6; i += 1) await flushPromises();
+    expect(starts).toEqual(["thread:thr-1"]);
+    expect(getLiveVoiceSnapshot()).toMatchObject({ state: "error", errorCause: "remote_machine" });
+  });
+
+  it.each([
+    ["a thread another machine holds", { scopeKey: remoteKey, mode: "thread_live" as const, threadId: remoteKey }],
+    ["a Hub bot's chat seen from a secondary", { scopeKey: remoteBotKey, mode: "bot_live" as const, threadId: remoteBotKey, botId: "hub-main" }],
+  ])("never starts %s as a local v1 call this host cannot serve", async (_case, input) => {
+    // v2 switched off: only v1 remains, and the on-device v1 route would run here with an id this host does not hold.
+    localStorage.setItem(LIVE_V2_SWITCH_STORAGE_KEY, "0");
+    writeLiveVoicePreferences({ ...DEFAULT_LIVE_VOICE_PREFERENCES, liveTransport: "composable_pipeline" });
+    const posted: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        posted.push(url);
+        if (url.endsWith("/api/speech/live/capabilities")) return json(capabilitiesWith("composable_pipeline"));
+        if (url.endsWith("/api/speech/live/sessions")) return json({ sessionId: "v1-1", mode: input.mode, transport: "composable_pipeline", state: "listening", turnId: 1, voices: ["marin"], authPolicy: "local_only", consumerOauthProxyingAllowed: false }, 201);
+        if (url.endsWith("/auth/ws-ticket")) return json({ ticket: "t" });
+        return json({ ok: true });
+      }),
+    );
+    await startLiveVoiceSession(input);
+    for (let i = 0; i < 6; i += 1) await flushPromises();
+    expect(getLiveVoiceSnapshot()).toMatchObject({ state: "error", errorCause: "remote_machine" });
+    expect(posted.some((url) => url.endsWith("/api/speech/live/sessions"))).toBe(false);
+  });
+
+
+  it("offers no inline correction on v2, where the host replays the transcript on a scope change", async () => {
+    const { socket } = await startMovableCall("composable_pipeline", "local_stt", true);
+    expect(sendLiveVoiceCorrection("PR 4532 머지해줘")).toBe(false);
+    expect(socket.controls().map((control) => (control as unknown as { kind: string }).kind)).not.toContain("typed_input");
   });
 
   it("activates nothing once the opt-in is withdrawn while the start answer is read", async () => {
@@ -497,4 +550,113 @@ describe("a running v2 call on a moving target (v2 host)", () => {
       unregister();
     }
   });
+});
+
+describe("which transcript rows a correction may come from", () => {
+  afterEach(() => resetLiveTimeline());
+
+  it("only rows that first appeared in the current scope generation, however they are placed or timed", () => {
+    resetLiveTimeline();
+    const at = liveTimelineNow();
+    dispatchLiveTimeline({ kind: "speech_start", role: "user", itemId: "early", atMs: at });
+    addLiveMarker("target_changed", "B");
+    // Enough later rows to push the marker off the 200-row screen, then the early line settles at the same instant.
+    for (let i = 0; i < 205; i += 1) dispatchLiveTimeline({ kind: "transcript", role: "assistant", itemId: "a" + i, mode: "final", text: "줄 " + i, atMs: at });
+    dispatchLiveTimeline({ kind: "transcript", role: "user", itemId: "early", mode: "final", text: "A에서 한 말", sourceKind: "audio", atMs: at });
+    dispatchLiveTimeline({ kind: "transcript", role: "user", itemId: "late", mode: "final", text: "B에서 한 말", sourceKind: "audio", atMs: at });
+    const early = getLiveTimelineItems().find((item) => item.kind === "utterance" && item.text === "A에서 한 말");
+    const late = getLiveTimelineItems().find((item) => item.kind === "utterance" && item.text === "B에서 한 말");
+    expect(getLiveTimelineItems().some((item) => item.kind === "marker")).toBe(false);
+    expect(early && rowIsInCurrentScope(early.id)).toBe(false);
+    expect(late && rowIsInCurrentScope(late.id)).toBe(true);
+    // A new session archives every row under a new id: none of them is the current target's.
+    rolloverLiveTimeline();
+    expect(getLiveTimelineItems().filter((item) => rowIsInCurrentScope(item.id))).toEqual([]);
+  });
+});
+
+describe("Live > switch to the bot", () => {
+  it("names a Hub bot's chat under its machine key, so the call is recognized as remote", () => {
+    const hub = liveBotSwitchTarget({ activeBotId: "goat", activeBotName: "GOAT", activeBotChatKey: ':remote:["hub-1","hub-chat"]' }, { botId: null, botName: null });
+    // Before: { scopeKey: "bot:goat", botId: "goat" } with no thread, which the host and the v1 start read as this host's bot.
+    expect(hub).toMatchObject({ scopeKey: ':remote:["hub-1","hub-chat"]', mode: "bot_live", botId: "goat", threadId: ':remote:["hub-1","hub-chat"]' });
+    expect(liveTargetIsRemote(hub!)).toBe(true);
+    const local = liveBotSwitchTarget({ activeBotId: "goat", activeBotName: "GOAT", activeBotChatKey: "bot-session" }, { botId: null, botName: null });
+    expect(local).toMatchObject({ scopeKey: "bot-session", threadId: "bot-session" });
+    expect(liveBotSwitchTarget(null, { botId: "goat", botName: null })).toMatchObject({ scopeKey: "bot:goat", botId: "goat" });
+  });
+});
+
+describe("the recent threads in the target menu", () => {
+  it("keep a peer machine's thread under its machine key, never as a same-id thread of this host", () => {
+    const cards = {
+      x: { id: "x", kind: "user", title: "Local x", lastActivityAt: "2026-12-17T01:00:00Z" },
+      ':remote:["node-a","x"]': { id: "x", kind: "user", title: "Studio x", machine: { nodeId: "node-a", name: "studio" }, lastActivityAt: "2026-12-17T02:00:00Z" },
+    };
+    const client = { getSnapshot: () => ({ state: { cards } }) } as never;
+    expect(recentLiveVoiceTargets(client)).toEqual([
+      { threadId: ':remote:["node-a","x"]', title: "Studio x" },
+      { threadId: "x", title: "Local x" },
+    ]);
+  });
+});
+
+describe("a proposal for a thread another machine holds", () => {
+  it("keeps the machine key through approval, so it never runs on a same-id thread of this host", () => {
+    const remote = ':remote:["node-a","x"]';
+    const cards = {
+      x: { id: "x", kind: "user", title: "Local x", status: "idle" },
+      [remote]: { id: "x", kind: "user", title: "Studio x", status: "idle", machine: { nodeId: "node-a", name: "Studio" } },
+    };
+    const client = { getSnapshot: () => ({ state: { cards } }) } as never;
+    const outcome = evaluateLiveVoiceToolCall("call-1", "steer_current_thread", JSON.stringify({ text: "PR 올려줘" }), { client, mode: "thread_live", activeThreadId: remote, activeBotId: null, activeBotName: null });
+    // Before: pending.threadId was the raw "x", which the dispatcher resolves to the local thread.
+    expect(outcome).toMatchObject({ kind: "confirm", pending: { threadId: remote, machineName: "Studio" }, card: { target: { threadId: remote } } });
+  });
+});
+
+describe("thread ids the model and the cards see", () => {
+  const remote = ':remote:["node-a","x"]';
+  const cards = {
+    x: { id: "x", kind: "user", title: "Local x", status: "idle", lastActivityAt: "2026-12-17T01:00:00Z" },
+    [remote]: { id: "x", kind: "user", title: "Studio x", status: "running", machine: { nodeId: "node-a", name: "Studio" }, lastActivityAt: "2026-12-17T02:00:00Z" },
+  };
+  const client = { getSnapshot: () => ({ state: { cards, threads: {}, bots: {} } }) } as never;
+
+  it("list threads under keys that tell a peer machine's thread from a same-id local one", () => {
+    const outcome = evaluateLiveVoiceToolCall("call-2", "list_active_threads", "{}", { client, mode: "thread_live", activeThreadId: remote, activeBotId: null, activeBotName: null });
+    expect(outcome.kind).toBe("output");
+    const output = outcome.kind === "output" ? outcome.output : "";
+    // Before: both lines said id=x, so a delegate_to_thread with that id proposed the local thread.
+    expect(output).toContain("id=" + remote);
+    expect(output).toMatch(/\[ACTIVE\] id=:remote:/u);
+    expect(outcome.card?.rows?.map((row) => row.threadId)).toEqual([remote, "x"]);
+    const delegated = evaluateLiveVoiceToolCall("call-3", "delegate_to_thread", JSON.stringify({ threadId: remote, text: "테스트 돌려줘" }), { client, mode: "bot_live", activeThreadId: null, activeBotId: "goat", activeBotName: "GOAT" });
+    expect(delegated).toMatchObject({ kind: "confirm", pending: { threadId: remote, machineName: "Studio" } });
+  });
+
+  it("opens a preview's thread under the key it was opened with", () => {
+    // Before: the preview returned the raw id, so Open thread (and Follow after it) went to the local x.
+    expect(readLiveVoiceThreadPreview(client, remote)).toMatchObject({ threadId: remote, title: "Studio x", machineName: "Studio" });
+  });
+});
+
+describe("the scope generation of a reservation still open", () => {
+  afterEach(() => resetLiveTimeline());
+
+  it("is kept through any number of later rows, so a late final never inherits the new target's generation", () => {
+    resetLiveTimeline();
+    const at = liveTimelineNow();
+    dispatchLiveTimeline({ kind: "speech_start", role: "user", itemId: "early", atMs: at });
+    addLiveMarker("target_changed", "B");
+    // More rows than the generation map keeps; before, its oldest-first eviction dropped the open reservation's entry.
+    for (let i = 0; i < 1_001; i += 1) {
+      dispatchLiveTimeline({ kind: "activity", activity: { kind: "activity", id: "card-" + i, revision: 1, activity: "thread_read", state: "done", title: { key: "liveVoiceOrb.cardThreadRead" }, startedAtMs: at } as never });
+    }
+    dispatchLiveTimeline({ kind: "transcript", role: "user", itemId: "early", mode: "final", text: "A에서 한 말", sourceKind: "audio", atMs: at + 1 });
+    const early = getLiveTimelineItems().find((item) => item.kind === "utterance" && item.text === "A에서 한 말");
+    expect(early).toBeDefined();
+    expect(rowIsInCurrentScope(early!.id)).toBe(false);
+  });
+
 });

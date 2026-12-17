@@ -1,6 +1,7 @@
 // What a Live v2 session is bound to: the canonical target a call names, the work proposals the host would take
 // for it, and the wait for the host to acknowledge a scope change. Loaded with the session module (lazy).
 import { resolveLiveVoiceContextSource } from "./liveVoiceContext.ts";
+import { threadKeyParts } from "../host/threadIdentity.ts";
 import { liveVoiceInputOf } from "./liveVoiceStateMachine.ts";
 import type { LiveVoiceUiSnapshot, StartLiveVoiceInput } from "./liveVoiceStore.ts";
 import { liveV2TargetRef, type LiveV2Channel } from "./liveVoiceV2.ts";
@@ -20,9 +21,12 @@ function cardOf(threadId: string) {
 /**
  * How the host names a thread (scope.rs `target`): "thread:<id>" for a user or worker thread; a bot's chat only
  * through its bot. A thread this page does not know is left to the host as a thread; another kind is not named.
+ * A thread another machine holds is never named: the host resolves "thread:<id>" to whichever machine holds that id
+ * now, without the machine this page asked for, so the call could bind a same-id thread elsewhere.
  */
 function threadTargetRef(threadId: string): string | null {
   const card = cardOf(threadId);
+  if (threadKeyParts(threadId) !== null || card?.machine) return null;
   if (card === undefined || card.kind === "user" || card.kind === "worker") return liveV2TargetRef("thread_live", threadId, null);
   return card.kind === "bot" && card.botId ? liveV2TargetRef("bot_live", threadId, card.botId, botSessionThreadOf(card.botId)) : null;
 }
@@ -34,6 +38,17 @@ function threadTargetRef(threadId: string): string | null {
 export function liveV2TargetOf(input: StartLiveVoiceInput): string | null {
   if (input.mode === "bot_live") return liveV2TargetRef("bot_live", input.threadId ?? null, input.botId ?? null, botSessionThreadOf(input.botId));
   return threadTargetRef(input.threadId ?? input.scopeKey);
+}
+
+/**
+ * Whether the call's conversation lives on another machine (a machine-scoped key or a card that names a machine). v2
+ * cannot name it (threadTargetRef) and on v1 only the OpenAI key route can serve it: its tools run on this page and
+ * name that machine. Every other route would start on this host with an id this host does not hold, so such a call
+ * fails with "remote_machine" instead of silently talking to the wrong place.
+ */
+export function liveTargetIsRemote(input: StartLiveVoiceInput): boolean {
+  const key = input.threadId ?? input.scopeKey;
+  return threadKeyParts(key) !== null || Boolean(cardOf(key)?.machine);
 }
 
 /**

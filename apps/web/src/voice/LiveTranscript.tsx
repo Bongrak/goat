@@ -9,7 +9,7 @@ import { LiveUtteranceBlock } from "./LiveUtteranceBlock.tsx";
 import { LiveVoiceOrbCanvas } from "./LiveVoiceOrbCanvas.tsx";
 import type { LiveVoiceOrbVisualState } from "./liveVoiceStateMachine.ts";
 import { sendLiveVoiceTypedInput } from "./liveVoiceSession.ts";
-import { liveTimelineNow, useLiveTimelineItem, useLiveTimelineRows, type LiveTimelineSummary } from "./liveVoiceTimeline.ts";
+import { liveRowGeneration, liveTimelineNow, useLiveScopeGeneration, useLiveTimelineItem, useLiveTimelineRows, type LiveTimelineSummary } from "./liveVoiceTimeline.ts";
 import { createStickToBottom, type StickToBottom } from "./stickToBottom.ts";
 
 function MarkerRow({ marker }: { readonly marker: LiveMarker }) {
@@ -33,16 +33,23 @@ function ItemRow({
   id,
   assistantName,
   spin,
+  canCorrect,
+  generation,
   onPreviewThread,
 }: {
   readonly id: string;
   readonly assistantName: string | null;
   readonly spin: boolean;
+  readonly canCorrect: boolean;
+  /** The call's current scope generation, subscribed: a target change re-renders every row with the new value. */
+  readonly generation: number;
   readonly onPreviewThread: (threadId: string, anchor: HTMLElement) => void;
 }) {
   const item = useLiveTimelineItem(id);
   if (!item) return null;
-  if (item.kind === "utterance") return <LiveUtteranceBlock item={item} assistantName={assistantName} />;
+  // A fix goes to the call's current target, so only a line said to it (its scope generation) offers one. A line whose
+  // generation is unknown offers none.
+  if (item.kind === "utterance") return <LiveUtteranceBlock item={item} assistantName={assistantName} canCorrect={canCorrect && liveRowGeneration(item.id) === generation} />;
   if (item.kind === "marker") return <MarkerRow marker={item} />;
   return <LiveActivityCard id={id} spin={spin} onPreviewThread={onPreviewThread} />;
 }
@@ -52,15 +59,20 @@ export interface LiveTranscriptProps {
   readonly muted: boolean;
   readonly assistantName: string | null;
   readonly canType: boolean;
+  /** The call's wire. On v2 the host owns the transcript and replays it on a scope change, so this page cannot tell
+   * which lines belong to the current target: no inline correction there. */
+  readonly protocol?: 1 | 2 | undefined;
   /** Whether the call still runs (the empty state invites speech only then). */
   readonly active: boolean;
   readonly summary: LiveTimelineSummary;
   readonly onPreviewThread: (threadId: string, anchor: HTMLElement) => void;
 }
 
-export function LiveTranscript({ visualState, muted, assistantName, canType, active, summary, onPreviewThread }: LiveTranscriptProps) {
+export function LiveTranscript({ visualState, muted, assistantName, canType, protocol, active, summary, onPreviewThread }: LiveTranscriptProps) {
   const t = useWebT();
   const rows = useLiveTimelineRows();
+  const generation = useLiveScopeGeneration();
+  const canCorrect = canType && active && protocol !== 2;
   const stickRef = useRef<StickToBottom | null>(null);
   const [scroll, setScroll] = useState({ following: true, missed: false });
   // Mount-once ref callback: one ResizeObserver, one passive scroll listener, no effect.
@@ -122,7 +134,7 @@ export function LiveTranscript({ visualState, muted, assistantName, canType, act
             row.kind === "group" ? (
               <LiveActivityGroup key={row.id} memberIds={row.memberIds} onPreviewThread={onPreviewThread} />
             ) : (
-              <ItemRow key={row.id} id={row.id} assistantName={assistantName} spin={row.id === runningId} onPreviewThread={onPreviewThread} />
+              <ItemRow key={row.id} id={row.id} assistantName={assistantName} spin={row.id === runningId} canCorrect={canCorrect} generation={generation} onPreviewThread={onPreviewThread} />
             ),
           )}
         </div>
