@@ -12,10 +12,13 @@ pub fn secure_fill_refusal_code(code: &str) -> Option<&'static str> {
     }
 }
 
-/// Canonical code for transient sidecar / accessibility busy conditions that never committed
-/// input (`Effect::NotSent`, safe to retry without tainting the session).
+/// Canonical busy code. Only read-only RPCs may treat accessibility_busy as unsent.
 pub fn transient_busy_code(code: &str) -> Option<&'static str> {
-    match code.trim().to_ascii_lowercase().as_str() {
+    normalized_busy_code(&code.trim().to_ascii_lowercase())
+}
+
+pub(crate) fn normalized_busy_code(code: &str) -> Option<&'static str> {
+    match code {
         "uiautomation_busy" => Some("uiautomation_busy"),
         "accessibility_busy" => Some("accessibility_busy"),
         "device_busy" => Some("device_busy"),
@@ -26,7 +29,7 @@ pub fn transient_busy_code(code: &str) -> Option<&'static str> {
     }
 }
 
-/// Returns `true` when `code` represents a transient busy condition whose effect is `NotSent`.
+/// Identifies busy codes. The RPC mapper determines whether input could have been sent.
 pub fn is_transient_busy_code(code: &str) -> bool {
     transient_busy_code(code).is_some()
 }
@@ -72,7 +75,10 @@ pub(crate) fn policy_denied_code(code: &str) -> &'static str {
 /// Deterministic `error_code -> next_step` recovery playbook shared across host surfaces.
 pub fn recovery_next_step(code: &str) -> Option<&'static str> {
     match code {
-        "uiautomation_busy" | "accessibility_busy" => Some(
+        "accessibility_busy" => Some(
+            "Wait for the other accessibility client to finish, then call phone.observe() again before acting.",
+        ),
+        "uiautomation_busy" => Some(
             "Wait briefly for the conflicting accessibility client to finish, or call phone.releaseHid() and retry; nothing was sent.",
         ),
         "device_busy" | "driver_busy" | "input_busy" => Some(

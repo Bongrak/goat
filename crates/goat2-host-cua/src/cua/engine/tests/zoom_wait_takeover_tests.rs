@@ -361,7 +361,18 @@ async fn wait_for_preserves_category_evidence_releases_inner_and_rebinds_after_a
 }
 
 #[cfg(unix)]
-async fn check_owner_privacy_refusal(code: &str) {
+async fn check_owner_privacy_refusal(code: &str, advertised: Option<bool>) {
+    check_owner_refusal(code, advertised, "lock", "screen_locked", "paused").await;
+}
+
+#[cfg(unix)]
+async fn check_owner_refusal(
+    code: &str,
+    advertised: Option<bool>,
+    terminal: &str,
+    terminal_code: &str,
+    expected_code: &str,
+) {
     use goat2_contracts::{LiveViewInputEvent, LiveViewInputText};
     use goat2_host_screen::screen::live_control::ControlAlive;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -369,18 +380,33 @@ async fn check_owner_privacy_refusal(code: &str) {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("driver.jsonl");
     let extra = r#"
-        if name == "type_text" and args.get("text") in ("refuse", "effect", "status", "confirmed", "lock"):
+        if name == "type_text" and args.get("text") == "rpc":
+            send({"jsonrpc":"2.0", "id":req_id, "error":{"code":-32000, "message":"raw detail", "data":{"code":"TERMINAL"}}})
+            handled = True
+        if name == "type_text" and args.get("text") in ("refuse", "effect", "status", "confirmed", "lock", "permission", "mixed"):
             replies = {
                 "refuse": {"isError": True, "structuredContent": {"code": "REFUSAL", "message": "raw detail"}},
                 "effect": {"structuredContent": {"effect": "refused", "code": "REFUSAL"}},
                 "status": {"isError": False, "structuredContent": {"status": "refused", "refusal": {"code": "REFUSAL"}}},
                 "confirmed": {"structuredContent": {"effect": "confirmed", "status": "refused"}},
-                "lock": {"structuredContent": {"effect": "refused", "code": "screen_locked", "refusal": {"code": "REFUSAL"}}},
+                "permission": {"structuredContent": {"effect": "refused", "code": "TERMINAL"}},
+                "mixed": {"structuredContent": {"effect": "refused", "code": "TERMINAL", "refusal": {"code": "REFUSAL"}}},
+                "lock": {"structuredContent": {"effect": "refused", "code": "TERMINAL", "refusal": {"code": "REFUSAL"}}},
             }
-            send({"jsonrpc": "2.0", "id": req_id, "result": replies[args["text"]]})
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"content": [], **replies[args["text"]]}})
             handled = True
-"#.replace("REFUSAL", code);
+"#.replace("REFUSAL", code).replace("TERMINAL", terminal_code);
     let script = fake_mcp_driver_script(super::super::pin::DRIVER_VERSION, None, &log, &extra);
+    let script = if let Some(supported) = advertised {
+        let mut props = json!({"text":{"type":"string"}});
+        if supported {
+            props["owner_input"] = json!({"type":"boolean"});
+        }
+        let schema = json!({"name":"type_text","description":"Text", "inputSchema":{"type":"object","properties":props}});
+        script.replace(r#""tools": ["#, &format!(r#""tools": [{schema}, "#))
+    } else {
+        script
+    };
     let launch = DriverLaunch {
         executable: write_fake_mcp_executable(dir.path(), "owner-refusal", &script),
         state_dir: dir.path().join("cua"),
@@ -389,6 +415,10 @@ async fn check_owner_privacy_refusal(code: &str) {
     let desk = Arc::new(Desk::default());
     *desk.answer.lock().unwrap() = Some(AppAnswer::AlwaysAllow);
     let engine = Arc::new(CuaAppEngine::new(Some(launch), None, desk));
+    if terminal == "rpc" {
+        // Exercise real JSON-RPC errors. The embedded daemon only carries a string.
+        engine.set_transport_override(Some(DriverTransport::McpStdio));
+    }
     let hub = engine.build_live_frames_hub();
     let tid = startup_ctx().thread;
     wait_fake_driver_startup(
@@ -401,6 +431,14 @@ async fn check_owner_privacy_refusal(code: &str) {
     )
     .await
     .expect("bind admitted app");
+    if advertised == Some(true) {
+        let err = engine
+            .call(bound_ctx(), AppMethod::TypeText, json!({"text":"refuse"}))
+            .await
+            .expect_err("agent must respect password refusal");
+        assert_eq!(err.code(), "private");
+        assert!(err.nothing_sent());
+    }
     let revoked = Arc::new(AtomicBool::new(false));
     let notice = revoked.clone();
     hub.take_control(
@@ -414,7 +452,7 @@ async fn check_owner_privacy_refusal(code: &str) {
 
     if code == "secure_input_active" {
         engine.set_helper_secure_input_active(true);
-    } else {
+    } else if code == "private_mode" {
         engine.update_live_target_title(&tid, 42, 7, "Safari - Private Browsing");
     }
     let text = |value| LiveViewInputEvent::Text {
@@ -425,9 +463,21 @@ async fn check_owner_privacy_refusal(code: &str) {
             .send_input(77, &tid, text(shape))
             .await
             .expect_err(shape);
+        if advertised == Some(true) {
+            let last_call: Value = std::fs::read_to_string(&log)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .rfind(|entry| entry["tool"] == "type_text")
+                .unwrap();
+            assert_eq!(last_call["args"]["owner_input"], true);
+        }
         assert_eq!(err.code, "private", "{shape}");
         assert!(!err.message.contains("raw detail"));
-        assert!(engine.live_control_state.holds_lease(77, &tid, 42, 7), "{code}");
+        assert!(
+            engine.live_control_state.holds_lease(77, &tid, 42, 7),
+            "{code}"
+        );
         assert!(!revoked.load(Ordering::SeqCst));
     }
     let blocked = engine
@@ -442,22 +492,113 @@ async fn check_owner_privacy_refusal(code: &str) {
         .await
         .expect("same lease, explicit effect wins over status");
 
-    let locked = hub.send_input(77, &tid, text("lock")).await.unwrap_err();
-    assert_eq!(locked.code, "paused");
+    let err = hub.send_input(77, &tid, text(terminal)).await.unwrap_err();
+    assert_eq!(err.code, expected_code, "{terminal}: {terminal_code}");
+    assert!(!err.message.contains("raw detail"));
     assert!(revoked.load(Ordering::SeqCst));
     assert!(!engine.live_control_state.has_thread_lease(&tid));
+    let calls: Vec<Value> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|entry| entry["tool"] == "type_text")
+        .collect();
+    let agent_calls = usize::from(advertised == Some(true));
+    assert_eq!(calls.len(), 5 + agent_calls);
+    for (i, call) in calls.iter().enumerate() {
+        let expected = (i >= agent_calls && advertised == Some(true)).then_some(json!(true));
+        assert_eq!(
+            call["args"].get("owner_input"),
+            expected.as_ref(),
+            "call {i}"
+        );
+        assert_eq!(
+            call["args"].get("_input_origin"),
+            expected.map(|_| json!("human")).as_ref(),
+            "call {i}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owner_terminal_rpc_error_revokes_lease() {
+    check_owner_refusal(
+        "password_field_protected",
+        None,
+        "rpc",
+        "screen_locked",
+        "paused",
+    )
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owner_terminal_permission_revokes_lease() {
+    for (shape, denial) in [
+        ("permission", "permission_denied"),
+        ("mixed", "accessibility_permission_denied"),
+    ] {
+        check_owner_refusal(
+            "password_field_protected",
+            None,
+            shape,
+            denial,
+            "not_allowed",
+        )
+        .await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owner_os_denial_rpc_revokes_lease() {
+    for denial in ["accessibility_denied", "automation_denied"] {
+        check_owner_refusal(
+            "password_field_protected",
+            None,
+            "rpc",
+            denial,
+            "not_allowed",
+        )
+        .await;
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owner_os_denial_outranks_nested_privacy_and_revokes_lease() {
+    for denial in [
+        "automation_denied",
+        "accessibility_denied",
+        "automation_not_allowed",
+        "automation_pending",
+        "screen_recording_denied",
+        "input_monitoring_denied",
+        "computer_use_permission_missing",
+    ] {
+        check_owner_refusal(
+            "password_field_protected",
+            None,
+            "mixed",
+            denial,
+            "not_allowed",
+        )
+        .await;
+    }
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn owner_privacy_secure_input_refusal_keeps_lease() {
-    check_owner_privacy_refusal("secure_input_active").await;
+    check_owner_privacy_refusal("secure_input_active", None).await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn owner_privacy_private_mode_refusal_keeps_lease() {
-    check_owner_privacy_refusal("private_mode").await;
+    check_owner_privacy_refusal("private_mode", None).await;
 }
 
 #[cfg(unix)]
@@ -805,4 +946,16 @@ fn app_error_preserves_specific_static_guard_guidance_and_missing_codes() {
         mapped.detail().map(|d| d.as_str()),
         Some("chat_point_refused")
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owner_privacy_password_refusal_preserves_legacy_lease() {
+    check_owner_privacy_refusal("password_field_protected", Some(false)).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owner_privacy_schema_opt_in_excludes_agent_dispatch() {
+    check_owner_privacy_refusal("password_field_protected", Some(true)).await;
 }

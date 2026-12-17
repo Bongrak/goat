@@ -354,3 +354,41 @@ pub fn is_driver_call_timed_out(envelope: &Value) -> bool {
             .and_then(Value::as_bool)
             == Some(true)
 }
+
+/// The RPC allowlist and live control lease revocation must agree on OS denials.
+pub(crate) fn is_input_permission_denied(code: &str) -> bool {
+    matches!(
+        code,
+        "permission_denied"
+            | "accessibility_permission_denied"
+            | "accessibility_denied"
+            | "automation_denied"
+            | "automation_not_allowed"
+            | "automation_pending"
+            | "screen_recording_denied"
+            | "input_monitoring_denied"
+            | "computer_use_permission_missing"
+    )
+}
+
+/// Preserve only known safety codes across the RPC boundary. A privacy refusal
+/// must never mask a stop, a locked screen or a lost permission.
+pub(crate) fn input_safety_code<'a>(
+    codes: impl IntoIterator<Item = Option<&'a str>>,
+) -> Option<&'a str> {
+    codes
+        .into_iter()
+        .flatten()
+        .filter_map(|code| {
+            let priority = match code {
+                "aborted_by_user" | "emergency_stopped" | "stopped_by_person" => 4,
+                "screen_locked" => 3,
+                code if is_input_permission_denied(code) => 2,
+                "secure_input_active" | "private_mode" | "password_field_protected" => 1,
+                _ => return None,
+            };
+            Some((priority, code))
+        })
+        .max_by_key(|(priority, _)| *priority)
+        .map(|(_, code)| code)
+}

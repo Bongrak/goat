@@ -9,9 +9,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-#[cfg(unix)]
-use serde_json::Value;
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[cfg(unix)]
 use crate::{
@@ -64,7 +62,7 @@ fn status_icons_require_chrome_geometry_and_no_sensitive_content() {
         let inspect = |entry| {
             detect_sensitive_surface_leak(
                 &guard,
-                &json!({"notificationShadeOpen":true, (key):[entry]}),
+                &json!({"notificationShadeOpen":false, (key):[entry]}),
             )
         };
         assert_eq!(inspect(icon.clone()), None, "{key}");
@@ -339,7 +337,9 @@ async fn uiautomation_busy_maps_to_not_sent_without_taint_and_never_consumes_ide
         }),
         "act" => {
             let n = act_calls_ref.fetch_add(1, Ordering::SeqCst);
-            if n == 0 {
+            if n == 2 {
+                json!({"ok":false, "error":{"code":" Accessibility_Busy ", "message":"occupied"}})
+            } else if n == 0 {
                 json!({
                     "ok": false,
                     "error": {
@@ -409,6 +409,16 @@ async fn uiautomation_busy_maps_to_not_sent_without_taint_and_never_consumes_ide
     );
     assert_eq!(act_calls.load(Ordering::SeqCst), 2);
 
+    let unknown = adapter
+        .act(
+            CommandTarget::with_epoch("dev-1", 1).with_command_id("op-new"),
+            PhoneCommand::Button {
+                button: "home".into(),
+            },
+        )
+        .await;
+    assert_eq!(unknown.effect, ActionEffect::Unknown);
+    assert!(adapter.is_tainted("dev-1").await.unwrap());
     server.abort();
 }
 
@@ -760,4 +770,148 @@ async fn sidecar_observe_preserves_android_refusal_codes_and_honors_short_timeou
 
     let _ = release_tx.send(());
     let _ = stall_server.await;
+}
+
+#[test]
+fn android_status_icon_metadata_never_overrides_surface_proof() {
+    let guard = DenylistPolicyGuard::default_sensitive();
+    for flag in ["isStatusBarIcon", "is_status_bar_icon"] {
+        let icon = json!({
+            "packageName": crate::DEFAULT_SENSITIVE_PHONE_BUNDLES[0], "role": "icon", (flag): true,
+            "bounds":{"x": 80, "y": 4, "width": 24, "height": 24}
+        });
+        let check = |item| detect_sensitive_surface_leak(&guard, &json!({"windows":[item]}));
+        assert_eq!(check(icon.clone()), None);
+        for (key, value) in [
+            (flag, json!(false)),
+            ("role", json!("notification")),
+            ("type", json!("notification")),
+            ("role", json!(null)),
+            ("isSecure", json!(true)),
+            ("isSensitive", json!(true)),
+            ("contentDescription", json!("preview")),
+            ("inRecents", json!(true)),
+            ("notificationShadeOpen", json!(true)),
+            (
+                "bounds",
+                json!({"x": 0, "y": 0, "width": 300, "height": 90}),
+            ),
+        ] {
+            let mut item = icon.clone();
+            item[key] = value;
+            assert!(check(item).is_some(), "{flag} {key}");
+        }
+        for detail in [
+            json!({"inRecents":true, "windows":[icon]}),
+            json!({"notificationShadeOpen":true, "notifications":[icon]}),
+            json!({"recentApps":[icon]}),
+        ] {
+            assert!(detect_sensitive_surface_leak(&guard, &detail).is_some());
+        }
+    }
+}
+
+#[test]
+fn status_icon_requires_safe_context_and_consistent_visible_area() {
+    let guard = DenylistPolicyGuard::default_sensitive();
+    for key in ["windows", "notifications", "overlayBundles", "elements"] {
+        let mut icon = json!({"bundleId":crate::DEFAULT_SENSITIVE_PHONE_BUNDLES[0], "role":"icon",
+            "bounds":{"x":8,"y":4,"width":24,"height":24}, "visibleArea":576});
+        for marked in [true, false] {
+            if marked {
+                icon["isStatusBarIcon"] = json!(true);
+            } else {
+                icon.as_object_mut().unwrap().remove("isStatusBarIcon");
+            }
+            let check = |detail: Value| detect_sensitive_surface_leak(&guard, &detail);
+            assert_eq!(check(json!({"locked":false, (key):[icon]})), None);
+            for (field, value) in [
+                ("surface", json!("lockscreen")),
+                ("surface", json!("lock_screen")),
+                ("surface", json!("CoverSheet")),
+                ("isLocked", json!(true)),
+                ("surface", json!("notification_shade")),
+                ("systemSurface", json!("Notification_Center")),
+                ("system_surface", json!("keyguard")),
+                ("notificationShadeOpen", json!(true)),
+                ("keyguardActive", json!(true)),
+                ("recentsActive", json!(true)),
+            ] {
+                assert!(
+                    check(json!({(field):value, (key):[icon]})).is_some(),
+                    "{key} payload {field}"
+                );
+                let mut entry = icon.clone();
+                entry[field] = value;
+                assert!(
+                    check(json!({(key):[entry]})).is_some(),
+                    "{key} entry {field}"
+                );
+            }
+            for (field, area) in [
+                ("visibleArea", json!(50000.0)),
+                ("visibleArea", json!(0.0)),
+                ("visibleArea", json!(-1.0)),
+                ("visible_area", json!(578)),
+                ("visibleArea", json!("invalid")),
+            ] {
+                let mut entry = icon.clone();
+                entry[field] = area;
+                assert!(check(json!({(key):[entry]})).is_some(), "{key} {field}");
+            }
+        }
+    }
+}
+
+#[test]
+fn status_icon_checks_area_even_with_valid_visible_area() {
+    let guard = DenylistPolicyGuard::default_sensitive();
+    for area in [
+        json!(50000),
+        json!(578),
+        json!(0),
+        json!(-1),
+        json!("invalid"),
+        json!(null),
+    ] {
+        let detail = json!({"windows":[{
+            "bundleId":crate::DEFAULT_SENSITIVE_PHONE_BUNDLES[0], "role":"icon",
+            "bounds":{"x":8,"y":4,"width":24,"height":24}, "visibleArea":576, "area":area
+        }]});
+        assert!(
+            detect_sensitive_surface_leak(&guard, &detail).is_some(),
+            "{area}"
+        );
+    }
+}
+
+#[test]
+fn status_icon_checks_both_box_aliases() {
+    let guard = DenylistPolicyGuard::default_sensitive();
+    let small = json!({"x":8,"y":4,"width":24,"height":24});
+    let check = |bounds: Value, bbox: Value| {
+        detect_sensitive_surface_leak(
+            &guard,
+            &json!({"windows":[{
+                "bundleId":crate::DEFAULT_SENSITIVE_PHONE_BUNDLES[0], "role":"icon",
+                "bounds":bounds, "bbox":bbox, "area":576
+            }]}),
+        )
+    };
+    assert_eq!(check(small.clone(), small.clone()), None);
+    let zero_bounds = json!({"windows":[{
+        "bundleId":crate::DEFAULT_SENSITIVE_PHONE_BUNDLES[0], "role":"icon",
+        "bounds":{"x":8,"y":4,"width":0,"height":0}, "bbox":small
+    }]});
+    assert!(detect_sensitive_surface_leak(&guard, &zero_bounds).is_some());
+    for other in [
+        json!({"x":8,"y":4,"width":400,"height":600}),
+        json!({"x":8,"y":40,"width":24,"height":24}),
+        json!({"x":8,"y":4,"width":12,"height":12}),
+        json!({"width":24,"height":24}),
+        Value::Null,
+    ] {
+        assert!(check(small.clone(), other.clone()).is_some(), "{other}");
+        assert!(check(other.clone(), small.clone()).is_some(), "{other}");
+    }
 }
