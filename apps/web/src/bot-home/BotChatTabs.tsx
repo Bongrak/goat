@@ -1,41 +1,51 @@
 // The bot chat tab bar wired to the host (#4246): bot_chat_tab opens, closes and reopens chats; rename_thread renames
 // one (a person's title). The active chat is remembered per bot (botChatTabs.ts) and follows open and reopen.
 import { useState } from "react";
-import type { BotProfile } from "@goat2/contracts-rs";
-import { useClient, useHostSelector } from "../host/HostProvider.tsx";
+import type { BotProfile, ExpectedPoolOwner, MachineRef } from "@goat2/contracts-rs";
+import { botSessionCard, type BotRowData } from "../host/cardSelectors.ts";
+import { useClient, useHostSelector, useThread, useThreadView } from "../host/HostProvider.tsx";
+import { threadKey } from "../host/threadIdentity.ts";
 import { useWebT } from "../i18n/index.ts";
+import { poolMainReaderFor } from "./poolMainBot.ts";
 import { BotChatTabBar } from "./BotChatTabBar.tsx";
-import { botChatTabRows, chatAfterClose, hasClosedBotChat, rememberBotChat } from "./botChatTabs.ts";
+import { botChatTabRows, chatAfterClose, hasClosedBotChat, rememberBotChat, useActiveBotChat } from "./botChatTabs.ts";
 
 type Action =
   | { readonly op: "open" }
   | { readonly op: "close"; readonly threadId: string }
   | { readonly op: "reopen" };
 
-export function BotChatTabs({ bot, activeThreadId }: { bot: BotProfile; activeThreadId: string }) {
+export function BotChatTabs({ bot, activeThreadId, target }: {
+  bot: BotProfile;
+  activeThreadId: string;
+  target?: { machine: MachineRef; expectedPoolOwner: ExpectedPoolOwner } | undefined;
+}) {
   const client = useClient();
+  const machine = target?.machine;
+  const chatKey = threadKey(bot.botId, machine);
   const webT = useWebT();
   const cards = useHostSelector((s) => s.state.cards, Object.is);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const tabs = botChatTabRows(bot, cards);
+  const tabs = botChatTabRows(bot, cards, machine);
   const run = async (action: Action) => {
     setBusy(true);
     setError(null);
     // Promise.finally keeps the busy reset on any throw (sync ones too, via then); React Compiler cannot compile
     // try/finally without catch.
     const r = await Promise.resolve()
-      .then(() => client.command({ type: "bot_chat_tab", botId: bot.botId, action }))
+      .then(() => client.command({ type: "bot_chat_tab", botId: bot.botId, action, ...target }))
       .finally(() => setBusy(false));
     if (!r.ok) {
       setError(r.error?.message ?? webT("app.hostRefused"));
       return;
     }
-    if (action.op === "close") rememberBotChat(bot.botId, chatAfterClose(bot, action.threadId, activeThreadId));
-    else if (r.value?.threadId) rememberBotChat(bot.botId, r.value.threadId);
+    if (machine) poolMainReaderFor(client).refresh();
+    if (action.op === "close") rememberBotChat(chatKey, chatAfterClose(bot, action.threadId, activeThreadId));
+    else if (r.value?.threadId) rememberBotChat(chatKey, r.value.threadId);
   };
   const rename = async (threadId: string, title: string) => {
-    const r = await client.command({ type: "rename_thread", threadId, title });
+    const r = await client.command({ type: "rename_thread", threadId, title, ...(machine ? { machine } : {}) });
     if (!r.ok) setError(r.error?.message ?? webT("app.hostRefused"));
   };
   return (
@@ -52,7 +62,7 @@ export function BotChatTabs({ bot, activeThreadId }: { bot: BotProfile; activeTh
           reopen: webT("app.botChatTabs.reopen"),
           rename: webT("app.botChatTabs.rename"),
         }}
-        onSelect={(threadId) => rememberBotChat(bot.botId, threadId === bot.sessionThreadId ? null : threadId)}
+        onSelect={(threadId) => rememberBotChat(chatKey, threadId === bot.sessionThreadId ? null : threadId)}
         onNew={() => void run({ op: "open" })}
         onClose={(threadId) => void run({ op: "close", threadId })}
         onReopen={() => void run({ op: "reopen" })}
@@ -61,4 +71,34 @@ export function BotChatTabs({ bot, activeThreadId }: { bot: BotProfile; activeTh
       {error ? <div role="alert" className="bct-error">{error}</div> : null}
     </>
   );
+}
+
+// Subscribing by scoped key pins a cold remote card for replay. Never mount
+// the session composer while the requested conversation is still unverified.
+function PendingHubChat({ id, machine }: { id: string; machine: MachineRef }) {
+  const webT = useWebT();
+  useThread(id, machine);
+  const view = useThreadView(id);
+  return <div role="status">{view?.subscriptionError ?? webT("app.loading")}</div>;
+}
+
+export function useBotChatSelection(selected: BotRowData | null, localBots: Readonly<Record<string, BotProfile>>) {
+  const client = useClient();
+  const machine = selected?.card?.machine;
+  const profile = selected?.poolProfile ?? (selected && !machine ? localBots[selected.botId] : undefined);
+  const active = useActiveBotChat(profile, machine);
+  const extra = profile && active !== profile.sessionThreadId ? active : null;
+  const card = useHostSelector(
+    (s) => extra && profile ? botSessionCard(s.state.cards, { ...profile, sessionThreadId: extra }, machine) : null,
+    Object.is,
+  );
+  const target = machine && selected?.expectedPoolOwner ? { machine, expectedPoolOwner: selected.expectedPoolOwner } : undefined;
+  const pending = target && extra && !card ? <PendingHubChat id={threadKey(extra, machine)} machine={target.machine} /> : null;
+  const bot = pending || (selected?.poolProfile && !selected.card) ? null
+    : selected && card ? { ...selected, threadId: card.id, card, tabThreadId: card.id } : selected;
+  const show = profile && (!machine || target) && !profile.archivedAt && (client.botChatTabs() || (profile.chatTabs?.length ?? 0) > 0);
+  const tabs = show && profile && active
+    ? <BotChatTabs key={JSON.stringify([profile.botId, selected?.poolKey])} bot={profile} target={target} activeThreadId={pending ? active : bot?.threadId ?? profile.sessionThreadId} />
+    : null;
+  return { bot, tabs, pending };
 }

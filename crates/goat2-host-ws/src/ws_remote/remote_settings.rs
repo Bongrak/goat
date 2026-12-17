@@ -638,6 +638,9 @@ pub(crate) async fn execute_peer_settings_frame(
     | ClientFrame::CreateBot {
         client_request_id, ..
     }
+    | ClientFrame::BotChatTab {
+        client_request_id, ..
+    }
     | ClientFrame::UpdateBot {
         client_request_id, ..
     }
@@ -959,6 +962,11 @@ pub(crate) async fn execute_peer_settings_frame(
             // Settings > Bots & Channels (MESH_CAP_UI_REMOTE_BOTS): this machine's bots and its Slack
             // channel as the person's own commands. Slack tokens typed at home are stored here only
             // (write-only: the settings reply carries no token); every string of a reply is filtered.
+            own @ ClientFrame::BotChatTab { .. } => {
+                crate::ws::remote_settings::chat_tabs::serve(host, peer_node_id, own, |frame| {
+                    run_filtered(host, &filter, frame)
+                }).await
+            }
             own @ ClientFrame::UpdateBot { .. } => {
                 use crate::ws::phone::roster;
                 let relayed = match &own {
