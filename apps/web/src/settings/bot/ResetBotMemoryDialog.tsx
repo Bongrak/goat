@@ -4,6 +4,7 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { BotMemoryResetResult, MachineRef } from "@goat2/contracts-rs";
+import { newId } from "../../host/client.ts";
 import { useClient } from "../../host/HostProvider.tsx";
 import { useWebT } from "../../i18n/index.ts";
 import { Button, INK, MUTED, text } from "../../providers/ui.tsx";
@@ -26,6 +27,11 @@ export function ResetBotMemoryDialog({
 }: ResetBotMemoryDialogProps): ReactNode {
   const tr = useWebT();
   const client = useClient();
+  // A changed selection or Hub must never retarget an open confirmation.
+  const [selection] = useState(() => ({
+    client, botId, nodeId: machine?.nodeId, clientRequestId: newId(),
+    owner: machine ? client.remoteBotOwner(machine.nodeId, botId) : null,
+  }));
   const titleId = useId();
   const descId = useId();
   const [busy, setBusy] = useState(false);
@@ -45,14 +51,19 @@ export function ResetBotMemoryDialog({
 
   const confirmReset = () => {
     if (busy) return;
+    if (selection.client !== client || selection.botId !== botId || selection.nodeId !== machine?.nodeId
+      || (machine && !selection.owner)) {
+      setError(tr("settings.bot.memory.resetFailed"));
+      return;
+    }
     setBusy(true);
     setError(null);
     void client
       .command({
         type: "reset_bot_memory",
         botId,
-        ...(machine ? { machine } : {}),
-      })
+        ...(machine && selection.owner ? { machine, expectedPoolOwner: selection.owner } : {}),
+      }, selection.clientRequestId)
       .then(
         (res) => {
           setBusy(false);

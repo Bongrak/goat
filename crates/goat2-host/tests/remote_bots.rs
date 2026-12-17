@@ -452,3 +452,97 @@ async fn a_remote_bot_model_change_to_an_older_machine_is_remote_outdated() {
     a.host.shutdown().await;
     server.abort();
 }
+
+/// A caller bypassing the secondary UI still needs both grants at the receiving peer.
+#[tokio::test]
+async fn bot_settings_require_both_peer_capabilities() {
+    use goat2_host::ws::peer::{Peer, PeerAccess};
+    use goat2_host_peer::rpc::{PeerRpcBody, PeerRpcRequest};
+    let hub = open_test_host("device-b", "Hub").await;
+    let peer = Peer {
+        node_id: "node-a".into(),
+        name: "Secondary".into(),
+    };
+    for capability in [
+        PeerCapability::ControlThreads,
+        PeerCapability::ManageSettings,
+    ] {
+        let access = PeerAccess::new("node-b");
+        access.set_members(
+            [peer.node_id.clone(), "node-b".into()]
+                .into_iter()
+                .collect(),
+        );
+        access.deny_capability_for_test(&peer.node_id, capability);
+        for raw in [
+            json!({"type":"reset_bot_memory", "reqId":"reset", "clientRequestId":"reset-key",
+                "botId":"goat",
+                "expectedPoolOwner":{"nodeId":"device-b","generation":"1","rosterRevision":"1","clusterId":"pool"}}),
+            json!({"type":"bot_channel", "reqId":"channels", "clientRequestId":"channel-key",
+                "request":{"op":"list_connections"}}),
+        ] {
+            let request = PeerRpcRequest {
+                req_id: "r".into(),
+                brain_fence: None,
+                body: PeerRpcBody::UiSettings {
+                    frame: serde_json::from_value(raw).unwrap(),
+                },
+            };
+            let reply = hub
+                .host
+                .handle_peer_rpc_with_access(&peer, request, &access)
+                .await;
+            assert!(!reply.ok);
+            assert_eq!(reply.error.unwrap().reason, "not_allowed");
+        }
+    }
+    hub.host.shutdown().await;
+}
+
+#[tokio::test]
+async fn queued_unlink_rechecks_channel_access_before_changing_policy() {
+    use goat2_host::ws::peer::Peer;
+    use goat2_host_peer::rpc::{PeerRpcBody, PeerRpcRequest};
+    let mesh = Mesh::with_b_options(|options| {
+        options.slack_runtime = Some(Arc::new(goat2_host_slack::SlackDispatch));
+    })
+    .await;
+    let host = &mesh.b.host;
+    let peer = Peer {
+        node_id: "node-a".into(),
+        name: "Secondary".into(),
+    };
+    let memory = host.memory_service();
+    let before = memory.policy_generation();
+    let hold = memory.send_fence_read().await;
+    let request = PeerRpcRequest {
+        req_id: "unlink".into(), brain_fence: None,
+        body: PeerRpcBody::UiSettings {
+            frame: serde_json::from_value(json!({
+                "type":"bot_channel", "reqId":"unlink", "clientRequestId":"unlink-key",
+                "request":{"op":"unlink_user","platform":"discord","connectionId":"test","externalUserId":"user"}
+            })).unwrap(),
+        },
+    };
+    let revoke = async {
+        // Tokio queues new readers behind the unlink writer. Refuse to release before it is waiting.
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while memory.try_send_fence_read().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("unlink reached the memory fence");
+        mesh.access.revoke_member("node-a");
+        drop(hold);
+    };
+    let (reply, ()) = tokio::join!(
+        host.handle_peer_rpc_with_access(&peer, request, &mesh.access),
+        revoke
+    );
+    assert_eq!(memory.policy_generation(), before);
+    let result: Result<Value, goat2_contracts::CommandError> =
+        serde_json::from_value(reply.value.unwrap()).unwrap();
+    assert_eq!(result.unwrap_err().reason, "not_allowed");
+    mesh.close().await;
+}
