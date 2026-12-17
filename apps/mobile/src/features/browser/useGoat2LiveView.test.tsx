@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   takeCmd: vi.fn(),
   releaseCmd: vi.fn(),
   inputCmd: vi.fn(),
+  navigateCmd: vi.fn(),
   atomCounter: 0,
   createdAtoms: [] as Array<{ readonly id: number }>,
   reset() {
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
     this.takeCmd.mockReset();
     this.releaseCmd.mockReset();
     this.inputCmd.mockReset();
+    this.navigateCmd.mockReset();
     this.atomCounter = 0;
     this.createdAtoms = [];
   },
@@ -70,6 +72,7 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (cmd: { readonly label?: string }) => {
     if (cmd.label === "take live view control") return mocks.takeCmd;
     if (cmd.label === "release live view control") return mocks.releaseCmd;
+    if (cmd.label === "open address in live view") return mocks.navigateCmd;
     return mocks.inputCmd;
   },
 }));
@@ -1353,5 +1356,166 @@ describe("useGoat2LiveView disconnect, releaseControl, race-safety, and scope ga
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("useGoat2LiveView navigate (paired-phone address bar)", () => {
+  beforeEach(() => {
+    mocks.reset();
+  });
+
+  type Props = { readonly tabId: string; readonly canControl?: boolean; readonly surface?: "browser" | "desktop" };
+  function mount(initial: Props) {
+    const observed: { value: UseGoat2LiveViewResult | null } = { value: null };
+    function Probe(props: Required<Props>) {
+      observed.value = useGoat2LiveView({
+        environmentId: EnvironmentId.make("env-1"),
+        threadId: ThreadId.make("thr-nav"),
+        surface: props.surface,
+        tabId: props.tabId,
+        enabled: true,
+        canStream: true,
+        canControl: props.canControl,
+      });
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    const render = (next: Props) =>
+      act(() => {
+        root.render(<Probe tabId={next.tabId} canControl={next.canControl ?? true} surface={next.surface ?? "browser"} />);
+      });
+    render(initial);
+    return { observed, render, root };
+  }
+
+  const control = (tabId: string) => ({
+    threadId: "thr-nav",
+    surface: "browser",
+    tabId,
+    controller: "you",
+    canOperate: true,
+    generation: 3,
+  });
+
+  async function inControl(tabId: string) {
+    mocks.takeCmd.mockResolvedValue(AsyncResult.success(control(tabId)));
+    mocks.releaseCmd.mockResolvedValue(AsyncResult.success(null));
+    const view = mount({ tabId });
+    await act(async () => {
+      await view.observed.value!.takeControl();
+    });
+    return view;
+  }
+
+  it("opens an address under the held lease without taking control again or blocking Release", async () => {
+    const { observed, root } = await inControl("tab-a");
+    let resolveNavigate!: (value: AsyncResult.AsyncResult<unknown, unknown>) => void;
+    mocks.navigateCmd.mockImplementation(() => new Promise((resolve) => (resolveNavigate = resolve)));
+    let pending!: Promise<{ readonly ok: boolean; readonly openedTabId?: string }>;
+    act(() => {
+      pending = observed.value!.navigate("https://example.com/");
+    });
+    expect(mocks.navigateCmd).toHaveBeenCalledWith({
+      environmentId: "env-1",
+      input: { threadId: "thr-nav", tabId: "tab-a", url: "https://example.com/" },
+    });
+    expect(mocks.takeCmd).toHaveBeenCalledTimes(1);
+    // A slow page never holds up Give back.
+    expect(observed.value?.busy).toBe(false);
+    await act(async () => {
+      await observed.value!.releaseControl();
+    });
+    expect(mocks.releaseCmd).toHaveBeenCalledWith({
+      environmentId: "env-1",
+      input: { threadId: "thr-nav", surface: "browser", tabId: "tab-a" },
+    });
+    await act(async () => {
+      resolveNavigate(AsyncResult.success(control("tab-a")));
+      // Released meanwhile: the late answer is dropped.
+      expect(await pending).toEqual({ ok: false });
+    });
+    act(() => root.unmount());
+  });
+
+  it("shows the host's refusal and sends nothing without control rights or on a desktop view", async () => {
+    const view = await inControl("tab-a");
+    mocks.navigateCmd.mockResolvedValue(
+      AsyncResult.failure(Cause.fail(new Error("Another viewer currently controls this browser tab."))),
+    );
+    let outcome!: { readonly ok: boolean; readonly errorMessage?: string };
+    await act(async () => {
+      outcome = await view.observed.value!.navigate("https://example.com/");
+    });
+    expect(outcome).toEqual({ ok: false, errorMessage: "Another viewer currently controls this browser tab." });
+    expect(view.observed.value?.errorMessage).toBe("Another viewer currently controls this browser tab.");
+    act(() => view.root.unmount());
+
+    mocks.navigateCmd.mockClear();
+    for (const props of [{ tabId: "tab-a", canControl: false }, { tabId: "tab-a", surface: "desktop" as const }]) {
+      const other = mount(props);
+      await act(async () => {
+        outcome = await other.observed.value!.navigate("https://example.com/");
+      });
+      expect(outcome.ok).toBe(false);
+      act(() => other.root.unmount());
+    }
+    expect(mocks.navigateCmd).not.toHaveBeenCalled();
+  });
+
+  it("drops an answer for a tab the phone has moved away from", async () => {
+    const { observed, render, root } = await inControl("tab-a");
+    let resolveNavigate!: (value: AsyncResult.AsyncResult<unknown, unknown>) => void;
+    mocks.navigateCmd.mockImplementation(() => new Promise((resolve) => (resolveNavigate = resolve)));
+    let pending!: Promise<{ readonly ok: boolean }>;
+    act(() => {
+      pending = observed.value!.navigate("https://example.com/");
+    });
+    render({ tabId: "tab-b" });
+    await act(async () => {
+      resolveNavigate(AsyncResult.failure(Cause.fail(new Error("late"))));
+      expect(await pending).toEqual({ ok: false });
+    });
+    expect(observed.value?.errorMessage).toBeNull();
+    expect(observed.value?.control).toBeNull();
+    act(() => root.unmount());
+  });
+
+  it("reports a fallback Open's new tab without claiming a lease the host did not grant", async () => {
+    const { observed, root } = await inControl("tab-gone");
+    mocks.navigateCmd.mockResolvedValue(AsyncResult.success({ ...control("tab-new"), controller: "agent" }));
+    let outcome!: { readonly ok: boolean; readonly openedTabId?: string };
+    await act(async () => {
+      outcome = await observed.value!.navigate("https://example.com/");
+    });
+    expect(outcome).toEqual({ ok: true, openedTabId: "tab-new" });
+    await act(async () => {
+      await observed.value!.releaseControl();
+    });
+    expect(mocks.releaseCmd).toHaveBeenLastCalledWith({
+      environmentId: "env-1",
+      input: { threadId: "thr-nav", surface: "browser", tabId: "tab-gone" },
+    });
+    act(() => root.unmount());
+  });
+
+  it("drops a same-tab answer that arrives after Release", async () => {
+    const { observed, root } = await inControl("tab-a");
+    let resolveNavigate!: (value: AsyncResult.AsyncResult<unknown, unknown>) => void;
+    mocks.navigateCmd.mockImplementation(() => new Promise((resolve) => (resolveNavigate = resolve)));
+    let pending!: Promise<{ readonly ok: boolean }>;
+    act(() => {
+      pending = observed.value!.navigate("https://example.com/");
+    });
+    mocks.releaseCmd.mockResolvedValue(AsyncResult.success({ ...control("tab-a"), controller: "agent", canOperate: false }));
+    await act(async () => {
+      await observed.value!.releaseControl();
+    });
+    expect(observed.value?.control?.controller).toBe("agent");
+    await act(async () => {
+      resolveNavigate(AsyncResult.success(control("tab-a")));
+      expect(await pending).toEqual({ ok: false });
+    });
+    expect(observed.value?.control?.controller).toBe("agent");
+    act(() => root.unmount());
   });
 });
