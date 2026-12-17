@@ -998,6 +998,8 @@ export const makeGoat2RpcSession = (
     silenceTimeoutMs?: number;
     subscribeProvidersOnConnect?: boolean;
     fetchImpl?: typeof fetch;
+    /** The client's keepalive cadence; the lease scales its unanswered-request check to it (connectedLease.ts). */
+    pingInterval?: Duration.Input;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -1494,6 +1496,7 @@ export const makeGoat2RpcSession = (
       ),
       inboundFrames: Effect.sync(() => wire.inboundFrames),
       awaitingReply: Effect.sync(() => wire.awaitingReply),
+      ...(options.pingInterval === undefined ? {} : { pingInterval: options.pingInterval }),
       closed,
     };
     if (observer) sessionObservers.set(session, observer);
