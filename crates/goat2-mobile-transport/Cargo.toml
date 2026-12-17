@@ -37,10 +37,11 @@ ed25519-dalek = { version = "2.2", default-features = false, features = ["fast",
 futures-util.workspace = true
 getrandom = "0.4"
 hmac.workspace = true
-# The L2-A services (src/svc): one bounded HTTP/1.1 client for the pairing stream, the room key GET, the login service,
-# push and the account room's credential-safe WebSocket upgrade. Client and http1 only; no tracing feature.
+# HTTP/1.1 for the phone services (src/svc). L2-A: one bounded client for the pairing stream, the room key GET, the
+# login service, push and the account room's credential-safe WebSocket upgrade. L2-B: client sessions over Pen streams
+# and the loopback media proxy (server). No tracing feature.
 http-body-util = "0.1.5"
-hyper = { version = "1.13", default-features = false, features = ["client", "http1"] }
+hyper = { version = "1.13", default-features = false, features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 ml-kem = { version = "0.3.8", default-features = false, features = ["zeroize"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdh"] }
@@ -48,6 +49,7 @@ quinn = { version = "0.11", optional = true, default-features = false, features 
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+subtle = "2.6"
 thiserror.workspace = true
 tokio.workspace = true
 url.workspace = true

@@ -16,13 +16,32 @@
 //! No secret (room key, entitlement, push token, assertion, device code) is ever written to a log, an error text or a
 //! `Debug` output. The buffers this crate owns that hold one (request bodies, bridge JSON, parsed wire strings, the
 //! room's keys) are zeroized when dropped; transient copies inside serde_json, hyper and the TLS stack are not.
+//!
+//! The phone's HTTP side of Pen (L2-B), ported from the Go mobile bridge:
+//!
+//! - [tunnel_v2]: the relay's multiplexed client tunnel (`GET /v2/tunnel/<nodeId>`), falling back to a
+//!   `/v1/client/<nodeId>` socket where the relay answers 404.
+//! - [http_pool]: HTTP/1.1 keep-alive sessions over Pen byte streams, at most 2 live and 1 idle per node key, and the
+//!   fetch-to-file and upload exchanges built on them.
+//! - [owner_gen]: owner generations, so work made with a signed-out phone key never touches a newer key's work.
+//! - [media_proxy]: the loopback Range proxy native players stream from.
+//!
+//! These four run on the caller's tokio runtime and never start a thread of their own.
 
+mod common;
+pub mod http_pool;
 pub mod login;
+pub mod media_proxy;
 pub mod outbox;
+pub mod owner_gen;
 pub mod pairing;
 pub mod push;
 pub mod room;
 pub mod sleep;
+pub mod tunnel_v2;
+
+pub use common::{BoxFuture, Cancel, ClockReading, SvcClock, SystemSvcClock, ct_eq};
+pub(crate) use common::{lock, random_token};
 
 use std::io;
 use std::marker::PhantomData;
