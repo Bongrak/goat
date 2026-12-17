@@ -8,7 +8,12 @@ import {
   type MobileBotSuggestionId,
 } from "./mobileBotSuggestions";
 import { hideMobileBotSuggestion, useMobileBotSuggestedHidden } from "./mobileBotSuggestedHidden";
-import { MobileBotSvgIcon, type MobileBotSvgIconName } from "./MobileBotSvgChips";
+import { MobileBotCard, MobileBotSectionHeader } from "./mobileBotHomeLayout";
+import {
+  MobileBotActionChip,
+  MobileBotSvgIcon,
+  type MobileBotSvgIconName,
+} from "./MobileBotSvgChips";
 import { useMobileBotComputers } from "./useMobileBotComputers";
 
 const SUGGESTION_ICON: Readonly<Record<MobileBotSuggestionId, MobileBotSvgIconName>> = {
@@ -46,18 +51,18 @@ export function MobileBotSuggested(props: {
   }, gt);
   if (environmentId === null || suggestions.length === 0) return null;
   return (
-    <View className="gap-2">
-      <Text className="mt-5 text-xs font-medium text-foreground-muted">
-        {gt("Suggested", { $context: "botHome.suggestionsHeading" })}
-      </Text>
-      {suggestions.map((suggestion) => (
-        <SuggestionCard
-          key={suggestion.id}
-          suggestion={suggestion}
-          onAct={props.onAct[suggestion.id]}
-          onHide={() => hideMobileBotSuggestion(environmentId, props.botId, suggestion.id)}
-        />
-      ))}
+    <View>
+      <MobileBotSectionHeader title={gt("Suggested", { $context: "botHome.suggestionsHeading" })} />
+      <View className="gap-2">
+        {suggestions.map((suggestion) => (
+          <SuggestionCard
+            key={suggestion.id}
+            suggestion={suggestion}
+            onAct={props.onAct[suggestion.id]}
+            onHide={() => hideMobileBotSuggestion(environmentId, props.botId, suggestion.id)}
+          />
+        ))}
+      </View>
     </View>
   );
 }
@@ -70,7 +75,8 @@ function SuggestionCard(props: {
   const gt = useSafeGT();
   const { suggestion } = props;
   return (
-    <View className="gap-1.5 rounded-2xl border border-border bg-grouped-card px-3 py-3">
+    // The action row's 44pt targets carry 4pt of air around their 36pt pill, so the bottom inset is 8 + 4 = the top's 12.
+    <MobileBotCard flush className="gap-1.5 px-4 pb-2 pt-3">
       <View className="flex-row items-center gap-2">
         <MobileBotSvgIcon
           name={SUGGESTION_ICON[suggestion.id]}
@@ -81,23 +87,23 @@ function SuggestionCard(props: {
         <Text className="flex-1 font-medium text-foreground">{suggestion.title}</Text>
       </View>
       <Text className="text-foreground-muted">{suggestion.body}</Text>
-      <View className="flex-row items-center gap-2 pt-1">
-        <Pressable
-          accessibilityRole="button"
+      {/* The step on the leading inset, Hide on the trailing one: both centred on one 44pt line.
+          A long step in a long language wraps Hide below it, still on the trailing inset. */}
+      <View className="flex-row flex-wrap items-center gap-x-3">
+        <MobileBotActionChip
+          label={suggestion.action}
           onPress={props.onAct}
-          className="min-h-[44px] justify-center rounded-full border border-border px-4"
-        >
-          <Text className="text-foreground">{suggestion.action}</Text>
-        </Pressable>
+          testID={`bot-suggestion-action-${suggestion.id}`}
+        />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt("Hide suggestion: {title}", { title: suggestion.title })}
           onPress={props.onHide}
-          className="min-h-[44px] min-w-[44px] justify-center px-2"
+          className="ml-auto min-h-[44px] min-w-[44px] items-end justify-center active:opacity-70 android:min-h-[48px] android:min-w-[48px]"
         >
-          <Text className="text-foreground-muted">{gt("Hide")}</Text>
+          <Text className="text-sm text-foreground-muted">{gt("Hide")}</Text>
         </Pressable>
       </View>
-    </View>
+    </MobileBotCard>
   );
 }
