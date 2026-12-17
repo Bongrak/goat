@@ -155,6 +155,7 @@ struct SmokeMain {
     try wave2BatcherAndFleetSmoke()
     try PairingSmoke.run()
     try sleepIngressSmoke()
+    try outboxSmoke()
     print("smoke: ok")
   }
 

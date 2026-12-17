@@ -125,6 +125,28 @@ const HTTP_MEDIA_SYNC: Readonly<Record<string, string>> = {
   sweepOwner: "signals the owner's older operations and each sweeper to stop them, no wait; nothing without a service",
 };
 
+const OUTBOX_RUST =
+  "GoatPenRs.Outbox (L2-D-wire): one synchronous call into the module's PenOutboxRegistry (built by the first call that needs it), CPU only, no I/O and no wait on another thread; the registry lock is held only to look a handle up, then one outbox lock for one operation; Rust caps every input before decoding it";
+const OUTBOX_SYNC: Readonly<Record<string, string>> = {
+  closeAll: `${OUTBOX_RUST}: drops the module's open outboxes (at most 64), zeroizing their keys; nothing before the registry exists`,
+  close: `${OUTBOX_RUST}: drops one outbox, zeroizing its keys; nothing before the registry exists`,
+  create: `${OUTBOX_RUST}: parses 4 KiB of options, derives the Ed25519 identity and draws or parses one P-256 key`,
+  restore: `${OUTBOX_RUST}: one AES-256-GCM open and JSON parse of a sealed state capped at 36 Mi characters (a full queue of 256 x 64 KiB measured 31 ms in a release build; a normal queue is a few small approvals)`,
+  recipientPublicKey: `${OUTBOX_RUST}: encodes one 65-byte public key`,
+  uplinkEpoch: `${OUTBOX_RUST}: reads one field`,
+  tombstone: `${OUTBOX_RUST}: copies the tombstone JSON`,
+  openDownlinkJson: `${OUTBOX_RUST}: one P-256 ECDH, one Ed25519 verify and one AES-256-GCM open of an envelope capped at 96 Ki characters`,
+  commitDownlink: `${OUTBOX_RUST}: one insert into a replay set capped at 4096`,
+  enqueueApproval: `${OUTBOX_RUST}: one HKDF, one AES-256-GCM seal and one Ed25519 signature over a payload capped at 64 KiB`,
+  leaseJson: `${OUTBOX_RUST}: one pass over at most 256 queued approvals, copying their envelopes into the lease JSON`,
+  ack: `${OUTBOX_RUST}: one pass over at most 256 queued approvals for at most 256 sequences`,
+  release: `${OUTBOX_RUST}: one pass over at most 256 queued approvals`,
+  purge: `${OUTBOX_RUST}: one pass over the queue and the answer records`,
+  pendingCount: `${OUTBOX_RUST}: reads the queue length`,
+  exportSealedState: `${OUTBOX_RUST}: one JSON encode and one AES-256-GCM seal of the state (a full queue of 256 x 64 KiB measured 103 ms in a release build; a normal queue is a few small approvals)`,
+  revoke: `${OUTBOX_RUST}: zeroizes the outbox's keys and queue and returns the tombstone JSON`,
+};
+
 function reviewedServiceGroups(platform: "android" | "ios"): Record<string, string> {
   const entries: Record<string, string> = {
     [`goat-pen-rs/${platform} sync version`]: "Returns the group's constant native version (penServicesSwitch.ts OTA gate).",
@@ -135,6 +157,7 @@ function reviewedServiceGroups(platform: "android" | "ios"): Record<string, stri
     entries[`goat-pen-rs/${platform} async-shared-queue ${name}`] = HTTP_MEDIA_HANDOFF;
   }
   for (const [name, why] of Object.entries(HTTP_MEDIA_SYNC)) entries[`goat-pen-rs/${platform} sync ${name}`] = why;
+  for (const [name, why] of Object.entries(OUTBOX_SYNC)) entries[`goat-pen-rs/${platform} sync ${name}`] = why;
   return entries;
 }
 
