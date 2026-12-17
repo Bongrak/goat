@@ -361,6 +361,106 @@ async fn wait_for_preserves_category_evidence_releases_inner_and_rebinds_after_a
 }
 
 #[cfg(unix)]
+async fn check_owner_privacy_refusal(code: &str) {
+    use goat2_contracts::{LiveViewInputEvent, LiveViewInputText};
+    use goat2_host_screen::screen::live_control::ControlAlive;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("driver.jsonl");
+    let extra = r#"
+        if name == "type_text" and args.get("text") in ("refuse", "effect", "status", "confirmed", "lock"):
+            replies = {
+                "refuse": {"isError": True, "structuredContent": {"code": "REFUSAL", "message": "raw detail"}},
+                "effect": {"structuredContent": {"effect": "refused", "code": "REFUSAL"}},
+                "status": {"isError": False, "structuredContent": {"status": "refused", "refusal": {"code": "REFUSAL"}}},
+                "confirmed": {"structuredContent": {"effect": "confirmed", "status": "refused"}},
+                "lock": {"structuredContent": {"effect": "refused", "code": "screen_locked", "refusal": {"code": "REFUSAL"}}},
+            }
+            send({"jsonrpc": "2.0", "id": req_id, "result": replies[args["text"]]})
+            handled = True
+"#.replace("REFUSAL", code);
+    let script = fake_mcp_driver_script(super::super::pin::DRIVER_VERSION, None, &log, &extra);
+    let launch = DriverLaunch {
+        executable: write_fake_mcp_executable(dir.path(), "owner-refusal", &script),
+        state_dir: dir.path().join("cua"),
+        helper: None,
+    };
+    let desk = Arc::new(Desk::default());
+    *desk.answer.lock().unwrap() = Some(AppAnswer::AlwaysAllow);
+    let engine = Arc::new(CuaAppEngine::new(Some(launch), None, desk));
+    let hub = engine.build_live_frames_hub();
+    let tid = startup_ctx().thread;
+    wait_fake_driver_startup(
+        &log,
+        engine.call(
+            startup_ctx(),
+            AppMethod::BindApp,
+            json!({"bundle_id": "com.apple.TextEdit", "window_id": 7}),
+        ),
+    )
+    .await
+    .expect("bind admitted app");
+    let revoked = Arc::new(AtomicBool::new(false));
+    let notice = revoked.clone();
+    hub.take_control(
+        77,
+        ControlAlive::from(Arc::new(AtomicBool::new(true))),
+        &tid,
+        Arc::new(move |_| notice.store(true, Ordering::SeqCst)),
+    )
+    .await
+    .expect("owner takes control");
+
+    if code == "secure_input_active" {
+        engine.set_helper_secure_input_active(true);
+    } else {
+        engine.update_live_target_title(&tid, 42, 7, "Safari - Private Browsing");
+    }
+    let text = |value| LiveViewInputEvent::Text {
+        text: LiveViewInputText::new(value).unwrap(),
+    };
+    for shape in ["refuse", "effect", "status"] {
+        let err = hub
+            .send_input(77, &tid, text(shape))
+            .await
+            .expect_err(shape);
+        assert_eq!(err.code, "private", "{shape}");
+        assert!(!err.message.contains("raw detail"));
+        assert!(engine.live_control_state.holds_lease(77, &tid, 42, 7), "{code}");
+        assert!(!revoked.load(Ordering::SeqCst));
+    }
+    let blocked = engine
+        .call(bound_ctx(), AppMethod::TypeText, json!({"text": "agent"}))
+        .await
+        .unwrap_err();
+    assert_eq!(blocked.code(), "user_in_control");
+    assert!(blocked.nothing_sent());
+    engine.set_helper_secure_input_active(false);
+    engine.update_live_target_title(&tid, 42, 7, "Draft");
+    hub.send_input(77, &tid, text("confirmed"))
+        .await
+        .expect("same lease, explicit effect wins over status");
+
+    let locked = hub.send_input(77, &tid, text("lock")).await.unwrap_err();
+    assert_eq!(locked.code, "paused");
+    assert!(revoked.load(Ordering::SeqCst));
+    assert!(!engine.live_control_state.has_thread_lease(&tid));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owner_privacy_secure_input_refusal_keeps_lease() {
+    check_owner_privacy_refusal("secure_input_active").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn owner_privacy_private_mode_refusal_keeps_lease() {
+    check_owner_privacy_refusal("private_mode").await;
+}
+
+#[cfg(unix)]
 #[tokio::test]
 async fn desktop_live_control_during_secure_input_blocks_agents_and_yields_to_local_human() {
     use goat2_contracts::{

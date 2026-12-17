@@ -4,8 +4,11 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
+use super::driver_source::{RawCaptureOutcome, classify_driver_reply};
 use super::fake_source::FAKE_JPEG_A;
 use super::*;
+use crate::cua::driver::EnvelopeReply;
+use serde_json::json;
 
 fn valid_jpeg_b64() -> String {
     base64::engine::general_purpose::STANDARD.encode(FAKE_JPEG_A)
@@ -1537,6 +1540,142 @@ async fn emit_private(
     tokio::time::timeout(Duration::from_secs(2), changed)
         .await
         .expect("helper privacy fence");
+}
+
+#[test]
+fn owner_privacy_frame_classifies_secure_input_as_private() {
+    for code in [
+        "secure_input_active",
+        "private_mode",
+        "password_field_protected",
+    ] {
+        let reply = EnvelopeReply {
+            envelope: json!({"result": {"structuredContent": {"code": code}}}),
+            images: vec![],
+        };
+        assert!(
+            matches!(
+                classify_driver_reply(&reply),
+                RawCaptureOutcome::Unavailable(PreviewFrameNoPicture::Private)
+            ),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn owner_privacy_nested_frame_refusal_preserves_only_unambiguous_privacy() {
+    for code in ["secure_input_active", "private_mode"] {
+        let mut reply = EnvelopeReply {
+            envelope: json!({"result": {"structuredContent": {
+                "effect": "refused", "refusal": {"code": code}
+            }}}),
+            images: vec![],
+        };
+        assert!(
+            matches!(
+                classify_driver_reply(&reply),
+                RawCaptureOutcome::Unavailable(PreviewFrameNoPicture::Private)
+            ),
+            "{code}"
+        );
+        reply.envelope["result"]["structuredContent"]["code"] = json!("permission_denied");
+        assert!(matches!(
+            classify_driver_reply(&reply),
+            RawCaptureOutcome::PrivateAndRevoke
+        ));
+    }
+}
+
+#[test]
+fn owner_privacy_diagnostics_do_not_hide_revocations() {
+    for code in [
+        "permission_denied",
+        "outside_manifest",
+        "screen_locked",
+        "unknown",
+    ] {
+        let reply = EnvelopeReply {
+            envelope: json!({"result": {"structuredContent": {
+                "code": code, "message": "private window"
+            }}}),
+            images: vec![],
+        };
+        assert!(matches!(
+            classify_driver_reply(&reply),
+            RawCaptureOutcome::PrivateAndRevoke
+        ));
+    }
+}
+
+#[tokio::test]
+async fn owner_privacy_frame_keeps_control_until_permission_loss_or_ambiguous_failure() {
+    for ambiguous in [false, true] {
+        check_private_frame_revocation(ambiguous).await;
+    }
+}
+
+async fn check_private_frame_revocation(ambiguous: bool) {
+    use crate::cua::live_control::{AdmittedDesktopTarget, DesktopLiveControl};
+    use goat2_host_screen::screen::live_control::ControlAlive;
+    use std::sync::atomic::AtomicBool;
+
+    let signal = LiveStateSignal::new();
+    let provider = Arc::new(MockProvider {
+        snap: Mutex::new(open_snapshot()),
+        signal: signal.clone(),
+    });
+    let source = MockSource::new();
+    let target = sample_target();
+    let control = DesktopLiveControl::for_frame_test(
+        signal.clone(),
+        AdmittedDesktopTarget {
+            pid: target.pid,
+            window_id: target.window_id,
+            app_key: app_key(&target.app_id),
+            driver_app_id: target.app_id,
+            window_bounds: None,
+        },
+    );
+    let hub = LiveFramesHub::with_control(provider, source.clone(), Some(control.clone()));
+    let tid = target.thread_id;
+    let revoked = Arc::new(Notify::new());
+    let notice = revoked.clone();
+    hub.take_control(
+        77,
+        ControlAlive::from(Arc::new(AtomicBool::new(true))),
+        &tid,
+        Arc::new(move |_| notice.notify_one()),
+    )
+    .await
+    .unwrap();
+    let mut sub = hub.subscribe(sample_watch(None, None));
+    let (frames_id, targets) = source.wait_calls(1).await;
+    emit_private(&source, &signal, frames_id, &targets[0]).await;
+    let (event, _, wipe) = sub.next_stamped().await.unwrap();
+    assert!(wipe);
+    assert_eq!(
+        event,
+        PreviewFrameEvent::Unavailable {
+            reason: PreviewFrameNoPicture::Private
+        }
+    );
+    assert!(control.state().has_thread_lease(&tid));
+
+    let key = targets[0].key.clone();
+    source.emit(if ambiguous {
+        HelperFrameMessage::PrivateAndRevoke { frames_id, key }
+    } else {
+        HelperFrameMessage::Unavailable {
+            frames_id,
+            key,
+            reason: PreviewFrameNoPicture::ScreenRecordingNotGranted,
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(2), revoked.notified())
+        .await
+        .expect("a non-privacy failure revokes control");
+    assert!(!control.state().has_thread_lease(&tid));
 }
 
 #[tokio::test]
