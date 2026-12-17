@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use goat2_contracts::{ChildResultStatus, LogEvent, RunOutcome, ThreadCursor, ThreadId};
+use goat2_contracts::{ChildResultStatus, LogEvent, RunId, RunOutcome, ThreadCursor, ThreadId};
 
 use super::actor::{Msg, wake_input};
 use super::{ChildOutcome, Host};
@@ -223,75 +223,147 @@ pub(crate) fn resume_queued_runs(host: &Host, settled: &[ThreadId]) {
     }
 }
 
-/// A parent whose run the store settled may have recorded a child result that was meant for a
-/// wait in that run (no wake input) and then lost the wait with the process. Wake it with every
-/// such result, so no child result is lost; a duplicate wake is harmless, a lost one is not.
-async fn rewake_lost_wait_results(host: &Host, parent: &ThreadId, completed: bool) {
-    let store = host.inner.store.clone();
-    let id = parent.clone();
-    let lines =
-        tokio::task::spawn_blocking(move || -> StoreResult<Vec<goat2_contracts::LogLine>> {
-            let mut before = u64::MAX;
-            let mut pages = Vec::new();
-            let mut found_boundary = false;
-            loop {
-                let (page, more, first) =
-                    store.read_page_cursor(&id, before, RECOVERY_PAGE_LINES)?;
-                let boundary = page.iter().position(|line| {
-                    if completed {
-                        matches!(line.event, LogEvent::RunFinished(_))
-                    } else {
-                        matches!(line.event, LogEvent::RunStarted(_))
-                    }
-                });
-                let from = boundary.unwrap_or(0);
-                pages.push(page.into_iter().skip(from).collect::<Vec<_>>());
-                if boundary.is_some() {
-                    found_boundary = true;
-                    break;
-                }
-                let Some(next) = first.filter(|next| *next < before) else {
-                    break;
-                };
-                if !more {
-                    break;
-                }
-                before = next;
+/// Visit the durable tail newest first. None signals the end of retained history.
+async fn scan_back<T: Send + 'static>(
+    host: &Host,
+    id: &ThreadId,
+    mut visit: impl FnMut(Option<LogEvent>) -> Option<T> + Send + 'static,
+) -> StoreResult<Option<T>> {
+    let (store, id) = (host.inner.store.clone(), id.clone());
+    tokio::task::spawn_blocking(move || {
+        let mut before = u64::MAX;
+        loop {
+            let (page, more, first) = store.read_page_cursor(&id, before, RECOVERY_PAGE_LINES)?;
+            if let Some(found) = page
+                .into_iter()
+                .rev()
+                .find_map(|line| visit(Some(line.event)))
+            {
+                return Ok(Some(found));
             }
-            if !found_boundary {
-                return Ok(Vec::new());
+            match first {
+                Some(next) if more && next < before => before = next,
+                _ => return Ok(visit(None)),
             }
-            pages.reverse();
-            Ok(pages.into_iter().flatten().collect())
-        })
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .unwrap_or_default();
-    // A completed parent can tear only after its last run.finished: child.reported before it may
-    // already have been delivered to a live wait and must not start another run after restart.
-    let Some(run_start) = lines.iter().rposition(|line| {
-        if completed {
-            matches!(line.event, LogEvent::RunFinished(_))
-        } else {
-            matches!(line.event, LogEvent::RunStarted(_))
         }
-    }) else {
+    })
+    .await
+    .map_err(std::io::Error::other)?
+}
+
+pub(super) fn goal_control(text: &str) -> bool {
+    text.split_whitespace().next() == Some("/goal")
+}
+
+/// Checkpoint the latest start, but only an accepted prompt consumes a warning.
+/// Queued inputs can precede the interrupted run, so resolve controls by input ID.
+pub(super) async fn previous_run(host: &Host, id: &ThreadId) -> StoreResult<Option<(RunId, bool)>> {
+    use goat2_contracts::{TurnItemBody as Body, TurnItemStatus as Status};
+    use goat2_engine_api::{EngineInputKind, classify_input};
+    let mut latest = None;
+    let mut accepted = None;
+    let mut pending = HashMap::<_, (_, Option<String>)>::new();
+    let mut tools = HashMap::new();
+    let mut warn = false;
+    scan_back(host, id, move |event| {
+        let Some(event) = event else {
+            return latest.take().map(|id| (id, warn));
+        };
+        match event {
+            LogEvent::InputChanged(goat2_contracts::InputChanged {
+                input_id,
+                text: Some(text),
+                ..
+            }) if let Some((_, edit)) = pending.get_mut(&input_id) => {
+                edit.get_or_insert(text);
+            }
+            LogEvent::InputAccepted(input)
+                if let Some((driver, edit)) = pending.remove(&input.input_id) =>
+            {
+                let text = edit.as_deref().unwrap_or(&input.text);
+                let kind = classify_input(&driver, text, false);
+                if !input.attachments.is_empty()
+                    || !input.context_records.is_empty()
+                    || (!goal_control(text) && matches!(kind, EngineInputKind::Prompt))
+                {
+                    return latest.take().map(|id| (id, false));
+                }
+            }
+            _ if warn => {}
+            LogEvent::RunFinished(end) if end.outcome == RunOutcome::Completed => {
+                accepted = Some(None)
+            }
+            LogEvent::RunAccepted(run) => accepted = Some(run.engine_turn_ref),
+            LogEvent::RunStarted(run) => {
+                latest.get_or_insert_with(|| run.run_id.clone());
+                warn = tools
+                    .iter()
+                    .any(|((id, _), &risk)| id == &run.run_id && risk);
+                if !warn && let Some(turn) = accepted.take() {
+                    let (Some(turn), [input]) = (turn, run.input_ids.as_slice()) else {
+                        return latest.take().map(|id| (id, false));
+                    };
+                    pending.insert(input.clone(), (turn.driver, None));
+                }
+            }
+            LogEvent::ItemCompleted(item)
+                if matches!(
+                    item.item.body,
+                    Body::CommandExecution { .. }
+                        | Body::DynamicTool { .. }
+                        | Body::FileChange { .. }
+                        | Body::ScreenCell { .. }
+                        | Body::WebSearch { .. }
+                        | Body::FileSearch { .. }
+                ) =>
+            {
+                let uncertain = matches!(
+                    item.item.status,
+                    Status::Interrupted | Status::Running | Status::Unknown(_)
+                );
+                let key = (item.run_id, item.item.id);
+                tools.entry(key).or_insert(uncertain);
+            }
+            _ => {}
+        }
+        if warn && pending.is_empty() {
+            return latest.take().map(|id| (id, true));
+        }
+        None
+    })
+    .await
+}
+
+/// A completed parent's live wait may have consumed results before its last finish.
+async fn rewake_lost_wait_results(host: &Host, parent: &ThreadId, completed: bool) {
+    let mut after = Vec::new();
+    let Ok(Some(mut events)) = scan_back(host, parent, move |event| {
+        let event = event?;
+        if matches!(
+            (&event, completed),
+            (LogEvent::RunFinished(_), true) | (LogEvent::RunStarted(_), false)
+        ) {
+            return Some(std::mem::take(&mut after));
+        }
+        after.push(event);
+        None
+    })
+    .await
+    else {
         return;
     };
-    let after = &lines[run_start..];
+    events.reverse();
     let mut pending_wakes: HashMap<String, usize> = HashMap::new();
-    for line in after {
-        if let LogEvent::InputAccepted(input) = &line.event {
-            *pending_wakes
-                .entry(input.client_request_id.clone())
-                .or_default() += 1;
+    for event in &events {
+        if let LogEvent::InputAccepted(input) = event {
+            let key = input.client_request_id.clone();
+            *pending_wakes.entry(key).or_default() += 1;
         }
     }
     // Whether a parent run was open at this line: only then can a wait have taken a result.
     let mut run_open = !completed;
-    for line in after {
-        match &line.event {
+    for event in &events {
+        match event {
             LogEvent::RunStarted(_) => run_open = true,
             LogEvent::RunFinished(_) => run_open = false,
             LogEvent::InputAccepted(input) => {
