@@ -243,7 +243,8 @@ class GoatFoldPostureTest {
     assertTrue(getBooleanField(view, "bent"))
     assertTrue(emittedEvents.last().isNotEmpty())
 
-    // Rotated into tabletop / Flex Mode the crease runs across the screen: no vertical split.
+    // Rotated into tabletop / Flex Mode the crease runs across the screen: no vertical split. The
+    // horizontal fold is reported only as a feature, so layouts can keep content off it.
     view.applyDisplayFeatures(
       listOf(
         FakeFoldingFeature(
@@ -253,8 +254,11 @@ class GoatFoldPostureTest {
         ),
       ),
     )
-    assertTrue("Expected no hinge in a horizontal posture", emittedEvents.last().isEmpty())
-    assertEquals(null, getField(view, "fold"))
+    val tabletop = emittedEvents.last()
+    assertFalse("Expected no vertical hinge in a horizontal posture", tabletop.containsKey("windowX"))
+    assertFalse(tabletop.containsKey("x"))
+    assertEquals("horizontal", (tabletop["feature"] as Map<*, *>)["axis"])
+    assertEquals(FoldingFeature.Orientation.HORIZONTAL, (getField(view, "fold") as FoldingFeature).orientation)
     assertFalse(getBooleanField(view, "bent"))
     assertFalse(getBooleanField(view, "hasSensorReading"))
     assertFalse(shadowOf(sensorManager).hasListener(view))
@@ -266,5 +270,130 @@ class GoatFoldPostureTest {
 
     container.removeView(view)
     controller.pause().stop().destroy()
+  }
+
+  private fun attachedView(
+    activity: ComponentActivity,
+    emitted: MutableList<Map<String, Any>>,
+  ): Pair<GoatFoldPostureView, FrameLayout> {
+    val view = GoatFoldPostureView(activity, createAppContext(TestActivityProvider(activity))).apply {
+      onHingeEventForTest = { emitted += it }
+    }
+    val container = FrameLayout(activity)
+    activity.setContentView(container)
+    container.addView(view, ViewGroup.LayoutParams(100, 100))
+    return view to container
+  }
+
+  @Test
+  fun fullOcclusionReportsHingeAndFeatureWhileFlatWithoutTheAngleSensor() {
+    val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    val activity = controller.get()
+    val sensorManager = activity.getSystemService(SensorManager::class.java)
+    shadowOf(sensorManager).addSensor(ShadowSensor.newInstance(Sensor.TYPE_HINGE_ANGLE))
+    val emitted = mutableListOf<Map<String, Any>>()
+    val (view, container) = attachedView(activity, emitted)
+    val density = activity.resources.displayMetrics.density
+    val gap = FakeFoldingFeature(
+      bounds = Rect(1350, 0, 1434, 1800),
+      state = FoldingFeature.State.FLAT,
+      isSeparating = true,
+      occlusionType = FoldingFeature.OcclusionType.FULL,
+    )
+
+    view.applyDisplayFeatures(listOf(gap))
+
+    val event = emitted.last()
+    assertEquals(1350 / density, event["windowX"])
+    assertEquals(84 / density, event["width"])
+    val feature = event["feature"] as Map<*, *>
+    assertEquals("vertical", feature["axis"])
+    assertEquals("flat", feature["state"])
+    assertEquals("full", feature["occlusionType"])
+    assertEquals(true, feature["isSeparating"])
+    assertEquals(
+      mapOf("x" to 1350 / density, "y" to 0 / density, "width" to 84 / density, "height" to 1800 / density),
+      feature["bounds"],
+    )
+    // A dual-screen gap hides content at any angle, so the angle sensor is not consulted.
+    assertFalse(shadowOf(sensorManager).hasListener(view))
+    // The window size travels with the fold as observed, so a late event stays recognisably stale.
+    val observedWidth = feature["windowWidth"]
+    assertTrue("Expected the observed window width", observedWidth is Float && observedWidth > 0f)
+    setField(view, "reported", null)
+    view.layout(0, 0, 200, 200)
+    callMethod(view, "report")
+    assertEquals(observedWidth, (emitted.last()["feature"] as Map<*, *>)["windowWidth"])
+    // Returning to the foreground must not start the angle sensor for a FULL gap.
+    controller.pause().stop()
+    controller.start().resume()
+    assertFalse(shadowOf(sensorManager).hasListener(view))
+
+    // An identical update is not reported again.
+    val count = emitted.size
+    view.applyDisplayFeatures(listOf(gap))
+    assertEquals(count, emitted.size)
+
+    container.removeView(view)
+    assertTrue(emitted.last().isEmpty())
+    controller.pause().stop().destroy()
+  }
+
+  @Test
+  fun horizontalFoldReportsOnlyTheFeatureAndFlatNonSeparatingFoldsReportNothing() {
+    val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+    val activity = controller.get()
+    val sensorManager = activity.getSystemService(SensorManager::class.java)
+    shadowOf(sensorManager).addSensor(ShadowSensor.newInstance(Sensor.TYPE_HINGE_ANGLE))
+    val emitted = mutableListOf<Map<String, Any>>()
+    val (view, container) = attachedView(activity, emitted)
+
+    view.applyDisplayFeatures(
+      listOf(
+        FakeFoldingFeature(
+          bounds = Rect(0, 900, 2000, 900),
+          orientation = FoldingFeature.Orientation.HORIZONTAL,
+          state = FoldingFeature.State.HALF_OPENED,
+          isSeparating = true,
+        ),
+      ),
+    )
+    val tabletop = emitted.last()
+    assertFalse("A horizontal fold is not a book hinge", tabletop.containsKey("windowX"))
+    assertEquals("horizontal", (tabletop["feature"] as Map<*, *>)["axis"])
+    assertEquals("half-opened", (tabletop["feature"] as Map<*, *>)["state"])
+    assertFalse(shadowOf(sensorManager).hasListener(view))
+
+    view.applyDisplayFeatures(
+      listOf(
+        FakeFoldingFeature(
+          bounds = Rect(0, 900, 2000, 900),
+          orientation = FoldingFeature.Orientation.HORIZONTAL,
+          state = FoldingFeature.State.FLAT,
+          isSeparating = false,
+        ),
+      ),
+    )
+    assertTrue("A flat, non-separating fold reports no posture", emitted.last().isEmpty())
+
+    container.removeView(view)
+    controller.pause().stop().destroy()
+  }
+
+  @Test
+  fun selectFoldPrefersFullOcclusionThenSeparationThenHalfOpened() {
+    val book = FakeFoldingFeature(isSeparating = false, state = FoldingFeature.State.HALF_OPENED)
+    val separating = FakeFoldingFeature(isSeparating = true, state = FoldingFeature.State.FLAT)
+    val full = FakeFoldingFeature(
+      orientation = FoldingFeature.Orientation.HORIZONTAL,
+      isSeparating = true,
+      occlusionType = FoldingFeature.OcclusionType.FULL,
+    )
+    assertTrue(GoatFoldPostureView.selectFold(listOf(book, separating, full)) === full)
+    assertTrue(GoatFoldPostureView.selectFold(listOf(book, separating)) === separating)
+    assertTrue(GoatFoldPostureView.selectFold(listOf(book)) === book)
+    assertEquals(null, GoatFoldPostureView.selectFold(emptyList()))
+    assertFalse(GoatFoldPostureView.usesHingeSensor(full))
+    assertTrue(GoatFoldPostureView.usesHingeSensor(book))
   }
 }
