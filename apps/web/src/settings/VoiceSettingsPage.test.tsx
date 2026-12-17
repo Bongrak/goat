@@ -327,8 +327,6 @@ describe("VoiceSettingsMain", () => {
 
   it("offers the connection and voice controls on a host whose only usable Live connection is on the v2 wire", async () => {
     window.goat2Host = { wsUrl: "ws://127.0.0.1:3873/ws", token: "tok-voice" };
-    // The v2 wire is behind its rollout switch; this is a browser that has it on.
-    localStorage.setItem("goat2:live-v2", "1");
     const unavailable = (transport: string) => ({ transport, available: false, authPolicy: "local_only", byokProviders: [], voices: [] });
     const liveVoice = {
       consumerOauthProxyingAllowed: false,
@@ -375,12 +373,20 @@ describe("VoiceSettingsMain", () => {
     expect(JSON.stringify(localStorage)).toContain("gemini_live");
     unmountRendered();
 
-    // A v2 descriptor that offers the OpenAI route enables that connection even without its v1 entry, and a
-    // descriptor the host marked unavailable offers nothing.
+    // The OpenAI route stays on v1 unless this browser opted in ("1"): a host whose only usable route is that v2 twin
+    // offers no Live connection by default.
     resetSpeechStatusForTest();
     localStorage.clear();
-    localStorage.setItem("goat2:live-v2", "1");
     fetchSpy.mockImplementation(hostWith({ ...descriptor, transports: ["openai_webrtc"], providers: ["openai"] }));
+    const held = render(createElement(VoiceSettingsMain));
+    await flushMicrotasks();
+    expect(held.querySelector("[data-voice-live-transport-select]")).toBeNull();
+    unmountRendered();
+
+    // Opted in, a v2 descriptor that offers the OpenAI route enables that connection even without its v1 entry, and
+    // a descriptor the host marked unavailable offers nothing.
+    resetSpeechStatusForTest();
+    localStorage.setItem("goat2:live-v2", "1");
     const second = render(createElement(VoiceSettingsMain));
     await flushMicrotasks();
     const secondSelect = second.querySelector<HTMLSelectElement>("[data-voice-live-transport-select]");

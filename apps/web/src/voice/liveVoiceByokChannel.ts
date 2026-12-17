@@ -159,6 +159,12 @@ function str(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** On the v2 wire the host takes a proposal only for the bound target (v2.rs Request::check); a refusal says why. */
+const V2_UNBOUND_DETAIL = "This call can send only to the thread it is bound to, and only when it is allowed to send there.";
+const V2_PROPOSAL_DETAIL = "Keep the request to at most 240 characters and five lines.";
+/** The host refuses a longer request (dispatch.rs prepare: 240 characters, five lines, no carriage return). */
+const fitsV2Proposal = (text: string) => [...text].length <= 240 && text.split("\n").length <= 5 && !text.includes("\r");
+
 export function wireByokDataChannel(
   dataChannel: RTCDataChannel,
   mode: LiveVoiceMode,
@@ -185,17 +191,21 @@ export function wireByokDataChannel(
       botName: snap.botName,
     });
     if (source) {
+      // v2: the host set the instructions on the call (COORDINATOR_CONTEXT_PROMPT) and seeded the thread's authorized
+      // history (byok.rs, sideband.rs). Instructions sent here would replace that prompt; only the tools are this page's.
+      const v2 = callbacks.forward !== undefined;
       sendByokDataChannelJson(dataChannel, {
         type: "session.update",
         session: {
           type: "realtime",
-          instructions: buildByokSessionInstructions(source),
-          tools: liveVoiceByokTools(mode),
+          ...(v2 ? {} : { instructions: buildByokSessionInstructions(source) }),
+          tools: liveVoiceByokTools(mode, v2),
           tool_choice: "auto",
         },
       });
     }
-    for (const item of initialItems) {
+    // v2: the history is the host's; the page's own items would repeat it.
+    for (const item of callbacks.forward ? [] : initialItems) {
       sendByokDataChannelJson(dataChannel, {
         type: "conversation.item.create",
         item: {
@@ -263,7 +273,11 @@ export function wireByokDataChannel(
         // other one is answered here instead of being sent to be refused.
         const targetRef = callbacks.targetRefFor(outcome.pending.threadId);
         if (targetRef === null) {
-          sendByokToolOutput(dataChannel, callId, JSON.stringify({ ok: false, error: "not_available_in_this_call" }));
+          sendByokToolOutput(dataChannel, callId, JSON.stringify({ ok: false, error: "not_available_in_this_call", detail: V2_UNBOUND_DETAIL }));
+          return;
+        }
+        if (!fitsV2Proposal(outcome.pending.text)) {
+          sendByokToolOutput(dataChannel, callId, JSON.stringify({ ok: false, error: "request_too_long", detail: V2_PROPOSAL_DETAIL }));
           return;
         }
         // v2: the host owns approval; nothing is sent here. The model hears "waiting for approval" only once the

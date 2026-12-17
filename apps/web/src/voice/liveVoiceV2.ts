@@ -17,7 +17,7 @@ import type {
   LiveVoiceTransportKind,
 } from "@goat2/contracts-rs";
 import type { LiveTimeline, LiveTimelineEvent } from "@goat2/client/live-transcript";
-import { isLiveV2Enabled, type LiveVoiceTransportPreference } from "./liveVoicePreferences.ts";
+import { isLiveV2Enabled, isLiveV2OptedIn, type LiveVoiceTransportPreference } from "./liveVoicePreferences.ts";
 import { cutAssistantOutputWithRamp, resumeAssistantOutput } from "./liveVoiceAudioMeter.ts";
 import { openLiveVoiceSocket, postLiveVoiceStart, trackLiveVoiceRelease } from "./liveVoiceCapabilities.ts";
 import { createLivePcmPlayer, type LivePcmPlayer } from "./liveVoicePcm.ts";
@@ -29,6 +29,7 @@ export const LIVE_V2_SERVER_MAX_BYTES = 256 * 1024;
 export const LIVE_V2_CLIENT_MAX_BYTES = 32 * 1024;
 export const LIVE_V2_PCM_SAMPLE_RATE_HZ = 16_000;
 const RESYNC_RETRY_MS = 3_000;
+const LIVE_V2_SWITCH_WATCH_MS = 2_000;
 
 const TRANSPORTS: readonly LiveV2Transport[] = ["codex_webrtc", "openai_webrtc", "gemini_pcm", "local_stt"];
 const PROVIDERS = ["codex", "openai", "gemini", "local"];
@@ -110,32 +111,52 @@ export function liveV1KindForV2(transport: LiveV2Transport): LiveVoiceTransportK
   return V2_TO_V1[transport];
 }
 
+/** Routes that stay on v1 unless this browser opted in ("1"): see isLiveV2OptedIn. */
+const V1_UNLESS_OPTED_IN: readonly LiveV2Transport[] = ["codex_webrtc", "openai_webrtc"];
+
+/** Whether a v2 session of this transport may be started or kept now: read again at every step of a start. */
+export function isLiveV2TransportAllowed(transport: LiveV2Transport): boolean {
+  return isLiveV2Enabled() && (!V1_UNLESS_OPTED_IN.includes(transport) || isLiveV2OptedIn());
+}
+
 /**
  * The v2 transport to use, or null to stay on v1. An explicit preference maps to its v2 twin and never to a
- * different provider; "auto" keeps the v1 order and never picks Gemini.
+ * different provider; "auto" keeps the v1 order and never picks Gemini. Codex and OpenAI stay on v1 (the same
+ * provider) unless this browser opted in.
  */
 export function pickLiveV2Transport(
   preference: LiveVoiceTransportPreference,
   descriptor: LiveV2Capabilities | null,
 ): LiveV2Transport | null {
   if (!descriptor || descriptor.unavailableReason !== undefined || descriptor.transports.length === 0) return null;
-  if (preference !== "auto") {
-    const wanted = PREFERENCE_TO_V2[preference];
-    return descriptor.transports.includes(wanted) ? wanted : null;
-  }
-  return AUTO_ORDER.find((transport) => descriptor.transports.includes(transport)) ?? null;
+  const picked =
+    preference !== "auto"
+      ? descriptor.transports.includes(PREFERENCE_TO_V2[preference])
+        ? PREFERENCE_TO_V2[preference]
+        : null
+      : (AUTO_ORDER.find((transport) => descriptor.transports.includes(transport)) ?? null);
+  return picked !== null && isLiveV2TransportAllowed(picked) ? picked : null;
 }
 
 /** A name the host's target resolver takes (http.rs target_kind): not empty, no surrounding space, no colon. */
 const isTargetName = (id: string) => id.length > 0 && id.trim() === id && !id.includes(":");
 
 /**
- * The target reference of a v2 start, or null when this target cannot be named on the v2 wire (the unsaved
- * "new" thread of an empty composer, a machine-scoped id): such a call stays on v1.
+ * The target reference of a v2 start, in the host's canonical forms (live_actions/scope.rs): "thread:<id>",
+ * "bot:<id>" for a bot's default session, "bot:<id>:thread:<id>" for one of its chat tabs. Null when the target
+ * cannot be named on the v2 wire (the unsaved "new" thread of an empty composer, a machine-scoped id): such a
+ * call stays on v1. botSessionThreadId: the bot's default session thread, when this page knows it.
  */
-export function liveV2TargetRef(mode: LiveVoiceMode, threadId: string | null, botId: string | null): string | null {
-  if (mode === "bot_live") return botId && isTargetName(botId) ? "bot:" + botId : null;
-  return threadId && isTargetName(threadId) ? "thread:" + threadId : null;
+export function liveV2TargetRef(mode: LiveVoiceMode, threadId: string | null, botId: string | null, botSessionThreadId?: string | null): string | null {
+  if (mode !== "bot_live") return threadId && isTargetName(threadId) ? "thread:" + threadId : null;
+  if (!botId || !isTargetName(botId)) return null;
+  if (!threadId || threadId === botSessionThreadId) return "bot:" + botId;
+  return isTargetName(threadId) ? "bot:" + botId + ":thread:" + threadId : null;
+}
+
+/** The scope kind of a canonical target reference. */
+function scopeOf(targetRef: string): "thread" | "bot" {
+  return targetRef.startsWith("bot:") ? "bot" : "thread";
 }
 
 export function buildLiveV2Start(input: {
@@ -327,6 +348,8 @@ export type LiveV2Effect =
   | { readonly kind: "snapshot"; readonly cuts: readonly string[]; readonly phase: LiveV2Phase | undefined; readonly playing: string | undefined }
   /** A recoverable error: the call continues. */
   | { readonly kind: "soft_error"; readonly status: LiveV2Status }
+  /** The host did not carry out a scope change: the session is not bound to the target the screen names. */
+  | { readonly kind: "scope_refused" }
   /** The session is over for good; never reconnect by itself. */
   | { readonly kind: "terminal"; readonly status: LiveV2Status; readonly closed: boolean };
 
@@ -337,14 +360,39 @@ export interface LiveV2ChannelDeps {
   readonly getTimeline: () => LiveTimeline;
   readonly now: () => number;
   readonly onEffect: (effect: LiveV2Effect) => void;
+  /** A scope change finished and what it held went out: events that waited elsewhere may follow now. */
+  readonly onScopeSettled?: (() => void) | undefined;
 }
 
 type ControlKind = LiveV2ClientFrame["kind"];
 type ControlArgs<K extends ControlKind> = Extract<LiveV2ClientFrame, { kind: K }>["args"];
-/** What happened to one control: the socket took it, the socket is not open, or no socket could ever carry it. */
-export type LiveV2Delivery = "sent" | "closed" | "too_large";
+/**
+ * What happened to one control: the socket took it, it waits for the host to finish a scope change (the
+ * channel reports its fate later), the socket is not open, no socket could ever carry it, or it is a work proposal
+ * this session may not make (another target, or a read-only session).
+ */
+export type LiveV2Delivery = "sent" | "held" | "closed" | "too_large" | "refused";
 
 const MAX_TRACKED_OUTPUTS = 256;
+/** Controls kept while the host moves the session to another target. */
+const MAX_HELD_CONTROLS = 64;
+
+interface HeldControl {
+  readonly kind: ControlKind;
+  readonly args: unknown;
+  readonly clientEventId: string;
+  readonly settled: ((delivered: boolean) => void) | undefined;
+}
+
+/**
+ * A scope change the host has not acknowledged yet. from: the revision the select_scope frame carried; the
+ * host answers a success with a snapshot stamped from + 1. next: a newer target the person chose meanwhile.
+ */
+interface ScopeSwitch {
+  readonly from: number;
+  readonly target: string;
+  next: string | null;
+}
 
 /** Sets the newest value of a bounded map; the oldest entry leaves when it is full. */
 function remember(map: Map<string, string>, key: string, value: string): void {
@@ -360,8 +408,14 @@ export class LiveV2Channel {
   readonly epoch: string;
   /** The session accepted playback feedback. The host refuses a control of a feature it did not accept. */
   readonly playbackFeedback: boolean;
+  /** The scopes this session may propose work in; empty on a read-only session (v2.rs Request::check). */
+  readonly #workScopes: readonly string[];
   readonly #deps: LiveV2ChannelDeps;
   #scopeRevision: number;
+  /** The target the host has bound this session to, as last acknowledged. */
+  #target: string | null;
+  #switch: ScopeSwitch | null = null;
+  readonly #held: HeldControl[] = [];
   #terminal = false;
   #lastResyncAtMs: number | null = null;
   #eventSerial = 0;
@@ -374,16 +428,100 @@ export class LiveV2Channel {
   /** The generation a segment belongs to: the one its caption named, or the one its turn had when it appeared. */
   readonly #segmentGeneration = new Map<string, string>();
 
-  constructor(started: Pick<LiveV2Started, "sessionId" | "epoch" | "scopeRevision"> & Partial<Pick<LiveV2Started, "acceptedFeatures">>, deps: LiveV2ChannelDeps) {
+  constructor(
+    started: Pick<LiveV2Started, "sessionId" | "epoch" | "scopeRevision"> & Partial<Pick<LiveV2Started, "acceptedFeatures">> & { readonly targetRef?: string | undefined },
+    deps: LiveV2ChannelDeps,
+  ) {
     this.sessionId = started.sessionId;
     this.epoch = started.epoch;
     this.playbackFeedback = started.acceptedFeatures?.playbackFeedback === true;
+    this.#workScopes = started.acceptedFeatures?.workScopes ?? [];
     this.#scopeRevision = started.scopeRevision;
+    this.#target = started.targetRef ?? null;
     this.#deps = deps;
   }
 
   get terminal(): boolean {
     return this.#terminal;
+  }
+
+  /** The target the session is bound to, or will be once the host acknowledges the scope change in flight. */
+  get target(): string | null {
+    return this.#switch ? (this.#switch.next ?? this.#switch.target) : this.#target;
+  }
+
+  /** A scope change waits for the host's acknowledgement; controls are held until it arrives. */
+  get switching(): boolean {
+    return this.#switch !== null;
+  }
+
+  /** Whether the host would take a work proposal for this target: it is the bound one and the session may propose there. */
+  canPropose(targetRef: string): boolean {
+    return !this.#terminal && targetRef === this.target && this.#workScopes.includes(scopeOf(targetRef));
+  }
+
+  /**
+   * Moves the session to another target. The host refuses a control stamped with the old revision once the
+   * move is done, and an action while it is in progress, so every control from now on waits until the host's
+   * snapshot of the new revision arrives (or the move fails). A second move during the first one is sent when
+   * the first is acknowledged; the host refuses two at once.
+   */
+  selectScope(targetRef: string): boolean {
+    if (this.#terminal) return false;
+    if (this.#switch) {
+      this.#switch.next = targetRef === this.#switch.target ? null : targetRef;
+      return true;
+    }
+    if (targetRef === this.#target) return true;
+    return this.#beginSwitch(targetRef);
+  }
+
+  #beginSwitch(targetRef: string): boolean {
+    const from = this.#scopeRevision;
+    if (this.#send("select_scope", { targetRef }, this.#nextEventId()) !== "sent") return false;
+    this.#switch = { from, target: targetRef, next: null };
+    return true;
+  }
+
+  /**
+   * The move did not happen (the host refused it, or never answered): what was held is lost, never sent to a
+   * scope it was not meant for. The caller restarts the session on the target the screen names.
+   */
+  abandonScopeSwitch(): void {
+    this.#switch = null;
+    for (const lost of this.#held.splice(0)) lost.settled?.(false);
+  }
+
+  /**
+   * The host acknowledged the move: a newer pending target goes next, otherwise what was held goes out in order.
+   * False when the next move could not be sent: the session is then bound to neither target the person chose.
+   */
+  #finishSwitch(): boolean {
+    const done = this.#switch;
+    if (!done) return true;
+    this.#switch = null;
+    this.#target = done.target;
+    if (done.next !== null && done.next !== done.target) {
+      if (this.#beginSwitch(done.next)) return true;
+      this.abandonScopeSwitch();
+      this.#deps.onEffect({ kind: "scope_refused" });
+      return false;
+    }
+    for (const held of this.#held.splice(0)) {
+      // Approvals and jobs belong to the scope they were shown in; the host cleared them with the move. A tool
+      // proposal for another target would be refused. Neither is sent to the new scope.
+      // A held resync is answered by the snapshot that acknowledged the move.
+      const stale =
+        held.kind === "resync" ||
+        held.kind === "decide" ||
+        held.kind === "cancel_job" ||
+        held.kind === "select_scope" ||
+        (held.kind === "provider_event" && (held.args as LiveV2ProviderEvent).type === "tool_proposal" && (held.args as { targetRef: string }).targetRef !== this.#target);
+      const result = stale ? "closed" : this.#send(held.kind, held.args as ControlArgs<ControlKind>, held.clientEventId);
+      held.settled?.(result === "sent");
+    }
+    this.#deps.onScopeSettled?.();
+    return true;
   }
 
   /** Handles one text message from the socket. Returns whether the reducer accepted it. */
@@ -396,6 +534,7 @@ export class LiveV2Channel {
     // but a session that was revoked or closed must still never reconnect by itself.
     if (!this.#terminal && (payload.kind === "closed" || (payload.kind === "error" && isTerminalV2Status(payload)))) {
       this.#terminal = true;
+      this.abandonScopeSwitch();
       this.#deps.onEffect({
         kind: "terminal",
         status: { code: payload.code, recoverable: payload.recoverable, ...(payload.retryAfterMs !== undefined ? { retryAfterMs: payload.retryAfterMs } : {}) },
@@ -410,6 +549,16 @@ export class LiveV2Channel {
     if (after.needsResync && !this.#terminal) this.#requestResync(after.seq);
     if (!accepted) return false;
     this.#scopeRevision = after.scopeRevision;
+    if (this.#switch && after.scopeRevision > this.#switch.from) {
+      if (!this.#finishSwitch()) return true;
+    } else if (this.#switch && payload.kind === "error" && after.scopeRevision === this.#switch.from && SCOPE_REFUSALS.includes(payload.code)) {
+      // An error at the old revision while a move waits: the host refused the move (or a control sent just
+      // before it). Either way the session cannot be trusted to follow the screen; the caller starts a new one
+      // and this error raises no notice of its own.
+      this.abandonScopeSwitch();
+      this.#deps.onEffect({ kind: "scope_refused" });
+      return true;
+    }
     switch (payload.kind) {
       case "snapshot": {
         this.#lastResyncAtMs = null;
@@ -482,91 +631,48 @@ export class LiveV2Channel {
     this.control("resync", { afterSeq });
   }
 
-  /** Sends one client control and says what became of it. */
-  deliver<K extends ControlKind>(kind: K, args: ControlArgs<K>): LiveV2Delivery {
+  #nextEventId(): string {
     this.#eventSerial += 1;
     const random =
       typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : String(Math.random()).slice(2);
-    const frame = {
-      kind,
-      sessionId: this.sessionId,
-      epoch: this.epoch,
-      scopeRevision: this.#scopeRevision,
-      clientEventId: "c" + this.#eventSerial + "-" + random,
-      args,
-    } as LiveV2ClientFrame;
+    return "c" + this.#eventSerial + "-" + random;
+  }
+
+  /** Encodes one control with the revision the host holds now and hands it to the socket. */
+  #send<K extends ControlKind>(kind: K, args: ControlArgs<K>, clientEventId: string): LiveV2Delivery {
+    const frame = { kind, sessionId: this.sessionId, epoch: this.epoch, scopeRevision: this.#scopeRevision, clientEventId, args } as LiveV2ClientFrame;
     const text = encodeLiveV2ClientFrame(frame);
     if (text === null) return "too_large";
     return this.#deps.send(text) ? "sent" : "closed";
   }
 
-  /** Sends one client control. Returns false when the socket is closed or the frame is over the size limit. */
+  /**
+   * Sends one client control and says what became of it. While a scope change waits for the host, the control
+   * is held ("held") and settled reports later, once, whether it reached the host. Otherwise settled is not called.
+   */
+  deliver<K extends ControlKind>(kind: K, args: ControlArgs<K>, settled?: (delivered: boolean) => void): LiveV2Delivery {
+    // A proposal is checked against the session's own answer, also when it waited for the socket to open.
+    const proposal = kind === "provider_event" && (args as LiveV2ProviderEvent).type === "tool_proposal" ? (args as { targetRef: string }).targetRef : null;
+    if (proposal !== null && !this.canPropose(proposal)) return "refused";
+    const clientEventId = this.#nextEventId();
+    if (!this.#switch) return this.#send(kind, args, clientEventId);
+    if (this.#terminal) return "closed";
+    const probe = encodeLiveV2ClientFrame({ kind, sessionId: this.sessionId, epoch: this.epoch, scopeRevision: U32_MAX, clientEventId, args } as LiveV2ClientFrame);
+    if (probe === null) return "too_large";
+    if (this.#held.length >= MAX_HELD_CONTROLS) return "closed";
+    this.#held.push({ kind, args, clientEventId, settled });
+    return "held";
+  }
+
+  /** Sends (or holds, during a scope change) one client control. False when it can never reach the host. */
   control<K extends ControlKind>(kind: K, args: ControlArgs<K>): boolean {
-    return this.deliver(kind, args) === "sent";
+    const result = this.deliver(kind, args);
+    return result === "sent" || result === "held";
   }
 }
 
-const MAX_QUEUED_PROVIDER_EVENTS = 64;
-
-interface QueuedProviderEvent {
-  readonly event: LiveV2ProviderEvent;
-  readonly settled: ((delivered: boolean) => void) | undefined;
-}
-
-/** Whether any session's frame could carry this event: its size with the smallest possible envelope. */
-function fitsLiveV2ClientFrame(event: LiveV2ProviderEvent): boolean {
-  return encodeLiveV2ClientFrame({ kind: "provider_event", sessionId: "s", epoch: "e", scopeRevision: 0, clientEventId: "c", args: event }) !== null;
-}
-
-/**
- * Provider events of the OpenAI route on their way to the host. The provider's channel can open before the
- * host's event socket does; events wait here (bounded) instead of being lost, and go out in order once it opens.
- * Waiting is not delivery: settled reports, exactly once, whether the host's socket took the event (true) or the
- * event was lost (false: too large, the queue is full, or the session ended first).
- */
-export class LiveV2ProviderQueue {
-  readonly #waiting: QueuedProviderEvent[] = [];
-
-  /** Sends now, or keeps the event for the socket. False when it could be neither sent nor kept. */
-  send(channel: LiveV2Channel | null, event: LiveV2ProviderEvent, settled?: (delivered: boolean) => void): boolean {
-    if (channel) {
-      // Order is the host's record: nothing overtakes an event that still waits.
-      this.flush(channel);
-      if (this.#waiting.length === 0) {
-        const result = channel.deliver("provider_event", event);
-        if (result !== "closed") {
-          settled?.(result === "sent");
-          return result === "sent";
-        }
-      }
-    }
-    // An event no socket can carry is refused here; kept, it would hold back every event behind it.
-    if (channel?.terminal || this.#waiting.length >= MAX_QUEUED_PROVIDER_EVENTS || !fitsLiveV2ClientFrame(event)) {
-      settled?.(false);
-      return false;
-    }
-    this.#waiting.push({ event, settled });
-    return true;
-  }
-
-  /** Sends what waits, in order. An event this session cannot carry is dropped (and reported), never retried. */
-  flush(channel: LiveV2Channel): void {
-    while (this.#waiting.length > 0) {
-      const next = this.#waiting[0];
-      if (next === undefined) return;
-      const result = channel.deliver("provider_event", next.event);
-      // The socket is not open: the events keep waiting until it is, or until the session ends (clear).
-      if (result === "closed") return;
-      this.#waiting.shift();
-      next.settled?.(result === "sent");
-    }
-  }
-
-  /** The session ended: whatever still waits was never delivered. */
-  clear(): void {
-    for (const lost of this.#waiting.splice(0)) lost.settled?.(false);
-  }
-}
+/** Error codes with which the host answers a select_scope it will not carry out. */
+const SCOPE_REFUSALS: readonly string[] = ["not_allowed", "invalid_frame", "scope_changed"];
 
 export interface LiveV2SessionDeps {
   readonly base: string;
@@ -623,12 +729,14 @@ export async function openLiveV2Session(deps: LiveV2SessionDeps): Promise<LiveV2
   // The switch may be turned off while the microphone or the peer is being opened, or while a busy host is
   // asked again: nothing is posted from then on, and a session the host still created is let go.
   const switchedOff = () => new LiveVoiceStartError("transport_unavailable", "Live v2 is switched off in this browser.");
-  if (!isLiveV2Enabled()) throw switchedOff();
+  // Read at every step: the kill switch, or the opt-in of a route held on v1, can change while a start is under way.
+  const allowed = () => isLiveV2TransportAllowed(deps.transport);
+  if (!allowed()) throw switchedOff();
   const response = await postLiveVoiceStart(deps.base + "/api/speech/live/v2/sessions", deps.headers, JSON.stringify(deps.start), {
     releasedAtMs: deps.releasedAtMs,
-    isCurrent: () => deps.isCurrent() && isLiveV2Enabled(),
+    isCurrent: () => deps.isCurrent() && allowed(),
   });
-  if (!isLiveV2Enabled()) {
+  if (!allowed()) {
     const orphan = response.ok ? parseLiveV2Started(await response.json().catch(() => null), deps.transport) : null;
     if (orphan) void trackLiveVoiceRelease(releaseLiveV2Session(deps, orphan.sessionId));
     if (!deps.isCurrent()) return null;
@@ -652,27 +760,36 @@ export async function openLiveV2Session(deps: LiveV2SessionDeps): Promise<LiveV2
   // Once its socket is attached a session ends when that socket closes. Before that it has to be released.
   let attached = false;
   try {
+    // The switch is read again after every wait, before the answer can activate the peer and before the socket.
+    if (!allowed()) throw switchedOff();
     if (started.media.kind === "codex_webrtc" || started.media.kind === "openai_webrtc") {
       await deps.applyAnswer(started.media.answer);
     }
     const authQuery = deps.isCurrent() ? await deps.wsAuthQuery() : null;
     if (!deps.isCurrent()) return null;
+    if (!allowed()) throw switchedOff();
     if (!authQuery) throw new LiveVoiceStartError("not_allowed", "Live voice could not authenticate its event socket.");
     deps.onStarted(started);
     // Connected means the event socket is open: a socket that never opens is a failed attempt.
     const socket = await openLiveVoiceSocket(deps.base, liveV2SocketPath(started.sessionId), authQuery);
     attached = true;
-    if (!deps.isCurrent()) {
+    if (!deps.isCurrent() || !allowed()) {
       socket.close();
-      return null;
+      if (!deps.isCurrent()) return null;
+      throw switchedOff();
     }
     // With the switch off nothing travels on this wire in either direction, and the call is ended.
     const live = () => {
-      if (isLiveV2Enabled()) return true;
+      if (allowed()) return true;
       deps.onSwitchedOff();
       return false;
     };
-    const channel = new LiveV2Channel(started, {
+    // A call with no traffic (nobody speaking) still ends soon after the switch turns it off.
+    const watch = setInterval(() => {
+      if (!deps.isCurrent() || socket.readyState !== WebSocket.OPEN) clearInterval(watch);
+      else live();
+    }, LIVE_V2_SWITCH_WATCH_MS);
+    const channel = new LiveV2Channel({ ...started, targetRef: deps.start.targetRef }, {
       ...deps.channel,
       send: (text) => {
         if (!live() || socket.readyState !== WebSocket.OPEN) return false;
@@ -690,6 +807,7 @@ export async function openLiveV2Session(deps: LiveV2SessionDeps): Promise<LiveV2
       else if (msg.data instanceof ArrayBuffer) deps.onAudio(msg.data);
     };
     socket.onclose = () => {
+      clearInterval(watch);
       if (deps.isCurrent()) deps.onSocketClosed();
     };
     const sendAudio = (frame: Uint8Array) => {
@@ -711,6 +829,8 @@ export interface LiveV2EffectDeps {
   readonly onIdle: () => void;
   /** The host ended the session for good. */
   readonly onTerminal: (status: LiveV2Status, closed: boolean) => void;
+  /** The host refused or never finished a scope change. */
+  readonly onScopeRefused: () => void;
 }
 
 function phasePatch(phase: LiveV2Phase): Partial<LiveVoiceUiSnapshot> {
@@ -767,6 +887,9 @@ export function applyLiveV2Effect(effect: LiveV2Effect, deps: LiveV2EffectDeps):
       // invalid_frame answers a control that no longer applied (an interrupt of output that already ended):
       // nothing the person did or can act on, so it raises no notice.
       if (effect.status.code !== "invalid_frame") deps.patch({ noticeCause: causeFromV2Status(effect.status) });
+      break;
+    case "scope_refused":
+      deps.onScopeRefused();
       break;
     case "terminal":
       deps.onTerminal(effect.status, effect.closed);

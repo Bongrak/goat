@@ -94,13 +94,13 @@ import {
 import {
   applyLiveV2Effect,
   connectLiveV2,
-  LiveV2ProviderQueue,
   liveV1KindForV2,
-  liveV2TargetRef,
   pickLiveV2Transport,
   type LiveV2Channel,
   type LiveV2Effect,
 } from "./liveVoiceV2.ts";
+import { LiveV2ProviderQueue } from "./liveVoiceV2ProviderQueue.ts";
+import { createLiveV2ScopeSwitchWatch, liveV2MoveTarget, liveV2ProposalTarget, liveV2TargetOf } from "./liveVoiceV2Binding.ts";
 
 registerLiveVoiceEndpointResetHook(() => {
   // Endpoint changed: tear down any active/connecting Live Voice call immediately.
@@ -174,19 +174,27 @@ export function followLiveVoiceThread(threadId: string, label: string | null): b
   if (snap.activeThreadId === threadId) return false;
   approvals.declineAll();
   bindingSerial += 1;
-  const targetRef = liveV2TargetRef("thread_live", threadId, null);
-  // The screen must not name a target the host is not bound to: a session that is still connecting (its start
-  // names the old thread), a v2 host that cannot be told, and Gemini (the host ends it on a move) all restart.
+  const targetRef = activeV2 ? liveV2MoveTarget(activeV2, threadId) : null;
+  // The screen never names a target the host is not bound to: a connecting session, a move the host would not keep
+  // (liveV2MoveTarget) and Gemini (ended on a move) restart. On v2 the channel holds controls until the host acknowledges.
   const movable = snap.state !== "connecting" && snap.v2Transport !== "gemini_pcm";
-  const told = movable && (snap.protocol === 1 || (activeV2 !== null && targetRef !== null && activeV2.control("select_scope", { targetRef })));
+  const told = movable && (snap.protocol === 1 || (activeV2 !== null && targetRef !== null && activeV2.selectScope(targetRef)));
   if (!told) {
     void switchLiveVoiceTarget({ scopeKey: threadId, mode: "thread_live", threadId, contextLabel: label ?? undefined, targetMode: "follow" });
     return true;
   }
+  if (activeV2?.switching) scopeSwitchWatch.watch(activeV2);
   patchLiveVoiceSnapshot({ activeThreadId: threadId, contextLabel: label ?? snap.contextLabel });
   addLiveMarker("target_changed", label ?? undefined);
   return true;
 }
+
+/** The host is not bound to the target the screen names: a new session starts on it, and the transcript stays. */
+function restartOnScreenTarget(): void {
+  const input = liveVoiceInputOf(getLiveVoiceSnapshot());
+  if (input && isLiveVoiceSessionActive()) void switchLiveVoiceTarget(input);
+}
+const scopeSwitchWatch = createLiveV2ScopeSwitchWatch(() => activeV2, restartOnScreenTarget);
 
 function applyMicMute(): void {
   for (const track of activeMicStream?.getAudioTracks() ?? []) track.enabled = !micMuted;
@@ -227,6 +235,7 @@ function removeLifecycleListeners(): void {
 function detachSessionMedia(): void {
   if (reconnectTimer !== null) clearTimeout(reconnectTimer);
   if (retryTimer !== null) clearTimeout(retryTimer);
+  scopeSwitchWatch.clear();
   reconnectTimer = retryTimer = null;
   providerQueue.clear();
   stopMediaStream(activeMicStream);
@@ -249,6 +258,7 @@ function detachSessionMedia(): void {
     }
     activeSocket = null;
   }
+  activeV2?.abandonScopeSwitch(); // what a move held is settled as lost, once
   activeV2 = null;
   activePcm?.close();
   activePcm = null;
@@ -537,6 +547,7 @@ function handleV2Effect(effect: LiveV2Effect): void {
       if (closed && status.code === "user_end") void endLiveVoiceCall();
       else failLiveVoiceCall(causeFromV2Status(status), null, status.retryAfterMs);
     },
+    onScopeRefused: restartOnScreenTarget,
   });
 }
 
@@ -602,10 +613,7 @@ function wireByok(gen: number, channel: RTCDataChannel, mode: LiveVoiceMode, ini
     ...(v2
       ? {
           forward: (event, settled) => providerQueue.send(activeV2, event, settled),
-          targetRefFor: (threadId: string) => {
-            const snap = getLiveVoiceSnapshot();
-            return snap.mode === "thread_live" && snap.activeThreadId === threadId ? liveV2TargetRef("thread_live", threadId, null) : null;
-          },
+          targetRefFor: (threadId: string) => liveV2ProposalTarget(getLiveVoiceSnapshot(), activeV2, threadId),
         }
       : {}),
   });
@@ -721,13 +729,13 @@ function connectV2(gen: number, base: string, input: StartLiveVoiceInput, transp
     wsAuthQuery: () => fetchLiveVoiceWsAuthQuery(base),
     isCurrent: () => gen === activeGeneration,
     transport,
-    targetRef: v2TargetOf(input),
+    targetRef: liveV2TargetOf(input),
     voice,
     locale: voiceLocale(readVoicePreferences()),
     openWebRtc: () => openWebRtc(gen),
     wireProviderChannel: () => {
-      const source = resolveLiveVoiceContextSource({ mode: input.mode, threadId: input.threadId ?? null, botId: input.botId ?? null, botName: input.botName ?? null });
-      if (activeDataChannel) wireByok(gen, activeDataChannel, input.mode, source ? buildLiveVoiceInitialItems(source) : [], true);
+      // The host seeds the history and sets the instructions on v2 (v2/startup.rs, byok.rs, #6170): no items from here.
+      if (activeDataChannel) wireByok(gen, activeDataChannel, input.mode, [], true);
     },
     applyAnswer: async (sdp) => {
       await activePeer?.setRemoteDescription({ type: "answer", sdp });
@@ -737,7 +745,7 @@ function connectV2(gen: number, base: string, input: StartLiveVoiceInput, transp
       rolloverLiveTimeline({ sessionId: started.sessionId, epoch: started.epoch, scopeRevision: started.scopeRevision });
       patchLiveVoiceSnapshot({ sessionId: started.sessionId, protocol: 2 });
     },
-    channel: { dispatch: dispatchLiveTimeline, getTimeline: getLiveTimeline, now: liveTimelineNow, onEffect: handleV2Effect },
+    channel: { dispatch: dispatchLiveTimeline, getTimeline: getLiveTimeline, now: liveTimelineNow, onEffect: handleV2Effect, onScopeSettled: () => activeV2 && providerQueue.flush(activeV2) },
     onSocketClosed: () => handleSocketClosed(gen),
     onSwitchedOff: () => {
       if (gen !== activeGeneration) return;
@@ -758,8 +766,6 @@ function connectV2(gen: number, base: string, input: StartLiveVoiceInput, transp
   });
 }
 
-const v2TargetOf = (input: StartLiveVoiceInput) => liveV2TargetRef(input.mode, input.threadId ?? input.scopeKey, input.botId ?? input.scopeKey);
-
 /** Connects one session of the call. The snapshot already says what the person sees (connecting, reconnecting, switching). */
 async function connect(input: StartLiveVoiceInput, reason: "start" | "reconnect" | "switch"): Promise<void> {
   const gen = ++activeGeneration;
@@ -775,7 +781,7 @@ async function connect(input: StartLiveVoiceInput, reason: "start" | "reconnect"
     if (gen !== activeGeneration) return;
     const caps = latest.phase === "loaded" ? latest.capabilities : null;
     // A target the v2 wire cannot name stays on v1.
-    const v2Transport = v2TargetOf(input) === null ? null : pickLiveV2Transport(prefs.liveTransport, latest.phase === "loaded" ? liveV2DescriptorOf(latest) : null);
+    const v2Transport = liveV2TargetOf(input) === null ? null : pickLiveV2Transport(prefs.liveTransport, latest.phase === "loaded" ? liveV2DescriptorOf(latest) : null);
     // Gemini exists only on the v2 wire: a host that does not offer it gets no silent substitute.
     if (prefs.liveTransport === "gemini_live" && v2Transport !== "gemini_pcm") return failLiveVoiceCall("transport_unavailable", null);
     if (caps && !v2Transport && !caps.transports.some((entry) => entry.available)) {

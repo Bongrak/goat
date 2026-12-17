@@ -9,7 +9,7 @@ import { resetLiveVoiceCapabilitiesForTest } from "./liveVoiceCapabilities.ts";
 import { DEFAULT_LIVE_VOICE_PREFERENCES, LIVE_V2_SWITCH_STORAGE_KEY, writeLiveVoicePreferences } from "./liveVoicePreferences.ts";
 import { getLiveVoiceSnapshot, registerLiveVoiceWorkspaceBridge, sendLiveVoiceTypedInput, startLiveVoiceSession, stopLiveVoiceSession, triggerLiveVoiceBargeIn } from "./liveVoiceSession.ts";
 
-function harness(options: { readonly forward?: boolean | "held" | "unbound" } = {}) {
+function harness(options: { readonly forward?: boolean | "held" | "unbound"; readonly items?: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }> } = {}) {
   const sent: Array<Record<string, unknown>> = [];
   let onMessage: ((ev: MessageEvent) => void) | null = null;
   const channel = {
@@ -65,7 +65,7 @@ function harness(options: { readonly forward?: boolean | "held" | "unbound" } = 
         }
       : {}),
   };
-  const handle = wireByokDataChannel(channel, "thread_live", [], callbacks);
+  const handle = wireByokDataChannel(channel, "thread_live", options.items ?? [], callbacks);
   const fire = (payload: unknown) => onMessage?.({ data: typeof payload === "string" ? payload : JSON.stringify(payload) } as MessageEvent);
   const rows = () => timeline.items.filter((item) => item.kind === "utterance").map((item) => [item.role, item.text, item.state]);
   return { handle, fire, rows, sent, cancelled, started, cards, forwarded, held };
@@ -75,6 +75,23 @@ const delta = (responseId: string, text: string, itemId = "item-" + responseId) 
 const done = (responseId: string, text: string, itemId = "item-" + responseId) => ({ type: "response.output_audio_transcript.done", response_id: responseId, item_id: itemId, content_index: 0, transcript: text });
 
 describe("OpenAI Realtime events channel", () => {
+  it("on v2 leaves the instructions and the history to the host, and keeps sending both on v1", () => {
+    // On v2 the host sets COORDINATOR_CONTEXT_PROMPT on the call and seeds the thread's authorized history
+    // (byok.rs, byok/sideband.rs, #6170): a session.update with instructions would replace that prompt, and items from
+    // this page would repeat the turns. The tools are this page's own and still go out.
+    const items = [{ role: "user" as const, text: "Earlier turn about the release" }];
+    const session = (sent: Array<Record<string, unknown>>) => sent.find((ev) => ev["type"] === "session.update")?.["session"] as Record<string, unknown> | undefined;
+    const messages = (sent: Array<Record<string, unknown>>) => sent.filter((ev) => ev["type"] === "conversation.item.create");
+    const v1 = harness({ items });
+    expect(session(v1.sent)).toMatchObject({ instructions: expect.stringContaining("Thread Live"), tool_choice: "auto" });
+    expect(messages(v1.sent)).toHaveLength(1);
+    const v2 = harness({ forward: true, items });
+    expect(session(v2.sent)).toBeDefined();
+    expect(session(v2.sent)).not.toHaveProperty("instructions");
+    expect((session(v2.sent)?.["tools"] as unknown[]).length).toBeGreaterThan(0);
+    expect(messages(v2.sent)).toEqual([]);
+  });
+
   it("keeps each speaker in one block when the person's late transcription arrives inside the reply", () => {
     const h = harness();
     h.fire({ type: "input_audio_buffer.speech_started", item_id: "u1" });
@@ -374,13 +391,14 @@ const capabilitiesWith = (transport: string) => ({
   maxConcurrentSessions: 4,
 });
 
-describe("a v2 OpenAI call before the host's event socket is open", () => {
+describe("a v2 OpenAI call before the host's event socket is open (a browser that opted in)", () => {
   let dcOnMessage: ((ev: MessageEvent) => void) | null = null;
   let sentDc: string[] = [];
   const fireDc = (payload: Record<string, unknown>) => dcOnMessage?.({ data: JSON.stringify(payload) } as MessageEvent);
 
   beforeEach(() => {
     localStorage.clear();
+    // The OpenAI route stays on v1 unless the browser opted in with "1".
     localStorage.setItem(LIVE_V2_SWITCH_STORAGE_KEY, "1");
     resetLiveVoiceCapabilitiesForTest();
     (window as { goat2Host?: unknown }).goat2Host = { wsUrl: "ws://127.0.0.1:47123/ws", token: "ui-token" };
@@ -459,39 +477,56 @@ describe("a v2 OpenAI call before the host's event socket is open", () => {
       return this.sent.map((raw) => JSON.parse(raw) as { kind: string; args: Record<string, unknown> });
     }
   }
-  const liveV2 = { transports: ["openai_webrtc"], providers: ["openai"], canType: true, canSaveSummary: false, workScopes: ["thread"], playbackFeedback: false, observations: [] };
+  // The landed host: discovery is media only, a start answers at revision 1, and typing is not offered on the OpenAI route.
+  const liveV2 = { transports: ["openai_webrtc"], providers: ["openai"], canType: false, canSaveSummary: false, workScopes: [], playbackFeedback: false, observations: [] };
   const v2Started = {
     sessionId: "v2-1",
     epoch: "e1",
-    scopeRevision: 0,
-    acceptedFeatures: { canType: true, canSaveSummary: false, workScopes: ["thread"], playbackFeedback: false, observations: [] },
+    scopeRevision: 1,
+    acceptedFeatures: { canType: false, canSaveSummary: false, workScopes: ["thread"], playbackFeedback: false, observations: ["thread"] },
     media: { kind: "openai_webrtc", answer: "v=0\r\na=answer\r\n" },
     expiresAt: 4_000_000_000,
   };
   const typed = "이 말은 호스트를 거쳐야 해";
   let unregister: () => void = () => {};
 
-  /** Starts the call and stops where the provider's channel is open and the host's event socket is not. */
-  async function startUntilSocket() {
+  const card = (id: string, kind = "user") => ({ id, kind, title: "Thread " + id, status: "idle", lastActivityAt: "2026-12-14T00:00:00Z" });
+  const targets: string[] = [];
+
+  /**
+   * Starts the call and stops where the provider's channel is open and the host's event socket is not. bot: a Bot
+   * Live call in the bot's default chat. workScopes: what the host lets this session propose (empty: read-only).
+   */
+  async function startUntilSocket(options: { readonly bot?: boolean; readonly workScopes?: readonly string[] } = {}) {
     HeldSocket.instances = [];
+    targets.length = 0;
     vi.stubGlobal("WebSocket", HeldSocket);
-    const cards = { "thr-1": { id: "thr-1", kind: "coding", title: "Thread thr-1", status: "idle", lastActivityAt: "2026-12-14T00:00:00Z" } };
+    const cards = { "thr-1": card("thr-1"), "bot-session": card("bot-session", "bot"), "thr-9": card("thr-9") };
+    const bots = { main: { botId: "main", sessionThreadId: "bot-session" } };
+    // One turn of the bound thread that this page has loaded: on v2 the host seeds it, so this page must not.
+    const threads = { "thr-1": { lines: [{ type: "item.completed", item: { type: "user_message", text: "Earlier turn about the release" } }] } };
     unregister = registerLiveVoiceWorkspaceBridge({
-      getContextSource: (input) => ({ mode: input.mode, activeThreadId: input.threadId, activeBotId: null, activeBotName: null, client: { getSnapshot: () => ({ state: { cards, threads: {} } }) } as never }),
+      getContextSource: (input) => ({ mode: input.mode, activeThreadId: input.threadId, activeBotId: input.botId, activeBotName: null, client: { getSnapshot: () => ({ state: { cards, threads, bots } }) } as never }),
       dispatchConfirmedMessage: vi.fn(async () => ({ ok: true })),
     });
     writeLiveVoicePreferences({ ...DEFAULT_LIVE_VOICE_PREFERENCES, liveTransport: "byok_realtime" });
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
         if (url.endsWith("/api/speech/live/v2/capabilities")) return json(liveV2);
         if (url.endsWith("/api/speech/live/capabilities")) return json(capabilitiesWith("byok_realtime"));
-        if (url.endsWith("/api/speech/live/v2/sessions")) return json(v2Started, 201);
+        if (url.endsWith("/api/speech/live/v2/sessions")) {
+          targets.push((JSON.parse(String(init?.body)) as { targetRef: string }).targetRef);
+          const acceptedFeatures = { ...v2Started.acceptedFeatures, workScopes: options.workScopes ?? [options.bot ? "bot" : "thread"] };
+          return json({ ...v2Started, acceptedFeatures }, 201);
+        }
         if (url.endsWith("/auth/ws-ticket")) return json({ ticket: "t" });
         return json({ ok: true });
       }),
     );
-    const starting = startLiveVoiceSession({ scopeKey: "thr-1", mode: "thread_live", threadId: "thr-1" });
+    const starting = options.bot
+      ? startLiveVoiceSession({ scopeKey: "bot-session", mode: "bot_live", threadId: "bot-session", botId: "main", botName: "GOAT" })
+      : startLiveVoiceSession({ scopeKey: "thr-1", mode: "thread_live", threadId: "thr-1" });
     for (let i = 0; i < 4 && HeldSocket.instances.length === 0; i += 1) await flushPromises();
     const socket = HeldSocket.instances.at(-1);
     if (!socket) throw new Error("the v2 event socket was never created");
@@ -500,7 +535,7 @@ describe("a v2 OpenAI call before the host's event socket is open", () => {
   const propose = (callId: string) =>
     fireDc({ type: "response.function_call_arguments.done", call_id: callId, name: "steer_current_thread", arguments: JSON.stringify({ text: "Run pnpm test now" }) });
 
-  it("offers no typing and acknowledges no proposal until the socket is open, then sends both through the host", async () => {
+  it("acknowledges no proposal until the socket is open, sends it through the host, and never types into the provider's channel", async () => {
     try {
       const { starting, socket, sentBefore } = await startUntilSocket();
       expect(getLiveVoiceSnapshot()).toMatchObject({ protocol: 2, sessionId: "v2-1", state: "connecting", canType: false });
@@ -512,7 +547,13 @@ describe("a v2 OpenAI call before the host's event socket is open", () => {
 
       socket.open();
       await starting;
-      expect(getLiveVoiceSnapshot()).toMatchObject({ state: "listening", canType: true });
+      // The host seeds the thread's history and sets the instructions (byok.rs sideband, #6170): this page sends
+      // neither, so the model hears each earlier turn once and keeps the host's prompt.
+      expect(sentDc.filter((raw) => raw.includes('"type":"message"'))).toEqual([]);
+      expect(sentDc.some((raw) => raw.includes("Earlier turn about the release"))).toBe(false);
+      expect(sentDc.some((raw) => raw.includes('"instructions"'))).toBe(false);
+      // The host offers typing only on the Codex and Gemini routes (v2.rs resolve).
+      expect(getLiveVoiceSnapshot()).toMatchObject({ state: "listening", canType: false });
       expect(socket.controls()).toContainEqual(
         expect.objectContaining({ kind: "provider_event", args: { type: "tool_proposal", callId: "call-early", targetRef: "thread:thr-1", goal: "Run pnpm test now" } }),
       );
@@ -521,8 +562,8 @@ describe("a v2 OpenAI call before the host's event socket is open", () => {
       expect(outputs[0]).toContain("call-early");
       expect(outputs[0]).toContain("waiting_for_on_screen_approval");
 
-      expect(sendLiveVoiceTypedInput(typed)).toBe(true);
-      expect(socket.controls().at(-1)).toMatchObject({ kind: "typed_input", args: { text: typed } });
+      expect(sendLiveVoiceTypedInput(typed)).toBe(false);
+      expect(socket.controls().some((control) => control.kind === "typed_input")).toBe(false);
       expect(sentDc.some((raw) => raw.includes(typed))).toBe(false);
 
       // Stop speaking before the reply's first caption: the host knows no generation to cut yet, and the
@@ -531,6 +572,66 @@ describe("a v2 OpenAI call before the host's event socket is open", () => {
       const beforeStop = sentDc.length;
       await triggerLiveVoiceBargeIn();
       expect(sentDc.slice(beforeStop).map((raw) => (JSON.parse(raw) as { type: string }).type)).toEqual(["response.cancel", "output_audio_buffer.clear"]);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("Bot Live on v2 binds the bot's canonical target and proposes only to the bot's own chat", async () => {
+    try {
+      const { starting, socket } = await startUntilSocket({ bot: true });
+      // The bot's default chat: the host's canonical form names the bot alone.
+      expect(targets).toEqual(["bot:main"]);
+      socket.open();
+      await starting;
+      // The rule rides on the tool itself: the instructions are the host's on v2.
+      const session = sentDc.map((raw) => JSON.parse(raw) as { type: string; session?: { instructions?: string; tools?: Array<{ name: string; description: string }> } }).find((event) => event.type === "session.update");
+      expect(session?.session?.instructions).toBeUndefined();
+      expect(session?.session?.tools?.find((tool) => tool.name === "delegate_to_thread")?.description).toContain("only to this bot's own chat");
+      const delegate = (callId: string, threadId: string) =>
+        fireDc({ type: "response.function_call_arguments.done", call_id: callId, name: "delegate_to_thread", arguments: JSON.stringify({ threadId, text: "Check the release notes" }) });
+      delegate("call-bot", "bot-session");
+      expect(socket.controls()).toContainEqual(
+        expect.objectContaining({ kind: "provider_event", args: { type: "tool_proposal", callId: "call-bot", targetRef: "bot:main", goal: "Check the release notes" } }),
+      );
+      // Another thread: the host would refuse it (v2.rs Request::check), so the model hears why at once.
+      const before = socket.sent.length;
+      delegate("call-other", "thr-9");
+      expect(socket.sent).toHaveLength(before);
+      const refused = sentDc.filter((raw) => raw.includes("call-other") && raw.includes("function_call_output"));
+      expect(refused).toHaveLength(1);
+      expect(refused[0]).toContain("not_available_in_this_call");
+      expect(refused[0]).toContain("only to the thread it is bound to");
+    } finally {
+      unregister();
+    }
+  });
+
+  it("answers a request the host would refuse for its length at once, without sending it", async () => {
+    try {
+      const { starting, socket } = await startUntilSocket();
+      socket.open();
+      await starting;
+      fireDc({ type: "response.function_call_arguments.done", call_id: "call-long", name: "steer_current_thread", arguments: JSON.stringify({ text: "step\\n".repeat(6) + "x".repeat(250) }) });
+      expect(socket.controls().some((control) => control.kind === "provider_event" && control.args["type"] === "tool_proposal")).toBe(false);
+      const outputs = sentDc.filter((raw) => raw.includes("call-long") && raw.includes("function_call_output"));
+      expect(outputs).toHaveLength(1);
+      expect(outputs[0]).toContain("request_too_long");
+    } finally {
+      unregister();
+    }
+  });
+
+  it("a read-only v2 session proposes no work, and the model is told so instead of waiting for an approval", async () => {
+    try {
+      const { starting, socket } = await startUntilSocket({ workScopes: [] });
+      socket.open();
+      await starting;
+      propose("call-read-only");
+      expect(socket.controls().some((control) => control.kind === "provider_event" && control.args["type"] === "tool_proposal")).toBe(false);
+      const outputs = sentDc.filter((raw) => raw.includes("call-read-only") && raw.includes("function_call_output"));
+      expect(outputs).toHaveLength(1);
+      expect(outputs[0]).toContain("not_available_in_this_call");
     } finally {
       unregister();
     }
