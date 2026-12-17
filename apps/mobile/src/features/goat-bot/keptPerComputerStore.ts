@@ -22,6 +22,17 @@ type Persistence = AnswerPersistence & {
 const installed = new WeakMap<AtomRegistry.AtomRegistry, Persistence>();
 export const getKeptSummaryPersistence = (registry: AtomRegistry.AtomRegistry) =>
   installed.get(registry);
+type InstallListener = (registry: AtomRegistry.AtomRegistry, persistence: Persistence) => () => void;
+const installListeners = new Set<InstallListener>();
+const followers = new Map<AtomRegistry.AtomRegistry, Array<() => void>>();
+/** Run alongside every installed persistence, already installed ones included, until it is uninstalled. */
+export function onKeptSummaryInstall(listener: InstallListener): void {
+  installListeners.add(listener);
+  for (const [registry, stops] of followers) {
+    const persistence = installed.get(registry);
+    if (persistence) stops.push(listener(registry, persistence));
+  }
+}
 export const keptSummaryChangeAtom = Atom.make(0).pipe(Atom.keepAlive);
 const writes = new WeakMap<AtomRegistry.AtomRegistry, ReturnType<typeof createAnswerWrites>>();
 const noteSummaryChange = (registry: AtomRegistry.AtomRegistry) =>
@@ -107,7 +118,11 @@ export function installKeptSummaryPersistence(
     writer.retry();
     noteSummaryChange(registry);
   }, reportStorageFailure);
+  const stopFollowers = [...installListeners].map((listener) => listener(registry, persistence));
+  followers.set(registry, stopFollowers);
   return () => {
+    for (const stop of stopFollowers) stop();
+    followers.delete(registry);
     stopAccount();
     stopPen?.();
     stopPairings?.();
@@ -140,6 +155,16 @@ export function rememberKeptAnswer(
   writes.get(registry)?.remember(id, kind, answer);
 }
 
+type PurgeListener = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId | null) => void;
+const purgeListeners = new Set<PurgeListener>();
+/** Follow summary purges (null: every computer), for projections kept under another computer. */
+export function onKeptSummaryPurge(listener: PurgeListener): () => void {
+  purgeListeners.add(listener);
+  return () => {
+    purgeListeners.delete(listener);
+  };
+}
+
 export function purgeKeptSummary(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,
@@ -148,6 +173,7 @@ export function purgeKeptSummary(
   if (persistence === undefined) return;
   for (const kind of KEPT_KINDS) writes.get(registry)?.cancel(environmentId, kind);
   void persistence.store.purge(environmentId).catch(reportStorageFailure);
+  for (const listener of purgeListeners) listener(registry, environmentId);
   noteSummaryChange(registry);
 }
 
@@ -156,6 +182,7 @@ export function purgeKeptSummaries(registry: AtomRegistry.AtomRegistry): void {
   if (persistence === undefined) return;
   writes.get(registry)?.stop();
   void persistence.store.purgeAll().catch(reportStorageFailure);
+  for (const listener of purgeListeners) listener(registry, null);
   // Direct pairings remain signed in. Refresh their queries to fence earlier answers while
   // retaining their in-memory profiles for the screens that can still read those computers.
   const refresh = refreshers.get(registry);
