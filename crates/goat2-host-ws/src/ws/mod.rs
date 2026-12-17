@@ -63,6 +63,9 @@ use self::feeds_fleet::*;
 use self::feeds_inbox::*;
 use self::feeds_status::*;
 use self::live_view_control::*;
+pub(crate) use self::live_view_control::{
+    admit_peer_browser_control, close_live_view_tab_for_peer,
+};
 use self::preview::*;
 use self::replay::*;
 pub use self::replay_fold::{THIN_ANSWER_CHARS, fold_settled_turns};
