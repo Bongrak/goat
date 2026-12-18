@@ -29,6 +29,7 @@ public final class ThreadBoardViewModel {
 
     private var loadGeneration: UInt64 = 0
     private var scopeGeneration: UInt64 = 0
+    private var activeBoardID: String?
     private var activeLoadTask: Task<Void, Never>?
     private var liveUpdatesTask: Task<Void, Never>?
     private var lastLoadedSnapshot: ThreadBoardSnapshot?
@@ -107,7 +108,15 @@ public final class ThreadBoardViewModel {
     public func load() async {
         let targetThreadID = threadID
         let targetScope = scopeGeneration
-        let previousSnapshot = snapshot ?? lastLoadedSnapshot
+        let previousSnapshot: ThreadBoardSnapshot? = {
+            if let current = snapshot, current.threadID == targetThreadID {
+                return current
+            }
+            if let last = lastLoadedSnapshot, last.threadID == targetThreadID {
+                return last
+            }
+            return nil
+        }()
 
         activeLoadTask?.cancel()
         loadGeneration &+= 1
@@ -125,6 +134,7 @@ public final class ThreadBoardViewModel {
                 else {
                     return
                 }
+                self.activeBoardID = loaded.boardID
                 self.lastLoadedSnapshot = loaded
                 self.loadState = .loaded(loaded)
                 if self.selectedChannel != "all", !loaded.channels.contains(self.selectedChannel) {
@@ -155,13 +165,18 @@ public final class ThreadBoardViewModel {
         }
     }
 
-    /// Cancels any active load cleanly and restores the previous loaded snapshot or `.idle`.
+    /// Cancels any active load cleanly and restores the previous loaded snapshot for the current
+    /// thread or `.idle`.
     public func cancelPendingLoad() {
         loadGeneration &+= 1
         activeLoadTask?.cancel()
         activeLoadTask = nil
         if case .loading = loadState {
-            loadState = lastLoadedSnapshot.map { .loaded($0) } ?? .idle
+            if let last = lastLoadedSnapshot, last.threadID == threadID {
+                loadState = .loaded(last)
+            } else {
+                loadState = .idle
+            }
         }
     }
 
@@ -181,7 +196,9 @@ public final class ThreadBoardViewModel {
         stopLiveUpdates()
 
         threadID = newThreadID
+        activeBoardID = nil
         lastLoadedSnapshot = nil
+        loadState = .idle
         selectedFilter = .all
         selectedChannel = "all"
         draft = ThreadBoardPostDraft()
@@ -262,6 +279,11 @@ public final class ThreadBoardViewModel {
 
         isPosting = true
         actionErrorMessage = nil
+        defer {
+            if scopeGeneration == targetScope {
+                isPosting = false
+            }
+        }
 
         do {
             let posted = try await service.postMessage(
@@ -271,11 +293,10 @@ public final class ThreadBoardViewModel {
             )
             guard scopeGeneration == targetScope,
                   threadID == targetThreadID,
-                  snapshot?.boardID == targetBoardID
+                  activeBoardID == targetBoardID
             else {
                 return false
             }
-            isPosting = false
             if pendingAttemptsByRecipient[recipientBucket]?.clientRequestID == attempt.clientRequestID {
                 pendingAttemptsByRecipient.removeValue(forKey: recipientBucket)
             }
@@ -294,11 +315,10 @@ public final class ThreadBoardViewModel {
         } catch {
             guard scopeGeneration == targetScope,
                   threadID == targetThreadID,
-                  snapshot?.boardID == targetBoardID
+                  activeBoardID == targetBoardID
             else {
                 return false
             }
-            isPosting = false
             actionErrorMessage = error.localizedDescription
             return false
         }
@@ -321,6 +341,11 @@ public final class ThreadBoardViewModel {
 
         resolvingPostIDs.insert(postID)
         actionErrorMessage = nil
+        defer {
+            if scopeGeneration == targetScope {
+                resolvingPostIDs.remove(postID)
+            }
+        }
 
         do {
             let resolved = try await service.resolvePost(
@@ -329,21 +354,19 @@ public final class ThreadBoardViewModel {
             )
             guard scopeGeneration == targetScope,
                   threadID == targetThreadID,
-                  snapshot?.boardID == targetBoardID
+                  activeBoardID == targetBoardID
             else {
                 return false
             }
-            resolvingPostIDs.remove(postID)
             upsertPost(resolved)
             return true
         } catch {
             guard scopeGeneration == targetScope,
                   threadID == targetThreadID,
-                  snapshot?.boardID == targetBoardID
+                  activeBoardID == targetBoardID
             else {
                 return false
             }
-            resolvingPostIDs.remove(postID)
             actionErrorMessage = error.localizedDescription
             return false
         }
@@ -360,7 +383,7 @@ public final class ThreadBoardViewModel {
 
         var resolvedCount = 0
         for item in targets {
-            guard scopeGeneration == targetScope, snapshot?.boardID == targetBoardID else {
+            guard scopeGeneration == targetScope, activeBoardID == targetBoardID else {
                 break
             }
             let ok = await resolvePost(id: item.id)
@@ -430,7 +453,7 @@ public final class ThreadBoardViewModel {
     }
 
     private func upsertPost(_ post: ThreadBoardPost) {
-        guard case .loaded(let current) = loadState else { return }
+        guard let current = snapshot ?? lastLoadedSnapshot, current.threadID == threadID else { return }
         var posts = current.posts
         if let index = posts.firstIndex(where: { $0.id == post.id }) {
             posts[index] = post
@@ -451,6 +474,8 @@ public final class ThreadBoardViewModel {
             highWaterSeq: max(current.highWaterSeq, post.seq)
         )
         lastLoadedSnapshot = updated
-        loadState = .loaded(updated)
+        if case .loaded = loadState {
+            loadState = .loaded(updated)
+        }
     }
 }

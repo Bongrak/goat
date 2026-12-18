@@ -139,6 +139,7 @@ private actor ControlledVoiceTranscriber: VoiceAudioTranscribing {
 
     func prepare() async throws {
         if suspendNextPrepare {
+            suspendNextPrepare = false
             let shouldThrow = prepareShouldThrowOnResume
             await withCheckedContinuation { continuation in
                 prepareGate = continuation
@@ -588,6 +589,50 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(cancelsAfterLateFailure, cancelsBeforeLateFailure)
     }
 
+    func testVoiceInputRejectsStaleSessionCompletionAndPreservesCallbacksOnAutoStop() async throws {
+        @MainActor
+        final class TextBox {
+            var value: String?
+        }
+
+        let recorder = StubVoiceRecorder()
+        let transcriber = ControlledVoiceTranscriber(result: .success("auto stopped"))
+        let vm = VoiceInputViewModel(
+            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
+            recorder: recorder,
+            transcriber: transcriber,
+            maxDurationSeconds: 1,
+            meterIntervalNanoseconds: 0
+        )
+
+        // Nil draft from readDraft fails closed instead of bypassing draft validation.
+        await vm.start(readDraft: { nil })
+        XCTAssertEqual(vm.state.phase, .error)
+        XCTAssertEqual(vm.state.errorMessage, "This draft is no longer available.")
+
+        // Bind draft reader & commit handler at start (matching VoiceInputBarView).
+        let draft = VoiceDraftSnapshot(ownerKey: "t_auto", text: "Note:", selectionStart: 5, selectionEnd: 5, revision: 1)
+        let committedBox = TextBox()
+        await vm.start(
+            readDraft: { draft },
+            onCommit: { text, _ in committedBox.value = text }
+        )
+        XCTAssertEqual(vm.state.phase, .recording)
+        let sessionB = try XCTUnwrap(vm.activeRecordingSessionID)
+
+        // A stale completion from an earlier session UUID must be ignored while session B records.
+        let staleURL = FileManager.default.temporaryDirectory.appendingPathComponent("stale-\(UUID().uuidString).wav")
+        let staleResult = await vm.handleRecorderDidFinish(audioURL: staleURL, sessionID: UUID())
+        XCTAssertNil(staleResult)
+        XCTAssertEqual(vm.state.phase, .recording)
+        XCTAssertEqual(vm.activeRecordingSessionID, sessionB)
+
+        // Advancing to maxDurationSeconds triggers automatic stop and still delivers to bound onCommit.
+        await vm.advanceElapsedSeconds(by: 1)
+        XCTAssertEqual(vm.state.phase, .idle)
+        XCTAssertEqual(committedBox.value, "Note: auto stopped")
+    }
+
     func testVoiceInputCancellationDuringTranscribingDiscardsLateTranscript() async {
         let recorder = StubVoiceRecorder()
         let transcriber = ControlledVoiceTranscriber(result: .success("Should not commit"))
@@ -887,6 +932,50 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(vm.snapshot?.title, "Fast Target Board")
         await service.releaseFetch(for: "thr_fast")
         await reloadTask.value
+    }
+
+    func testThreadBoardCancelledSwitchNeverRestoresPriorBoardAndRefreshDoesNotLockPosting() async {
+        let boardA = PreviewThreadBoardService.sampleSnapshot(threadID: "thr_cancel_A")
+        let boardB = ThreadBoardSnapshot(
+            boardID: "brd_thr_cancel_B",
+            threadID: "thr_cancel_B",
+            title: "Board B",
+            posts: []
+        )
+        let service = ControlledThreadBoardService(snapshots: [boardA, boardB])
+        let vm = ThreadBoardViewModel(threadID: "thr_cancel_A", service: service)
+        await vm.load()
+        XCTAssertEqual(vm.snapshot?.boardID, "brd_thr_cancel_A")
+
+        // Post completes during a same-thread refresh: must NOT permanently lock isPosting!
+        await service.enableGateNextPost()
+        vm.draft.body = "Posted during refresh"
+        let postTask = Task { await vm.submitDraft() }
+        await service.waitUntilPostStarts()
+
+        await service.gateFetch(for: "thr_cancel_A", ignoreCancellation: true)
+        let refreshTask = Task { await vm.load() }
+        await service.waitUntilFetchStarts(for: "thr_cancel_A")
+        XCTAssertEqual(vm.loadState, .loading)
+
+        await service.releasePost()
+        let postOK = await postTask.value
+        XCTAssertTrue(postOK)
+        XCTAssertFalse(vm.isPosting)
+
+        await service.releaseFetch(for: "thr_cancel_A")
+        await refreshTask.value
+
+        // Cancelled switchThread(to: B) must land on .idle, NEVER restoring Board A under thread B!
+        await service.gateFetch(for: "thr_cancel_B", ignoreCancellation: true)
+        let switchTask = Task { await vm.switchThread(to: "thr_cancel_B") }
+        await service.waitUntilFetchStarts(for: "thr_cancel_B")
+        vm.cancelPendingLoad()
+        XCTAssertEqual(vm.threadID, "thr_cancel_B")
+        XCTAssertEqual(vm.loadState, .idle)
+        XCTAssertNil(vm.snapshot)
+        await service.releaseFetch(for: "thr_cancel_B")
+        await switchTask.value
     }
 
     func testThreadBoardStaleDepartedNonUrgentAskExcludedFromActionableCount() async {

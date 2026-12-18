@@ -461,13 +461,32 @@ public protocol VoicePermissionAuthorizing: Sendable {
     func requestMicrophonePermission() async -> VoicePermissionStatus
 }
 
+/// Lifecycle callback emitted by an audio recorder (completion at duration limit or encode failure).
+public enum VoiceRecordingEvent: Sendable, Equatable {
+    case didFinish(sessionID: UUID, audioURL: URL?, successfully: Bool)
+    case encodeError(sessionID: UUID, message: String)
+}
+
 /// Dependency protocol for audio capture and live dBFS metering.
 public protocol VoiceAudioRecording: Sendable {
     func prepareToRecord() async throws
     func startRecording(maxDurationSeconds: Int) async throws
+    func startRecording(sessionID: UUID, maxDurationSeconds: Int) async throws
     func stopRecording() async throws -> URL?
     func cancelRecording() async
     func sampleDecibels() async -> Double?
+    func setEventHandler(_ handler: (@Sendable (VoiceRecordingEvent) -> Void)?) async
+}
+
+public extension VoiceAudioRecording {
+    func startRecording(sessionID: UUID, maxDurationSeconds: Int) async throws {
+        _ = sessionID
+        try await startRecording(maxDurationSeconds: maxDurationSeconds)
+    }
+
+    func setEventHandler(_ handler: (@Sendable (VoiceRecordingEvent) -> Void)?) async {
+        _ = handler
+    }
 }
 
 /// Dependency protocol for turning recorded audio into text.
@@ -521,15 +540,79 @@ public struct SystemVoicePermissionAuthorizer: VoicePermissionAuthorizing {
     }
 }
 
+#if canImport(AVFoundation)
+private final class AVAudioRecorderDelegateBridge: NSObject, AVAudioRecorderDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sessionID: UUID?
+    private var recordingURL: URL?
+    private var handler: (@Sendable (VoiceRecordingEvent) -> Void)?
+
+    func configure(
+        sessionID: UUID?,
+        recordingURL: URL?,
+        handler: (@Sendable (VoiceRecordingEvent) -> Void)?
+    ) {
+        lock.lock()
+        self.sessionID = sessionID
+        self.recordingURL = recordingURL
+        self.handler = handler
+        lock.unlock()
+    }
+
+    func updateHandler(_ handler: (@Sendable (VoiceRecordingEvent) -> Void)?) {
+        lock.lock()
+        self.handler = handler
+        lock.unlock()
+    }
+
+    func clearSession() {
+        lock.lock()
+        self.sessionID = nil
+        self.recordingURL = nil
+        lock.unlock()
+    }
+
+    func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        _ = recorder
+        lock.lock()
+        let currentSessionID = sessionID
+        let url = recordingURL
+        let callback = handler
+        lock.unlock()
+        guard let currentSessionID, let callback else { return }
+        callback(.didFinish(sessionID: currentSessionID, audioURL: url, successfully: flag))
+    }
+
+    func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: (any Error)?) {
+        _ = recorder
+        lock.lock()
+        let currentSessionID = sessionID
+        let callback = handler
+        lock.unlock()
+        guard let currentSessionID, let callback else { return }
+        callback(.encodeError(sessionID: currentSessionID, message: error?.localizedDescription ?? "Voice recording was interrupted."))
+    }
+}
+#endif
+
 /// AVFoundation audio recorder actor guarded by `#if canImport(AVFoundation)` so macOS SwiftPM
 /// and iOS targets compile cleanly with zero platform bleed.
 public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
     #if canImport(AVFoundation)
     private var recorder: AVAudioRecorder?
+    private let delegateBridge = AVAudioRecorderDelegateBridge()
     #endif
     private var recordingURL: URL?
+    private var eventHandler: (@Sendable (VoiceRecordingEvent) -> Void)?
 
     public init() {}
+
+    public func setEventHandler(_ handler: (@Sendable (VoiceRecordingEvent) -> Void)?) async {
+        eventHandler = handler
+        #if canImport(AVFoundation)
+        delegateBridge.updateHandler(handler)
+        #endif
+    }
 
     public func prepareToRecord() async throws {
         #if canImport(AVFoundation)
@@ -549,6 +632,7 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
             AVLinearPCMIsBigEndianKey: false,
         ]
         let audioRecorder = try AVAudioRecorder(url: fileURL, settings: settings)
+        audioRecorder.delegate = delegateBridge
         audioRecorder.isMeteringEnabled = true
         guard audioRecorder.prepareToRecord() else {
             throw VoiceInputError.recorderUnavailable
@@ -561,21 +645,30 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
     }
 
     public func startRecording(maxDurationSeconds: Int) async throws {
+        try await startRecording(sessionID: UUID(), maxDurationSeconds: maxDurationSeconds)
+    }
+
+    public func startRecording(sessionID: UUID, maxDurationSeconds: Int) async throws {
         #if canImport(AVFoundation)
         guard let recorder else {
             throw VoiceInputError.recorderUnavailable
         }
+        delegateBridge.configure(sessionID: sessionID, recordingURL: recordingURL, handler: eventHandler)
         let duration = TimeInterval(max(1, maxDurationSeconds))
         guard recorder.record(forDuration: duration) else {
+            delegateBridge.clearSession()
             throw VoiceInputError.recorderUnavailable
         }
         #else
+        _ = sessionID
+        _ = maxDurationSeconds
         throw VoiceInputError.recorderUnavailable
         #endif
     }
 
     public func stopRecording() async throws -> URL? {
         #if canImport(AVFoundation)
+        delegateBridge.clearSession()
         recorder?.stop()
         recorder = nil
         #if os(iOS)
@@ -591,6 +684,7 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
 
     public func cancelRecording() async {
         #if canImport(AVFoundation)
+        delegateBridge.clearSession()
         recorder?.stop()
         recorder?.deleteRecording()
         recorder = nil

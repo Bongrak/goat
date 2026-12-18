@@ -359,8 +359,12 @@ public struct VoiceInputBarView: View {
     }
 
     private func startDictation() {
-        let snapshot = readDraft?()
-        Task { await viewModel.start(draftSnapshot: snapshot) }
+        Task {
+            await viewModel.start(
+                readDraft: readDraft,
+                onCommit: onCommitTranscript
+            )
+        }
     }
 
     private func openSystemSettings() {

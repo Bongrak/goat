@@ -17,8 +17,8 @@ public final class VoiceInputViewModel {
     private let permissionAuthorizer: any VoicePermissionAuthorizing
     private let recorder: any VoiceAudioRecording
     private let transcriber: (any VoiceAudioTranscribing)?
-    private let draftReader: (@MainActor () -> VoiceDraftSnapshot?)?
-    private let onCommitTranscript: (@MainActor (String, Int) -> Void)?
+    private var boundDraftReader: (@MainActor () -> VoiceDraftSnapshot?)?
+    private var boundCommitHandler: (@MainActor (String, Int) -> Void)?
     private let maxDurationSeconds: Int
     private let meterIntervalNanoseconds: UInt64
     private let availabilityOverride: Bool
@@ -26,6 +26,7 @@ public final class VoiceInputViewModel {
     public private(set) var state: VoiceInputState
     public private(set) var audioLevels: [Double]
     public private(set) var elapsedSeconds: Int
+    public private(set) var activeRecordingSessionID: UUID?
 
     private var operationToken: UInt64 = 0
     private var recorderOwnerToken: UInt64?
@@ -51,8 +52,8 @@ public final class VoiceInputViewModel {
         self.permissionAuthorizer = permissionAuthorizer
         self.recorder = recorder
         self.transcriber = transcriber
-        self.draftReader = draftReader
-        self.onCommitTranscript = onCommitTranscript
+        self.boundDraftReader = draftReader
+        self.boundCommitHandler = onCommitTranscript
         self.maxDurationSeconds = max(1, maxDurationSeconds)
         self.meterIntervalNanoseconds = meterIntervalNanoseconds
         self.availabilityOverride = isAvailable
@@ -87,8 +88,19 @@ public final class VoiceInputViewModel {
     /// Begins a voice dictation session: verifies availability and draft presence, serializes behind
     /// any abandoned recorder teardown, checks microphone permission, prepares transcriber and
     /// recorder, and starts the live metering/timer session loop.
-    public func start(draftSnapshot: VoiceDraftSnapshot? = nil) async {
+    public func start(
+        draftSnapshot: VoiceDraftSnapshot? = nil,
+        readDraft: (@MainActor () -> VoiceDraftSnapshot?)? = nil,
+        onCommit: (@MainActor (String, Int) -> Void)? = nil
+    ) async {
         guard canStartFromCurrentPhase else { return }
+        if let readDraft {
+            boundDraftReader = readDraft
+        }
+        if let onCommit {
+            boundCommitHandler = onCommit
+        }
+
         guard isAvailable, let transcriber else {
             state = VoiceInputState(
                 phase: .error,
@@ -98,11 +110,12 @@ public final class VoiceInputViewModel {
             return
         }
 
+        let effectiveDraftReader = readDraft ?? boundDraftReader
         let initialDraft: VoiceDraftSnapshot?
         if let draftSnapshot {
             initialDraft = draftSnapshot
-        } else if let draftReader {
-            guard let liveDraft = draftReader() else {
+        } else if let effectiveDraftReader {
+            guard let liveDraft = effectiveDraftReader() else {
                 state = VoiceInputState(
                     phase: .error,
                     errorMessage: "This draft is no longer available.",
@@ -117,8 +130,10 @@ public final class VoiceInputViewModel {
 
         operationToken &+= 1
         let token = operationToken
+        let sessionID = UUID()
         isFinishing = false
         capturedDraft = initialDraft
+        activeRecordingSessionID = nil
         elapsedSeconds = 0
         audioLevels = Array(repeating: 0.0, count: VoiceInputMetering.waveformSampleCount)
         state = VoiceInputState(phase: .preparing)
@@ -159,8 +174,8 @@ public final class VoiceInputViewModel {
             }
 
             // Re-validate live draft immediately before opening the mic.
-            if let draftReader {
-                guard let latestDraft = draftReader(),
+            if let effectiveDraftReader {
+                guard let latestDraft = effectiveDraftReader(),
                       initialDraft == nil || latestDraft.ownerKey == initialDraft?.ownerKey
                 else {
                     await releaseOwnedRecorderIfStillOwner(token)
@@ -176,12 +191,23 @@ public final class VoiceInputViewModel {
                 capturedDraft = latestDraft
             }
 
-            try await recorder.startRecording(maxDurationSeconds: maxDurationSeconds)
+            await recorder.setEventHandler { [weak self] event in
+                Task { @MainActor [weak self] in
+                    await self?.handleRecorderEvent(event)
+                }
+            }
             guard isCurrent(token) else {
                 await releaseOwnedRecorderIfStillOwner(token)
                 return
             }
 
+            try await recorder.startRecording(sessionID: sessionID, maxDurationSeconds: maxDurationSeconds)
+            guard isCurrent(token) else {
+                await releaseOwnedRecorderIfStillOwner(token)
+                return
+            }
+
+            activeRecordingSessionID = sessionID
             state = VoiceInputState(
                 phase: .recording,
                 location: transcriber.location
@@ -191,6 +217,7 @@ public final class VoiceInputViewModel {
             await releaseOwnedRecorderIfStillOwner(token)
             guard isCurrent(token) else { return }
             capturedDraft = nil
+            activeRecordingSessionID = nil
             state = VoiceInputState(
                 phase: .error,
                 errorMessage: voiceError.localizedDescription,
@@ -200,6 +227,7 @@ public final class VoiceInputViewModel {
             await releaseOwnedRecorderIfStillOwner(token)
             guard isCurrent(token) else { return }
             capturedDraft = nil
+            activeRecordingSessionID = nil
             state = VoiceInputState(
                 phase: .error,
                 errorMessage: "Could not start voice recording.",
@@ -209,7 +237,7 @@ public final class VoiceInputViewModel {
     }
 
     /// Stops recording, transcribes audio, reads the LIVE draft immediately before committing,
-    /// and delivers merged text + caret index via `onCommit` (or the view-model's `onCommitTranscript`).
+    /// and delivers merged text + caret index via `onCommit` (or the bound commit handler).
     @discardableResult
     public func stopAndTranscribe(
         readCurrentDraft: (@MainActor () -> VoiceDraftSnapshot?)? = nil,
@@ -224,15 +252,22 @@ public final class VoiceInputViewModel {
     }
 
     /// Handles a recorder completion event (e.g., reaching `maxDurationSeconds` natively).
+    /// Rejects stale completions whose `sessionID` does not match the active recording session.
     @discardableResult
     public func handleRecorderDidFinish(
         audioURL: URL?,
+        sessionID: UUID,
         readCurrentDraft: (@MainActor () -> VoiceDraftSnapshot?)? = nil,
         onCommit: (@MainActor (String, Int) -> Void)? = nil
     ) async -> String? {
-        guard state.phase == .recording else { return nil }
+        guard state.phase == .recording,
+              let currentSessionID = activeRecordingSessionID,
+              currentSessionID == sessionID
+        else {
+            return nil
+        }
         guard let audioURL else {
-            await handleRecordingInterruption(message: "Voice recording was interrupted.")
+            await handleRecordingInterruption(sessionID: sessionID, message: "Voice recording was interrupted.")
             return nil
         }
         return await finishRecording(
@@ -243,13 +278,34 @@ public final class VoiceInputViewModel {
         )
     }
 
+    /// Handles a recorder delegate event bridged from `AVFoundationVoiceRecorder`.
+    public func handleRecorderEvent(_ event: VoiceRecordingEvent) async {
+        switch event {
+        case .didFinish(let sessionID, let audioURL, let successfully):
+            guard sessionID == activeRecordingSessionID else { return }
+            if successfully {
+                _ = await handleRecorderDidFinish(audioURL: audioURL, sessionID: sessionID)
+            } else {
+                await handleRecordingInterruption(sessionID: sessionID, message: "Voice recording was interrupted.")
+            }
+        case .encodeError(let sessionID, let message):
+            guard sessionID == activeRecordingSessionID else { return }
+            await handleRecordingInterruption(sessionID: sessionID, message: message)
+        }
+    }
+
     /// Handles an audio session interruption while recording.
     public func handleRecordingInterruption(
+        sessionID: UUID? = nil,
         message: String = "Voice recording was interrupted."
     ) async {
         guard state.phase == .recording else { return }
+        if let sessionID, sessionID != activeRecordingSessionID {
+            return
+        }
         let previousToken = operationToken
         operationToken &+= 1
+        activeRecordingSessionID = nil
         stopRecordingSessionLoop()
         capturedDraft = nil
         resetMetering()
@@ -293,6 +349,7 @@ public final class VoiceInputViewModel {
         case .preparing, .recording, .transcribing:
             let previousToken = operationToken
             operationToken &+= 1
+            activeRecordingSessionID = nil
             stopRecordingSessionLoop()
             activeTranscriptionTask?.cancel()
             activeTranscriptionTask = nil
@@ -398,6 +455,7 @@ public final class VoiceInputViewModel {
         defer { isFinishing = false }
 
         let token = operationToken
+        activeRecordingSessionID = nil
         stopRecordingSessionLoop()
         state = VoiceInputState(
             phase: .transcribing,
@@ -443,11 +501,11 @@ public final class VoiceInputViewModel {
             guard isCurrent(token) else { return nil }
 
             let trimmedTranscript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-            let commitHandler = onCommit ?? onCommitTranscript
+            let commitHandler = onCommit ?? boundCommitHandler
 
             if let captured = capturedDraft {
                 // Read the live draft AFTER transcription finishes; a missing draft is stale.
-                let liveDraft = readCurrentDraft != nil ? readCurrentDraft?() : draftReader?()
+                let liveDraft = readCurrentDraft != nil ? readCurrentDraft?() : boundDraftReader?()
                 let commitResult = VoiceTranscriptInserter.resolveCommit(
                     captured: captured,
                     current: liveDraft,
