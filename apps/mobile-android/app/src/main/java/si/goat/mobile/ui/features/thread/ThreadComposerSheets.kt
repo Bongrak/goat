@@ -9,6 +9,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +27,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -51,23 +55,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import si.goat.mobile.core.AttachmentKind
 import si.goat.mobile.core.ComposerModelOption
 import si.goat.mobile.core.ComposerSelection
 import si.goat.mobile.ui.components.GoatSearchField
+import si.goat.mobile.ui.theme.GoatColorTokens
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
@@ -91,6 +106,29 @@ internal data class ModelRowMarking(
     val selectedFill: Boolean,
     val trailingCheckmark: Boolean,
     val border: Boolean,
+)
+
+/** Fill and ink of a Stage 2 model row. The selected row uses the full-bodied ink fill (PHIL-03). */
+internal data class ModelRowColors(
+    val container: Color,
+    val content: Color,
+    val secondaryContent: Color,
+)
+
+internal fun modelRowColors(marking: ModelRowMarking, colors: GoatColorTokens): ModelRowColors =
+    if (marking.selectedFill) {
+        ModelRowColors(container = colors.primary, content = colors.onPrimary, secondaryContent = colors.onPrimary)
+    } else {
+        ModelRowColors(container = Color.Transparent, content = colors.foreground, secondaryContent = colors.foregroundMuted)
+    }
+
+/** Where a model advertises Persistent: as a mode, as an effort, or not at all. */
+internal enum class PersistenceSource { NONE, MODE, EFFORT }
+
+/** One row of the Stage 1 options menu. */
+internal data class PickerOptionEntry(
+    val label: String,
+    val persistent: Boolean,
 )
 
 /**
@@ -119,7 +157,7 @@ internal data class ModelPickerState(
                     ?: steps.firstOrNull()
                     ?: draft.effort,
                 mode = option.modes.firstOrNull { it == draft.mode }
-                    ?: option.modes.firstOrNull()
+                    ?: defaultMode(option)
                     ?: draft.mode,
             ),
             stage = ModelPickerStage.EFFORT,
@@ -127,9 +165,40 @@ internal data class ModelPickerState(
         )
     }
 
-    fun chooseEffort(effort: String): ModelPickerState = copy(draft = draft.copy(effort = effort))
+    /** An ordinary effort step also leaves Persistent, whichever field carried it. */
+    fun chooseEffort(effort: String, model: ComposerModelOption?): ModelPickerState {
+        val mode = if (ComposerModeSemantics.isPersistent(draft.mode)) {
+            defaultMode(model) ?: draft.mode
+        } else {
+            draft.mode
+        }
+        return copy(draft = draft.copy(effort = effort, mode = mode))
+    }
 
     fun chooseMode(mode: String): ModelPickerState = copy(draft = draft.copy(mode = mode))
+
+    /** Turns Persistent on or off in the field the model uses for it. */
+    fun togglePersistent(model: ComposerModelOption?): ModelPickerState {
+        val on = isPersistent(draft)
+        return when (persistenceSource(model)) {
+            PersistenceSource.NONE -> this
+            PersistenceSource.MODE -> chooseMode(
+                if (on) defaultMode(model) ?: draft.mode else persistentLabel(model?.modes),
+            )
+            PersistenceSource.EFFORT -> if (on) {
+                val steps = effortSteps(model)
+                copy(
+                    draft = draft.copy(
+                        effort = steps.firstOrNull { it.equals("High", ignoreCase = true) }
+                            ?: steps.firstOrNull()
+                            ?: draft.effort,
+                    ),
+                )
+            } else {
+                copy(draft = draft.copy(effort = persistentLabel(model?.efforts)))
+            }
+        }
+    }
 
     fun updateQuery(value: String): ModelPickerState = copy(query = value)
 
@@ -146,9 +215,40 @@ internal data class ModelPickerState(
         fun open(selection: ComposerSelection): ModelPickerState =
             ModelPickerState(original = selection, draft = selection)
 
-        /** Effort rail steps. Persistent is a mode of its own (infinity), never a rail step. */
+        /** Effort rail steps. Persistent is its own option (infinity), never a rail step. */
         fun effortSteps(model: ComposerModelOption?): List<String> =
             model?.efforts.orEmpty().filterNot { ComposerModeSemantics.isPersistent(it) }
+
+        /** The model's default mode: its first mode that is not Persistent. */
+        fun defaultMode(model: ComposerModelOption?): String? =
+            model?.modes?.firstOrNull { !ComposerModeSemantics.isPersistent(it) }
+
+        fun persistenceSource(model: ComposerModelOption?): PersistenceSource = when {
+            model == null -> PersistenceSource.NONE
+            model.modes.any { ComposerModeSemantics.isPersistent(it) } -> PersistenceSource.MODE
+            model.efforts.any { ComposerModeSemantics.isPersistent(it) } -> PersistenceSource.EFFORT
+            else -> PersistenceSource.NONE
+        }
+
+        fun isPersistent(selection: ComposerSelection): Boolean =
+            ComposerModeSemantics.isPersistent(selection.mode) ||
+                ComposerModeSemantics.isPersistent(selection.effort)
+
+        private fun persistentLabel(values: List<String>?): String =
+            values?.firstOrNull { ComposerModeSemantics.isPersistent(it) } ?: "Persistent"
+
+        /** Options menu rows: the model's modes, then Persistent when the model offers it anywhere. */
+        fun optionEntries(model: ComposerModelOption?): List<PickerOptionEntry> {
+            val modes = model?.modes.orEmpty()
+                .filterNot { ComposerModeSemantics.isPersistent(it) }
+                .map { PickerOptionEntry(label = it, persistent = false) }
+            val persistent = if (persistenceSource(model) != PersistenceSource.NONE) {
+                listOf(PickerOptionEntry(label = "Persistent", persistent = true))
+            } else {
+                emptyList()
+            }
+            return modes + persistent
+        }
 
         /** Stage 2 groups by provider in catalog order, filtered by model or provider name. */
         fun groups(models: List<ComposerModelOption>, query: String): List<ModelPickerGroup> {
@@ -171,12 +271,24 @@ internal data class ModelPickerState(
                 border = false,
             )
 
-        /** Stage 1 options row summary: null at the default (PHIL-02), else the chosen mode. */
+        /** Stage 1 options row summary: null at the default (PHIL-02), else the chosen option. */
         fun optionsSummary(draft: ComposerSelection, model: ComposerModelOption?): String? {
+            if (isPersistent(draft)) return "Persistent"
             val mode = draft.mode.trim()
             val speed = ComposerModeSemantics.speedBolts(mode) > 0
-            val persistent = ComposerModeSemantics.isPersistent(mode)
-            return if (!speed && !persistent && ComposerModeSemantics.isSilentMode(mode, model)) null else mode
+            return if (!speed && ComposerModeSemantics.isSilentMode(mode, model)) null else mode
+        }
+
+        /** Rail step under a horizontal position: drag and tap share this mapping. */
+        fun effortIndexAt(x: Float, width: Float, count: Int): Int {
+            if (count <= 0 || width <= 0f) return -1
+            return ((x / width) * count).toInt().coerceIn(0, count - 1)
+        }
+
+        /** Rail step for an accessibility progress value (TalkBack adjust, setProgress). */
+        fun effortIndexForProgress(value: Float, count: Int): Int {
+            if (count <= 0) return -1
+            return value.roundToInt().coerceIn(0, count - 1)
         }
     }
 }
@@ -198,8 +310,10 @@ internal fun ComposerModelPickerSheet(
     fun finish() {
         if (finished) return
         finished = true
-        val committed = picker.committedSelection()
-        if (committed != null) onSelect(committed) else onDismiss()
+        // Close the sheet whatever the commit does: a failed commit keeps the old selection and
+        // shows its error in the thread, and never leaves a hidden sheet composed.
+        picker.committedSelection()?.let(onSelect)
+        onDismiss()
     }
 
     ModalBottomSheet(
@@ -216,7 +330,9 @@ internal fun ComposerModelPickerSheet(
             if (folded != null) {
                 picker = folded
             } else {
-                scope.launch { sheetState.hide() }.invokeOnCompletion { finish() }
+                scope.launch { sheetState.hide() }.invokeOnCompletion {
+                    if (!sheetState.isVisible) finish()
+                }
             }
         }
 
@@ -231,8 +347,9 @@ internal fun ComposerModelPickerSheet(
                     model = activeModel,
                     draft = picker.draft,
                     onOpenModels = { picker = picker.openModelList() },
-                    onEffort = { picker = picker.chooseEffort(it) },
+                    onEffort = { picker = picker.chooseEffort(it, activeModel) },
                     onMode = { picker = picker.chooseMode(it) },
+                    onTogglePersistent = { picker = picker.togglePersistent(activeModel) },
                 )
 
                 ModelPickerStage.MODELS -> PickerModelStage(
@@ -255,11 +372,14 @@ private fun PickerEffortStage(
     onOpenModels: () -> Unit,
     onEffort: (String) -> Unit,
     onMode: (String) -> Unit,
+    onTogglePersistent: () -> Unit,
 ) {
     val colors = GoatTheme.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            // Short landscape or split-screen windows and large fonts keep Options reachable.
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -326,7 +446,14 @@ private fun PickerEffortStage(
                     .weight(1f)
                     .semantics { heading() },
             )
-            if (steps.isNotEmpty() && draft.effort in steps) {
+            if (ModelPickerState.isPersistent(draft)) {
+                Icon(
+                    imageVector = Icons.Rounded.AllInclusive,
+                    contentDescription = "Persistent",
+                    tint = colors.foreground,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else if (steps.isNotEmpty() && draft.effort in steps) {
                 Text(
                     text = draft.effort,
                     style = MaterialTheme.typography.labelLarge,
@@ -335,18 +462,24 @@ private fun PickerEffortStage(
             }
         }
         Spacer(modifier = Modifier.height(4.dp))
-        EffortRail(steps = steps, selected = draft.effort, onSelect = onEffort)
+        EffortRail(
+            steps = steps,
+            selected = if (ModelPickerState.isPersistent(draft)) "" else draft.effort,
+            onSelect = onEffort,
+        )
 
         Spacer(modifier = Modifier.height(12.dp))
 
         // 3. Options: one flat row with a dropdown. Silent at the default mode (PHIL-02).
-        OptionsRow(model = model, draft = draft, onMode = onMode)
+        OptionsRow(model = model, draft = draft, onMode = onMode, onTogglePersistent = onTogglePersistent)
     }
 }
 
 /**
- * Discrete full-bodied effort rail: a recessed track with a monochrome ink fill that reaches the
- * rim at the top step. Steps without efforts keep the same height and show why (PHIL-04).
+ * Full-bodied effort slider (PHIL-03, DESIGN.md §5.1): a recessed track with a monochrome ink fill
+ * that reaches the rim at the top step. It snaps to discrete steps on tap and on horizontal drag,
+ * and TalkBack reads and adjusts it as a slider. A model without effort levels keeps the same
+ * height and says so inside it (PHIL-04).
  */
 @Composable
 private fun EffortRail(
@@ -355,18 +488,63 @@ private fun EffortRail(
     onSelect: (String) -> Unit,
 ) {
     val colors = GoatTheme.colors
+    val haptics = LocalHapticFeedback.current
     val railShape = RoundedCornerShape(24.dp)
     val selectedIndex = steps.indexOf(selected)
+    val currentSelectedIndex by rememberUpdatedState(selectedIndex)
+    val currentOnSelect by rememberUpdatedState(onSelect)
     val fillFraction by animateFloatAsState(
         targetValue = if (steps.isEmpty() || selectedIndex < 0) 0f else (selectedIndex + 1f) / steps.size,
         animationSpec = tween(durationMillis = 120),
         label = "effort-fill",
     )
+
+    fun pick(index: Int) {
+        if (index < 0 || index >= steps.size || index == currentSelectedIndex) return
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        currentOnSelect(steps[index])
+    }
+
+    val railSemantics = if (steps.isEmpty()) {
+        Modifier.clearAndSetSemantics { contentDescription = "Effort. This model has one effort level" }
+    } else {
+        Modifier.clearAndSetSemantics {
+            contentDescription = "Effort"
+            stateDescription = steps.getOrNull(selectedIndex) ?: "Not set"
+            progressBarRangeInfo = ProgressBarRangeInfo(
+                current = selectedIndex.coerceAtLeast(0).toFloat(),
+                range = 0f..(steps.size - 1).coerceAtLeast(1).toFloat(),
+                steps = (steps.size - 2).coerceAtLeast(0),
+            )
+            setProgress { value ->
+                val index = ModelPickerState.effortIndexForProgress(value, steps.size)
+                if (index >= 0 && index != selectedIndex) currentOnSelect(steps[index])
+                index >= 0
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(GoatTokens.MinTouchTarget)
-            .background(colors.groupedCard, railShape),
+            .background(colors.groupedCard, railShape)
+            .then(railSemantics)
+            .pointerInput(steps) {
+                detectTapGestures { offset ->
+                    pick(ModelPickerState.effortIndexAt(offset.x, size.width.toFloat(), steps.size))
+                }
+            }
+            .pointerInput(steps) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        pick(ModelPickerState.effortIndexAt(offset.x, size.width.toFloat(), steps.size))
+                    },
+                ) { change, _ ->
+                    change.consume()
+                    pick(ModelPickerState.effortIndexAt(change.position.x, size.width.toFloat(), steps.size))
+                }
+            },
     ) {
         if (steps.isEmpty()) {
             Text(
@@ -385,23 +563,14 @@ private fun EffortRail(
                     .background(colors.primary, railShape),
             )
         }
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .selectableGroup(),
-        ) {
+        Row(modifier = Modifier.fillMaxSize()) {
             steps.forEachIndexed { index, step ->
                 val filled = selectedIndex >= 0 && index <= selectedIndex
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
-                        .selectable(
-                            selected = index == selectedIndex,
-                            role = Role.RadioButton,
-                            onClick = { onSelect(step) },
-                        ),
+                        .fillMaxHeight(),
                 ) {
                     Text(
                         text = step,
@@ -422,10 +591,12 @@ private fun OptionsRow(
     model: ComposerModelOption?,
     draft: ComposerSelection,
     onMode: (String) -> Unit,
+    onTogglePersistent: () -> Unit,
 ) {
     val colors = GoatTheme.colors
-    val modes = model?.modes.orEmpty()
-    val enabled = modes.size > 1
+    val entries = ModelPickerState.optionEntries(model)
+    val persistentOn = ModelPickerState.isPersistent(draft)
+    val enabled = entries.size > 1 || entries.any { it.persistent }
     val summary = ModelPickerState.optionsSummary(draft, model)
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -491,13 +662,13 @@ private fun OptionsRow(
             containerColor = if (colors.isDark) colors.groupedCard else colors.card,
             border = BorderStroke(GoatTokens.BorderWidth, colors.border),
         ) {
-            modes.forEach { mode ->
-                val chosen = mode == draft.mode
+            entries.forEach { entry ->
+                val chosen = if (entry.persistent) persistentOn else !persistentOn && entry.label == draft.mode
                 // Flat menu rows mark the choice with a right checkmark only (DESIGN.md §5.1).
                 DropdownMenuItem(
                     text = {
                         Text(
-                            text = mode,
+                            text = entry.label,
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.foreground,
                         )
@@ -514,9 +685,21 @@ private fun OptionsRow(
                     } else {
                         null
                     },
+                    leadingIcon = if (entry.persistent) {
+                        {
+                            Icon(
+                                imageVector = Icons.Rounded.AllInclusive,
+                                contentDescription = null,
+                                tint = colors.foreground,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                     onClick = {
                         expanded = false
-                        onMode(mode)
+                        if (entry.persistent) onTogglePersistent() else onMode(entry.label)
                     },
                     modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
                 )
@@ -615,7 +798,9 @@ private fun ModelListRow(
     onClick: () -> Unit,
 ) {
     val colors = GoatTheme.colors
-    // Selected fill only: no border and no trailing checkmark on a filled row (PHIL-01).
+    val rowColors = modelRowColors(marking, colors)
+    // Selected fill only: no border and no trailing checkmark on a filled row (PHIL-01). The fill is
+    // the full-bodied ink, so the choice keeps >= 3:1 against the card.
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -623,7 +808,7 @@ private fun ModelListRow(
             .fillMaxWidth()
             .heightIn(min = GoatTokens.MinTouchTarget)
             .background(
-                color = if (marking.selectedFill) colors.navSelectedIndicator else Color.Transparent,
+                color = rowColors.container,
                 shape = RoundedCornerShape(12.dp),
             )
             .selectable(
@@ -633,12 +818,17 @@ private fun ModelListRow(
             )
             .padding(horizontal = 12.dp),
     ) {
-        ComposerProviderMark(provider = option.provider, modelId = option.id, size = 18.dp)
+        ComposerProviderMark(
+            provider = option.provider,
+            modelId = option.id,
+            size = 18.dp,
+            inkTint = rowColors.content,
+        )
         Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
             Text(
                 text = option.label,
                 style = MaterialTheme.typography.bodyLarge,
-                color = colors.foreground,
+                color = rowColors.content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -646,7 +836,7 @@ private fun ModelListRow(
                 Text(
                     text = ModelPickerState.effortSteps(option).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (marking.selectedFill) colors.foregroundMuted else colors.foregroundTertiary,
+                    color = rowColors.secondaryContent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

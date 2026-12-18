@@ -1,5 +1,6 @@
 package si.goat.mobile.ui.features.thread
 
+import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -8,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import si.goat.mobile.core.ComposerModelOption
 import si.goat.mobile.core.ComposerSelection
+import si.goat.mobile.ui.theme.GoatTokens
 import java.io.File
 
 /**
@@ -82,9 +84,9 @@ class OptionAModelPickerTest {
     fun commitsOnlyAChangedDraftWhenTheSheetCloses() {
         val state = ModelPickerState.open(initial)
         assertNull("an untouched sheet commits nothing", state.committedSelection())
-        val changed = state.chooseEffort("Max")
+        val changed = state.chooseEffort("Max", sonnet)
         assertEquals(initial.copy(effort = "Max"), changed.committedSelection())
-        assertNull("changing back to the original commits nothing", changed.chooseEffort("High").committedSelection())
+        assertNull("changing back to the original commits nothing", changed.chooseEffort("High", sonnet).committedSelection())
         val modeChanged = state.chooseMode("Plan")
         assertEquals("Plan", modeChanged.committedSelection()?.mode)
     }
@@ -186,6 +188,117 @@ class OptionAModelPickerTest {
         assertFalse("composer chip is borderless (INV-03)", chipBody.contains("BorderStroke"))
         assertTrue("composer chip keeps the 48dp target", chipBody.contains("GoatTokens.MinTouchTarget"))
         assertFalse("the bar no longer uses the outlined button chip", components.contains("OutlinedButton("))
+    }
+
+    @Test
+    fun selectedModelRowFillKeepsControlContrastAgainstTheCard() {
+        listOf(GoatTokens.LightColors, GoatTokens.DarkColors).forEach { palette ->
+            val selected = modelRowColors(ModelPickerState.rowMarking(sonnet, initial), palette)
+            assertTrue("selected fill vs card", contrast(selected.container, palette.card) >= 3.0)
+            assertTrue("selected title ink", contrast(selected.content, selected.container) >= 4.5)
+            assertTrue("selected subtitle ink", contrast(selected.secondaryContent, selected.container) >= 4.5)
+            val resting = modelRowColors(ModelPickerState.rowMarking(astra, initial), palette)
+            assertEquals(Color.Transparent, resting.container)
+            assertTrue(contrast(resting.secondaryContent, palette.card) >= 4.5)
+        }
+    }
+
+    @Test
+    fun effortRailMapsDragAndTapPositionsToDiscreteSteps() {
+        val width = 300f
+        assertEquals(0, ModelPickerState.effortIndexAt(0f, width, 3))
+        assertEquals(0, ModelPickerState.effortIndexAt(99f, width, 3))
+        assertEquals(1, ModelPickerState.effortIndexAt(100f, width, 3))
+        assertEquals(2, ModelPickerState.effortIndexAt(299f, width, 3))
+        assertEquals("dragging past the rim clamps to the top step", 2, ModelPickerState.effortIndexAt(420f, width, 3))
+        assertEquals("dragging past the start clamps to the first step", 0, ModelPickerState.effortIndexAt(-12f, width, 3))
+        assertEquals(-1, ModelPickerState.effortIndexAt(10f, width, 0))
+
+        // A drag from left to right crosses every stop once, in order.
+        val visited = listOf(5f, 60f, 120f, 180f, 240f, 295f)
+            .map { ModelPickerState.effortIndexAt(it, width, 3) }
+            .fold(mutableListOf<Int>()) { acc, index -> if (acc.lastOrNull() != index) acc += index; acc }
+        assertEquals(listOf(0, 1, 2), visited)
+
+        var state = ModelPickerState.open(initial)
+        visited.forEach { index -> state = state.chooseEffort(ModelPickerState.effortSteps(sonnet)[index], sonnet) }
+        assertEquals("Max", state.draft.effort)
+    }
+
+    @Test
+    fun effortRailAccessibilityAdjustmentClampsToSteps() {
+        assertEquals(1, ModelPickerState.effortIndexForProgress(1.4f, 3))
+        assertEquals(2, ModelPickerState.effortIndexForProgress(1.6f, 3))
+        assertEquals(2, ModelPickerState.effortIndexForProgress(9f, 3))
+        assertEquals(0, ModelPickerState.effortIndexForProgress(-1f, 3))
+        assertEquals(-1, ModelPickerState.effortIndexForProgress(0f, 0))
+    }
+
+    @Test
+    fun persistentOfferedOnlyAsEffortStaysReachableAndClearsOnAnEffortStep() {
+        val effortOnly = astra.copy(modes = listOf("Standard", "Fast"))
+        assertEquals(PersistenceSource.EFFORT, ModelPickerState.persistenceSource(effortOnly))
+        assertEquals(
+            listOf("Standard", "Fast", "Persistent"),
+            ModelPickerState.optionEntries(effortOnly).map { it.label },
+        )
+        val start = ModelPickerState.open(initial).chooseModel(effortOnly)
+        val on = start.togglePersistent(effortOnly)
+        assertEquals("Persistent", on.draft.effort)
+        assertEquals("Persistent", ModelPickerState.optionsSummary(on.draft, effortOnly))
+        assertTrue(composerChipIndicators(on.draft, effortOnly).persistent)
+
+        val off = on.chooseEffort("Medium", effortOnly)
+        assertFalse(ModelPickerState.isPersistent(off.draft))
+        assertEquals("Medium", composerChipIndicators(off.draft, effortOnly).effortLabel)
+        assertEquals("toggling off returns to a rail step", "High", on.togglePersistent(effortOnly).draft.effort)
+    }
+
+    @Test
+    fun persistentOfferedAsModeClearsWhenAnOrdinaryEffortIsChosen() {
+        val modeOnly = astra.copy(efforts = listOf("Medium", "High", "Extra High"))
+        assertEquals(PersistenceSource.MODE, ModelPickerState.persistenceSource(modeOnly))
+        val start = ModelPickerState.open(initial).chooseModel(modeOnly)
+        val on = start.togglePersistent(modeOnly)
+        assertEquals("Persistent", on.draft.mode)
+        assertNull(composerChipIndicators(on.draft, modeOnly).effortLabel)
+
+        val off = on.chooseEffort("Extra High", modeOnly)
+        assertEquals("leaving Persistent returns to the default mode", "Standard", off.draft.mode)
+        val chip = composerChipIndicators(off.draft, modeOnly)
+        assertFalse(chip.persistent)
+        assertEquals("Extra High", chip.effortLabel)
+        assertEquals("Standard", on.togglePersistent(modeOnly).draft.mode)
+        assertEquals(PersistenceSource.NONE, ModelPickerState.persistenceSource(sonnet))
+        assertTrue(ModelPickerState.optionEntries(sonnet).none { it.persistent })
+    }
+
+    @Test
+    fun sheetSourceDragsTheRailClosesOnFailedCommitAndScrollsStageOne() {
+        val sheets = source("ThreadComposerSheets.kt")
+        val rail = functionBody(sheets, "private fun EffortRail(")
+        assertTrue("rail drags across stops", rail.contains("detectHorizontalDragGestures"))
+        assertTrue("rail is adjustable by TalkBack", rail.contains("setProgress") && rail.contains("progressBarRangeInfo"))
+        assertFalse("rail is one slider, not per-step radio buttons", rail.contains("Role.RadioButton"))
+        val sheet = functionBody(sheets, "internal fun ComposerModelPickerSheet(")
+        assertTrue("finish always dismisses, even when the commit fails", Regex("""committedSelection\(\)\?\.let\(onSelect\)\s*\n\s*onDismiss\(\)""").containsMatchIn(sheet))
+        assertTrue("Back hides first and finishes only once hidden", sheet.contains("if (!sheetState.isVisible) finish()"))
+        val stageOne = functionBody(sheets, "private fun PickerEffortStage(")
+        assertTrue("Stage 1 scrolls in short windows", stageOne.contains("verticalScroll("))
+    }
+
+    private fun channel(value: Float): Double {
+        val c = value.toDouble()
+        return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+
+    private fun luminance(color: Color): Double =
+        0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
+
+    private fun contrast(a: Color, b: Color): Double {
+        val la = luminance(a)
+        val lb = luminance(b)
+        return (maxOf(la, lb) + 0.05) / (minOf(la, lb) + 0.05)
     }
 
     private fun source(name: String): String {

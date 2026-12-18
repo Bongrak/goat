@@ -20,6 +20,9 @@ class ForbiddenGlyphGuardTest {
         "MagicWand icon" to Regex("""MagicWand""", RegexOption.IGNORE_CASE),
         "AutoFix (magic wand) icon" to Regex("""\bAutoFix\w*"""),
         "Rocket icon" to Regex("""\bIcons\.\w+\.Rocket\w*"""),
+        "Forbidden icon import (also catches aliased imports)" to Regex(
+            """^\s*import\s+androidx\.compose\.material\.icons\.[\w.]*\.(Rocket|AutoAwesome|AutoFix|Sparkle|MagicWand)\w*""",
+        ),
         "AI-slop emoji" to Regex("\u2728|\uD83D\uDE80|\uD83E\uDDE0|\uD83D\uDC7B"),
         "legacy #181818 dark canvas color" to Regex("""0x[fF]{2}181818\b"""),
     )
@@ -52,6 +55,7 @@ class ForbiddenGlyphGuardTest {
             "val SparkleIcon = 1",
             "Icons.Outlined.AutoFixHigh",
             "Icons.Rounded.RocketLaunch",
+            "import androidx.compose.material.icons.rounded.RocketLaunch as LaunchIcon",
             "Text(\"\u2728 New\")",
             "Text(\"\uD83D\uDE80 Launch\")",
             "val DarkScreen = Color(0xFF181818)",

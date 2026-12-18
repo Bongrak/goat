@@ -61,20 +61,28 @@ the new porcelain well or subtle surface (`#B45309` 4.45:1 on `#F1F2F4`, `#05966
 ### Option A picker (`ThreadComposerSheets.kt`, `ThreadComposerComponents.kt`)
 
 - One `ModalBottomSheet`, two stages driven by the pure `ModelPickerState`:
-  - Stage 1: model hero row (provider mark, model name, provider, chevron), a full-bodied discrete effort rail
-    (recessed `groupedCard` track, ink fill that reaches the rim at the top step, 48dp tall, radio semantics), and
-    one flat `Options` row with a dropdown of the model's modes. The row shows nothing at the default mode and shows
-    the bolt, the infinity glyph or the mode name otherwise. A model without effort levels keeps the rail's height
-    and says so inside it.
+  - Stage 1 (vertically scrollable for short windows and large fonts): model hero row (provider mark, model name,
+    provider, chevron), a full-bodied effort slider (recessed `groupedCard` track, ink fill that reaches the rim at
+    the top step, 48dp tall) that snaps to discrete steps on tap and horizontal drag, with a haptic tick per step and
+    TalkBack slider semantics (`progressBarRangeInfo` and `setProgress`), and one flat `Options` row with a
+    dropdown of the model's modes plus Persistent when the model offers it. The row shows nothing at the default
+    mode and shows the bolt, the infinity glyph or the mode name otherwise. A model without effort levels keeps the
+    rail's height and says so inside it.
+  - Persistent: a model may offer it as a mode or as an effort. Both are normalized. The options menu offers it
+    whenever the model does, and choosing an ordinary effort step leaves Persistent in either case (as RN
+    `ThreadSettingsControls.tsx` does).
   - Stage 2: back button, search field, and models grouped by provider in a fixed-height list (360dp, so filtering
-    never resizes the sheet). The selected row has the neutral selected fill only, with no checkmark and no border.
+    never resizes the sheet). The selected row is filled with the primary ink and uses on-primary text, with no
+    checkmark and no border, so the only selection mark keeps >= 3:1 against the card (light 19.4:1, dark 15.6:1).
     Tapping a model returns to Stage 1.
 - Back: the sheet sets `shouldDismissOnBackPress = false` and owns Back with `BackHandler`. On Stage 2 Back folds to
   Stage 1. On Stage 1 Back hides the sheet. Material 3 1.3.1 registers its own platform back callback on API 33+
   that would otherwise close the sheet before a `BackHandler` runs.
 - Commit: `ThreadViewModel.updateComposerSelection` closes the sheet on every commit, and that file is outside this
   lane. The sheet therefore edits a draft and commits it once when it closes (swipe, scrim, Back on Stage 1).
-  Nothing is committed when the draft equals the original.
+  Nothing is committed when the draft equals the original. Closing always calls the dismiss callback as well, so a
+  failed commit shows its error in the thread and never leaves a hidden sheet composed. Back on Stage 1 finishes
+  only once the hide animation has actually hidden the sheet.
 - Composer chip: a borderless 48dp chip with one fused phrase, `[bolt] [provider mark] [model] [effort or infinity]`,
   plus a non-default mode name such as `Plan`. Standard and the model's default mode show nothing extra.
 - Provider marks: the ClaudeAI and OpenAI paths from `packages/provider-icons/src/Icons.tsx` (verbatim), built as
@@ -94,12 +102,21 @@ in parallel dex merging. No project file was changed for either.
     and `0xFF181818` hits).
   - `OptionAModelPickerTest` against the base composer files: does not compile (`ModelPickerState`,
     `ModelPickerStage`, `composerChipIndicators` are unresolved).
-- Green: `./gradlew :app:testDebugUnitTest :app:assembleDebug`, which runs 114 tests in each of the preview, dev
-  and production flavors (342 in total) with 0 failures.
-- `./gradlew :app:assembleRelease`: preview and dev release built. Production release needs an explicit version
-  code, so it was built locally with `-PgoatMobileVersionCode=2099999999`. All three are unsigned APKs.
+- Green on the review-fix commit: `./gradlew :app:testDebugUnitTest :app:assembleDebug
+  :app:assembleRelease` runs 120 tests in each of the preview, dev and production flavors (360 in total) with 0
+  failures and builds all six APKs. Production release needs an explicit version code, so the release build used a
+  local `-PgoatMobileVersionCode=2099999999`. Release APKs are unsigned.
+- Independent review round 1 (Codex `gpt-6.3-astra`, high, read-only): FAIL with 0 P0 and 2 P1. The selected model
+  fill was 1.28:1 (light) and 1.29:1 (dark) against the card, and the effort rail was tap-only per-step radio
+  buttons. Both are fixed above, along with three P2s (failed commit stranding the sheet, Persistent reachability,
+  Stage 1 overflow) and one P3 (aliased forbidden icon imports now fail the guard). The new tests do not compile
+  against the round 1 code (`modelRowColors`, `effortIndexAt`, two-argument `chooseEffort` are missing).
+- Not done from the review, recorded for a follow-up: RN's Stage 2 provider dock, scrolling to the active model and
+  pinned effort controls, and descriptor-driven speed and favorites. They need catalog fields that `core/` does not
+  expose yet.
 - Emulator (`goat-dev`, Android 15, preview debug APK, driven with Phone Use): the new dark palette renders on
   Threads (`#0B0B0D` well, `#141418` cards).
-- NOT RUN: live check of Stage 2 Back folding and the picker screens on the emulator. Phone Use control was paused
-  (`control_paused`) before the thread screen was reached.
+- NOT RUN: live check of Stage 2 Back folding, the effort drag and the picker screens on the emulator. Phone Use
+  control was paused (`control_paused`) before the thread screen was reached, and the emulator was then shut down
+  from outside this task. It was not restarted against that takeover.
 - NOT RUN: light theme on a device, physical Android hardware, and TalkBack.

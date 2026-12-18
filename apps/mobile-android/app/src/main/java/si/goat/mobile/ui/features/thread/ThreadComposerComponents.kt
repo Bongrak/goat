@@ -485,8 +485,12 @@ internal fun ComposerProviderMark(
     modelId: String,
     size: Dp,
     modifier: Modifier = Modifier,
+    inkTint: Color = Color.Unspecified,
 ) {
     val colors = GoatTheme.colors
+    // inkTint recolors the monochrome marks on a selected (ink-filled) row; brand marks keep their fill.
+    val ink = if (inkTint == Color.Unspecified) colors.foreground else inkTint
+    val neutral = if (inkTint == Color.Unspecified) colors.foregroundMuted else inkTint
     when (composerProviderGlyph(provider, modelId)) {
         ComposerProviderGlyph.ANTHROPIC -> Icon(
             imageVector = ComposerProviderMarks.Claude,
@@ -497,13 +501,13 @@ internal fun ComposerProviderMark(
         ComposerProviderGlyph.OPENAI -> Icon(
             imageVector = ComposerProviderMarks.OpenAi,
             contentDescription = null,
-            tint = colors.foreground,
+            tint = ink,
             modifier = modifier.size(size),
         )
         ComposerProviderGlyph.NEUTRAL -> Icon(
             imageVector = Icons.Outlined.Hexagon,
             contentDescription = null,
-            tint = colors.foregroundMuted,
+            tint = neutral,
             modifier = modifier.size(size),
         )
     }
