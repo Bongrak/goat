@@ -38,8 +38,8 @@ Environment: Linux build host, Temurin 17 from the Gradle JDK cache as `JAVA_HOM
 |---|---|---|---|
 | `:app:testPreviewDebugUnitTest` | 247 | 0 | 0 |
 | `:app:testPreviewReleaseUnitTest` | 247 | 0 | 0 |
-| `:app:testDevDebugUnitTest` (before the demo commit) | 244 | 0 | 0 |
-| `:app:testProductionDebugUnitTest` (before the demo commit) | 244 | 0 | 0 |
+| `:app:testDevDebugUnitTest` | 247 | 0 | 0 |
+| `:app:testProductionDebugUnitTest` | 247 | 0 | 0 |
 
 `:app:assemblePreviewDebug`, `:app:assemblePreviewRelease` and `:app:verifyPreviewReleaseExcludesDemoLaunch` succeeded.
 
@@ -56,5 +56,4 @@ Environment: Linux build host, Temurin 17 from the Gradle JDK cache as `JAVA_HOM
 - The core tabs carry the same class of invented UI as the iOS audit found (Threads "Grouped / Flat / Owned agents
   only" and status pills, Inbox buckets "Needs You / Running / Unread Done / Snoozed").
 
-NOT RUN: `:app:testDevDebugUnitTest` and `:app:testProductionDebugUnitTest` after the demo launch commit (the change
-adds no flavor-specific code); TalkBack walkthrough; foldable and tablet emulator captures.
+NOT RUN: TalkBack walkthrough; foldable and tablet emulator captures.
