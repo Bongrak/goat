@@ -76,13 +76,12 @@ public final class InboxViewModel {
 
         var sourceMachineIDs = Set<String>()
         for segment in segments {
-            let byID = machines.filter { $0.id == segment }.map(\.id)
-            if !byID.isEmpty {
-                sourceMachineIDs.formUnion(byID)
-            } else {
-                let byName = machines.filter { $0.name == segment }.map(\.id)
-                sourceMachineIDs.formUnion(byName)
-            }
+            // sourceLabel carries display text, so union every machine whose id OR name equals the segment
+            // (preserving mixed ID+name collisions such as id="mac-studio" vs id="paired-mac-studio", name="mac-studio").
+            let matched = machines
+                .filter { $0.id == segment || $0.name == segment }
+                .map(\.id)
+            sourceMachineIDs.formUnion(matched)
         }
 
         var linkedMachineIDs = Set<String>()

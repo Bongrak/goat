@@ -430,6 +430,28 @@ final class Wave10ARNExactCloneTests: XCTestCase {
                 XCTFail("Disjoint source 'Third' against linked hosts {env-a, env-b} must be ambiguous")
             }
         }
+
+        // Mixed ID + display-name collision: id="mac-studio" (name="mac-studio") vs id="paired-mac-studio" (name="mac-studio")
+        let studioPrimary = MachineSummary(id: "mac-studio", name: "mac-studio", transportLabel: "Direct LAN", status: .online, activeThreadCount: 1)
+        let studioPaired = MachineSummary(id: "paired-mac-studio", name: "mac-studio", transportLabel: "Pen Relay", status: .online, activeThreadCount: 1)
+        let tPrimary = ThreadSummary(id: "thr-mixed", title: "P", projectName: "goat", machineName: "mac-studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "mac-studio")
+        let tPaired = ThreadSummary(id: "thr-mixed", title: "Q", projectName: "goat", machineName: "mac-studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "paired-mac-studio")
+        let mixedItem = InboxDecisionItem(id: "dec-mixed", threadID: "thr-mixed", kind: .approval, title: "Mixed collision", summary: "Verify", sourceLabel: "GOAT · mac-studio", ageLabel: "1m", requiresBiometricApproval: false, bucket: .needsYou)
+
+        for machinesOrder in [[studioPrimary, studioPaired], [studioPaired, studioPrimary]] {
+            for threadsOrder in [[tPrimary, tPaired], [tPaired, tPrimary]] {
+                let snap = WorkspaceSnapshot(accountInitials: "J", activeMachine: machinesOrder[0], machines: machinesOrder, bots: [], threads: threadsOrder, inboxItems: [mixedItem], librarySections: [])
+                XCTAssertNil(inboxVM.resolvedMachineID(for: mixedItem, in: snap), "Mixed ID+name collision must be ambiguous across all 4 permutations")
+                if case .ambiguous = inboxVM.resolveThreadOpen(for: mixedItem, in: snap) {} else {
+                    XCTFail("Mixed ID+name collision must return .ambiguous across all 4 permutations")
+                }
+                inboxVM.selectedMachineID = "mac-studio"
+                XCTAssertEqual(inboxVM.filteredItems(from: [mixedItem], in: snap), [])
+                inboxVM.selectedMachineID = "paired-mac-studio"
+                XCTAssertEqual(inboxVM.filteredItems(from: [mixedItem], in: snap), [])
+                inboxVM.selectedMachineID = nil
+            }
+        }
     }
 
     // MARK: - 4. Visual Verification Snapshot Generator (8 PNGs: 4 Tabs x Light/Dark @ 393x852pt 2x)
