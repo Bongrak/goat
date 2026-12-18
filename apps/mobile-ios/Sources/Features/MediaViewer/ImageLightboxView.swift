@@ -32,21 +32,15 @@ public struct LightboxMediaItem: Identifiable, Sendable, Equatable, Hashable {
         self.shareURL = shareURL
     }
 
-    /// Shareable URL used by the single-bar top chrome Share action.
-    /// Prefers an explicit `shareURL`. When `imageData` is present without an explicit `shareURL`,
-    /// returns `nil` so the viewer shares the decoded local image bytes rather than a potentially
-    /// internal or authenticated `imageURL`.
+    /// Explicit shareable URL used by the single-bar top chrome Share action.
+    /// Never falls back to raw `imageURL` (which may carry pre-signed or authenticated tokens).
     public var effectiveShareURL: URL? {
-        if let shareURL {
-            return shareURL
-        }
-        guard imageData == nil, let imageURL else {
+        guard let shareURL,
+              let scheme = shareURL.scheme?.lowercased(),
+              scheme == "https" || scheme == "file" else {
             return nil
         }
-        guard let scheme = imageURL.scheme?.lowercased(), scheme == "https" || scheme == "file" else {
-            return nil
-        }
-        return imageURL
+        return shareURL
     }
 }
 
@@ -115,11 +109,13 @@ public enum ImageLightboxPhysics {
         return min(max(0, index), count - 1)
     }
 
-    /// Clamps pan offset to the zoomed image bounds within `viewportSize`.
+    /// Clamps pan offset to the zoomed fitted-content bounds within `viewportSize`.
+    /// When `fittedContentSize` is omitted, falls back to `viewportSize`.
     public static func clampedPanOffset(
         _ rawOffset: CGSize,
         zoomScale: CGFloat,
-        viewportSize: CGSize
+        viewportSize: CGSize,
+        fittedContentSize: CGSize? = nil
     ) -> CGSize {
         let scale = clampedZoomScale(zoomScale)
         guard scale > minZoomScale + zoomResetEpsilon,
@@ -129,12 +125,25 @@ public enum ImageLightboxPhysics {
               rawOffset.height.isFinite else {
             return .zero
         }
-        let maxX = (viewportSize.width * (scale - 1.0)) * 0.5
-        let maxY = (viewportSize.height * (scale - 1.0)) * 0.5
+        let content = fittedContentSize ?? viewportSize
+        let scaledWidth = max(0, content.width) * scale
+        let scaledHeight = max(0, content.height) * scale
+        let maxX = max(0, (scaledWidth - viewportSize.width) * 0.5)
+        let maxY = max(0, (scaledHeight - viewportSize.height) * 0.5)
         return CGSize(
             width: min(max(rawOffset.width, -maxX), maxX),
             height: min(max(rawOffset.height, -maxY), maxY)
         )
+    }
+
+    /// Computes aspect-fit dimensions of an image inside `viewportSize`.
+    public static func aspectFitSize(imageSize: CGSize, in viewportSize: CGSize) -> CGSize {
+        guard imageSize.width > 0, imageSize.height > 0,
+              viewportSize.width > 0, viewportSize.height > 0 else {
+            return viewportSize
+        }
+        let ratio = min(viewportSize.width / imageSize.width, viewportSize.height / imageSize.height)
+        return CGSize(width: imageSize.width * ratio, height: imageSize.height * ratio)
     }
 }
 
@@ -308,6 +317,7 @@ public struct GoatMediaViewer: View {
     @State private var isPinching: Bool = false
     @State private var isPanning: Bool = false
     @State private var isVerticalDismissDragging: Bool = false
+    @State private var isHorizontalPagingDrag: Bool = false
     @GestureState private var isPinchGestureActive: Bool = false
     @GestureState private var isDragGestureActive: Bool = false
     @State private var retryNonce: Int = 0
@@ -367,6 +377,9 @@ public struct GoatMediaViewer: View {
                 withAnimation(settleAnimation) {
                     state.updateVerticalDrag(0)
                 }
+            }
+            if !active && isHorizontalPagingDrag {
+                isHorizontalPagingDrag = false
             }
             if !active && isPanning {
                 isPanning = false
@@ -612,6 +625,7 @@ public struct GoatMediaViewer: View {
                                 isVerticalDismissDragging = false
                                 state.updateVerticalDrag(0)
                             }
+                            isHorizontalPagingDrag = false
                             if !isPanning {
                                 isPanning = true
                                 gestureBasePan = state.panOffset
@@ -621,12 +635,20 @@ public struct GoatMediaViewer: View {
                                 baseOffset: gestureBasePan,
                                 viewportSize: viewportSize
                             )
-                        } else if isVerticalDismissDragging || abs(value.translation.height) > abs(value.translation.width) {
-                            isVerticalDismissDragging = true
+                        } else if !isHorizontalPagingDrag {
+                            if !isVerticalDismissDragging {
+                                if abs(value.translation.height) > abs(value.translation.width) {
+                                    isVerticalDismissDragging = true
+                                } else {
+                                    isHorizontalPagingDrag = true
+                                    return
+                                }
+                            }
                             state.updateVerticalDrag(value.translation.height)
                         }
                     }
                     .onEnded { value in
+                        isHorizontalPagingDrag = false
                         if isPanning {
                             isPanning = false
                             gestureBasePan = state.panOffset

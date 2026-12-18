@@ -64,8 +64,13 @@ public enum QRPairingValidationResult: Sendable, Equatable {
 ///   messages, summaries, descriptions, or deduplication keys.
 public enum QRPairingPayloadValidator {
     public static let maxPayloadUTF8Bytes: Int = 4_096
-    public static let minPenPayloadLength: Int = 8
-    public static let maxPenPayloadLength: Int = 512
+    /// Pen QR binary wire bounds synced to `packages/pen-protocol/src/client/pairing.ts`.
+    public static let penEnvelopeMinBytes: Int = 88
+    public static let penEnvelopeV1MaxBytes: Int = 216
+    public static let penEnvelopeV2MaxBytes: Int = 293
+    public static let penEnvelopeMaxDirectAddresses: Int = 4
+    private static let penEnvelopeHeaderBytes: Int = 86
+    private static let penBase64URLMaxChars: Int = ((penEnvelopeV2MaxBytes * 4) + 2) / 3
 
     public static let defaultAllowedSchemes: Set<String> = [
         "goat",
@@ -177,7 +182,9 @@ public enum QRPairingPayloadValidator {
     ) -> QRPairingValidationResult {
         let host = (components.host ?? "").lowercased()
         let path = components.path
-        let isPairAction = host == "pair" || (host.isEmpty && path.lowercased().hasPrefix("/pair"))
+        let loweredPath = path.lowercased()
+        let isPairAction = host == "pair"
+            || (host.isEmpty && (loweredPath == "/pair" || loweredPath.hasPrefix("/pair/")))
         guard isPairAction else {
             return .invalid(reason: "QR code is not a GOAT 2 pairing link.")
         }
@@ -191,12 +198,19 @@ public enum QRPairingPayloadValidator {
 
         // Strict Pen QR contract (matching packages/pen-protocol/src/client/pairing.ts):
         // when `?pen=` is used on a GOAT custom scheme, forbid extra query params, extra path segments, or fragments.
-        if penValue != nil {
+        var parsedPenRoute: PairingRoutePreview?
+        if let penValue {
             let normalizedPath = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             let validPenPath = (host == "pair" && normalizedPath.isEmpty)
                 || (host.isEmpty && normalizedPath.lowercased() == "pair")
             guard validPenPath, queryItems.count == 1, components.fragment == nil else {
                 return .invalid(reason: "Pen pairing QR link contains unexpected extra parameters or path segments.")
+            }
+            switch decodeAndValidatePenEnvelope(penValue) {
+            case .success(let decoded):
+                parsedPenRoute = decoded.routePreview
+            case .failure(let error):
+                return .invalid(reason: error.reason)
             }
         }
 
@@ -225,6 +239,8 @@ public enum QRPairingPayloadValidator {
             }
         } else if pathSegments.count == 2 && pathSegments[0].lowercased() == "pair" {
             pathHostTarget = pathSegments[1]
+        } else if pathSegments.count > 2 {
+            return .invalid(reason: "Pairing QR link contains an unexpected path.")
         } else {
             pathHostTarget = nil
         }
@@ -238,7 +254,7 @@ public enum QRPairingPayloadValidator {
         }
 
         let routeHost = hostParam ?? pathHostTarget
-        let routePreview = inferStrictRoute(forEndpointHost: routeHost)
+        let routePreview = parsedPenRoute ?? inferStrictRoute(forEndpointHost: routeHost)
         let canonicalKey = penValue.map { "pen:\($0)" } ?? trimmed
 
         return .valid(
@@ -290,8 +306,18 @@ public enum QRPairingPayloadValidator {
         }
 
         let penValue = queryItemValue(named: "pen", in: queryItems)
+        var parsedPenRoute: PairingRoutePreview?
+        if let penValue {
+            switch decodeAndValidatePenEnvelope(penValue) {
+            case .success(let decoded):
+                parsedPenRoute = decoded.routePreview
+            case .failure(let error):
+                return .invalid(reason: error.reason)
+            }
+        }
+
         let routeHostHint = components.port.map { "\(host):\($0)" } ?? host
-        let routePreview = inferStrictRoute(forEndpointHost: routeHostHint)
+        let routePreview = parsedPenRoute ?? inferStrictRoute(forEndpointHost: routeHostHint)
         let canonicalKey = penValue.map { "pen:\($0)" } ?? trimmed
 
         return .valid(
@@ -332,13 +358,200 @@ public enum QRPairingPayloadValidator {
             }
             if key == "pen" {
                 let isBase64URL = value.unicodeScalars.allSatisfy { base64URLCharacters.contains($0) }
-                let validLength = value.count >= minPenPayloadLength
-                    && value.count <= maxPenPayloadLength
-                    && (value.count % 4 != 1)
+                let validLength = value.count <= penBase64URLMaxChars && (value.count % 4 != 1)
                 if !isBase64URL || !validLength {
                     return "Pairing QR payload contains an invalid Pen invite payload."
                 }
             }
+        }
+        return nil
+    }
+
+    private struct PenEnvelopeValidationFailure: Error {
+        let reason: String
+    }
+
+    private struct DecodedPenEnvelopeSummary {
+        let routePreview: PairingRoutePreview
+    }
+
+    /// Decodes and validates a Pen pairing binary envelope against `packages/pen-protocol/src/client/pairing.ts:273-364`.
+    private static func decodeAndValidatePenEnvelope(
+        _ base64URL: String
+    ) -> Result<DecodedPenEnvelopeSummary, PenEnvelopeValidationFailure> {
+        guard let data = decodeUnpaddedBase64URL(base64URL) else {
+            return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR payload is not valid base64url."))
+        }
+        let bytes = Array(data)
+        guard bytes.count >= penEnvelopeMinBytes, bytes.count <= penEnvelopeV2MaxBytes else {
+            return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR envelope must be 88 to 293 bytes."))
+        }
+
+        let version = bytes[0]
+        guard version == 1 || version == 2 else {
+            return .failure(PenEnvelopeValidationFailure(reason: "Unsupported pairing QR version."))
+        }
+        if version == 1 && bytes.count > penEnvelopeV1MaxBytes {
+            return .failure(PenEnvelopeValidationFailure(reason: "Version 1 pairing QR envelope exceeds 216 bytes."))
+        }
+
+        // Bytes 17..<49: 32-byte server Noise static public key (must not be all zeros).
+        let serverNoisePub = bytes[17..<49]
+        guard !serverNoisePub.allSatisfy({ $0 == 0 }) else {
+            return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR carries a zero server key."))
+        }
+
+        let relayCount = Int(bytes[85])
+        guard relayCount <= 2, !(version == 1 && relayCount < 1) else {
+            return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR has an invalid relay count."))
+        }
+
+        var at = penEnvelopeHeaderBytes
+        var seenRelays: Set<String> = []
+        for _ in 0..<relayCount {
+            guard at < bytes.count else {
+                return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR ends inside relay list."))
+            }
+            let length = Int(bytes[at])
+            guard (1...64).contains(length), at + 1 + length <= bytes.count else {
+                return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR contains an invalid relay length."))
+            }
+            let rawSlice = bytes[(at + 1)..<(at + 1 + length)]
+            at += 1 + length
+            guard rawSlice.allSatisfy({ (0x21...0x7E).contains($0) }),
+                  let relayText = String(bytes: rawSlice, encoding: .ascii),
+                  let normalizedOrigin = normalizedPenRelayOrigin(relayText) else {
+                return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR contains an invalid relay URL."))
+            }
+            guard seenRelays.insert(normalizedOrigin).inserted else {
+                return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR names a duplicate relay."))
+            }
+        }
+
+        var directHasTailscale = false
+        var directHasLAN = false
+        if version == 2 {
+            guard at < bytes.count else {
+                return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR ends before direct address count."))
+            }
+            let directCount = Int(bytes[at])
+            at += 1
+            guard directCount <= penEnvelopeMaxDirectAddresses else {
+                return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR exceeds maximum direct addresses."))
+            }
+            guard relayCount > 0 || directCount > 0 else {
+                return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR names neither relays nor direct addresses."))
+            }
+
+            var seenDirect: Set<String> = []
+            for _ in 0..<directCount {
+                guard at < bytes.count else {
+                    return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR ends inside direct address."))
+                }
+                let family = bytes[at]
+                guard family == 4 || family == 6 else {
+                    return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR direct address has invalid IP family."))
+                }
+                let addrLength = family == 4 ? 4 : 16
+                guard at + 1 + addrLength + 2 <= bytes.count else {
+                    return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR ends inside direct address."))
+                }
+                let ipBytes = Array(bytes[(at + 1)..<(at + 1 + addrLength)])
+                let port = (UInt16(bytes[at + 1 + addrLength]) << 8) | UInt16(bytes[at + 1 + addrLength + 1])
+                at += 1 + addrLength + 2
+                guard port > 0 else {
+                    return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR direct address has port 0."))
+                }
+                guard let routeClass = classifyAllowedPenDirectIP(family: family, bytes: ipBytes) else {
+                    return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR direct address is not a private or Tailscale IP."))
+                }
+                let directKey = "\(family):\(ipBytes.map { String(format: "%02x", $0) }.joined()):\(port)"
+                guard seenDirect.insert(directKey).inserted else {
+                    return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR names a duplicate direct address."))
+                }
+                if routeClass == .tailscaleDirect {
+                    directHasTailscale = true
+                } else {
+                    directHasLAN = true
+                }
+            }
+        }
+
+        guard at == bytes.count else {
+            return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR contains unexpected trailing bytes."))
+        }
+
+        let routePreview: PairingRoutePreview
+        if directHasTailscale {
+            routePreview = PairingRoutePreview(
+                routeKind: .tailscaleDirect,
+                detailText: "Direct encrypted peer route over Tailscale"
+            )
+        } else if directHasLAN {
+            routePreview = PairingRoutePreview(
+                routeKind: .directLAN,
+                detailText: "Low-latency local network route"
+            )
+        } else {
+            routePreview = PairingRoutePreview(
+                routeKind: .penRelay,
+                detailText: "End-to-end encrypted Pen 2 relay fallback"
+            )
+        }
+        return .success(DecodedPenEnvelopeSummary(routePreview: routePreview))
+    }
+
+    private static func decodeUnpaddedBase64URL(_ text: String) -> Data? {
+        guard !text.isEmpty, text.count % 4 != 1 else { return nil }
+        guard text.unicodeScalars.allSatisfy({ base64URLCharacters.contains($0) }) else { return nil }
+        var standard = text
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let remainder = standard.count % 4
+        if remainder > 0 {
+            standard += String(repeating: "=", count: 4 - remainder)
+        }
+        return Data(base64Encoded: standard)
+    }
+
+    private static func normalizedPenRelayOrigin(_ rawURL: String) -> String? {
+        guard let components = URLComponents(string: rawURL),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "https" || scheme == "wss",
+              let host = components.host?.lowercased(),
+              !host.isEmpty,
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              components.path.isEmpty || components.path == "/" else {
+            return nil
+        }
+        if let port = components.port, port != 443 {
+            return nil
+        }
+        return "wss://\(host)"
+    }
+
+    private static func classifyAllowedPenDirectIP(family: UInt8, bytes: [UInt8]) -> ConnectionRouteKind? {
+        if family == 4 && bytes.count == 4 {
+            let b0 = bytes[0]
+            let b1 = bytes[1]
+            if b0 == 100 && (64...127).contains(b1) {
+                return .tailscaleDirect
+            }
+            if b0 == 10 || (b0 == 192 && b1 == 168) || (b0 == 172 && (16...31).contains(b1)) {
+                return .directLAN
+            }
+            return nil
+        }
+        if family == 6 && bytes.count == 16 {
+            // Unique local IPv6 fc00::/7; Tailscale IPv6 uses fd7a:115c:a1e0::/48.
+            guard (bytes[0] & 0xFE) == 0xFC else { return nil }
+            if bytes[0] == 0xFD && bytes[1] == 0x7A && bytes[2] == 0x11 && bytes[3] == 0x5C && bytes[4] == 0xA1 && bytes[5] == 0xE0 {
+                return .tailscaleDirect
+            }
+            return .directLAN
         }
         return nil
     }
@@ -665,11 +878,16 @@ public struct LiveQRScannerView: View {
     }
 
     public var body: some View {
+        let effectivePermission: QRCameraPermissionState =
+            (permissionState == .authorized && !Self.hasCameraUsageDescription())
+            ? .unavailable
+            : permissionState
+
         VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
-            if showManualFallbackEditor || permissionState == .unavailable {
+            if showManualFallbackEditor || effectivePermission == .unavailable {
                 manualFallbackCard
             } else {
-                switch permissionState {
+                switch effectivePermission {
                 case .authorized:
                     liveScannerCard
                 case .notDetermined:
@@ -1129,7 +1347,8 @@ private struct QRCapturePreviewRepresentable: UIViewRepresentable {
             session.beginConfiguration()
             defer { session.commitConfiguration() }
 
-            guard let device = AVCaptureDevice.default(for: .video),
+            guard LiveQRScannerView.hasCameraUsageDescription(),
+                  let device = AVCaptureDevice.default(for: .video),
                   let input = try? AVCaptureDeviceInput(device: device),
                   session.canAddInput(input) else {
                 return

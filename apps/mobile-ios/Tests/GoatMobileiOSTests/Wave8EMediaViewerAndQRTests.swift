@@ -19,6 +19,53 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         }
     }
 
+    private func encodeBase64URL(_ bytes: [UInt8]) -> String {
+        Data(bytes)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    /// Builds a protocol-valid Pen pairing binary envelope matching `packages/pen-protocol/src/client/pairing.ts`.
+    private func makeValidPenQRPayload(
+        version: UInt8 = 1,
+        relays: [String] = ["wss://158-180-76-7.sslip.io"],
+        directIPv4: [([UInt8], UInt16)] = [],
+        secretSeed: UInt8 = 0x5A,
+        zeroServerKey: Bool = false,
+        trailingGarbage: [UInt8] = []
+    ) -> String {
+        var bytes: [UInt8] = []
+        bytes.append(version) // version
+        bytes.append(contentsOf: (0..<16).map { UInt8(($0 + Int(secretSeed)) & 0xFF) }) // 16-byte nodeId
+        bytes.append(contentsOf: [UInt8](repeating: zeroServerKey ? 0x00 : 0x33, count: 32)) // 32-byte serverNoisePub
+        bytes.append(contentsOf: (0..<32).map { UInt8(($0 ^ Int(secretSeed)) & 0xFF) }) // 32-byte secret
+        // 4-byte expiresAt (big-endian Unix seconds: 1_900_000_000)
+        let expires: UInt32 = 1_900_000_000
+        bytes.append(UInt8((expires >> 24) & 0xFF))
+        bytes.append(UInt8((expires >> 16) & 0xFF))
+        bytes.append(UInt8((expires >> 8) & 0xFF))
+        bytes.append(UInt8(expires & 0xFF))
+        bytes.append(UInt8(relays.count))
+        for relay in relays {
+            let utf8 = Array(relay.utf8)
+            bytes.append(UInt8(utf8.count))
+            bytes.append(contentsOf: utf8)
+        }
+        if version == 2 {
+            bytes.append(UInt8(directIPv4.count))
+            for (ip, port) in directIPv4 {
+                bytes.append(4) // IPv4 family
+                bytes.append(contentsOf: ip)
+                bytes.append(UInt8((port >> 8) & 0xFF))
+                bytes.append(UInt8(port & 0xFF))
+            }
+        }
+        bytes.append(contentsOf: trailingGarbage)
+        return encodeBase64URL(bytes)
+    }
+
     private func makeDraft(
         id: String,
         fileName: String = "photo.jpg",
@@ -136,7 +183,30 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         let maxHeightAt12x = viewport.height * (1.2 - 1.0) * 0.5
         XCTAssertLessThanOrEqual(abs(state.panOffset.height), maxHeightAt12x + 0.01)
 
-        // Share URL resolution prefers explicit shareURL, then local imageData over internal imageURL
+        // Pan clamping respects aspect-fitted content size inside viewport
+        let landscapeFit = ImageLightboxPhysics.aspectFitSize(
+            imageSize: CGSize(width: 1600, height: 800),
+            in: viewport
+        )
+        XCTAssertEqual(landscapeFit.width, 390, accuracy: 0.1)
+        XCTAssertEqual(landscapeFit.height, 195, accuracy: 0.1)
+        let fittedPan = ImageLightboxPhysics.clampedPanOffset(
+            CGSize(width: 500, height: 500),
+            zoomScale: 2.0,
+            viewportSize: viewport,
+            fittedContentSize: landscapeFit
+        )
+        XCTAssertEqual(fittedPan.height, 0, accuracy: 0.01, "Fitted 195pt*2 = 390pt <= 844pt viewport must not pan vertically")
+        XCTAssertEqual(fittedPan.width, 195, accuracy: 0.1)
+
+        // Share URL resolution only exposes explicit shareURL (never falls back to potentially pre-signed imageURL)
+        let urlOnlyItem = LightboxMediaItem(
+            id: "signed-img",
+            accessibilityDescription: "Signed URL image",
+            imageURL: URL(string: "https://internal.host/private/img.png?sig=secret")
+        )
+        XCTAssertNil(urlOnlyItem.effectiveShareURL)
+
         let dataBacked = LightboxMediaItem(
             id: "local-img",
             accessibilityDescription: "Local image",
@@ -237,14 +307,29 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
     // MARK: - 2. QR Pairing Payload Validator, Redaction & Deduplication Tests
 
     func testQRPairingValidatorAcceptsValidGoatAndTrustedHTTPSLinks() {
+        let validPenV1 = makeValidPenQRPayload(version: 1, secretSeed: 0x11)
+        let validPenV2LAN = makeValidPenQRPayload(
+            version: 2,
+            relays: [],
+            directIPv4: [([192, 168, 1, 42], 47021)],
+            secretSeed: 0x22
+        )
+        let validPenV2TS = makeValidPenQRPayload(
+            version: 2,
+            relays: ["wss://158-180-76-7.sslip.io"],
+            directIPv4: [([100, 84, 12, 9], 47021)],
+            secretSeed: 0x33
+        )
+
         let validCases: [(String, String, ConnectionRouteKind)] = [
-            ("goat://pair?pen=AbCdEfGh123456_-", "goat", .penRelay),
-            ("goat2://pair?pen=AbCdEfGh123456_-", "goat2", .penRelay),
-            ("  goat2-dev://pair?pen=devPayload_01-AZ \n", "goat2-dev", .penRelay),
+            ("goat://pair?pen=\(validPenV1)", "goat", .penRelay),
+            ("goat2://pair?pen=\(validPenV1)", "goat2", .penRelay),
+            ("  goat2-dev://pair?pen=\(validPenV2LAN) \n", "goat2-dev", .directLAN),
+            ("goat2://pair?pen=\(validPenV2TS)", "goat2", .tailscaleDirect),
             ("goat2-native://pair?host=192.168.1.42:47021&token=tok_lan_secret_123456", "goat2-native", .directLAN),
             ("goat2-native-dev://pair?host=100.84.12.9:47021&token=tok_ts_secret_987654", "goat2-native-dev", .tailscaleDirect),
             ("goat2-native://pair/mac-studio.local", "goat2-native", .directLAN),
-            ("https://pair.goat.si/pair?pen=AbCdEfGh123456_-", "https", .penRelay),
+            ("https://pair.goat.si/pair?pen=\(validPenV1)", "https", .penRelay),
             ("https://mac-studio.tailnet.ts.net/pair?token=tok_ts_https_secret", "https", .tailscaleDirect),
             ("https://192.168.1.50:47021/pair?token=tok_lan_https_secret", "https", .directLAN),
         ]
@@ -262,6 +347,18 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
     }
 
     func testQRPairingValidatorRejectsArbitraryAndMaliciousURLs() {
+        let validPen = makeValidPenQRPayload(version: 1, secretSeed: 0x44)
+        let sixBytePen = encodeBase64URL([1, 2, 3, 4, 5, 6])
+        let oversized384BytePen = encodeBase64URL([UInt8](repeating: 0x2A, count: 384))
+        let zeroKeyPen = makeValidPenQRPayload(version: 1, secretSeed: 0x45, zeroServerKey: true)
+        let publicIPPen = makeValidPenQRPayload(
+            version: 2,
+            relays: [],
+            directIPv4: [([8, 8, 8, 8], 47021)],
+            secretSeed: 0x46
+        )
+        let trailingBytePen = makeValidPenQRPayload(version: 1, secretSeed: 0x47, trailingGarbage: [0xFF])
+
         let invalidPayloads = [
             "",
             "   \n\t  ",
@@ -270,34 +367,40 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
             "data:text/html,<script>alert(1)</script>",
             "tel:+15551234567",
             "http://192.168.1.42:47021/pair?token=cleartext_not_allowed",
-            "http://pair.goat.si/pair?pen=abc123",
+            "http://pair.goat.si/pair?pen=\(validPen)",
             "https://evil.example/pair?token=stolen_token_123",
             "https://google.com/search?q=goat",
             "https://pair.goat.si/login?token=wrong_path",
             "https://pair.goat.si/pair",
             "https://pair.goat.si/pair?pen=",
-            "https://user:pass@pair.goat.si/pair?pen=abc123",
-            "goat://user:pass@pair?pen=abc123",
+            "https://user:pass@pair.goat.si/pair?pen=\(validPen)",
+            "goat://user:pass@pair?pen=\(validPen)",
             "goat://settings?open=1",
+            "goat2:/pairing-other?code=123456",
+            "goat2:/pairfoo?code=123456",
             "goat2://pair",
             "goat2://pair?pen=",
             "goat2://pair?pen=short",
-            "goat2://pair?pen=abcde",
+            "goat2://pair?pen=\(sixBytePen)",
+            "goat2://pair?pen=\(oversized384BytePen)",
+            "goat2://pair?pen=\(zeroKeyPen)",
+            "goat2://pair?pen=\(publicIPPen)",
+            "goat2://pair?pen=\(trailingBytePen)",
             "goat2://pair?pen=abc+def=",
-            "goat2://pair?pen=AbCdEfGh123456_-&extra=1",
-            "goat2://pair?pen=AbCdEfGh123456_-#frag",
-            "goat2://pair?pen=AbCdEfGh123456_-&pen=ZyXwVuTs987654_-",
+            "goat2://pair?pen=\(validPen)&extra=1",
+            "goat2://pair?pen=\(validPen)#frag",
+            "goat2://pair?pen=\(validPen)&pen=\(validPen)",
             "goat2://pair?token=",
             "goat2://pair?host=192.168.1.42&token=%20%20",
             "https://pair.goat.si/pair?token=aaa&token=bbb",
             "https://pair.goat.si/pair?token=%20",
             "goat2://pair?host=192.168.1.42%0a&token=abc",
             "https://pair.goat.si/pair?token=abc%0d%0a",
-            "t3code://pair?pen=legacy_scheme_rejected",
-            "goat2-beta://pair?pen=unknown_scheme",
+            "t3code://pair?pen=\(validPen)",
+            "goat2-beta://pair?pen=\(validPen)",
             "goat2://pair?pen=abc\ninjected",
             "goat2://pair?pen=" + String(repeating: "a", count: 5000),
-            String(repeating: " ", count: 5000) + "goat2://pair?pen=AbCdEfGh123456_-",
+            String(repeating: " ", count: 5000) + "goat2://pair?pen=\(validPen)",
         ]
 
         for raw in invalidPayloads {
@@ -326,7 +429,7 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
 
     func testQRPairingDiagnosticsAndDescriptionsNeverLeakTokens() {
         let secretToken = "tok_live_SUPERSECRET_99887766"
-        let secretPen = "penInviteSecretPayload_XYZ_9876540"
+        let secretPen = makeValidPenQRPayload(version: 1, secretSeed: 0x77)
         let secretJWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.signature_secret_777"
         let secretFragment = "frag_secret_445566"
         let secretInParamName = "syntheticSecretKeyName_884422"
@@ -378,9 +481,11 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         var scanner = LiveQRScannerState(cooldownInterval: 3.0)
         let t0 = Date(timeIntervalSince1970: 1_765_000_000)
 
-        let qr1 = "goat2://pair?pen=InviteToken_AAA_111"
-        let qr1LegacyScheme = "goat://pair?pen=InviteToken_AAA_111"
-        let qr2 = "goat2://pair?pen=InviteToken_BBB_222"
+        let penA = makeValidPenQRPayload(version: 1, secretSeed: 0xA1)
+        let penB = makeValidPenQRPayload(version: 1, secretSeed: 0xB2)
+        let qr1 = "goat2://pair?pen=\(penA)"
+        let qr1LegacyScheme = "goat://pair?pen=\(penA)"
+        let qr2 = "goat2://pair?pen=\(penB)"
 
         // First valid scan fires once and latches
         if case .accepted(let payload) = scanner.processScannedString(qr1, now: t0) {
@@ -614,16 +719,27 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         XCTAssertLessThanOrEqual(rotatedDraft.pixelHeight, 320)
         XCTAssertGreaterThan(rotatedDraft.pixelHeight, rotatedDraft.pixelWidth, "90-degree EXIF orientation applied")
 
-        // Staging writes a real readable file:// URL and cleans up cleanly on removal
+        // Staging writes unique per-write file:// URLs so deleting one draft never deletes another draft's file
         let stagingDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("wave8e-staging-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: stagingDir) }
 
-        let persisted = try await processor.persistToStaging(rotatedDraft, directory: stagingDir)
-        let persistedURL = try XCTUnwrap(URL(string: persisted.localURI))
-        XCTAssertTrue(persistedURL.isFileURL)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: persistedURL.path))
-        await processor.removeStagedFile(atURI: persisted.localURI)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: persistedURL.path))
+        let persistedFirst = try await processor.persistToStaging(rotatedDraft, directory: stagingDir)
+        let persistedSecond = try await processor.persistToStaging(rotatedDraft, directory: stagingDir)
+        XCTAssertNotEqual(persistedFirst.localURI, persistedSecond.localURI, "Each staging write must get a unique path")
+
+        let firstURL = try XCTUnwrap(URL(string: persistedFirst.localURI))
+        let secondURL = try XCTUnwrap(URL(string: persistedSecond.localURI))
+        XCTAssertTrue(firstURL.isFileURL)
+        XCTAssertTrue(secondURL.isFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secondURL.path))
+
+        await processor.removeStagedFile(atURI: persistedSecond.localURI)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: secondURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstURL.path), "Removing second write must preserve first file")
+
+        await processor.removeStagedFile(atURI: persistedFirst.localURI)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: firstURL.path))
     }
 }

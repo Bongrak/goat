@@ -355,13 +355,15 @@ public actor PhotoAttachmentProcessor {
         )
     }
 
-    /// Writes an admitted draft's compressed bytes to a real `file://` URL inside `directory`.
+    /// Writes an admitted draft's compressed bytes to a unique per-write `file://` URL inside `directory`
+    /// so concurrent or repeated drafts for the same image never collide or delete each other's files.
     public func persistToStaging(
         _ draft: PhotoAttachmentDraft,
         directory: URL
     ) throws -> PhotoAttachmentDraft {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destination = directory.appendingPathComponent("\(draft.id)-\(draft.fileName)")
+        let uniqueSuffix = UUID().uuidString.lowercased()
+        let destination = directory.appendingPathComponent("\(draft.id)-\(uniqueSuffix)-\(draft.fileName)")
         try draft.compressedData.write(to: destination, options: .atomic)
         return PhotoAttachmentDraft(
             id: draft.id,
@@ -439,15 +441,16 @@ public actor PhotoAttachmentProcessor {
             .joined()
         let attachmentID = "photo-\(digest.prefix(16))"
 
+        let uniqueSuffix = UUID().uuidString.lowercased()
         let localURI: String
         if let stagingDirectory {
             try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
-            let destination = stagingDirectory.appendingPathComponent("\(attachmentID)-\(safeFileName)")
+            let destination = stagingDirectory.appendingPathComponent("\(attachmentID)-\(uniqueSuffix)-\(safeFileName)")
             try finalData.write(to: destination, options: .atomic)
             localURI = destination.absoluteString
         } else {
             localURI = Self.defaultStagingDirectory()
-                .appendingPathComponent("\(attachmentID)-\(safeFileName)")
+                .appendingPathComponent("\(attachmentID)-\(uniqueSuffix)-\(safeFileName)")
                 .absoluteString
         }
 
@@ -541,22 +544,23 @@ public struct PhotoAttachmentDraftStripView: View {
         VStack(alignment: .leading, spacing: 4) {
             // Keep the full 44x44pt remove hit target inside the tile bounds so ScrollView never clips it.
             ZStack(alignment: .topTrailing) {
-                Button {
-                    onPreview?(draft)
-                } label: {
-                    thumbnailContent(draft)
-                        .frame(width: 72, height: 72)
-                        .background(palette.groupedCard.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
-                        )
+                if let onPreview {
+                    Button {
+                        onPreview(draft)
+                    } label: {
+                        thumbnailFrame(draft)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 10)
+                    .padding(.trailing, 10)
+                    .accessibilityLabel("Preview \(draft.fileName)")
+                } else {
+                    thumbnailFrame(draft)
+                        .padding(.top, 10)
+                        .padding(.trailing, 10)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(draft.fileName)
                 }
-                .buttonStyle(.plain)
-                .padding(.top, 10)
-                .padding(.trailing, 10)
-                .accessibilityLabel("Preview \(draft.fileName)")
 
                 Button {
                     onRemove(draft.id)
@@ -578,6 +582,17 @@ public struct PhotoAttachmentDraftStripView: View {
                 .lineLimit(1)
         }
         .frame(width: 82, alignment: .leading)
+    }
+
+    private func thumbnailFrame(_ draft: PhotoAttachmentDraft) -> some View {
+        thumbnailContent(draft)
+            .frame(width: 72, height: 72)
+            .background(palette.groupedCard.color)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+            )
     }
 
     @ViewBuilder
@@ -621,6 +636,8 @@ public struct PhotoAttachmentPickerView: View {
     @State private var isProcessing: Bool = false
     @State private var isCameraPresented: Bool = false
     @State private var ownedStagedURIs: Set<String> = []
+    @State private var didCommit: Bool = false
+    @State private var isViewDismissed: Bool = false
     #if canImport(PhotosUI)
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     #endif
@@ -688,6 +705,7 @@ public struct PhotoAttachmentPickerView: View {
                 isFullWidth: true,
                 isDisabled: stripState.isEmpty || isProcessing
             ) {
+                didCommit = true
                 onCommit(stripState.items)
                 dismiss()
             }
@@ -696,6 +714,18 @@ public struct PhotoAttachmentPickerView: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.sheet.color.ignoresSafeArea())
+        .onDisappear {
+            isViewDismissed = true
+            guard !didCommit, !ownedStagedURIs.isEmpty else { return }
+            let toCleanup = ownedStagedURIs
+            ownedStagedURIs.removeAll()
+            let currentProcessor = processor
+            Task {
+                for uri in toCleanup {
+                    await currentProcessor.removeStagedFile(atURI: uri)
+                }
+            }
+        }
         #if canImport(UIKit) && !os(macOS)
         .sheet(isPresented: $isCameraPresented) {
             CameraImagePickerRepresentable { captured in
@@ -824,11 +854,17 @@ public struct PhotoAttachmentPickerView: View {
 
     private func admitAndPersist(_ processedDraft: PhotoAttachmentDraft) async {
         // Validate admission BEFORE writing anything to disk so rejected/duplicate drafts leave zero orphan files.
-        guard case .success = stripState.append(processedDraft) else {
+        guard !isViewDismissed, case .success = stripState.append(processedDraft) else {
             return
         }
         do {
             let persisted = try await processor.persistToStaging(processedDraft, directory: stagingDirectory)
+            // If the sheet was cancelled/dismissed or the draft was removed while writing, delete the late file.
+            guard !isViewDismissed,
+                  stripState.items.contains(where: { $0.id == processedDraft.id }) else {
+                await processor.removeStagedFile(atURI: persisted.localURI)
+                return
+            }
             ownedStagedURIs.insert(persisted.localURI)
             stripState.replaceURI(id: persisted.id, localURI: persisted.localURI)
         } catch {
