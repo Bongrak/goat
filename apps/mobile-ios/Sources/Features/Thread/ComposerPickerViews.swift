@@ -84,15 +84,15 @@ struct ComposerEffortStageView: View {
     private var speedCorner: some View {
         if state.showsSpeedControl {
             ComposerSpeedMenu(state: $state) {
-                ComposerSpeedGlyph(level: state.extras.speed, size: 16)
+                ComposerSpeedGlyph(level: state.speedLevel, size: 16)
                     .frame(width: ComposerPickerLayout.cornerSlot, height: ComposerPickerLayout.cornerSlot)
                     .background(
                         Circle()
-                            .fill(state.extras.speed == .standard ? Color.clear : palette.groupedCard.color)
+                            .fill(state.speedLevel == .standard ? Color.clear : palette.groupedCard.color)
                             .frame(width: 36, height: 36)
                     )
                     .contentShape(Rectangle())
-                    .accessibilityLabel("Speed, \(state.extras.speed.rawValue)")
+                    .accessibilityLabel("Speed, \(state.speedLevel.rawValue.capitalized)")
             }
         } else {
             // Keeps the title centred when the model has no speed choices (PHIL-04).
@@ -100,22 +100,28 @@ struct ComposerEffortStageView: View {
         }
     }
 
+    @ViewBuilder
     private var optionsCorner: some View {
-        ComposerModeMenu(state: $state) {
-            Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(palette.icon.color)
-                .frame(width: ComposerPickerLayout.cornerSlot, height: ComposerPickerLayout.cornerSlot)
-                .overlay(alignment: .topTrailing) {
-                    if state.optionsDeviateFromDefault {
-                        Circle()
-                            .fill(palette.icon.color)
-                            .frame(width: 5, height: 5)
-                            .offset(x: -9, y: 10)
+        let hasMenu = !state.extraDescriptors.isEmpty || state.showsInteractionMode || !state.runtimeChoices.isEmpty
+        if hasMenu {
+            ComposerOptionsMenu(state: $state, includesRuntime: true) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(palette.icon.color)
+                    .frame(width: ComposerPickerLayout.cornerSlot, height: ComposerPickerLayout.cornerSlot)
+                    .overlay(alignment: .topTrailing) {
+                        if state.optionsDeviateFromDefault {
+                            Circle()
+                                .fill(palette.icon.color)
+                                .frame(width: 5, height: 5)
+                                .offset(x: -9, y: 10)
+                        }
                     }
-                }
-                .contentShape(Rectangle())
-                .accessibilityLabel("Options, mode \(state.config.mode.rawValue)")
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Options")
+            }
+        } else {
+            Color.clear.frame(width: ComposerPickerLayout.cornerSlot, height: ComposerPickerLayout.cornerSlot)
         }
     }
 }

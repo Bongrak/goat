@@ -13,6 +13,10 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
     var pauseNextSend: Bool = false
     var pauseNextQueueOutbox: Bool = false
     var pauseNextRetryOutbox: Bool = false
+    private var composerConfigurationRecords: [ComposerConfiguration] = []
+    var recordedComposerConfigurations: [ComposerConfiguration] {
+        lock.withLock { composerConfigurationRecords }
+    }
     var forcedError: GoatCoreError? {
         get { inner.forcedError }
         set { inner.forcedError = newValue }
@@ -267,7 +271,8 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         threadID: String,
         configuration: ComposerConfiguration
     ) async throws -> ComposerConfiguration {
-        try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration)
+        lock.withLock { composerConfigurationRecords.append(configuration) }
+        return try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration)
     }
 
     func queueOutboxMessage(

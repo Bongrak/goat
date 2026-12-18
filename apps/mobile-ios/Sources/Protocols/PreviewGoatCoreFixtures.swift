@@ -4,8 +4,33 @@ import Foundation
 public enum PreviewGoatCoreFixtures {
     public static var sampleModels: [ComposerModelOption] {
         [
-            ComposerModelOption(id: "claude-opus-4-6", displayName: "Claude Opus 4.6", providerLabel: "Anthropic"),
-            ComposerModelOption(id: "gpt-6-3-astra", displayName: "GPT-6.3 Astra", providerLabel: "OpenAI"),
+            ComposerModelOption(
+                id: "claude-opus-4-6",
+                displayName: "Claude Opus 4.6",
+                providerLabel: "Anthropic",
+                optionDescriptors: [
+                    .boolean(id: "fastMode", label: "Fast Mode", currentValue: false),
+                    .boolean(id: "persistenceMode", label: "Persistence", currentValue: false),
+                ],
+                supportedRuntimeModes: [.approvalRequired, .fullAccess]
+            ),
+            ComposerModelOption(
+                id: "gpt-6-3-astra",
+                displayName: "GPT-6.3 Astra",
+                providerLabel: "OpenAI",
+                optionDescriptors: [
+                    .select(
+                        id: "serviceTier",
+                        label: "Service Tier",
+                        options: [
+                            ProviderOptionChoice(id: "default", label: "Standard", isDefault: true),
+                            ProviderOptionChoice(id: "fast", label: "Fast", description: "1.5x faster"),
+                            ProviderOptionChoice(id: "ultrafast", label: "Ultrafast", description: "Even faster, more expensive"),
+                        ],
+                        currentValue: "default"
+                    )
+                ]
+            ),
             ComposerModelOption(id: "gemini-4-neon", displayName: "Gemini 4 Neon", providerLabel: "Google"),
         ]
     }

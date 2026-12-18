@@ -1,16 +1,26 @@
 import SwiftUI
 
-/// Speed choices as one native menu with two-line rows; the flat menu row marks its choice with `✓` (`PHIL-05`).
+/// Speed choices from the model descriptors. Flat rows mark the current choice with a check (`PHIL-05`).
+/// RN `ThreadSettingsControls.tsx:170-187`.
 struct ComposerSpeedMenu<Label: View>: View {
     @Binding var state: ComposerPickerState
     @ViewBuilder let label: () -> Label
 
     var body: some View {
         Menu {
-            ForEach(state.availableSpeeds) { level in
-                Toggle(isOn: Binding(get: { state.extras.speed == level }, set: { if $0 { state.setSpeed(level) } })) {
-                    Text(level.rawValue)
-                    Text(level.subtitle)
+            if let speed = state.speedMenu {
+                ForEach(speed.choices) { choice in
+                    Toggle(
+                        isOn: Binding(
+                            get: { state.speedMenu?.currentID == choice.id },
+                            set: { isOn in if isOn { state.setSpeed(choiceID: choice.id) } }
+                        )
+                    ) {
+                        Text(choice.label)
+                        if let description = choice.description {
+                            Text(description)
+                        }
+                    }
                 }
             }
         } label: {
@@ -20,17 +30,72 @@ struct ComposerSpeedMenu<Label: View>: View {
     }
 }
 
-/// Execution mode as one native menu with two-line rows; the flat menu row marks its choice with `✓`.
-struct ComposerModeMenu<Label: View>: View {
+/// Runtime rows with descriptions. RN `thread-settings-options.ts:7-28` and `ThreadSettingsControls.tsx:257-275`.
+struct ComposerRuntimeMenu<Label: View>: View {
     @Binding var state: ComposerPickerState
     @ViewBuilder let label: () -> Label
 
     var body: some View {
         Menu {
-            ForEach(AgentExecutionMode.allCases) { mode in
-                Toggle(isOn: Binding(get: { state.config.mode == mode }, set: { if $0 { state.setMode(mode) } })) {
-                    Text(mode.rawValue)
-                    Text(mode.subtitle)
+            ComposerRuntimeMenuRows(state: $state)
+        } label: {
+            label()
+        }
+        .menuOrder(.fixed)
+    }
+}
+
+struct ComposerRuntimeMenuRows: View {
+    @Binding var state: ComposerPickerState
+
+    var body: some View {
+        ForEach(state.runtimeChoices) { choice in
+            Toggle(
+                isOn: Binding(
+                    get: { state.displayedRuntime == choice.mode },
+                    set: { isOn in if isOn { state.setRuntime(choice.mode) } }
+                )
+            ) {
+                Text(choice.label)
+                Text(choice.description)
+            }
+        }
+    }
+}
+
+/// Remaining descriptors, and optionally the Runtime submenu.
+/// RN `ThreadSettingsControls.tsx:313-327` (corner) and `417-475` (footer).
+struct ComposerOptionsMenu<Label: View>: View {
+    @Binding var state: ComposerPickerState
+    var includesRuntime: Bool = false
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Menu {
+            ComposerOptionMenuRows(state: $state)
+            if state.showsInteractionMode {
+                Menu {
+                    ForEach(ComposerInteractionMode.allCases) { mode in
+                        Toggle(
+                            isOn: Binding(
+                                get: { state.config.interactionMode == mode },
+                                set: { isOn in if isOn { state.setInteractionMode(mode) } }
+                            )
+                        ) {
+                            Text(mode.label)
+                        }
+                    }
+                } label: {
+                    Text("Mode")
+                    Text(state.config.interactionMode.label)
+                }
+            }
+            if includesRuntime, !state.runtimeChoices.isEmpty {
+                Menu {
+                    ComposerRuntimeMenuRows(state: $state)
+                } label: {
+                    Text("Runtime")
+                    Text(state.runtimeLabel)
                 }
             }
         } label: {
@@ -40,26 +105,92 @@ struct ComposerModeMenu<Label: View>: View {
     }
 }
 
-/// One hairline row of dropdowns: Speed on the left, Mode on the right (`PHIL-05` single grammar).
+struct ComposerOptionMenuRows: View {
+    @Binding var state: ComposerPickerState
+
+    var body: some View {
+        ForEach(state.extraDescriptors) { descriptor in
+            ComposerOptionMenuRow(state: $state, descriptor: descriptor)
+        }
+    }
+}
+
+struct ComposerOptionMenuRow: View {
+    @Binding var state: ComposerPickerState
+    let descriptor: ProviderOptionDescriptor
+
+    var body: some View {
+        switch descriptor.kind {
+        case .boolean:
+            Toggle(
+                descriptor.label,
+                isOn: Binding(
+                    get: {
+                        ComposerProviderOptions.boolValue(of: descriptor, selections: state.config.optionSelections)
+                    },
+                    set: { state.setOption(id: descriptor.id, value: .bool($0)) }
+                )
+            )
+        case .select:
+            let choices = ComposerProviderOptions.selectableChoices(descriptor)
+            let current = ComposerProviderOptions.stringValue(of: descriptor, selections: state.config.optionSelections)
+            Menu {
+                ForEach(choices) { choice in
+                    Toggle(
+                        isOn: Binding(
+                            get: { current == choice.id },
+                            set: { isOn in
+                                if isOn { state.setOption(id: descriptor.id, value: .string(choice.id)) }
+                            }
+                        )
+                    ) {
+                        Text(choice.label)
+                        if let description = choice.description {
+                            Text(description)
+                        }
+                    }
+                }
+            } label: {
+                Text(descriptor.label)
+                if let current, let label = choices.first(where: { $0.id == current })?.label {
+                    Text(label)
+                }
+            }
+        }
+    }
+}
+
+/// One hairline row: Speed and options on the left, Runtime on the right.
+/// RN `ThreadSettingsControls.tsx:440-475`.
 struct ComposerPickerFooter: View {
     @Environment(\.goatPalette) private var palette
     @Binding var state: ComposerPickerState
 
     var body: some View {
         HStack(spacing: 8) {
-            if state.showsSpeedControl {
+            if state.showsSpeedControl, let speed = state.speedMenu {
+                let speedLabel = speed.choices.first { $0.id == speed.currentID }?.label ?? ""
                 ComposerSpeedMenu(state: $state) {
-                    trigger(label: state.extras.speed.rawValue, accessibility: "Speed, \(state.extras.speed.rawValue)") {
-                        ComposerSpeedGlyph(level: state.extras.speed, size: 12)
+                    trigger(label: speedLabel, accessibility: "Speed, \(speedLabel)") {
+                        ComposerSpeedGlyph(level: speed.level, size: 12)
+                    }
+                }
+            }
+            if !state.extraDescriptors.isEmpty {
+                ComposerOptionsMenu(state: $state) {
+                    trigger(label: state.optionsFooterLabel, accessibility: "Options, \(state.optionsFooterLabel)", showsIcon: false) {
+                        EmptyView()
                     }
                 }
             }
             Spacer(minLength: 0)
-            ComposerModeMenu(state: $state) {
-                trigger(label: state.config.mode.rawValue, accessibility: "Mode, \(state.config.mode.rawValue)") {
-                    Image(systemName: "checkmark.shield")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(palette.iconMuted.color)
+            if !state.runtimeChoices.isEmpty {
+                ComposerRuntimeMenu(state: $state) {
+                    trigger(label: state.runtimeLabel, accessibility: "Runtime, \(state.runtimeLabel)") {
+                        Image(systemName: "checkmark.shield")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(palette.iconMuted.color)
+                    }
                 }
             }
         }
@@ -73,10 +204,13 @@ struct ComposerPickerFooter: View {
     private func trigger<Icon: View>(
         label: String,
         accessibility: String,
+        showsIcon: Bool = true,
         @ViewBuilder icon: () -> Icon
     ) -> some View {
         HStack(spacing: 6) {
-            icon()
+            if showsIcon {
+                icon()
+            }
             Text(label)
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(palette.foregroundMuted.color)

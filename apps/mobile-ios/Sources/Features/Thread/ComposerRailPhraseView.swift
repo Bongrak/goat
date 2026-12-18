@@ -1,38 +1,11 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// Icon-only permission / execution mode cue for the closed composer rail (`PHIL-02`).
-enum ComposerModeCue {
-    static func symbolName(for modeLabel: String?) -> String {
-        switch modeLabel {
-        case AgentExecutionMode.plan.rawValue:
-            return "list.bullet.clipboard"
-        case AgentExecutionMode.ask.rawValue:
-            return "lock.shield"
-        default:
-            return "checkmark.shield"
-        }
-    }
-
-    static func isDefaultMode(_ modeLabel: String?) -> Bool {
-        modeLabel == nil
-    }
-}
-
-/// The closed composer rail's fused model phrase: `[⚡] [provider] Model Effort-or-∞ [mode icon] [▾]`.
-/// Default values stay silent: no bolt at Standard speed, icon-only permission cue (`PHIL-02`, `PHIL-06`).
+/// The closed composer rail phrase: speed bolts, provider icon, name, and the effort word.
+/// Infinity replaces the effort word only while persistent (RN ComposerModelControl.tsx:48-59, 154-197).
 struct ComposerRailPhraseView: View {
     @Environment(\.goatPalette) private var palette
     let phrase: ComposerRailPhrase
     var iconOnly: Bool = false
-
-    private var showsModeIcon: Bool {
-        !iconOnly || !ComposerModeCue.isDefaultMode(phrase.modeLabel)
-    }
-
-    private var isNonDefaultMode: Bool {
-        !ComposerModeCue.isDefaultMode(phrase.modeLabel)
-    }
 
     var body: some View {
         HStack(spacing: iconOnly ? 4 : 5) {
@@ -64,12 +37,6 @@ struct ComposerRailPhraseView: View {
                 Image(systemName: "infinity")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(palette.iconMuted.color)
-                    .accessibilityHidden(true)
-            }
-            if showsModeIcon {
-                Image(systemName: ComposerModeCue.symbolName(for: phrase.modeLabel))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isNonDefaultMode ? palette.icon.color : palette.iconMuted.color)
                     .accessibilityHidden(true)
             }
             Image(systemName: "chevron.down")

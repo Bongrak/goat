@@ -129,53 +129,63 @@ final class Wave10CRNExactComposerTests: XCTestCase {
         XCTAssertNil(clearedOnEmpty)
     }
 
-    func testQuietBottomRailModeCueUsesIconOnlyMonochromeSymbolsAndSilentDefaults() {
+    func testQuietBottomRailKeepsTheEffortWordAndInfinityReplacesItWhilePersistent() {
         let autoConfig = ComposerConfiguration(
             modelID: "claude-opus-4-6",
             modelLabel: "Claude Opus 4.6",
-            effort: .high,
-            mode: .auto
+            effort: .high
         )
         let standardPhrase = ComposerRailPhrase(
             config: autoConfig,
-            extras: ComposerPickerExtras(speed: .standard, isPersistent: false),
+            descriptors: [.boolean(id: "fastMode", label: "Fast Mode", currentValue: false)],
             supportsEffort: true,
             providerLabel: "Anthropic"
         )
         XCTAssertEqual(standardPhrase.boltCount, 0)
         XCTAssertEqual(standardPhrase.effortLabel, "High")
-        XCTAssertNil(standardPhrase.modeLabel)
-        XCTAssertTrue(ComposerModeCue.isDefaultMode(standardPhrase.modeLabel))
-        XCTAssertEqual(ComposerModeCue.symbolName(for: standardPhrase.modeLabel), "checkmark.shield")
+        XCTAssertFalse(standardPhrase.isPersistent)
 
-        let fastPersistentPlan = ComposerRailPhrase(
+        let fastPersistent = ComposerRailPhrase(
             config: ComposerConfiguration(
                 modelID: "gpt-6-3-astra",
                 modelLabel: "GPT-6.3 Astra",
                 effort: .high,
-                mode: .plan
+                optionSelections: [
+                    ProviderOptionSelection(id: "serviceTier", value: .string("fast")),
+                    ProviderOptionSelection(id: "persistenceMode", value: .bool(true)),
+                ]
             ),
-            extras: ComposerPickerExtras(speed: .fast, isPersistent: true),
+            descriptors: [
+                .select(
+                    id: "serviceTier",
+                    label: "Service Tier",
+                    options: [
+                        ProviderOptionChoice(id: "default", label: "Standard", isDefault: true),
+                        ProviderOptionChoice(id: "fast", label: "Fast"),
+                    ],
+                    currentValue: "default"
+                ),
+                .boolean(id: "persistenceMode", label: "Persistence", currentValue: false),
+            ],
             supportsEffort: true,
             providerLabel: "OpenAI"
         )
-        XCTAssertEqual(fastPersistentPlan.boltCount, 1)
-        XCTAssertEqual(fastPersistentPlan.effortLabel, "∞")
-        XCTAssertFalse(ComposerModeCue.isDefaultMode(fastPersistentPlan.modeLabel))
-        XCTAssertEqual(ComposerModeCue.symbolName(for: fastPersistentPlan.modeLabel), "list.bullet.clipboard")
+        XCTAssertEqual(fastPersistent.boltCount, 1)
+        XCTAssertEqual(fastPersistent.effortLabel, "∞")
+        XCTAssertTrue(fastPersistent.isPersistent)
 
         let askPhrase = ComposerRailPhrase(
             config: ComposerConfiguration(
                 modelID: "gemini-4-neon",
                 modelLabel: "Gemini 4 Neon",
-                effort: .medium,
-                mode: .ask
+                effort: .medium
             ),
             supportsEffort: true,
             providerLabel: "Google"
         )
-        XCTAssertFalse(ComposerModeCue.isDefaultMode(askPhrase.modeLabel))
-        XCTAssertEqual(ComposerModeCue.symbolName(for: askPhrase.modeLabel), "lock.shield")
+        XCTAssertEqual(askPhrase.effortLabel, "Medium")
+        XCTAssertEqual(askPhrase.boltCount, 0)
+        XCTAssertFalse(askPhrase.isPersistent)
     }
 
     func testEffortSliderAccessibilityNeverEmitsNaNForSingleStepEmptyOrOutOfBoundsIndex() {
@@ -292,27 +302,37 @@ final class Wave10CRNExactComposerTests: XCTestCase {
         let emptyVM = await makeLoadedViewModel(
             draft: "",
             streaming: false,
-            config: ComposerConfiguration(modelID: "claude-opus-4-6", modelLabel: "Claude Opus 4.6", effort: .high, mode: .auto)
+            config: ComposerConfiguration(modelID: "claude-opus-4-6", modelLabel: "Claude Opus 4.6", effort: .high)
         )
         let typingVM = await makeLoadedViewModel(
             draft: "Fix slider AX nan guard",
             streaming: false,
-            config: ComposerConfiguration(modelID: "gpt-6-3-astra", modelLabel: "GPT-6.3 Astra", effort: .high, mode: .auto)
+            config: ComposerConfiguration(modelID: "gpt-6-3-astra", modelLabel: "GPT-6.3 Astra", effort: .high)
         )
         let multilineVM = await makeLoadedViewModel(
             draft: "Verify 1:1 RN composer capsule geometry\nwith quiet bottom rail and provider SVG",
             streaming: false,
-            config: ComposerConfiguration(modelID: "gpt-6-3-astra", modelLabel: "GPT-6.3 Astra", effort: .high, mode: .auto)
+            config: ComposerConfiguration(
+                modelID: "gpt-6-3-astra",
+                modelLabel: "GPT-6.3 Astra",
+                effort: .high,
+                optionSelections: [ProviderOptionSelection(id: "serviceTier", value: .string("fast"))]
+            )
         )
         let persistentPlanVM = await makeLoadedViewModel(
             draft: "Audit stacked PR changes across Light and Dark\nand capture 2x ImageRenderer proofs",
             streaming: false,
-            config: ComposerConfiguration(modelID: "claude-opus-4-6", modelLabel: "Claude Opus 4.6", effort: .max, mode: .plan)
+            config: ComposerConfiguration(
+                modelID: "claude-opus-4-6",
+                modelLabel: "Claude Opus 4.6",
+                effort: .max,
+                optionSelections: [ProviderOptionSelection(id: "persistenceMode", value: .bool(true))]
+            )
         )
         let streamingVM = await makeLoadedViewModel(
             draft: "",
             streaming: true,
-            config: ComposerConfiguration(modelID: "gemini-4-neon", modelLabel: "Gemini 4 Neon", effort: .medium, mode: .auto)
+            config: ComposerConfiguration(modelID: "gemini-4-neon", modelLabel: "Gemini 4 Neon", effort: .medium)
         )
 
         let lightColumn = proofColumn(
@@ -519,16 +539,10 @@ final class Wave10CRNExactComposerTests: XCTestCase {
                 ThreadComposerBarView(viewModel: typingVM) {}
             }
             proofSection("3. Multiline (2-row expanded, Fast ⚡ + OpenAI SVG + Auto)", palette: palette) {
-                ThreadComposerBarView(
-                    viewModel: multilineVM,
-                    extras: ComposerPickerExtras(speed: .fast, isPersistent: false)
-                ) {}
+                ThreadComposerBarView(viewModel: multilineVM) {}
             }
             proofSection("4. Multiline (2-row expanded, Persistent ∞ + Claude SVG + Plan)", palette: palette) {
-                ThreadComposerBarView(
-                    viewModel: persistentPlanVM,
-                    extras: ComposerPickerExtras(speed: .standard, isPersistent: true)
-                ) {}
+                ThreadComposerBarView(viewModel: persistentPlanVM) {}
             }
             proofSection("5. Streaming (1-row compact, solid Stop square CTA)", palette: palette) {
                 ThreadComposerBarView(viewModel: streamingVM) {}

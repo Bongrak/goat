@@ -21,8 +21,7 @@ extension PreviewGoatCoreClient {
             let config = composerConfigByThreadID[threadID] ?? ComposerConfiguration(
                 modelID: "claude-opus-4-6",
                 modelLabel: "Claude Opus 4.6",
-                effort: .high,
-                mode: .auto
+                effort: .high
             )
             let outbox = outboxEntriesByID.values
                 .filter { $0.threadID == threadID }

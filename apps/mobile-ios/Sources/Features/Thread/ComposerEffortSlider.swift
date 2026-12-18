@@ -19,7 +19,7 @@ struct ComposerProviderMark: View {
 /// Speed glyph: outline bolt for Standard, one filled bolt for Fast, two for Ultrafast. Monochrome, no glow.
 struct ComposerSpeedGlyph: View {
     @Environment(\.goatPalette) private var palette
-    let level: ComposerSpeedLevel
+    let level: ComposerSpeedTier
     var size: CGFloat = 16
 
     var body: some View {
@@ -284,7 +284,7 @@ struct ComposerEffortSliderRow: View {
                 onCommit: { state.setEffort(index: $0) }
             )
             if state.showsPersistentButton {
-                let on = state.extras.isPersistent
+                let on = state.isPersistent
                 Button {
                     state.togglePersistent()
                 } label: {

@@ -89,7 +89,7 @@ final class ThreadDetailComposerTests: XCTestCase {
             modelID: "gpt-6-3-astra",
             modelLabel: "GPT-6.3 Astra",
             effort: .max,
-            mode: .plan
+            runtimeMode: .approvalRequired
         )
         await vm.updateComposerConfiguration(nextConfig)
         XCTAssertEqual(vm.composerConfig, nextConfig)

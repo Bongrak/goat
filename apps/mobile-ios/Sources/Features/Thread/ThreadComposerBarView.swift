@@ -9,7 +9,6 @@ public struct ThreadComposerBarView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable public var viewModel: ThreadDetailViewModel
     public let onMessageSent: () -> Void
-    private let extras: ComposerPickerExtras
     @State private var isFileImporterPresented: Bool = false
     @State private var measuredEditorHeight: CGFloat = 0
     @State private var wrappedCompactLatchLength: Int?
@@ -18,16 +17,7 @@ public struct ThreadComposerBarView: View {
         viewModel: ThreadDetailViewModel,
         onMessageSent: @escaping () -> Void
     ) {
-        self.init(viewModel: viewModel, extras: ComposerPickerExtras(), onMessageSent: onMessageSent)
-    }
-
-    public init(
-        viewModel: ThreadDetailViewModel,
-        extras: ComposerPickerExtras,
-        onMessageSent: @escaping () -> Void
-    ) {
         self.viewModel = viewModel
-        self.extras = extras
         self.onMessageSent = onMessageSent
     }
 
@@ -53,7 +43,7 @@ public struct ThreadComposerBarView: View {
         let model = viewModel.availableModels.first { $0.id == config.modelID }
         return ComposerRailPhrase(
             config: config,
-            extras: extras,
+            descriptors: model?.optionDescriptors ?? [],
             supportsEffort: model?.supportsReasoningEffort ?? true,
             providerLabel: model?.providerLabel
         )
@@ -208,7 +198,7 @@ public struct ThreadComposerBarView: View {
         .disabled(!isThreadLoaded)
         .opacity(isThreadLoaded ? 1 : 0.5)
         .accessibilityLabel(railPhrase.accessibilityLabel)
-        .accessibilityHint("Opens model, effort and mode settings")
+        .accessibilityHint("Opens model, effort and runtime settings")
     }
 
     @ViewBuilder

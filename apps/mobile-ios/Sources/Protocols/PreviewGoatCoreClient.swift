@@ -200,8 +200,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                 composerConfigByThreadID[threadID] = ComposerConfiguration(
                     modelID: model.id,
                     modelLabel: model.displayName,
-                    effort: .high,
-                    mode: .auto
+                    effort: .high
                 )
             }
             streamingActiveByThreadID[threadID] = true
