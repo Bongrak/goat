@@ -81,6 +81,17 @@ class ThreadsViewModel(
         local.update { it.copy(groupingMode = mode) }
     }
 
+    fun toggleGroupingMode() {
+        local.update { current ->
+            val next = if (current.groupingMode == ThreadGroupingMode.BY_PROJECT) {
+                ThreadGroupingMode.FLAT
+            } else {
+                ThreadGroupingMode.BY_PROJECT
+            }
+            current.copy(groupingMode = next)
+        }
+    }
+
     fun setStatusFilter(filter: ThreadStatusFilter) {
         local.update { it.copy(statusFilter = filter) }
     }
@@ -175,6 +186,17 @@ class ThreadsViewModel(
                     it.copy(isLoadingMore = false, feedbackMessage = result.message)
                 }
                 is CoreActionResult.QueuedOffline -> local.update { it.copy(isLoadingMore = false) }
+            }
+        }
+    }
+
+    fun refresh() {
+        scope.launch {
+            when (val result = coreClient.refreshWorkspace()) {
+                CoreActionResult.Accepted -> local.update { it.copy(feedbackMessage = null) }
+                is CoreActionResult.QueuedOffline -> local.update { it.copy(feedbackMessage = result.message) }
+                is CoreActionResult.Unavailable -> local.update { it.copy(feedbackMessage = result.reason) }
+                is CoreActionResult.Rejected -> local.update { it.copy(feedbackMessage = result.message) }
             }
         }
     }

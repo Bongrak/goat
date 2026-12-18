@@ -27,6 +27,16 @@ data class UndoArchiveState(
     val wasPinnedBeforeChange: Boolean = false,
 )
 
+data class ThreadsEmptyPresentation(
+    val headline: String,
+    val detail: String,
+    val isLoading: Boolean = false,
+    val isError: Boolean = false,
+    val showRetry: Boolean = false,
+    val showPairing: Boolean = false,
+    val retryIsPrimary: Boolean = false,
+)
+
 data class ThreadsUiState(
     val connectionState: CoreConnectionState = CoreConnectionState.Disconnected,
     val isLoading: Boolean = false,
@@ -49,6 +59,71 @@ data class ThreadsUiState(
             selectedMachine != null ||
             ownedAgentsOnly ||
             statusFilter != ThreadStatusFilter.ACTIVE
+}
+
+/**
+ * Pure presentation mapping for the empty/error Threads state (Audit-N1 P0-6).
+ * Always surfaces explicit error state + `"Retry"` action on `Error`, `AuthExpired`, or
+ * disconnected states.
+ */
+internal fun resolveThreadsEmptyPresentation(
+    connectionState: CoreConnectionState,
+    isLoading: Boolean,
+): ThreadsEmptyPresentation {
+    if (isLoading) {
+        return ThreadsEmptyPresentation(
+            headline = "Loading threads",
+            detail = "Fetching recent conversations across paired environments.",
+            isLoading = true,
+        )
+    }
+    return when (connectionState) {
+        is CoreConnectionState.Error -> ThreadsEmptyPresentation(
+            headline = "Connection interrupted",
+            detail = connectionState.message,
+            isError = true,
+            showRetry = true,
+            showPairing = true,
+            retryIsPrimary = true,
+        )
+        is CoreConnectionState.AuthExpired -> ThreadsEmptyPresentation(
+            headline = "Session expired on ${connectionState.environmentName}",
+            detail = connectionState.message,
+            isError = true,
+            showRetry = true,
+            showPairing = true,
+            retryIsPrimary = false,
+        )
+        is CoreConnectionState.Unbound -> ThreadsEmptyPresentation(
+            headline = "No host connected",
+            detail = connectionState.reason,
+            showPairing = true,
+        )
+        CoreConnectionState.Disconnected -> ThreadsEmptyPresentation(
+            headline = "Connect a host to view threads",
+            detail = "Pair a desktop machine or sign in to resume recent conversations and queued runs.",
+            showRetry = true,
+            showPairing = true,
+            retryIsPrimary = false,
+        )
+        is CoreConnectionState.Connecting -> ThreadsEmptyPresentation(
+            headline = "Connecting to ${connectionState.targetLabel}",
+            detail = "Fetching recent conversations across paired environments.",
+            isLoading = true,
+        )
+        is CoreConnectionState.Reconnecting -> ThreadsEmptyPresentation(
+            headline = "Reconnecting to ${connectionState.targetLabel}",
+            detail = "Restoring connection to sync recent conversations.",
+            isLoading = true,
+            showRetry = true,
+            retryIsPrimary = true,
+        )
+        is CoreConnectionState.Connected -> ThreadsEmptyPresentation(
+            headline = "No threads in ${connectionState.environmentName}",
+            detail = "Start a new thread to run tasks and stream live output.",
+            showPairing = true,
+        )
+    }
 }
 
 internal fun projectThreads(
