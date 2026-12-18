@@ -375,8 +375,11 @@ public enum RemoteBrowserGestureIntent: Equatable, Sendable {
     case scroll(x: Double, y: Double, deltaX: Double, deltaY: Double)
 }
 
-/// Turns touch phases into clicks and wheel steps: a lift inside 8 pt is a click, a second click within 500 ms
-/// and 8 pt counts as a double click, and a finger that travels further pans (wheel only, never a click).
+/// Turns touch phases into clicks and wheel steps with the RN WebView client's comparisons
+/// (preview-stream.browser.ts): a lift that stayed under 8 pt is a click, a second click under 500 ms later and
+/// within 8 pt of the first counts as a double click, and a finger that reaches 8 pt pans (wheel only, never a
+/// click). A pan keeps the previous click's double-click window, as RN does; cancel() clears it because the
+/// view calls it when the tab, the lease or the stop state changes.
 public struct RemoteBrowserGestureInterpreter: Sendable {
     public let tapSlop: Double
     public let doubleTapInterval: Double
@@ -400,7 +403,7 @@ public struct RemoteBrowserGestureInterpreter: Sendable {
 
     public mutating func changed(to point: CGPoint, time: Double) -> [RemoteBrowserGestureIntent] {
         guard let start, let last = previous else { return began(at: point, time: time) }
-        if !isPanning, Self.distance(start, point) > tapSlop {
+        if !isPanning, Self.distance(start, point) >= tapSlop {
             isPanning = true
         }
         guard isPanning else { return [] }
@@ -414,9 +417,7 @@ public struct RemoteBrowserGestureInterpreter: Sendable {
     public mutating func ended(at point: CGPoint, time: Double) -> [RemoteBrowserGestureIntent] {
         guard let start else { return [] }
         var intents: [RemoteBrowserGestureIntent] = []
-        if !isPanning, Self.distance(start, point) > tapSlop {
-            intents = changed(to: point, time: time)
-        } else if isPanning {
+        if isPanning || Self.distance(start, point) >= tapSlop {
             intents = changed(to: point, time: time)
         }
         defer {
@@ -424,12 +425,9 @@ public struct RemoteBrowserGestureInterpreter: Sendable {
             self.previous = nil
             self.isPanning = false
         }
-        guard !isPanning else {
-            lastTap = nil
-            return intents
-        }
+        guard !isPanning else { return intents }
         var count = 1
-        if let lastTap, lastTap.count == 1, time - lastTap.time <= doubleTapInterval,
+        if let lastTap, lastTap.count == 1, time - lastTap.time < doubleTapInterval,
            Self.distance(lastTap.point, point) <= tapSlop {
             count = 2
         }
