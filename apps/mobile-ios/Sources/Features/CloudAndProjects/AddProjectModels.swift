@@ -1,0 +1,283 @@
+import Foundation
+
+// Wave 12C split for the 600-line charter cap. Behavior and names are unchanged.
+// RN source of truth: origin/goat2 e9ddb6dbec.
+
+public struct AddProjectProviderOption: Identifiable, Sendable, Equatable {
+    public var id: String
+    public var label: String
+    public var hint: String
+    public var isReady: Bool
+    public var readinessHint: String?
+
+    public init(id: String, label: String, hint: String, isReady: Bool, readinessHint: String? = nil) {
+        self.id = id
+        self.label = label
+        self.hint = hint
+        self.isReady = isReady
+        self.readinessHint = readinessHint
+    }
+}
+
+public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
+    public var id: String
+    public var label: String
+    public var isConnected: Bool
+    public var isWindows: Bool
+    public var newProjectsRoot: String?
+    public var canOperate: Bool
+    public var canWriteSourceControl: Bool
+    public var isPenSocket: Bool
+    public var providers: [AddProjectProviderOption]
+    public var activeProjectRoot: String?
+
+    public init(
+        id: String,
+        label: String,
+        isConnected: Bool,
+        isWindows: Bool = false,
+        newProjectsRoot: String? = nil,
+        canOperate: Bool,
+        canWriteSourceControl: Bool,
+        isPenSocket: Bool = false,
+        providers: [AddProjectProviderOption] = [],
+        activeProjectRoot: String? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.isConnected = isConnected
+        self.isWindows = isWindows
+        self.newProjectsRoot = newProjectsRoot
+        self.canOperate = canOperate
+        self.canWriteSourceControl = canWriteSourceControl
+        self.isPenSocket = isPenSocket
+        self.providers = providers
+        self.activeProjectRoot = activeProjectRoot
+    }
+}
+
+public enum AddProjectSourceKind: Hashable, Sendable {
+    case newProject
+    case localFolder
+    case gitURL
+    case provider(String)
+}
+
+public struct AddProjectSourceRow: Sendable, Equatable {
+    public var kind: AddProjectSourceKind
+    public var title: String
+    public var subtitle: String
+    public var isEnabled: Bool
+
+    public init(kind: AddProjectSourceKind, title: String, subtitle: String, isEnabled: Bool) {
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.isEnabled = isEnabled
+    }
+}
+
+public enum AddProjectPathResolution: Equatable, Sendable {
+    case valid(String)
+    case invalid(String)
+}
+
+public struct AddProjectRepositoryRef: Sendable, Equatable {
+    public var title: String
+    public var remoteURL: String
+
+    public init(title: String, remoteURL: String) {
+        self.title = title
+        self.remoteURL = remoteURL
+    }
+}
+
+// RN: apps/mobile/src/features/projects/AddProjectScreen.tsx:285-418
+public func addProjectSourceRows(for env: AddProjectEnvironment) -> [AddProjectSourceRow] {
+    var rows: [AddProjectSourceRow] = []
+    if env.newProjectsRoot != nil {
+        rows.append(
+            AddProjectSourceRow(
+                kind: .newProject,
+                title: ProjectCopy.newProject,
+                subtitle: ProjectCopy.newProjectSubtitle,
+                isEnabled: env.isConnected
+            )
+        )
+    }
+    rows.append(
+        AddProjectSourceRow(
+            kind: .localFolder,
+            title: ProjectCopy.localFolder,
+            subtitle: env.canOperate ? ProjectCopy.browseFolder : ProjectCopy.cannotAdd,
+            isEnabled: env.isConnected && env.canOperate
+        )
+    )
+    let canClone = env.isConnected && !env.isPenSocket && env.canWriteSourceControl && env.canOperate
+    let gitReady = canClone
+    rows.append(
+        AddProjectSourceRow(
+            kind: .gitURL,
+            title: ProjectCopy.gitURL,
+            subtitle: gitReady ? ProjectCopy.gitURLSubtitle : ProjectCopy.cannotClone,
+            isEnabled: gitReady
+        )
+    )
+    for provider in env.providers {
+        let ready = canClone && provider.isReady
+        let subtitle: String
+        if !canClone {
+            subtitle = ProjectCopy.cannotClone
+        } else if !provider.isReady {
+            subtitle = provider.readinessHint ?? ""
+        } else {
+            subtitle = "Clone \(provider.label) \(provider.hint)"
+        }
+        rows.append(
+            AddProjectSourceRow(
+                kind: .provider(provider.id),
+                title: "\(provider.label) repository",
+                subtitle: subtitle,
+                isEnabled: ready
+            )
+        )
+    }
+    return rows
+}
+
+// RN: apps/mobile/src/features/projects/AddProjectScreen.tsx:301
+public func shouldShowAddProjectEnvironments(_ environments: [AddProjectEnvironment], selectedID: String?) -> Bool {
+    if environments.count > 1 { return true }
+    guard let selectedID, let selected = environments.first(where: { $0.id == selectedID }) else { return false }
+    return !selected.isConnected
+}
+
+// RN: packages/client-runtime/src/operations/projects.ts:362-378
+// Windows-path regex: packages/goat2-client/src/shared/path.ts:1-2 (`^[a-zA-Z]:([/\\]|$)` or a `\\` UNC prefix).
+public func resolveAddProjectPath(_ raw: String, isWindowsHost: Bool, activeProjectRoot: String?) -> AddProjectPathResolution {
+    let rawPath = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if rawPath.isEmpty { return .invalid(ProjectCopy.enterPath) }
+    let platform = isWindowsHost ? "win" : ""
+    if isUnsupportedWindowsProjectPath(rawPath, platform: platform) {
+        return .invalid(ProjectCopy.windowsPath)
+    }
+    if isExplicitRelativeProjectPath(rawPath) && (activeProjectRoot == nil || activeProjectRoot?.isEmpty == true) {
+        return .invalid(ProjectCopy.relativePath)
+    }
+    let path = resolveProjectPathForDispatch(rawPath, cwd: activeProjectRoot)
+    if path.isEmpty { return .invalid(ProjectCopy.enterPath) }
+    return .valid(path)
+}
+
+private func isWindowsPlatform(_ platform: String) -> Bool {
+    guard let regex = try? NSRegularExpression(pattern: "^win(dows)?", options: [.caseInsensitive]) else { return false }
+    let range = NSRange(platform.startIndex..., in: platform)
+    return regex.firstMatch(in: platform, range: range) != nil
+}
+
+private func isWindowsDrivePath(_ value: String) -> Bool {
+    guard let regex = try? NSRegularExpression(pattern: "^[a-zA-Z]:([/\\\\]|$)" ) else { return false }
+    let range = NSRange(value.startIndex..., in: value)
+    return regex.firstMatch(in: value, range: range) != nil
+}
+
+private func isUncPath(_ value: String) -> Bool {
+    value.hasPrefix("\\\\")
+}
+
+private func isWindowsAbsolutePath(_ value: String) -> Bool {
+    isUncPath(value) || isWindowsDrivePath(value)
+}
+
+private func isUnsupportedWindowsProjectPath(_ value: String, platform: String) -> Bool {
+    isWindowsAbsolutePath(value) && !isWindowsPlatform(platform)
+}
+
+private func isExplicitRelativeProjectPath(_ value: String) -> Bool {
+    value == "." || value == ".." || value.hasPrefix("./") || value.hasPrefix("../") || value.hasPrefix(".\\") || value.hasPrefix("..\\")
+}
+
+private func isRootPath(_ value: String) -> Bool {
+    if value == "/" || value == "\\" { return true }
+    guard let regex = try? NSRegularExpression(pattern: "^[a-zA-Z]:[/\\\\]$") else { return false }
+    let range = NSRange(value.startIndex..., in: value)
+    return regex.firstMatch(in: value, range: range) != nil
+}
+
+private func trimTrailingPathSeparators(_ value: String) -> String {
+    if value.isEmpty || isRootPath(value) { return value }
+    let pattern = value.hasPrefix("/") ? "/+$" : "[\\\\/]+$"
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return value }
+    let range = NSRange(value.startIndex..., in: value)
+    let trimmed = regex.stringByReplacingMatches(in: value, range: range, withTemplate: "")
+    if trimmed.isEmpty { return value }
+    if let drive = try? NSRegularExpression(pattern: "^[a-zA-Z]:$"),
+       drive.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) != nil {
+        return trimmed + "\\"
+    }
+    return trimmed
+}
+
+private func normalizeProjectPathForDispatch(_ value: String) -> String {
+    trimTrailingPathSeparators(value.trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
+func normalizeProjectPathForComparison(_ value: String) -> String {
+    let normalized = normalizeProjectPathForDispatch(value)
+    if isWindowsDrivePath(normalized) || isUncPath(normalized) {
+        return normalized.replacingOccurrences(of: "/", with: "\\").lowercased()
+    }
+    return normalized
+}
+
+private func resolveProjectPathForDispatch(_ value: String, cwd: String?) -> String {
+    let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !isExplicitRelativeProjectPath(trimmedValue) || cwd == nil || cwd?.isEmpty == true {
+        return normalizeProjectPathForDispatch(trimmedValue)
+    }
+    guard let cwd, let absolute = splitAbsolutePath(normalizeProjectPathForDispatch(cwd)) else {
+        return normalizeProjectPathForDispatch(trimmedValue)
+    }
+    var segments = absolute.segments
+    for segment in trimmedValue.split(whereSeparator: { $0 == "/" || $0 == "\\" }) {
+        if segment.isEmpty || segment == "." { continue }
+        if segment == ".." {
+            if !segments.isEmpty { segments.removeLast() }
+            continue
+        }
+        segments.append(String(segment))
+    }
+    let joined = segments.joined(separator: absolute.separator)
+    let combined = joined.isEmpty ? absolute.root : absolute.root + joined
+    return normalizeProjectPathForDispatch(combined)
+}
+
+private struct AbsolutePathParts {
+    var root: String
+    var separator: String
+    var segments: [String]
+}
+
+private func splitAbsolutePath(_ value: String) -> AbsolutePathParts? {
+    if isWindowsDrivePath(value) {
+        let root = String(value.prefix(2)) + "\\"
+        let rest = String(value.dropFirst(root.count))
+        return AbsolutePathParts(root: root, separator: "\\", segments: splitPathSegments(rest))
+    }
+    if isUncPath(value) {
+        let segments = splitPathSegments(value)
+        guard segments.count >= 2 else { return nil }
+        let root = "\\\\" + segments[0] + "\\" + segments[1] + "\\"
+        return AbsolutePathParts(root: root, separator: "\\", segments: Array(segments.dropFirst(2)))
+    }
+    if value.hasPrefix("/") {
+        return AbsolutePathParts(root: "/", separator: "/", segments: splitPathSegments(String(value.dropFirst())))
+    }
+    return nil
+}
+
+private func splitPathSegments(_ value: String) -> [String] {
+    value.split(whereSeparator: { $0 == "/" || $0 == "\\" }).map(String.init).filter { !$0.isEmpty }
+}
+
+
