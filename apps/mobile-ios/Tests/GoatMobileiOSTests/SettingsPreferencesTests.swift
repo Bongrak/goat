@@ -6,6 +6,11 @@ import Testing
 @MainActor
 @Suite("Settings preferences document")
 struct SettingsPreferencesTests {
+    private func storedObject(_ storage: MemoryPreferenceStorage) throws -> [String: Any] {
+        let data = try #require(storage.data)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
     @Test func emptyStorageResolvesToRNDefaults() {
         let preferences = SettingsPreferences(storage: MemoryPreferenceStorage())
         let document = preferences.document
@@ -31,7 +36,7 @@ struct SettingsPreferencesTests {
     @Test func storedJSONUsesRNKeysAndValues() throws {
         let storage = MemoryPreferenceStorage()
         SettingsPreferences(storage: storage).update { $0.projectGroupingMode = .repositoryPath; $0.composerEnterBehavior = .newline }
-        let object = try #require(try JSONSerialization.jsonObject(with: #require(storage.data)) as? [String: Any])
+        let object = try storedObject(storage)
         #expect(object["projectGroupingMode"] as? String == "repository_path")
         #expect(object["composerEnterBehavior"] as? String == "newline")
     }
@@ -42,7 +47,7 @@ struct SettingsPreferencesTests {
         let preferences = SettingsPreferences(storage: storage)
         #expect(preferences.document.language == "ja")
         preferences.update { $0.showGoatBotThreads = true }
-        let object = try #require(try JSONSerialization.jsonObject(with: #require(storage.data)) as? [String: Any])
+        let object = try storedObject(storage)
         #expect(object["threadListSort"] as? String == "recent")
         #expect(object["showGoatBotThreads"] as? Bool == true)
         #expect(object["language"] as? String == "ja")
@@ -53,7 +58,7 @@ struct SettingsPreferencesTests {
         let preferences = SettingsPreferences(storage: storage)
         preferences.update { $0.language = "fr" }
         preferences.update { $0.language = nil }
-        let object = try #require(try JSONSerialization.jsonObject(with: #require(storage.data)) as? [String: Any])
+        let object = try storedObject(storage)
         #expect(object["language"] == nil)
     }
 
@@ -63,7 +68,7 @@ struct SettingsPreferencesTests {
         let preferences = SettingsPreferences(storage: storage)
         #expect(preferences.document == SettingsPreferenceDocument())
         preferences.update { $0.goatBotLocalAlerts = false }
-        let object = try #require(try JSONSerialization.jsonObject(with: #require(storage.data)) as? [String: Any])
+        let object = try storedObject(storage)
         #expect(object["goatBotLocalAlerts"] as? Bool == false)
     }
 
