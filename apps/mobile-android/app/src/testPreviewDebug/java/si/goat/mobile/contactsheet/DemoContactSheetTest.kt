@@ -41,7 +41,12 @@ class DemoContactSheetTest {
             shots += captureWalk(theme)
         }
         assertTrue(shots.all { it.second.length() > 0 })
-        writeSheet(shots, File(outputDir, "android-trunk-contact-sheet.png"))
+        // Whole walk at a third of full size, then one sheet per theme at half size for reading.
+        writeSheet(shots, File(outputDir, "android-trunk-contact-sheet.png"), divisor = 3)
+        for (theme in listOf("light", "dark")) {
+            val themed = shots.filter { it.first.endsWith("-$theme") }
+            writeSheet(themed, File(outputDir, "android-trunk-contact-sheet-$theme.png"), divisor = 2)
+        }
     }
 
     private fun captureWalk(theme: AppThemeMode): List<Pair<String, File>> {
@@ -74,24 +79,24 @@ class DemoContactSheetTest {
         return shots
     }
 
-    private fun writeSheet(shots: List<Pair<String, File>>, file: File) {
-        // Light row on top, dark row below, each in screen-number order.
+    /** Two rows of thumbnails at 1/[divisor] size: with both themes, Light on top and Dark below. */
+    private fun writeSheet(shots: List<Pair<String, File>>, file: File, divisor: Int) {
         val ordered = shots.sortedWith(compareBy({ it.first.endsWith("-dark") }, { it.first }))
         val thumbs = ordered.map { (name, png) ->
             name to android.graphics.BitmapFactory.decodeFile(png.absolutePath)
         }
-        val columns = thumbs.size / 2
-        val thumbWidth = thumbs.first().second.width / 3
-        val thumbHeight = thumbs.first().second.height / 3
-        val label = 28
+        val columns = (thumbs.size + 1) / 2
+        val thumbWidth = thumbs.first().second.width / divisor
+        val thumbHeight = thumbs.first().second.height / divisor
+        val label = 14 * 6 / divisor
         val sheet = Bitmap.createBitmap(columns * thumbWidth, 2 * (thumbHeight + label), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(sheet)
         canvas.drawColor(Color.rgb(40, 40, 40))
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 18f }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = label * 0.65f }
         thumbs.forEachIndexed { index, (name, bitmap) ->
             val left = (index % columns) * thumbWidth
             val top = (index / columns) * (thumbHeight + label)
-            canvas.drawText(name, left + 6f, top + 20f, paint)
+            canvas.drawText(name, left + 6f, top + label * 0.72f, paint)
             canvas.drawBitmap(bitmap, null, Rect(left, top + label, left + thumbWidth, top + label + thumbHeight), null)
         }
         ComposeWindowDriver().writePng(sheet, file)

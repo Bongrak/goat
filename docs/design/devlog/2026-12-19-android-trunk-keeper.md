@@ -89,8 +89,9 @@ without an emulator and without new dependencies:
   (`RootForTest.measureAndLayoutForTest`, without it a freshly switched Scaffold body has no nodes) and
   draws every window in z-order with its dim. It clears the initial keyboard focus Compose gives the first
   text field in a window that is not in touch mode, which a phone does not show.
-- Output: `apps/mobile-android/app/build/outputs/contact-sheet/` (14 screens x 2 themes plus
-  `android-trunk-contact-sheet.png`). Run it alone with
+- Output: `apps/mobile-android/app/build/outputs/contact-sheet/` (14 screens x 2 themes, the whole walk in
+  `android-trunk-contact-sheet.png`, and one half-size sheet per theme in
+  `android-trunk-contact-sheet-light.png` and `-dark.png`). Run it alone with
   `./gradlew :app:testPreviewDebugUnitTest --tests 'si.goat.mobile.contactsheet.*'` (about 10 s warm).
 - It lives in the `testPreviewDebug` source set, so it runs once per gate, in the preview debug flavor only.
 
