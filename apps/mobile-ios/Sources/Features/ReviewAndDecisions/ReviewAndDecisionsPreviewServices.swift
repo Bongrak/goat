@@ -5,6 +5,7 @@ import Foundation
 public actor PreviewPRInlineReviewService: PRInlineReviewService {
     public private(set) var context: PRInlineReviewContext
     public private(set) var submissions: [PRReviewSubmission] = []
+    public private(set) var loadCount = 0
     public var forcedError: GoatCoreError?
 
     public init(context: PRInlineReviewContext = PreviewPRInlineReviewService.sampleContext) {
@@ -15,6 +16,7 @@ public actor PreviewPRInlineReviewService: PRInlineReviewService {
     public func setContext(_ context: PRInlineReviewContext) { self.context = context }
 
     public func loadReviewContext(prID: String) async throws -> PRInlineReviewContext {
+        loadCount += 1
         if let forcedError { throw forcedError }
         return context
     }

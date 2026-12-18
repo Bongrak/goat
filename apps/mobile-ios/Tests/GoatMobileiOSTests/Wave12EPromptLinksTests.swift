@@ -236,4 +236,14 @@ final class Wave12EPromptLinksTests: XCTestCase, Wave12EFixtures {
         XCTAssertEqual(PromptLinksResolver.draftAction(currentText: "Fix it", prompt: "Fix it"), .keep)
         XCTAssertEqual(PromptLinksResolver.draftAction(currentText: "Mine", prompt: "Fix it"), .ask)
     }
+
+    func testBuiltLinksOnlyUseACredentialFreeHTTPOrigin() {
+        let unsafe = PromptLinksResolver.buildNewThreadLink(prompt: "Hi", origin: "javascript:alert(1)")
+        XCTAssertTrue(unsafe.hasPrefix("goat2://new?"), unsafe)
+        let credentialed = PromptLinksResolver.buildNewThreadLink(prompt: "Hi", origin: "https://user:pw@goat.example")
+        XCTAssertFalse(credentialed.contains("user"), credentialed)
+        XCTAssertTrue(credentialed.hasPrefix("goat2://new?"), credentialed)
+        XCTAssertTrue(PromptLinksResolver.buildNewThreadLink(prompt: "Hi", origin: "https://goat.example/app").hasPrefix("https://goat.example/new?"))
+    }
+
 }

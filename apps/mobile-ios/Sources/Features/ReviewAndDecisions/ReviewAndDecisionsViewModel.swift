@@ -69,6 +69,8 @@ public final class PRInlineReviewViewModel {
     public private(set) var discussionError: String?
     public private(set) var discussionNotice: String?
     public private(set) var lastCopiedLine: String?
+    /// A refresh that failed while a loaded diff stays on screen (RN keeps rows and shows the read error).
+    public private(set) var refreshError: String?
     private let makeID: @Sendable () -> String
     private var loadGeneration: UInt64 = 0
 

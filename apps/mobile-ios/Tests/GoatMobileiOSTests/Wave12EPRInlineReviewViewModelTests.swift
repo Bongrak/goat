@@ -362,4 +362,82 @@ final class Wave12EPRInlineReviewViewModelTests: XCTestCase, Wave12EFixtures {
         XCTAssertFalse(model.canCommentOnDiff)
         XCTAssertNil(model.context)
     }
+
+    @MainActor
+    func testFailedRefreshKeepsTheLoadedDiffAndShowsTheError() async {
+        let service = PreviewPRInlineReviewService()
+        let model = await loadedReviewModel(service: service)
+        let files = model.files.map(\.summary.path)
+        await service.setForcedError(.rpcFailure(message: "The host is restarting."))
+        await model.load()
+        XCTAssertEqual(model.loadState, .loaded, "A refresh failure keeps the diff on screen")
+        XCTAssertEqual(model.files.map(\.summary.path), files)
+        XCTAssertEqual(model.refreshError, "The host is restarting.")
+        XCTAssertTrue(model.canCommentOnDiff)
+        await service.setForcedError(nil)
+        await model.load()
+        XCTAssertNil(model.refreshError)
+    }
+
+    @MainActor
+    func testFirstLoadFailureWithABlankMessageHasNoSubmitSentence() async {
+        let service = PreviewPRInlineReviewService()
+        await service.setForcedError(.rpcFailure(message: " "))
+        let model = PRInlineReviewViewModel(prID: "pr-6472", service: service)
+        await model.load()
+        XCTAssertEqual(model.loadState, .failed(""))
+    }
+
+    @MainActor
+    func testSubmitSuccessReloadsTheReview() async {
+        let service = PreviewPRInlineReviewService()
+        let model = await loadedReviewModel(service: service)
+        let loadsBefore = await service.loadCount
+        model.selectVerdict(.approve)
+        model.presentSubmitSheet()
+        let sent = await model.submitReview()
+        XCTAssertTrue(sent)
+        let loadsAfter = await service.loadCount
+        XCTAssertEqual(loadsAfter, loadsBefore + 1, "RN refreshes detail and activity after submitting")
+    }
+
+    @MainActor
+    func testDiscussionResultLandsOnlyOnTheThreadThatStartedIt() async throws {
+        let base = PreviewPRInlineReviewService.sampleContext
+        let second = ReviewThread(
+            id: "thread-2",
+            path: samplePath,
+            line: 46,
+            comments: [ReviewThreadComment(id: "c-2", authorLogin: "jun", body: "Is defer enough?", createdAtMs: 1)]
+        )
+        let context = PRInlineReviewContext(
+            prID: base.prID,
+            number: base.number,
+            repository: base.repository,
+            title: base.title,
+            headSHA: base.headSHA,
+            files: base.files,
+            threads: base.threads + [second],
+            permissions: base.permissions
+        )
+        let gated = Wave12EGatedReviewService(inner: PreviewPRInlineReviewService(context: context), gating: .reply)
+        let model = await loadedReviewModel(service: gated)
+        model.openDiscussion(id: "thread-1")
+        model.replyBody = "Same words"
+        let reply = Task { await model.postReply() }
+        let gateOpened = await gated.waitUntilGatedCallStarted()
+        XCTAssertTrue(gateOpened, "The gated call never reached the service")
+        model.openDiscussion(id: "thread-2")
+        model.replyBody = "Same words"
+        await gated.release()
+        let posted = await reply.value
+        XCTAssertTrue(posted)
+        XCTAssertEqual(model.openDiscussionID, "thread-2")
+        XCTAssertEqual(model.openDiscussion?.comments.count, 1, "The other thread gets no reply")
+        XCTAssertNil(model.discussionNotice, "The notice belongs to the thread that posted")
+        XCTAssertEqual(model.replyBody, "Same words", "The other thread keeps its text")
+        let first = model.context?.threads.first { $0.id == "thread-1" }
+        XCTAssertEqual(first?.comments.last?.body, "Same words")
+    }
+
 }
