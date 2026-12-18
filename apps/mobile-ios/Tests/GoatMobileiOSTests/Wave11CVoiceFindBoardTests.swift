@@ -498,21 +498,29 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
     }
 
     func testVoiceInputLiveDraftEditedDuringTranscriptionIsNeverOverwritten() async {
+        @MainActor
+        final class DraftBox {
+            var snapshot: VoiceDraftSnapshot
+            init(_ snapshot: VoiceDraftSnapshot) { self.snapshot = snapshot }
+        }
+
         let transcriber = ControlledVoiceTranscriber(result: .success("dictated words"))
         await transcriber.enableSuspendOnTranscribe()
 
-        var liveDraft = VoiceDraftSnapshot(
-            ownerKey: "thr_live",
-            text: "hello",
-            selectionStart: 5,
-            selectionEnd: 5,
-            revision: 1
+        let draftBox = DraftBox(
+            VoiceDraftSnapshot(
+                ownerKey: "thr_live",
+                text: "hello",
+                selectionStart: 5,
+                selectionEnd: 5,
+                revision: 1
+            )
         )
         let vm = VoiceInputViewModel(
             permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
             recorder: StubVoiceRecorder(),
             transcriber: transcriber,
-            draftReader: { liveDraft },
+            draftReader: { draftBox.snapshot },
             meterIntervalNanoseconds: 0
         )
 
@@ -529,7 +537,7 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(vm.state.phase, .transcribing)
 
         // User edits the draft while transcription is suspended in flight.
-        liveDraft = VoiceDraftSnapshot(
+        draftBox.snapshot = VoiceDraftSnapshot(
             ownerKey: "thr_live",
             text: "edited",
             selectionStart: 6,
