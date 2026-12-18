@@ -16,9 +16,12 @@ import si.goat.mobile.core.GoatCoreClient
 
 class FilesBrowserViewModel(
     private val threadId: String? = null,
-    private val coreClient: GoatCoreClient,
+    coreClient: GoatCoreClient,
     private val scope: CoroutineScope? = null,
 ) : ViewModel() {
+
+    @Volatile
+    private var activeClient: GoatCoreClient = coreClient
 
     private val activeScope: CoroutineScope
         get() = scope ?: viewModelScope
@@ -29,13 +32,19 @@ class FilesBrowserViewModel(
     private var treeGeneration = 0L
     private var previewGeneration = 0L
     private var searchGeneration = 0L
+    private var requestedPreviewStartLine = 1
+    private var requestedPreviewEndLine = DEFAULT_PAGE_LINES
+
+    internal fun attachClient(client: GoatCoreClient) {
+        activeClient = client
+    }
 
     fun load() {
         val gen = ++treeGeneration
         val dirPath = _uiState.value.currentDirectoryPath
         _uiState.update { it.copy(treeState = FilesBrowserLoadState.Loading, actionErrorMessage = null) }
         activeScope.launch {
-            when (val res = coreClient.loadFilesSnapshot(threadId, dirPath)) {
+            when (val res = activeClient.loadFilesSnapshot(threadId, dirPath)) {
                 is CoreValueResult.Failure -> {
                     if (gen != treeGeneration) return@launch
                     _uiState.update { it.copy(treeState = FilesBrowserLoadState.Failed(res.message)) }
@@ -50,24 +59,44 @@ class FilesBrowserViewModel(
 
     fun refresh() {
         val gen = ++treeGeneration
+        val observedPreviewGen = previewGeneration
+        val capturedPreviewPath = _uiState.value.selectedFilePath
+        val capturedStartLine = requestedPreviewStartLine
+        val capturedEndLine = requestedPreviewEndLine
         val dirPath = _uiState.value.currentDirectoryPath
         _uiState.update { it.copy(actionErrorMessage = null) }
         activeScope.launch {
-            when (val res = coreClient.invalidateFilePath(threadId, dirPath)) {
+            when (val res = activeClient.invalidateFilePath(threadId, dirPath)) {
                 is CoreValueResult.Failure -> {
                     if (gen != treeGeneration) return@launch
-                    _uiState.update { it.copy(actionErrorMessage = res.message) }
+                    _uiState.update { current ->
+                        // If initial load was in progress and invalidated by this refresh, fail out of Loading.
+                        val nextTreeState = if (current.treeState is FilesBrowserLoadState.Loading ||
+                            current.treeState is FilesBrowserLoadState.Idle
+                        ) {
+                            FilesBrowserLoadState.Failed(res.message)
+                        } else {
+                            current.treeState
+                        }
+                        current.copy(
+                            treeState = nextTreeState,
+                            actionErrorMessage = res.message,
+                        )
+                    }
                 }
                 is CoreValueResult.Success -> {
                     if (gen != treeGeneration) return@launch
                     _uiState.update { it.copy(treeState = FilesBrowserLoadState.Loaded(res.value)) }
-                    val current = _uiState.value
-                    val previewPath = current.selectedFilePath
-                    if (previewPath != null) {
-                        val currentSlice = (current.previewState as? FilePreviewLoadState.Loaded)?.result?.slice
-                        val startLine = currentSlice?.startLine ?: 1
-                        val endLine = startLine + MAX_PREVIEW_WINDOW_LINES - 1
-                        openFilePreview(previewPath, startLine = startLine, endLine = endLine)
+                    // Refresh preview ONLY if the user did not paginate, switch, or close preview while refreshing.
+                    if (capturedPreviewPath != null &&
+                        observedPreviewGen == previewGeneration &&
+                        _uiState.value.selectedFilePath == capturedPreviewPath
+                    ) {
+                        openFilePreview(
+                            path = capturedPreviewPath,
+                            startLine = capturedStartLine,
+                            endLine = capturedEndLine,
+                        )
                     }
                 }
             }
@@ -79,33 +108,38 @@ class FilesBrowserViewModel(
             _uiState.update { it.copy(actionErrorMessage = error) }
             return
         }
-        ++previewGeneration
-        _uiState.update { it.copy(actionErrorMessage = null) }
+        // Atomically invalidate and clear any in-flight or open preview so failed nav never strands Loading.
+        val navPreviewGen = ++previewGeneration
+        requestedPreviewStartLine = 1
+        requestedPreviewEndLine = DEFAULT_PAGE_LINES
+        _uiState.update {
+            it.copy(
+                selectedFilePath = null,
+                previewState = FilePreviewLoadState.Idle,
+                actionErrorMessage = null,
+            )
+        }
         if (dirPath.isEmpty()) {
-            _uiState.update {
-                it.copy(
-                    currentDirectoryPath = "",
-                    selectedFilePath = null,
-                    previewState = FilePreviewLoadState.Idle,
-                )
-            }
+            _uiState.update { it.copy(currentDirectoryPath = "") }
             load()
             return
         }
         val gen = ++treeGeneration
         activeScope.launch {
-            when (val res = coreClient.setDirectoryExpanded(threadId, dirPath, expanded = true)) {
+            when (val res = activeClient.setDirectoryExpanded(threadId, dirPath, expanded = true)) {
                 is CoreValueResult.Failure -> {
                     if (gen != treeGeneration) return@launch
                     _uiState.update { it.copy(actionErrorMessage = res.message) }
                 }
                 is CoreValueResult.Success -> {
                     if (gen != treeGeneration) return@launch
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { current ->
+                        // Preserve any newer preview opened by the user while directory navigation was in flight.
+                        val preserveNewerPreview = navPreviewGen != previewGeneration
+                        current.copy(
                             currentDirectoryPath = dirPath,
-                            selectedFilePath = null,
-                            previewState = FilePreviewLoadState.Idle,
+                            selectedFilePath = if (preserveNewerPreview) current.selectedFilePath else null,
+                            previewState = if (preserveNewerPreview) current.previewState else FilePreviewLoadState.Idle,
                             treeState = FilesBrowserLoadState.Loaded(res.value),
                         )
                     }
@@ -123,7 +157,7 @@ class FilesBrowserViewModel(
         val gen = ++treeGeneration
         _uiState.update { it.copy(actionErrorMessage = null) }
         activeScope.launch {
-            when (val res = coreClient.setDirectoryExpanded(threadId, entry.path, expanded = !entry.expanded)) {
+            when (val res = activeClient.setDirectoryExpanded(threadId, entry.path, expanded = !entry.expanded)) {
                 is CoreValueResult.Failure -> {
                     if (gen != treeGeneration) return@launch
                     _uiState.update { it.copy(actionErrorMessage = res.message) }
@@ -150,6 +184,8 @@ class FilesBrowserViewModel(
         val gen = ++previewGeneration
         val clampedStart = maxOf(1, startLine)
         val clampedEnd = minOf(maxOf(clampedStart, endLine), clampedStart + MAX_PREVIEW_WINDOW_LINES - 1)
+        requestedPreviewStartLine = clampedStart
+        requestedPreviewEndLine = clampedEnd
         _uiState.update {
             it.copy(
                 selectedFilePath = path,
@@ -158,14 +194,24 @@ class FilesBrowserViewModel(
             )
         }
         activeScope.launch {
-            when (val res = coreClient.loadFilePreview(threadId, path, startLine = clampedStart, endLine = clampedEnd)) {
+            when (val res = activeClient.loadFilePreview(threadId, path, startLine = clampedStart, endLine = clampedEnd)) {
                 is CoreValueResult.Failure -> {
                     if (gen != previewGeneration) return@launch
-                    _uiState.update { it.copy(previewState = FilePreviewLoadState.Failed(res.message)) }
+                    _uiState.update {
+                        it.copy(
+                            selectedFilePath = path,
+                            previewState = FilePreviewLoadState.Failed(res.message),
+                        )
+                    }
                 }
                 is CoreValueResult.Success -> {
                     if (gen != previewGeneration) return@launch
-                    _uiState.update { it.copy(previewState = FilePreviewLoadState.Loaded(res.value)) }
+                    _uiState.update {
+                        it.copy(
+                            selectedFilePath = path,
+                            previewState = FilePreviewLoadState.Loaded(res.value),
+                        )
+                    }
                 }
             }
         }
@@ -191,6 +237,8 @@ class FilesBrowserViewModel(
 
     fun closePreview() {
         ++previewGeneration
+        requestedPreviewStartLine = 1
+        requestedPreviewEndLine = DEFAULT_PAGE_LINES
         _uiState.update { it.copy(selectedFilePath = null, previewState = FilePreviewLoadState.Idle) }
     }
 
@@ -205,12 +253,25 @@ class FilesBrowserViewModel(
             _uiState.update { it.copy(searchQuery = query, searchResults = emptyList(), isSearching = false) }
             return
         }
-        _uiState.update { it.copy(searchQuery = query, isSearching = true, actionErrorMessage = null) }
+        _uiState.update {
+            it.copy(
+                searchQuery = query,
+                searchResults = emptyList(),
+                isSearching = true,
+                actionErrorMessage = null,
+            )
+        }
         activeScope.launch {
-            when (val res = coreClient.searchFiles(threadId, trimmed, limit = 40)) {
+            when (val res = activeClient.searchFiles(threadId, trimmed, limit = 40)) {
                 is CoreValueResult.Failure -> {
                     if (gen != searchGeneration) return@launch
-                    _uiState.update { it.copy(isSearching = false, actionErrorMessage = res.message) }
+                    _uiState.update {
+                        it.copy(
+                            searchResults = emptyList(),
+                            isSearching = false,
+                            actionErrorMessage = res.message,
+                        )
+                    }
                 }
                 is CoreValueResult.Success -> {
                     if (gen != searchGeneration) return@launch

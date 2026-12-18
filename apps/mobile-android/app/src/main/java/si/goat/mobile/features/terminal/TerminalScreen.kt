@@ -1,5 +1,8 @@
 package si.goat.mobile.features.terminal
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -42,17 +45,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import si.goat.mobile.core.GoatCoreClient
@@ -60,6 +69,32 @@ import si.goat.mobile.ui.components.GoatFeedbackBanner
 import si.goat.mobile.ui.components.GoatStateCard
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
+
+/**
+ * Retains per-destination [ViewModelStore]s across Activity configuration changes while clearing
+ * them when the destination is actually dismissed (`!activity.isChangingConfigurations`).
+ */
+internal class TerminalDestinationStoreHolder : ViewModel() {
+    private val stores = mutableMapOf<String, ViewModelStore>()
+
+    fun storeFor(key: String): ViewModelStore = stores.getOrPut(key) { ViewModelStore() }
+
+    fun clear(key: String) {
+        stores.remove(key)?.clear()
+    }
+
+    override fun onCleared() {
+        stores.values.forEach { it.clear() }
+        stores.clear()
+        super.onCleared()
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun TerminalScreen(
@@ -70,10 +105,26 @@ fun TerminalScreen(
 ) {
     val colors = GoatTheme.colors
     val clipboard = LocalClipboardManager.current
-    val viewModel: TerminalViewModel = viewModel(
-        key = "terminal:${System.identityHashCode(coreClient)}:${threadId.orEmpty()}",
-        factory = TerminalViewModel.factory(threadId = threadId, coreClient = coreClient),
-    )
+    val context = LocalContext.current
+    val storeHolder: TerminalDestinationStoreHolder = viewModel()
+    val destinationKey = "terminal:${coreClient::class.java.name}:${threadId.orEmpty()}"
+    val viewModel = remember(storeHolder, destinationKey) {
+        val store = storeHolder.storeFor(destinationKey)
+        ViewModelProvider(
+            store,
+            TerminalViewModel.factory(threadId = threadId, coreClient = coreClient),
+        )[TerminalViewModel::class.java]
+    }
+    viewModel.attachClient(coreClient)
+
+    DisposableEffect(storeHolder, destinationKey, context) {
+        onDispose {
+            if (context.findActivity()?.isChangingConfigurations != true) {
+                storeHolder.clear(destinationKey)
+            }
+        }
+    }
+
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {
@@ -280,17 +331,21 @@ fun TerminalScreen(
                             }
                         }
                         if (state.bannerMessage != null) {
+                            val hasPausedQueue = state.activeFailedQueuedCount > 0
                             GoatFeedbackBanner(
                                 message = state.bannerMessage.orEmpty(),
                                 isDanger = state.bannerIsError,
-                                onDismiss = viewModel::dismissBanner,
+                                actionLabel = if (hasPausedQueue) "Retry" else null,
+                                onAction = if (hasPausedQueue) viewModel::retryFailedInputs else null,
+                                onDismiss = if (hasPausedQueue) viewModel::discardFailedInputs else viewModel::dismissBanner,
                             )
                         }
                         if (active != null) {
                             TerminalViewportCard(
                                 session = active,
                                 softWrapEnabled = state.softWrapEnabled,
-                                scrollToBottomNonce = state.scrollToBottomNonce,
+                                pendingScrollToBottom = state.pendingScrollToBottomSessionId == active.sessionId,
+                                onScrollToBottomConsumed = viewModel::consumeScrollToBottom,
                                 modifier = Modifier.weight(1f),
                             )
                         }

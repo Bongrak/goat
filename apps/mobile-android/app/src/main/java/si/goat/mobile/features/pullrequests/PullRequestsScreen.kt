@@ -1,5 +1,8 @@
 package si.goat.mobile.features.pullrequests
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -33,11 +36,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import si.goat.mobile.core.GoatCoreClient
@@ -49,6 +58,28 @@ import si.goat.mobile.ui.components.GoatStateCard
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
+internal class PullRequestsDestinationStoreHolder : ViewModel() {
+    private val stores = mutableMapOf<String, ViewModelStore>()
+
+    fun storeFor(key: String): ViewModelStore = stores.getOrPut(key) { ViewModelStore() }
+
+    fun clear(key: String) {
+        stores.remove(key)?.clear()
+    }
+
+    override fun onCleared() {
+        stores.values.forEach { it.clear() }
+        stores.clear()
+        super.onCleared()
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun PullRequestsScreen(
     coreClient: GoatCoreClient,
@@ -57,10 +88,26 @@ fun PullRequestsScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
-    val viewModel: PullRequestsViewModel = viewModel(
-        key = "prs:${System.identityHashCode(coreClient)}",
-        factory = PullRequestsViewModel.factory(coreClient = coreClient),
-    )
+    val context = LocalContext.current
+    val storeHolder: PullRequestsDestinationStoreHolder = viewModel()
+    val destinationKey = "prs:${coreClient::class.java.name}"
+    val viewModel = remember(storeHolder, destinationKey) {
+        val store = storeHolder.storeFor(destinationKey)
+        ViewModelProvider(
+            store,
+            PullRequestsViewModel.factory(coreClient = coreClient),
+        )[PullRequestsViewModel::class.java]
+    }
+    viewModel.attachClient(coreClient)
+
+    DisposableEffect(storeHolder, destinationKey, context) {
+        onDispose {
+            if (context.findActivity()?.isChangingConfigurations != true) {
+                storeHolder.clear(destinationKey)
+            }
+        }
+    }
+
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {

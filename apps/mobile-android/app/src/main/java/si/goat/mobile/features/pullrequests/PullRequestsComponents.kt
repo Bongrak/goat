@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,10 +58,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -137,10 +142,11 @@ fun PrListRowCard(
             .fillMaxWidth()
             .clip(rowShape)
             .background(colors.card)
-            .drawPrGroupedBorders(
+            .drawPrGroupedFrameOverlay(
                 borderColor = colors.border,
                 drawTop = isFirst,
                 drawBottom = isLast,
+                radius = GoatTokens.CardRadius,
             ),
     ) {
         Row(
@@ -225,6 +231,7 @@ private fun PrMergeMethodDropdown(
             color = colors.groupedCard,
             border = BorderStroke(GoatTokens.BorderWidth, colors.border),
             modifier = Modifier
+                .widthIn(min = 104.dp)
                 .heightIn(min = GoatTokens.MinTouchTarget)
                 .semantics { stateDescription = selectedMethod.label },
         ) {
@@ -237,6 +244,7 @@ private fun PrMergeMethodDropdown(
                     text = selectedMethod.label,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (enabled) colors.foreground else colors.foregroundTertiary,
+                    maxLines = 1,
                 )
                 Icon(
                     imageVector = Icons.Rounded.ArrowDropDown,
@@ -335,6 +343,18 @@ fun PrDetailOverlayScreen(
         }
         HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
 
+        // Pinned outside LazyColumn so action/validation feedback is always visible even when scrolled to bottom.
+        if (state.actionMessage != null) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                GoatFeedbackBanner(
+                    message = state.actionMessage.orEmpty(),
+                    isWarning = state.actionMessageTone == PrFeedbackTone.WARNING,
+                    isDanger = state.actionMessageTone == PrFeedbackTone.DANGER,
+                    onDismiss = viewModel::dismissActionMessage,
+                )
+            }
+        }
+
         when (val dState = state.detailState) {
             is PullRequestDetailLoadState.Idle, is PullRequestDetailLoadState.Loading -> Column(modifier = Modifier.padding(16.dp)) {
                 GoatStateCard(
@@ -362,7 +382,7 @@ fun PrDetailOverlayScreen(
                 LazyColumn(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) {
                     item(key = "pr-summary") {
                         Surface(
@@ -424,17 +444,6 @@ fun PrDetailOverlayScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    if (state.actionMessage != null) {
-                        item(key = "pr-detail-action-banner") {
-                            GoatFeedbackBanner(
-                                message = state.actionMessage.orEmpty(),
-                                isWarning = state.actionMessageTone == PrFeedbackTone.WARNING,
-                                isDanger = state.actionMessageTone == PrFeedbackTone.DANGER,
-                                onDismiss = viewModel::dismissActionMessage,
-                            )
                         }
                     }
 
@@ -540,7 +549,7 @@ fun PrDetailOverlayScreen(
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("Actions", style = MaterialTheme.typography.titleMedium, color = colors.foreground)
 
-                                // Group 1: Merge method dropdown fused with primary Merge CTA + Approve (PHIL-05 / PHIL-06).
+                                // Group 1: Dedicated Merge row so compact viewports and large fonts never squeeze Merge.
                                 if (blockedReason != null) {
                                     Text(blockedReason, style = MaterialTheme.typography.bodySmall, color = colors.warning)
                                 }
@@ -564,24 +573,27 @@ fun PrDetailOverlayScreen(
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
+                                            .widthIn(min = 120.dp)
                                             .heightIn(min = GoatTokens.MinTouchTarget),
                                     ) {
                                         Text("${state.selectedMergeMethod.label} Merge", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                                    OutlinedButton(
-                                        onClick = viewModel::requestApproveConfirmation,
-                                        enabled = !state.isPerformingAction,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
-                                        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
-                                    ) {
-                                        Text("Approve", color = colors.foreground)
-                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = viewModel::requestApproveConfirmation,
+                                    enabled = !state.isPerformingAction,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = GoatTokens.MinTouchTarget),
+                                ) {
+                                    Text("Approve", color = colors.foreground)
                                 }
 
                                 HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
 
-                                // Group 2: Review feedback composer + Request Changes.
+                                // Group 2: Review feedback composer + Request Changes (busy-guarded in IME action too).
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -593,7 +605,11 @@ fun PrDetailOverlayScreen(
                                         placeholder = { Text("Feedback for Request Changes…", color = colors.foregroundTertiary) },
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                         keyboardActions = KeyboardActions(
-                                            onSend = { viewModel.requestChangesConfirmation() },
+                                            onSend = {
+                                                if (!state.isPerformingAction) {
+                                                    viewModel.requestChangesConfirmation()
+                                                }
+                                            },
                                         ),
                                         shape = RoundedCornerShape(10.dp),
                                         colors = OutlinedTextFieldDefaults.colors(
@@ -662,19 +678,53 @@ private fun prGroupedRowShape(isFirst: Boolean, isLast: Boolean, radius: Dp): Sh
         bottomEnd = if (isLast) radius else 0.dp,
     )
 
-private fun Modifier.drawPrGroupedBorders(
+private fun Modifier.drawPrGroupedFrameOverlay(
     borderColor: Color,
     drawTop: Boolean,
     drawBottom: Boolean,
-): Modifier = drawBehind {
+    radius: Dp,
+): Modifier = drawWithContent {
+    drawContent()
     val stroke = GoatTokens.BorderWidth.toPx()
     val half = stroke / 2f
-    drawLine(borderColor, Offset(half, 0f), Offset(half, size.height), strokeWidth = stroke)
-    drawLine(borderColor, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = stroke)
+    val r = radius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+    val left = half
+    val right = size.width - half
+    val top = half
+    val bottom = size.height - half
+    val style = Stroke(width = stroke)
+
+    if (drawTop && drawBottom) {
+        val path = Path().apply {
+            addRoundRect(RoundRect(left, top, right, bottom, r, r))
+        }
+        drawPath(path, color = borderColor, style = style)
+        return@drawWithContent
+    }
+
+    val topOffset = if (drawTop) r else 0f
+    val bottomOffset = if (drawBottom) r else 0f
+
     if (drawTop) {
-        drawLine(borderColor, Offset(0f, half), Offset(size.width, half), strokeWidth = stroke)
+        val topPath = Path().apply {
+            moveTo(left, top + r)
+            arcTo(Rect(left, top, left + 2f * r, top + 2f * r), 180f, 90f, false)
+            lineTo(right - r, top)
+            arcTo(Rect(right - 2f * r, top, right, top + 2f * r), 270f, 90f, false)
+        }
+        drawPath(topPath, color = borderColor, style = style)
     }
+
     if (drawBottom) {
-        drawLine(borderColor, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = stroke)
+        val bottomPath = Path().apply {
+            moveTo(right, bottom - r)
+            arcTo(Rect(right - 2f * r, bottom - 2f * r, right, bottom), 0f, 90f, false)
+            lineTo(left + r, bottom)
+            arcTo(Rect(left, bottom - 2f * r, left + 2f * r, bottom), 90f, 90f, false)
+        }
+        drawPath(bottomPath, color = borderColor, style = style)
     }
+
+    drawLine(borderColor, Offset(left, topOffset), Offset(left, size.height - bottomOffset), strokeWidth = stroke)
+    drawLine(borderColor, Offset(right, topOffset), Offset(right, size.height - bottomOffset), strokeWidth = stroke)
 }

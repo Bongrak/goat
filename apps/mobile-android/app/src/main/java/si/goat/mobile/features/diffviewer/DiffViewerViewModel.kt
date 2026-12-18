@@ -19,9 +19,12 @@ class DiffViewerViewModel(
     private val threadId: String? = null,
     initialScope: DiffScope = DiffScope.WORKING_TREE,
     initialFilePath: String? = null,
-    private val coreClient: GoatCoreClient,
+    coreClient: GoatCoreClient,
     private val scope: CoroutineScope? = null,
 ) : ViewModel() {
+
+    @Volatile
+    private var activeClient: GoatCoreClient = coreClient
 
     private val activeScope: CoroutineScope
         get() = scope ?: viewModelScope
@@ -37,12 +40,16 @@ class DiffViewerViewModel(
     private var snapshotGeneration = 0L
     private var fileGeneration = 0L
 
+    internal fun attachClient(client: GoatCoreClient) {
+        activeClient = client
+    }
+
     fun load() {
         val gen = ++snapshotGeneration
         val currentScope = _uiState.value.selectedScope
         _uiState.update { it.copy(snapshotState = DiffViewerLoadState.Loading, actionBannerMessage = null) }
         activeScope.launch {
-            when (val result = coreClient.loadDiffSnapshot(threadId, currentScope)) {
+            when (val result = activeClient.loadDiffSnapshot(threadId, currentScope)) {
                 is CoreValueResult.Failure -> {
                     if (gen != snapshotGeneration) return@launch
                     _uiState.update {
@@ -103,8 +110,8 @@ class DiffViewerViewModel(
             )
         }
         activeScope.launch {
-            val fileResult = coreClient.loadDiffFile(threadId, currentScope, path)
-            val commentsResult = coreClient.loadDiffReviewComments(threadId, path)
+            val fileResult = activeClient.loadDiffFile(threadId, currentScope, path)
+            val commentsResult = activeClient.loadDiffReviewComments(threadId, path)
             if (gen != fileGeneration) return@launch
             when (fileResult) {
                 is CoreValueResult.Failure -> {
@@ -132,15 +139,15 @@ class DiffViewerViewModel(
         val currentScope = _uiState.value.selectedScope
         val gen = snapshotGeneration
         activeScope.launch {
-            when (val toggled = coreClient.toggleDiffFileReviewed(threadId, currentScope, path)) {
+            when (val toggled = activeClient.toggleDiffFileReviewed(threadId, currentScope, path)) {
                 is CoreValueResult.Failure -> {
                     if (gen != snapshotGeneration || _uiState.value.selectedScope != currentScope) return@launch
                     _uiState.update { it.copy(actionBannerMessage = toggled.message) }
                 }
                 is CoreValueResult.Success -> {
-                    val snapRes = coreClient.loadDiffSnapshot(threadId, currentScope)
+                    val snapRes = activeClient.loadDiffSnapshot(threadId, currentScope)
                     val fileRes = if (_uiState.value.selectedFilePath == path) {
-                        coreClient.loadDiffFile(threadId, currentScope, path)
+                        activeClient.loadDiffFile(threadId, currentScope, path)
                     } else {
                         null
                     }

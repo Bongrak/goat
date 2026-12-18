@@ -65,8 +65,9 @@ data class TerminalStyledSpan(
 /**
  * Parses ANSI/VT100 escape sequences (CSI SGR including 16-color, 256-color `38;5;N`/`48;5;N`,
  * 24-bit truecolor `38;2;R;G;B`/`48;2;R;G;B`, ITU colon subparameters, SGR 22 bold/dim off,
- * CSI K line erase, OSC, DCS/PM/APC, charset designations, bare ESC) and `\r` carriage-return
- * line overwrites into styled monospace spans so raw control bytes never leak to the UI.
+ * CSI K line erase preserving cursor column, OSC, DCS/PM/APC, charset designations, bare ESC)
+ * and Unicode-aware `\r` carriage-return line overwrites with East Asian / Emoji display-width
+ * continuation cells so raw control bytes and unpaired surrogates never leak to the UI.
  */
 object TerminalAnsiParser {
     private data class CellStyle(
@@ -77,9 +78,11 @@ object TerminalAnsiParser {
         val backgroundRgb: Int? = null,
     )
 
-    private data class StyledCell(
-        val ch: Char,
+    private data class TerminalCell(
+        val text: String,
         val style: CellStyle,
+        /** 1 for narrow glyph, 2 for wide (CJK/emoji) lead cell, 0 for trailing continuation cell. */
+        val width: Int = 1,
     )
 
     // Standard 16-color xterm table aligned with TerminalPalette dark-canvas readability.
@@ -103,27 +106,71 @@ object TerminalAnsiParser {
     )
 
     fun parse(raw: String): List<TerminalStyledSpan> {
-        if (!raw.contains('\u001B') && !raw.contains('\r') && !raw.contains('\b')) {
+        if (!needsControlParsing(raw)) {
             return listOf(TerminalStyledSpan(raw))
         }
 
-        val completedLines = mutableListOf<List<StyledCell>>()
-        var currentLine = mutableListOf<StyledCell>()
+        val completedLines = mutableListOf<List<TerminalCell>>()
+        var currentLine = mutableListOf<TerminalCell>()
         var cursorCol = 0
         var style = CellStyle()
         var i = 0
 
-        fun writeChar(ch: Char) {
-            val cell = StyledCell(ch, style)
-            if (cursorCol < currentLine.size) {
-                currentLine[cursorCol] = cell
-            } else {
-                while (currentLine.size < cursorCol) {
-                    currentLine.add(StyledCell(' ', CellStyle()))
-                }
-                currentLine.add(cell)
+        fun blankCellAt(col: Int) {
+            if (col in currentLine.indices) {
+                currentLine[col] = TerminalCell(" ", CellStyle(), width = 1)
             }
-            cursorCol += 1
+        }
+
+        fun clearOverlapAt(col: Int) {
+            if (col !in currentLine.indices) return
+            val existing = currentLine[col]
+            if (existing.width == 0 && col > 0) {
+                // Overwriting trailing half of a wide glyph: clear its leading half.
+                blankCellAt(col - 1)
+                blankCellAt(col)
+            } else if (existing.width == 2 && col + 1 < currentLine.size) {
+                // Overwriting leading half of a wide glyph: clear its trailing continuation cell.
+                blankCellAt(col)
+                blankCellAt(col + 1)
+            }
+        }
+
+        fun ensureColumnExists(col: Int) {
+            while (currentLine.size <= col) {
+                currentLine.add(TerminalCell(" ", CellStyle(), width = 1))
+            }
+        }
+
+        fun writeCodePoint(cp: Int) {
+            val glyph = String(Character.toChars(cp))
+            val w = codePointDisplayWidth(cp)
+            if (w == 0) {
+                // Combining mark or variation selector attaches to preceding visible cell.
+                var target = minOf(cursorCol - 1, currentLine.lastIndex)
+                while (target > 0 && currentLine[target].width == 0) {
+                    target -= 1
+                }
+                if (target in currentLine.indices) {
+                    val prev = currentLine[target]
+                    currentLine[target] = prev.copy(text = prev.text + glyph)
+                }
+                return
+            }
+
+            if (w == 2) {
+                ensureColumnExists(cursorCol + 1)
+                clearOverlapAt(cursorCol)
+                clearOverlapAt(cursorCol + 1)
+                currentLine[cursorCol] = TerminalCell(glyph, style, width = 2)
+                currentLine[cursorCol + 1] = TerminalCell("", style, width = 0)
+                cursorCol += 2
+            } else {
+                ensureColumnExists(cursorCol)
+                clearOverlapAt(cursorCol)
+                currentLine[cursorCol] = TerminalCell(glyph, style, width = 1)
+                cursorCol += 1
+            }
         }
 
         while (i < raw.length) {
@@ -150,18 +197,24 @@ object TerminalAnsiParser {
                                     'K' -> {
                                         val mode = params.toString().toIntOrNull() ?: 0
                                         when (mode) {
-                                            0 -> if (cursorCol < currentLine.size) {
-                                                currentLine.subList(cursorCol, currentLine.size).clear()
+                                            0 -> {
+                                                if (cursorCol < currentLine.size) {
+                                                    if (cursorCol > 0 && currentLine[cursorCol].width == 0) {
+                                                        blankCellAt(cursorCol - 1)
+                                                    }
+                                                    currentLine.subList(cursorCol, currentLine.size).clear()
+                                                }
                                             }
                                             1 -> {
                                                 val limit = minOf(cursorCol + 1, currentLine.size)
                                                 for (pos in 0 until limit) {
-                                                    currentLine[pos] = StyledCell(' ', CellStyle())
+                                                    clearOverlapAt(pos)
+                                                    blankCellAt(pos)
                                                 }
                                             }
                                             2 -> {
+                                                // ECMA-48 CSI 2K erases the entire line without moving the cursor.
                                                 currentLine.clear()
-                                                cursorCol = 0
                                             }
                                         }
                                     }
@@ -203,7 +256,6 @@ object TerminalAnsiParser {
                 }
                 ch == '\r' -> {
                     if (i + 1 < raw.length && raw[i + 1] == '\n') {
-                        // CRLF: treat as normal newline without discarding prior cells.
                         i += 1
                     } else {
                         cursorCol = 0
@@ -220,9 +272,18 @@ object TerminalAnsiParser {
                     if (cursorCol > 0) cursorCol -= 1
                     i += 1
                 }
-                else -> {
-                    writeChar(ch)
+                ch == '\t' -> {
+                    writeCodePoint('\t'.code)
                     i += 1
+                }
+                else -> {
+                    val cp = Character.codePointAt(raw, i)
+                    val charCount = Character.charCount(cp)
+                    // Strip unsupported C0/DEL/C1 control bytes (e.g., bare BEL U+0007).
+                    if (!isUnsupportedControlCodePoint(cp)) {
+                        writeCodePoint(cp)
+                    }
+                    i += charCount
                 }
             }
         }
@@ -249,20 +310,23 @@ object TerminalAnsiParser {
             }
         }
 
-        fun appendCell(ch: Char, cellStyle: CellStyle) {
+        fun appendStyled(text: String, cellStyle: CellStyle) {
+            if (text.isEmpty()) return
             if (runStyle != cellStyle) {
                 flushRun()
                 runStyle = cellStyle
             }
-            runText.append(ch)
+            runText.append(text)
         }
 
         completedLines.forEachIndexed { lineIdx, cells ->
             if (lineIdx > 0) {
-                appendCell('\n', CellStyle())
+                appendStyled("\n", CellStyle())
             }
             for (cell in cells) {
-                appendCell(cell.ch, cell.style)
+                if (cell.width > 0) {
+                    appendStyled(cell.text, cell.style)
+                }
             }
         }
         flushRun()
@@ -272,6 +336,45 @@ object TerminalAnsiParser {
 
     fun stripAnsi(raw: String): String = parse(raw).joinToString("") { it.text }
 
+    private fun needsControlParsing(raw: String): Boolean {
+        for (idx in raw.indices) {
+            val code = raw[idx].code
+            if (code == 0x7F || (code in 0x80..0x9F)) return true
+            if (code < 0x20 && code != '\n'.code && code != '\t'.code) return true
+        }
+        return false
+    }
+
+    private fun isUnsupportedControlCodePoint(cp: Int): Boolean =
+        (cp < 0x20 && cp != '\t'.code && cp != '\n'.code) || cp == 0x7F || (cp in 0x80..0x9F)
+
+    private fun codePointDisplayWidth(cp: Int): Int {
+        if (cp == 0x200D || cp in 0xFE00..0xFE0F || cp in 0xE0100..0xE01EF) return 0
+        val type = Character.getType(cp)
+        if (type == Character.NON_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt()) {
+            return 0
+        }
+        return if (isWideCodePoint(cp)) 2 else 1
+    }
+
+    private fun isWideCodePoint(cp: Int): Boolean =
+        cp in 0x1100..0x115F || // Hangul Jamo
+            cp in 0x2329..0x232A ||
+            cp in 0x2600..0x27BF || // Misc symbols / Dingbats
+            cp in 0x2E80..0x303E || // CJK radicals & punctuation
+            cp in 0x3040..0x33FF || // Hiragana, Katakana, CJK compat
+            cp in 0x3400..0x4DBF || // CJK Extension A
+            cp in 0x4E00..0xA4CF || // CJK Unified Ideographs & Yi
+            cp in 0xA960..0xA97C || // Hangul Jamo Extended-A
+            cp in 0xAC00..0xD7A3 || // Hangul Syllables
+            cp in 0xF900..0xFAFF || // CJK Compatibility Ideographs
+            cp in 0xFE10..0xFE19 ||
+            cp in 0xFE30..0xFE6F ||
+            cp in 0xFF00..0xFF60 || // Fullwidth forms
+            cp in 0xFFE0..0xFFE6 ||
+            cp in 0x1F300..0x1FAFF || // Emoji & Pictographs
+            cp in 0x20000..0x3FFFD // CJK Extensions B..G
+
     private fun applySgr(paramString: String, initial: CellStyle): CellStyle {
         if (paramString.isEmpty()) return CellStyle()
         val tokens = paramString.split(';')
@@ -280,7 +383,6 @@ object TerminalAnsiParser {
 
         while (idx < tokens.size) {
             val token = tokens[idx]
-            // Handle ITU T.416 colon-separated subparameters (e.g., 38:5:196 or 38:2::255:128:0).
             if (token.contains(':')) {
                 val sub = token.split(':')
                 val head = sub.firstOrNull()?.toIntOrNull()
@@ -392,7 +494,6 @@ object TerminalAnsiParser {
                                 }
                                 idx += 3
                             } else {
-                                // Truncated 38;5 without index: consume remaining safely.
                                 idx = tokens.size
                             }
                         }
@@ -409,12 +510,10 @@ object TerminalAnsiParser {
                                 }
                                 idx += 5
                             } else {
-                                // Truncated 38;2;... without complete RGB: consume remaining safely.
                                 idx = tokens.size
                             }
                         }
                         else -> {
-                            // Unrecognized extended color mode: skip mode token too if present.
                             idx += if (mode != null) 2 else 1
                         }
                     }
@@ -430,7 +529,6 @@ object TerminalAnsiParser {
         return when (mode) {
             5 -> sub.getOrNull(2)?.toIntOrNull()?.let(::xterm256ToRgb)
             2 -> {
-                // ITU T.416 allows either 38:2:R:G:B (5 parts) or 38:2:CS:R:G:B (6+ parts).
                 val offset = if (sub.size >= 6) 3 else 2
                 val r = sub.getOrNull(offset)?.toIntOrNull() ?: return null
                 val g = sub.getOrNull(offset + 1)?.toIntOrNull() ?: return null
@@ -464,13 +562,15 @@ object TerminalAnsiParser {
 
 data class TerminalUiState(
     val commandInput: String = "",
+    val draftsBySession: Map<String, String> = emptyMap(),
     val pendingKillSessionId: String? = null,
     val loadState: TerminalLoadState = TerminalLoadState.Idle,
     val isSendingInput: Boolean = false,
     val isReconnecting: Boolean = false,
     val ctrlModifierActive: Boolean = false,
     val softWrapEnabled: Boolean = true,
-    val scrollToBottomNonce: Long = 0L,
+    val pendingScrollToBottomSessionId: String? = null,
+    val failedQueuedInputsBySession: Map<String, Int> = emptyMap(),
     val bannerMessage: String? = null,
     val bannerIsError: Boolean = false,
 ) {
@@ -486,6 +586,9 @@ data class TerminalUiState(
             val activeId = snap.activeSessionId
             return snap.sessions.firstOrNull { it.sessionId == activeId } ?: snap.sessions.firstOrNull()
         }
+
+    val activeFailedQueuedCount: Int
+        get() = activeSession?.sessionId?.let { failedQueuedInputsBySession[it] } ?: 0
 
     val showsDisconnectedBanner: Boolean
         get() = when (activeSession?.status) {

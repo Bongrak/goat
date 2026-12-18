@@ -66,14 +66,28 @@ fun humanizeMergeableLabel(
     PrState.OPEN -> mergeable.label
 }
 
+/**
+ * Reports actual check conclusion counts (never mislabeling skipped or neutral checks as passed
+ * when `PrCheckRollupState.PASSING` includes non-blocking skipped/neutral runs).
+ */
 fun humanizeRollupSummary(rollup: PrCheckRollupItem): String = when (rollup.state) {
     PrCheckRollupState.EMPTY -> "No checks"
-    PrCheckRollupState.PASSING -> if (rollup.total == 1) {
-        "1 check passed"
-    } else {
-        "All ${rollup.passed} passed"
+    PrCheckRollupState.PASSING -> {
+        if (rollup.passed == rollup.total && rollup.total > 0) {
+            if (rollup.total == 1) "1 check passed" else "All ${rollup.passed} passed"
+        } else {
+            val parts = buildList {
+                if (rollup.passed > 0) add("${rollup.passed} passed")
+                if (rollup.skipped > 0) add("${rollup.skipped} skipped")
+                if (rollup.neutral > 0) add("${rollup.neutral} neutral")
+            }
+            if (parts.isEmpty()) "No checks" else parts.joinToString(" · ")
+        }
     }
-    PrCheckRollupState.FAILING -> "${rollup.failed} of ${rollup.total} failed"
+    PrCheckRollupState.FAILING -> {
+        val base = "${rollup.failed} of ${rollup.total} failed"
+        if (rollup.pending > 0) "$base · ${rollup.pending} running" else base
+    }
     PrCheckRollupState.PENDING -> "${rollup.passed}/${rollup.total} passed · ${rollup.pending} running"
     PrCheckRollupState.CANCELLED -> "${rollup.cancelled} cancelled"
 }

@@ -1,5 +1,8 @@
 package si.goat.mobile.features.filesbrowser
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -36,12 +40,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import si.goat.mobile.core.FileEntryKind
@@ -52,6 +62,28 @@ import si.goat.mobile.ui.components.GoatStateCard
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
+internal class FilesBrowserDestinationStoreHolder : ViewModel() {
+    private val stores = mutableMapOf<String, ViewModelStore>()
+
+    fun storeFor(key: String): ViewModelStore = stores.getOrPut(key) { ViewModelStore() }
+
+    fun clear(key: String) {
+        stores.remove(key)?.clear()
+    }
+
+    override fun onCleared() {
+        stores.values.forEach { it.clear() }
+        stores.clear()
+        super.onCleared()
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
 fun FilesBrowserScreen(
     threadId: String?,
@@ -60,10 +92,26 @@ fun FilesBrowserScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
-    val viewModel: FilesBrowserViewModel = viewModel(
-        key = "files:${System.identityHashCode(coreClient)}:${threadId.orEmpty()}",
-        factory = FilesBrowserViewModel.factory(threadId = threadId, coreClient = coreClient),
-    )
+    val context = LocalContext.current
+    val storeHolder: FilesBrowserDestinationStoreHolder = viewModel()
+    val destinationKey = "files:${coreClient::class.java.name}:${threadId.orEmpty()}"
+    val viewModel = remember(storeHolder, destinationKey) {
+        val store = storeHolder.storeFor(destinationKey)
+        ViewModelProvider(
+            store,
+            FilesBrowserViewModel.factory(threadId = threadId, coreClient = coreClient),
+        )[FilesBrowserViewModel::class.java]
+    }
+    viewModel.attachClient(coreClient)
+
+    DisposableEffect(storeHolder, destinationKey, context) {
+        onDispose {
+            if (context.findActivity()?.isChangingConfigurations != true) {
+                storeHolder.clear(destinationKey)
+            }
+        }
+    }
+
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {
@@ -219,7 +267,18 @@ fun FilesBrowserScreen(
                     } else {
                         state.currentDirectoryPath.split("/").count { it.isNotEmpty() }
                     }
+                    val listState = rememberLazyListState()
+                    val previewStartLine = (state.previewState as? FilePreviewLoadState.Loaded)?.result?.slice?.startLine
+
+                    // Reveal the preview panel at the top of the list whenever a file is opened or paginated.
+                    LaunchedEffect(state.selectedFilePath, previewStartLine) {
+                        if (state.selectedFilePath != null) {
+                            listState.animateScrollToItem(0)
+                        }
+                    }
+
                     LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(16.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {

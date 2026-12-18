@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,10 +36,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -78,8 +83,10 @@ fun FileBreadcrumbBar(
             val isLast = index == breadcrumbs.lastIndex
             Box(
                 modifier = Modifier
+                    .widthIn(min = GoatTokens.MinTouchTarget)
                     .heightIn(min = GoatTokens.MinTouchTarget)
                     .clip(RoundedCornerShape(8.dp))
+                    .semantics { this.selected = isLast }
                     .clickable(role = Role.Button, onClick = { onSelect(crumb) })
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
@@ -121,10 +128,11 @@ fun FileTreeRowCard(
             .fillMaxWidth()
             .clip(rowShape)
             .background(rowBg)
-            .drawFileGroupedBorders(
+            .drawFileGroupedFrameOverlay(
                 borderColor = colors.border,
                 drawTop = isFirst,
                 drawBottom = isLast,
+                radius = GoatTokens.CardRadius,
             ),
     ) {
         Row(
@@ -371,19 +379,53 @@ private fun fileGroupedRowShape(isFirst: Boolean, isLast: Boolean, radius: Dp): 
         bottomEnd = if (isLast) radius else 0.dp,
     )
 
-private fun Modifier.drawFileGroupedBorders(
+private fun Modifier.drawFileGroupedFrameOverlay(
     borderColor: Color,
     drawTop: Boolean,
     drawBottom: Boolean,
-): Modifier = drawBehind {
+    radius: Dp,
+): Modifier = drawWithContent {
+    drawContent()
     val stroke = GoatTokens.BorderWidth.toPx()
     val half = stroke / 2f
-    drawLine(borderColor, Offset(half, 0f), Offset(half, size.height), strokeWidth = stroke)
-    drawLine(borderColor, Offset(size.width - half, 0f), Offset(size.width - half, size.height), strokeWidth = stroke)
+    val r = radius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+    val left = half
+    val right = size.width - half
+    val top = half
+    val bottom = size.height - half
+    val style = Stroke(width = stroke)
+
+    if (drawTop && drawBottom) {
+        val path = Path().apply {
+            addRoundRect(RoundRect(left, top, right, bottom, r, r))
+        }
+        drawPath(path, color = borderColor, style = style)
+        return@drawWithContent
+    }
+
+    val topOffset = if (drawTop) r else 0f
+    val bottomOffset = if (drawBottom) r else 0f
+
     if (drawTop) {
-        drawLine(borderColor, Offset(0f, half), Offset(size.width, half), strokeWidth = stroke)
+        val topPath = Path().apply {
+            moveTo(left, top + r)
+            arcTo(Rect(left, top, left + 2f * r, top + 2f * r), 180f, 90f, false)
+            lineTo(right - r, top)
+            arcTo(Rect(right - 2f * r, top, right, top + 2f * r), 270f, 90f, false)
+        }
+        drawPath(topPath, color = borderColor, style = style)
     }
+
     if (drawBottom) {
-        drawLine(borderColor, Offset(0f, size.height - half), Offset(size.width, size.height - half), strokeWidth = stroke)
+        val bottomPath = Path().apply {
+            moveTo(right, bottom - r)
+            arcTo(Rect(right - 2f * r, bottom - 2f * r, right, bottom), 0f, 90f, false)
+            lineTo(left + r, bottom)
+            arcTo(Rect(left, bottom - 2f * r, left + 2f * r, bottom), 90f, 90f, false)
+        }
+        drawPath(bottomPath, color = borderColor, style = style)
     }
+
+    drawLine(borderColor, Offset(left, topOffset), Offset(left, size.height - bottomOffset), strokeWidth = stroke)
+    drawLine(borderColor, Offset(right, topOffset), Offset(right, size.height - bottomOffset), strokeWidth = stroke)
 }
