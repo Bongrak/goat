@@ -1,8 +1,163 @@
 import SwiftUI
 
-/// Neutral-ink primary capsule button (`#15171B` light / `#F1F2F5` dark) meeting the `44pt` touch floor.
+/// Shared layout constants for `GoatChromeComponents`.
+public enum GoatChromeMetrics: Sendable {
+    /// Minimum readable font size across native iOS chrome (`DESIGN.md` typography floor).
+    public static let minimumFontSize: CGFloat = 12
+    /// Minimum interactive hit target (`44x44pt` per Apple HIG & WCAG).
+    public static let minimumTouchTarget: CGFloat = GoatTokens.Layout.minTouchTarget
+    /// Trailing fade mask width for `GoatHorizontalChipStrip` preventing hard right-edge letter clipping.
+    public static let chipStripTrailingFadeWidth: CGFloat = 16
+}
+
+/// Resolved flat opaque colors for a chrome control state, enabling exact WCAG 2.2 contrast verification.
+public struct GoatChromeControlStyle: Sendable, Equatable {
+    public let foreground: GoatHexColor
+    public let background: GoatHexColor
+    public let border: GoatHexColor?
+
+    public init(foreground: GoatHexColor, background: GoatHexColor, border: GoatHexColor?) {
+        self.foreground = foreground
+        self.background = background
+        self.border = border
+    }
+}
+
+/// Resolved flat opaque colors for `GoatSearchField`, keeping typed text and placeholder WCAG AA compliant.
+public struct GoatSearchFieldStyle: Sendable, Equatable {
+    public let text: GoatHexColor
+    public let placeholder: GoatHexColor
+    public let icon: GoatHexColor
+    public let background: GoatHexColor
+    public let border: GoatHexColor
+
+    public init(
+        text: GoatHexColor,
+        placeholder: GoatHexColor,
+        icon: GoatHexColor,
+        background: GoatHexColor,
+        border: GoatHexColor
+    ) {
+        self.text = text
+        self.placeholder = placeholder
+        self.icon = icon
+        self.background = background
+        self.border = border
+    }
+}
+
+/// Deterministic Recessed Precision color resolver for enabled and disabled chrome states across Light and Dark palettes.
+public enum GoatChromeStyleResolver: Sendable {
+    public static func primaryButton(
+        palette: GoatColorPalette,
+        isEnabled: Bool
+    ) -> GoatChromeControlStyle {
+        if isEnabled {
+            return GoatChromeControlStyle(
+                foreground: palette.primaryForeground,
+                background: palette.primary,
+                border: nil
+            )
+        }
+        return GoatChromeControlStyle(
+            foreground: palette.iconMuted,
+            background: palette.rowSelected,
+            border: palette.border
+        )
+    }
+
+    public static func secondaryButton(
+        palette: GoatColorPalette,
+        isDestructive: Bool = false,
+        isEnabled: Bool
+    ) -> GoatChromeControlStyle {
+        if isEnabled {
+            return GoatChromeControlStyle(
+                foreground: isDestructive ? palette.danger : palette.foreground,
+                background: palette.groupedCard,
+                border: palette.border
+            )
+        }
+        return GoatChromeControlStyle(
+            foreground: palette.iconMuted,
+            background: palette.screen,
+            border: palette.border
+        )
+    }
+
+    public static func iconButton(
+        palette: GoatColorPalette,
+        isDestructive: Bool = false,
+        isEnabled: Bool
+    ) -> GoatChromeControlStyle {
+        if isEnabled {
+            return GoatChromeControlStyle(
+                foreground: isDestructive ? palette.danger : palette.icon,
+                background: palette.groupedCard,
+                border: palette.border
+            )
+        }
+        return GoatChromeControlStyle(
+            foreground: palette.iconMuted,
+            background: palette.screen,
+            border: palette.border
+        )
+    }
+
+    public static func searchField(
+        palette: GoatColorPalette,
+        isEnabled: Bool = true
+    ) -> GoatSearchFieldStyle {
+        if isEnabled {
+            return GoatSearchFieldStyle(
+                text: palette.foreground,
+                placeholder: palette.iconMuted,
+                icon: palette.iconMuted,
+                background: palette.groupedCard,
+                border: palette.border
+            )
+        }
+        return GoatSearchFieldStyle(
+            text: palette.iconMuted,
+            placeholder: palette.iconMuted,
+            icon: palette.iconMuted,
+            background: palette.screen,
+            border: palette.border
+        )
+    }
+
+    public static func filterChip(
+        palette: GoatColorPalette,
+        isSelected: Bool,
+        isEnabled: Bool = true
+    ) -> GoatChromeControlStyle {
+        if !isEnabled {
+            return GoatChromeControlStyle(
+                foreground: palette.iconMuted,
+                background: palette.screen,
+                border: palette.border
+            )
+        }
+        if isSelected {
+            return GoatChromeControlStyle(
+                foreground: palette.primaryForeground,
+                background: palette.primary,
+                border: nil
+            )
+        }
+        return GoatChromeControlStyle(
+            foreground: palette.foreground,
+            background: palette.groupedCard,
+            border: palette.border
+        )
+    }
+}
+
+/// Neutral-ink primary capsule button (`#15171B` light / `#F1F2F5` dark) meeting the `44pt` touch floor
+/// with accessible high-contrast disabled styling in both Light and Dark palettes.
 public struct GoatPrimaryButton: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.isEnabled) private var environmentIsEnabled
     public let title: String
     public let systemImage: String?
     public let isFullWidth: Bool
@@ -23,7 +178,15 @@ public struct GoatPrimaryButton: View {
         self.action = action
     }
 
+    private var isControlEnabled: Bool {
+        !isDisabled && environmentIsEnabled
+    }
+
     public var body: some View {
+        let style = GoatChromeStyleResolver.primaryButton(
+            palette: palette,
+            isEnabled: isControlEnabled
+        )
         Button(action: action) {
             HStack(spacing: 6) {
                 if let systemImage {
@@ -32,22 +195,39 @@ public struct GoatPrimaryButton: View {
                 }
                 Text(title)
                     .font(GoatTokens.Typography.pill)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.92)
+                    .allowsTightening(true)
             }
-            .foregroundStyle(palette.primaryForeground.color)
+            .foregroundStyle(style.foreground.color)
             .padding(.horizontal, 16)
-            .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-            .background(palette.primary.color.opacity(isDisabled ? 0.45 : 1.0))
-            .clipShape(Capsule())
+            .frame(
+                minWidth: GoatChromeMetrics.minimumTouchTarget,
+                maxWidth: isFullWidth ? .infinity : nil,
+                minHeight: GoatChromeMetrics.minimumTouchTarget
+            )
+            .background(
+                Capsule(style: .continuous)
+                    .fill(style.background.color)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        style.border?.color ?? Color.clear,
+                        lineWidth: style.border == nil ? 0 : GoatTokens.Layout.borderWidth
+                    )
+            )
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
     }
 }
 
-/// Neutral bordered secondary capsule button meeting the `44pt` touch floor.
+/// Neutral bordered secondary capsule button meeting the `44pt` touch floor with a single crisp capsule stroke.
 public struct GoatSecondaryButton: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.isEnabled) private var environmentIsEnabled
     public let title: String
     public let systemImage: String?
     public let isDestructive: Bool
@@ -71,7 +251,16 @@ public struct GoatSecondaryButton: View {
         self.action = action
     }
 
+    private var isControlEnabled: Bool {
+        !isDisabled && environmentIsEnabled
+    }
+
     public var body: some View {
+        let style = GoatChromeStyleResolver.secondaryButton(
+            palette: palette,
+            isDestructive: isDestructive,
+            isEnabled: isControlEnabled
+        )
         Button(action: action) {
             HStack(spacing: 6) {
                 if let systemImage {
@@ -80,27 +269,100 @@ public struct GoatSecondaryButton: View {
                 }
                 Text(title)
                     .font(GoatTokens.Typography.pill)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.92)
+                    .allowsTightening(true)
             }
-            .foregroundStyle(isDestructive ? palette.danger.color : palette.foreground.color)
+            .foregroundStyle(style.foreground.color)
             .padding(.horizontal, 14)
-            .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-            .background(palette.groupedCard.color)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+            .frame(
+                minWidth: GoatChromeMetrics.minimumTouchTarget,
+                maxWidth: isFullWidth ? .infinity : nil,
+                minHeight: GoatChromeMetrics.minimumTouchTarget
             )
-            .opacity(isDisabled ? 0.45 : 1.0)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(style.background.color)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(
+                        (style.border ?? palette.border).color,
+                        lineWidth: GoatTokens.Layout.borderWidth
+                    )
+            )
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
     }
 }
 
-/// Neutral search field with clear button and `44pt` touch height.
+/// Circular monochrome icon button meeting the `44x44pt` touch floor with accessible enabled and disabled contrast.
+public struct GoatIconButton: View {
+    @Environment(\.goatPalette) private var palette
+    @Environment(\.isEnabled) private var environmentIsEnabled
+    public let systemImage: String
+    public let accessibilityLabel: String
+    public let isDestructive: Bool
+    public let isDisabled: Bool
+    public let action: () -> Void
+
+    public init(
+        systemImage: String,
+        accessibilityLabel: String,
+        isDestructive: Bool = false,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.systemImage = systemImage
+        self.accessibilityLabel = accessibilityLabel
+        self.isDestructive = isDestructive
+        self.isDisabled = isDisabled
+        self.action = action
+    }
+
+    private var isControlEnabled: Bool {
+        !isDisabled && environmentIsEnabled
+    }
+
+    public var body: some View {
+        let style = GoatChromeStyleResolver.iconButton(
+            palette: palette,
+            isDestructive: isDestructive,
+            isEnabled: isControlEnabled
+        )
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(style.foreground.color)
+                .frame(
+                    minWidth: GoatChromeMetrics.minimumTouchTarget,
+                    minHeight: GoatChromeMetrics.minimumTouchTarget
+                )
+                .background(
+                    Circle()
+                        .fill(style.background.color)
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(
+                            (style.border ?? palette.border).color,
+                            lineWidth: GoatTokens.Layout.borderWidth
+                        )
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+/// Neutral search field with plain inner input, WCAG AA placeholder contrast, clear button, and `44pt` touch height.
 public struct GoatSearchField: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.isEnabled) private var environmentIsEnabled
     public let placeholder: String
     @Binding public var text: String
 
@@ -110,21 +372,33 @@ public struct GoatSearchField: View {
     }
 
     public var body: some View {
+        let style = GoatChromeStyleResolver.searchField(
+            palette: palette,
+            isEnabled: environmentIsEnabled
+        )
+        let showsClearButton = !text.isEmpty && environmentIsEnabled
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(palette.iconMuted.color)
-            TextField(placeholder, text: $text)
-                .font(GoatTokens.Typography.body)
-                .foregroundStyle(palette.foreground.color)
-                .textFieldStyle(.plain)
-            if !text.isEmpty {
+                .foregroundStyle(style.icon.color)
+            TextField(
+                placeholder,
+                text: $text,
+                prompt: Text(placeholder)
+                    .foregroundStyle(style.placeholder.color)
+            )
+            .font(GoatTokens.Typography.body)
+            .foregroundStyle(style.text.color)
+            .textFieldStyle(.plain)
+            .background(Color.clear)
+            .tint(palette.focus.color)
+            if showsClearButton {
                 Button {
                     text = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 15))
-                        .foregroundStyle(palette.iconMuted.color)
+                        .foregroundStyle(style.icon.color)
                         .goatMinTouchTarget()
                 }
                 .buttonStyle(.plain)
@@ -132,20 +406,71 @@ public struct GoatSearchField: View {
             }
         }
         .padding(.leading, 12)
-        .padding(.trailing, text.isEmpty ? 12 : 2)
-        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-        .background(palette.groupedCard.color)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.trailing, showsClearButton ? 2 : 12)
+        .frame(minHeight: GoatChromeMetrics.minimumTouchTarget)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(style.background.color)
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+                .strokeBorder(style.border.color, lineWidth: GoatTokens.Layout.borderWidth)
         )
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
-/// Neutral filter chip keeping selected state in theme-relative ink and enforcing `44pt` hit height.
+/// Horizontally scrolling chip strip with a subtle 16pt trailing fade mask so edge chips never hard-clip text.
+public struct GoatHorizontalChipStrip<Content: View>: View {
+    public let spacing: CGFloat
+    public let horizontalPadding: CGFloat
+    public let trailingFadeWidth: CGFloat
+    private let content: Content
+
+    public init(
+        spacing: CGFloat = 8,
+        horizontalPadding: CGFloat = GoatTokens.Layout.screenHorizontalPadding,
+        trailingFadeWidth: CGFloat = GoatChromeMetrics.chipStripTrailingFadeWidth,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.spacing = spacing
+        self.horizontalPadding = horizontalPadding
+        self.trailingFadeWidth = max(0, trailingFadeWidth)
+        self.content = content()
+    }
+
+    public var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: spacing) {
+                content
+            }
+            .padding(.leading, horizontalPadding)
+            .padding(.trailing, max(horizontalPadding, trailingFadeWidth))
+        }
+        .mask {
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(Color.black)
+                if trailingFadeWidth > 0 {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: trailingFadeWidth)
+                }
+            }
+        }
+    }
+}
+
+/// Neutral filter chip keeping selected state in theme-relative ink, single-line pill geometry, and `44pt` hit height.
 public struct GoatFilterChip: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.isEnabled) private var environmentIsEnabled
     public let title: String
     public let count: Int?
     public let isSelected: Bool
@@ -164,37 +489,50 @@ public struct GoatFilterChip: View {
     }
 
     public var body: some View {
+        let style = GoatChromeStyleResolver.filterChip(
+            palette: palette,
+            isSelected: isSelected,
+            isEnabled: environmentIsEnabled
+        )
         Button(action: action) {
             HStack(spacing: 5) {
                 Text(title)
                     .font(GoatTokens.Typography.pill)
+                    .lineLimit(1)
                 if let count {
                     Text("\(count)")
                         .font(GoatTokens.Typography.badge)
                         .goatTabularDigits()
+                        .lineLimit(1)
                 }
             }
-            .foregroundStyle(isSelected ? palette.primaryForeground.color : palette.foreground.color)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(style.foreground.color)
             .padding(.horizontal, 13)
             .padding(.vertical, 8)
-            .background(isSelected ? palette.primary.color : palette.groupedCard.color)
-            .clipShape(Capsule())
+            .background(
+                Capsule(style: .continuous)
+                    .fill(style.background.color)
+            )
             .overlay(
-                Capsule()
+                Capsule(style: .continuous)
                     .strokeBorder(
-                        isSelected ? Color.clear : palette.border.color,
-                        lineWidth: GoatTokens.Layout.borderWidth
+                        style.border?.color ?? Color.clear,
+                        lineWidth: style.border == nil ? 0 : GoatTokens.Layout.borderWidth
                     )
             )
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-            .contentShape(Rectangle())
+            .frame(
+                minWidth: GoatChromeMetrics.minimumTouchTarget,
+                minHeight: GoatChromeMetrics.minimumTouchTarget
+            )
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// Route badge displaying Direct LAN / Tailscale Direct / Pen Relay with optional RTT in tabular digits.
+/// Route badge displaying Direct LAN / Tailscale Direct / Pen Relay with optional RTT in tabular digits on one line.
 public struct GoatRouteBadge: View {
     @Environment(\.goatPalette) private var palette
     public let routeKind: ConnectionRouteKind
@@ -208,26 +546,34 @@ public struct GoatRouteBadge: View {
     public var body: some View {
         HStack(spacing: 5) {
             Image(systemName: routeKind.sfSymbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: GoatChromeMetrics.minimumFontSize, weight: .semibold))
                 .foregroundStyle(routeColor)
             Text(routeKind.rawValue)
                 .font(GoatTokens.Typography.badge)
                 .foregroundStyle(palette.foreground.color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.92)
             if let latencyMillis {
                 Text("\(latencyMillis)ms")
                     .font(GoatTokens.Typography.badge)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.92)
             }
         }
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(palette.groupedCard.color)
-        .clipShape(Capsule())
+        .background(
+            Capsule(style: .continuous)
+                .fill(palette.groupedCard.color)
+        )
         .overlay(
-            Capsule()
+            Capsule(style: .continuous)
                 .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
         )
+        .layoutPriority(1)
     }
 
     private var routeColor: Color {
@@ -273,7 +619,7 @@ public struct GoatLoadingSkeletonView: View {
                             .frame(height: 12)
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(palette.groupedCard.color)
-                            .frame(width: 110, height: 11)
+                            .frame(width: 110, height: 12)
                     }
                     .padding(GoatTokens.Layout.cardPadding)
                     .goatCardStyle(palette)
