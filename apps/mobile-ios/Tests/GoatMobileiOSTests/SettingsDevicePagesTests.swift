@@ -72,7 +72,7 @@ private final class FixedStreams: StreamDiagnosticsSource {
 }
 
 @MainActor
-private final class MemoryCopier: SettingsTextCopying {
+private final class MemoryCopier: SettingsReportCopying {
     var text: String?
     var ok = true
     func copy(_ text: String) -> Bool {
