@@ -15,6 +15,7 @@ import UIKit
 /// - Quiet bottom rail phrase (Wave 7I SVGs, silent Standard, `⚡` Fast, `∞` Persistent, icon-only mode cue).
 /// - `ComposerEffortSlider` single-step AX `"nan"` regression guard.
 /// - Backward compatibility with `ThreadDetailView` + opt-in 2x Light & Dark `ImageRenderer` proof.
+/// - Native iOS 26 Liquid Glass capsule path, frosted `.ultraThinMaterial` fallback, and >= 5.3:1 disabled CTA contrast.
 final class Wave10CRNExactComposerTests: XCTestCase {
     func testCapsuleStyleMatchesRNExactSurfacesRadiusBordersAndOpaqueContrast() {
         let light = ComposerCapsuleStyle.resolved(for: .light)
@@ -265,6 +266,147 @@ final class Wave10CRNExactComposerTests: XCTestCase {
         XCTAssertFalse(source.contains(".opacity(viewModel.canSendDraft ? 1.0 : 0.45)"), "Murky 0.45 opacity disabled CTA must not remain")
     }
 
+    func testCapsuleMaterialResolvesLiquidGlassOnIOS26AndFrostedFallbackElsewhere() {
+        // Pure resolver: native glass wins whenever the OS ships it (the system adapts it for Reduce Transparency).
+        XCTAssertEqual(
+            ComposerCapsuleMaterial.resolve(supportsNativeLiquidGlass: true, reduceTransparency: false),
+            .liquidGlass
+        )
+        XCTAssertEqual(
+            ComposerCapsuleMaterial.resolve(supportsNativeLiquidGlass: true, reduceTransparency: true),
+            .liquidGlass
+        )
+        XCTAssertEqual(
+            ComposerCapsuleMaterial.resolve(supportsNativeLiquidGlass: false, reduceTransparency: false),
+            .frostedFallback
+        )
+        XCTAssertEqual(
+            ComposerCapsuleMaterial.resolve(supportsNativeLiquidGlass: false, reduceTransparency: true),
+            .opaqueReducedTransparency
+        )
+
+        // Platform path actually taken by this test process.
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            XCTAssertTrue(ComposerCapsuleMaterial.platformSupportsNativeLiquidGlass)
+            XCTAssertEqual(ComposerCapsuleMaterial.current(reduceTransparency: false), .liquidGlass)
+            XCTAssertEqual(ComposerCapsuleMaterial.current(reduceTransparency: true), .liquidGlass)
+        } else {
+            XCTAssertFalse(ComposerCapsuleMaterial.platformSupportsNativeLiquidGlass)
+            XCTAssertEqual(ComposerCapsuleMaterial.current(reduceTransparency: false), .frostedFallback)
+        }
+        #else
+        XCTAssertFalse(
+            ComposerCapsuleMaterial.platformSupportsNativeLiquidGlass,
+            "macOS SwiftPM builds must take the frosted fallback, never glassEffect"
+        )
+        XCTAssertEqual(ComposerCapsuleMaterial.current(reduceTransparency: false), .frostedFallback)
+        XCTAssertEqual(ComposerCapsuleMaterial.current(reduceTransparency: true), .opaqueReducedTransparency)
+        #endif
+    }
+
+    func testFrostedFallbackUsesRNGlassSurfaceL3ShadowWashAndSpecularRim() {
+        let light = ComposerCapsuleStyle.resolved(for: .light)
+        let dark = ComposerCapsuleStyle.resolved(for: .dark)
+
+        for style in [light, dark] {
+            XCTAssertEqual(style.cornerRadius, 27, "Glass and fallback keep the exact 27pt continuous capsule")
+            // RN GlassSurface.tsx iOS fallback L3 floating shadow: radius 16, offset y 8.
+            XCTAssertEqual(style.shadowRadius, 16)
+            XCTAssertEqual(style.shadowYOffset, 8)
+            // Translucent tinted wash over .ultraThinMaterial (RN --color-glass-surface alpha 0.74).
+            XCTAssertEqual(style.glassSurfaceWashOpacity, 0.74, accuracy: 0.001)
+            XCTAssertLessThan(style.glassSurfaceWashOpacity, 1.0, "Wash must stay translucent so the material reads as glass")
+            XCTAssertGreaterThanOrEqual(style.specularBorderWidth, 0.5)
+            XCTAssertLessThanOrEqual(style.specularBorderWidth, 1.0)
+        }
+
+        XCTAssertEqual(light.shadowOpacity, 0.08, accuracy: 0.001)
+        XCTAssertEqual(dark.shadowOpacity, 0.36, accuracy: 0.001)
+        XCTAssertEqual(light.backdrop.hexString, "#F1F2F4")
+        XCTAssertEqual(dark.backdrop.hexString, "#0B0B0D")
+        // Specular rim highlight comes from palette tokens (no literals): porcelain card / obsidian-mode ink.
+        XCTAssertEqual(light.specularHighlight.hexString, "#FDFDFE")
+        XCTAssertEqual(dark.specularHighlight.hexString, "#F1F2F5")
+        XCTAssertGreaterThan(light.specularHighlightOpacity, dark.specularHighlightOpacity)
+        XCTAssertLessThanOrEqual(dark.specularHighlightOpacity, 0.2, "Dark rim highlight stays a subtle sheen")
+
+        // Effective frosted surface is the wash composited over the bar floor (sRGB source-over).
+        XCTAssertEqual(light.frostedEffectiveSurface.hexString, "#FAFAFB")
+        XCTAssertEqual(dark.frostedEffectiveSurface.hexString, "#23252B")
+    }
+
+    func testDisabledCTAContrastStaysAtLeast5_3InLightAndDarkAcrossGlassBackdrops() {
+        let floor = ComposerCapsuleStyle.minimumDisabledCTAContrast
+        XCTAssertEqual(floor, 5.3, accuracy: 0.001)
+
+        let styles = [("Light", ComposerCapsuleStyle.resolved(for: .light)), ("Dark", ComposerCapsuleStyle.resolved(for: .dark))]
+        for (name, style) in styles {
+            // Glyph on circle (opaque CTA; never attenuated by OpaqueComposerActionButtonStyle).
+            XCTAssertGreaterThanOrEqual(
+                style.sendDisabledForeground.contrastRatio(against: style.sendDisabledBackground), floor,
+                "\(name) disabled Send arrow on its circle"
+            )
+            XCTAssertGreaterThanOrEqual(
+                style.stopForeground.contrastRatio(against: style.stopPendingBackground), floor,
+                "\(name) pending Stop square on its circle"
+            )
+            XCTAssertGreaterThanOrEqual(
+                style.sendEnabledForeground.contrastRatio(against: style.sendEnabledBackground), 7.0,
+                "\(name) enabled Send arrow on its circle"
+            )
+            // Circle against every surface the glass can resolve to: opaque surface, bar floor, frosted wash.
+            let backdrops = [
+                ("surface", style.surface),
+                ("backdrop", style.backdrop),
+                ("frosted wash", style.frostedEffectiveSurface),
+            ]
+            for (backdropName, backdrop) in backdrops {
+                XCTAssertGreaterThanOrEqual(
+                    style.sendDisabledBackground.contrastRatio(against: backdrop), floor,
+                    "\(name) disabled Send circle against \(backdropName) \(backdrop.hexString)"
+                )
+                XCTAssertGreaterThanOrEqual(
+                    style.stopPendingBackground.contrastRatio(against: backdrop), floor,
+                    "\(name) pending Stop circle against \(backdropName) \(backdrop.hexString)"
+                )
+            }
+        }
+    }
+
+    func testComposerSourceGatesNativeGlassEffectBehindIOS26Availability() throws {
+        let sourceURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/Thread/ThreadComposerComponents.swift")
+        let source = try String(contentsOf: sourceURL, encoding: .utf8)
+
+        let modifierStart = try XCTUnwrap(
+            source.range(of: "private struct ComposerCapsuleGlassBackground: ViewModifier"),
+            "Capsule glass must live in one ViewModifier"
+        )
+        let modifier = String(source[modifierStart.lowerBound...])
+        let iosGate = try XCTUnwrap(modifier.range(of: "#if os(iOS)"))
+        let availability = try XCTUnwrap(
+            modifier.range(of: "if material == .liquidGlass, #available(iOS 26.0, *) {"),
+            "Native glass must be read from the single resolver and gated on iOS 26"
+        )
+        let glass = try XCTUnwrap(
+            modifier.range(of: ".glassEffect(.regular.interactive(), in: shape)"),
+            "iOS 26 path must use native interactive regular Liquid Glass in the capsule shape"
+        )
+        let elseFallback = try XCTUnwrap(modifier.range(of: "#else"))
+        XCTAssertLessThan(iosGate.lowerBound, availability.lowerBound)
+        XCTAssertLessThan(availability.lowerBound, glass.lowerBound)
+        XCTAssertLessThan(glass.lowerBound, elseFallback.lowerBound, "glassEffect must sit inside the iOS-only branch")
+
+        XCTAssertTrue(modifier.contains(".background(.ultraThinMaterial, in: shape)"), "Fallback must be frosted material")
+        XCTAssertTrue(source.contains("ComposerCapsuleMaterial.current(reduceTransparency: reduceTransparency)"))
+        XCTAssertTrue(source.contains("ComposerCapsuleGlassBackground(\n                style: style,"), "composerCapsule must render through the glass modifier")
+        XCTAssertFalse(source.contains(".background(style.surface.color)"), "Flat opaque capsule slab must not remain")
+    }
+
     @MainActor
     func testThreadComposerBarViewRetainsExactPublicInitCompatibleWithThreadDetailView() async {
         let client = PreviewGoatCoreClient()
@@ -352,16 +494,11 @@ final class Wave10CRNExactComposerTests: XCTestCase {
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]), "Failed to encode PNG")
         try png.write(to: url)
         #elseif canImport(UIKit)
-        let sheet = HStack(alignment: .top, spacing: 24) {
-            lightColumn
-            darkColumn
-        }
-        .padding(24)
-        .background(GoatColorPalette.light.border.color)
-        let renderer = ImageRenderer(content: sheet)
-        renderer.scale = 2.0
-        let uiImage = try XCTUnwrap(renderer.uiImage, "ImageRenderer failed to produce UIImage on iOS")
-        let png = try XCTUnwrap(uiImage.pngData(), "Failed to encode PNG")
+        // ImageRenderer cannot draw materials or Liquid Glass; snapshot a real on-screen window instead.
+        let lightImage = try renderHostedIOSColumn(lightColumn, width: 390, scheme: .light)
+        let darkImage = try renderHostedIOSColumn(darkColumn, width: 390, scheme: .dark)
+        let combined = try compositeProofColumns(light: lightImage, dark: darkImage, scale: 2)
+        let png = try XCTUnwrap(UIImage(cgImage: combined).pngData(), "Failed to encode PNG")
         try png.write(to: url)
         #else
         throw XCTSkip("Proof rendering requires AppKit or UIKit")
@@ -421,6 +558,44 @@ final class Wave10CRNExactComposerTests: XCTestCase {
         window.orderOut(nil)
         return try XCTUnwrap(rep.cgImage, "NSHostingView cacheDisplay failed to produce CGImage")
     }
+    #endif
+
+    #if canImport(UIKit) && !canImport(AppKit)
+    /// Renders through a real `UIHostingController` in an on-screen `UIWindow` so native Liquid Glass
+    /// (`glassEffect`) and materials composite for real before `drawHierarchy` captures the pixels.
+    @MainActor
+    private func renderHostedIOSColumn<V: View>(
+        _ view: V,
+        width: CGFloat,
+        scheme: ColorScheme
+    ) throws -> CGImage {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw XCTSkip("No UIWindowScene in this test process; Liquid Glass needs an on-screen window to render")
+        }
+        let controller = UIHostingController(rootView: view)
+        let style: UIUserInterfaceStyle = scheme == .dark ? .dark : .light
+        controller.overrideUserInterfaceStyle = style
+        let fitted = controller.sizeThatFits(in: CGSize(width: width, height: 2000))
+        let size = CGSize(width: width, height: max(620, ceil(fitted.height)))
+
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = style
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        window.isHidden = true
+        return try XCTUnwrap(image.cgImage, "drawHierarchy failed to produce CGImage")
+    }
+    #endif
 
     private func compositeProofColumns(light: CGImage, dark: CGImage, scale: Int) throws -> CGImage {
         let pad = 24 * scale
@@ -447,7 +622,6 @@ final class Wave10CRNExactComposerTests: XCTestCase {
         ctx.draw(dark, in: CGRect(x: pad + light.width + gap, y: totalHeight - pad - dark.height, width: dark.width, height: dark.height))
         return try XCTUnwrap(ctx.makeImage(), "Failed to composite Light and Dark proof columns")
     }
-    #endif
 
     @MainActor
     private func makeLoadedViewModel(
@@ -484,7 +658,7 @@ final class Wave10CRNExactComposerTests: XCTestCase {
                 .padding(.horizontal, 12)
                 .padding(.top, 12)
 
-            proofSection("1. Empty (1-row compact, disabled CTA >= 3.0:1)", palette: palette) {
+            proofSection("1. Empty (1-row compact, disabled CTA >= 5.3:1)", palette: palette) {
                 ThreadComposerBarView(viewModel: emptyVM) {}
             }
             proofSection("2. Typing (1-row compact, solid primary Send CTA)", palette: palette) {
