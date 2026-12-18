@@ -53,6 +53,11 @@ public struct MachineHostItem: Identifiable, Sendable, Equatable, Hashable {
         }
     }
 
+    /// PHIL-02: Normal `.online` hosts stay silent; only non-online exception states surface badges.
+    public var showsExceptionStatusBadge: Bool {
+        status != .online
+    }
+
     public func updating(
         routeKind: ConnectionRouteKind? = nil,
         status: MachineConnectionStatus? = nil,
@@ -95,6 +100,16 @@ public struct MachinesSnapshot: Sendable, Equatable {
 
     public var onlineCount: Int {
         hosts.filter { $0.status == .online }.count
+    }
+
+    /// PHIL-07: Count of hosts reachable over Direct LAN or Tailscale Direct.
+    public var directRouteCount: Int {
+        hosts.filter { $0.routeKind == .directLAN || $0.routeKind == .tailscaleDirect }.count
+    }
+
+    /// PHIL-07: Count of hosts in non-online states requiring attention or reconnect.
+    public var attentionCount: Int {
+        hosts.filter { $0.status != .online }.count
     }
 
     public var homeHost: MachineHostItem? {

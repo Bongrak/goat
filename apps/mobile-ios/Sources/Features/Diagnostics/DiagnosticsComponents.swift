@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// Runtime, connection, and cutover health overview card.
+/// Runtime, connection, and cutover health overview card obeying PHIL-01..03:
+/// - Default `.healthy` state is silent (no green "Healthy" badge); `.degraded`/`.critical` surface with icon + label.
+/// - Clean inline route metadata without nested bordered pill badges inside the card.
 public struct DiagnosticsRuntimeCardView: View {
     @Environment(\.goatPalette) private var palette
     public let snapshot: DiagnosticsBundleSnapshot
@@ -11,24 +13,39 @@ public struct DiagnosticsRuntimeCardView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Runtime & Connection Health")
-                    .font(GoatTokens.Typography.sectionTitle)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.foreground.color)
-                Spacer()
-                Text(snapshot.connectionHealth.rawValue)
-                    .font(GoatTokens.Typography.badge)
-                    .foregroundStyle(healthColor)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 6)
+                // PHIL-02: Healthy stays silent; only Degraded and Critical surface exception indicators
+                if snapshot.connectionHealth.showsExceptionBadge {
+                    HStack(spacing: 4) {
+                        Image(systemName: snapshot.connectionHealth == .critical ? "xmark.octagon" : "exclamationmark.triangle")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(snapshot.connectionHealth.rawValue)
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(exceptionColor)
+                }
             }
 
-            HStack {
-                GoatRouteBadge(
-                    routeKind: snapshot.activeRouteKind,
-                    latencyMillis: snapshot.activeLatencyMillis
-                )
-                Spacer()
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: snapshot.activeRouteKind.sfSymbol)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.iconMuted.color)
+                        .accessibilityHidden(true)
+                    Text(routeSummaryText)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(palette.foreground.color)
+                        .goatTabularDigits()
+                }
+                Spacer(minLength: 6)
                 Text("v\(snapshot.runtime.appVersion) (\(snapshot.runtime.buildNumber))")
-                    .font(GoatTokens.Typography.caption)
+                    .font(.footnote)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
             }
@@ -48,20 +65,28 @@ public struct DiagnosticsRuntimeCardView: View {
     private func detailRow(_ label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foregroundMuted.color)
-            Spacer()
+            Spacer(minLength: 8)
             Text(value)
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foreground.color)
                 .multilineTextAlignment(.trailing)
         }
+        .accessibilityElement(children: .combine)
     }
 
-    private var healthColor: Color {
+    private var routeSummaryText: String {
+        if let latency = snapshot.activeLatencyMillis {
+            return "\(snapshot.activeRouteKind.rawValue) · \(latency) ms"
+        }
+        return snapshot.activeRouteKind.rawValue
+    }
+
+    private var exceptionColor: Color {
         switch snapshot.connectionHealth {
         case .healthy:
-            return palette.statusOnline.color
+            return palette.foregroundMuted.color
         case .degraded:
             return palette.warning.color
         case .critical:
@@ -89,13 +114,14 @@ public struct DiagnosticsCacheHealthCardView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 Text("Volatile Cache & Storage")
-                    .font(GoatTokens.Typography.sectionTitle)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.foreground.color)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text(storage.formattedTotalVolatile)
-                    .font(GoatTokens.Typography.rowTitle)
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(palette.foreground.color)
                     .goatTabularDigits()
             }
@@ -120,6 +146,11 @@ public struct DiagnosticsCacheHealthCardView: View {
                 isDisabled: isBusy || storage.totalVolatileBytes == 0,
                 action: onRequestClearCache
             )
+            .accessibilityHint(
+                storage.totalVolatileBytes == 0
+                    ? "Volatile cache is already empty."
+                    : "Prompts for confirmation before deleting volatile cache while preserving paired credentials."
+            )
         }
         .padding(GoatTokens.Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -129,18 +160,20 @@ public struct DiagnosticsCacheHealthCardView: View {
     private func metricRow(_ title: String, _ value: String) -> some View {
         HStack {
             Text(title)
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foregroundMuted.color)
-            Spacer()
+            Spacer(minLength: 8)
             Text(value)
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foreground.color)
                 .goatTabularDigits()
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Redacted log preview + copy/export bundle actions (guarantees zero raw token leakage).
+/// Redacted log preview + copy/export bundle actions obeying PHIL-01 (no nested log box inside card)
+/// and PHIL-03 (monochrome lock shield).
 public struct DiagnosticsExportCardView: View {
     @Environment(\.goatPalette) private var palette
     public let logs: [DiagnosticsLogEntry]
@@ -167,39 +200,42 @@ public struct DiagnosticsExportCardView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Redacted Diagnostics Bundle")
-                    .font(GoatTokens.Typography.sectionTitle)
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(palette.foreground.color)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Image(systemName: "lock.shield")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(palette.statusOnline.color)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(palette.iconMuted.color)
+                    .accessibilityHidden(true)
             }
-            Text("All Bearer tokens, JWTs, cookies, API keys, and private keys are scrubbed before copy or export.")
-                .font(GoatTokens.Typography.caption)
+            Text("All Authorization headers, pair codes, signatures, cookies, API keys, URL credentials, and private keys are scrubbed fail-closed before copy or export.")
+                .font(.footnote)
                 .foregroundStyle(palette.foregroundMuted.color)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider().overlay(palette.border.color)
 
             VStack(alignment: .leading, spacing: 6) {
                 if logs.isEmpty {
                     Text("No recent diagnostic log entries.")
-                        .font(GoatTokens.Typography.caption)
+                        .font(.footnote)
                         .foregroundStyle(palette.foregroundMuted.color)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     ForEach(logs) { entry in
                         Text("[\(entry.timestampLabel)] [\(entry.subsystem)] \(entry.message)")
-                            .font(GoatTokens.Typography.mono)
+                            .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(palette.foreground.color)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-            .padding(10)
-            .background(palette.groupedCard.color)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             if let lastExport {
                 Text("Ready: \(lastExport.filename) (\(lastExport.lineCount) lines)")
-                    .font(GoatTokens.Typography.caption)
+                    .font(.footnote)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
             }
@@ -212,6 +248,7 @@ public struct DiagnosticsExportCardView: View {
                     isDisabled: isBusy,
                     action: onCopyBundle
                 )
+                .accessibilityHint("Copies the verified redacted diagnostics bundle to the clipboard.")
                 GoatSecondaryButton(
                     "Export Bundle",
                     systemImage: "square.and.arrow.up",
@@ -219,6 +256,7 @@ public struct DiagnosticsExportCardView: View {
                     isDisabled: isBusy,
                     action: onExportBundle
                 )
+                .accessibilityHint("Prepares a sanitized redacted diagnostics file for sharing.")
             }
         }
         .padding(GoatTokens.Layout.cardPadding)

@@ -101,15 +101,19 @@ final class M4CDiagnosticsAndSecurityTests: XCTestCase {
         XCTAssertEqual(exported?.filename, "goat2-diagnostics-redacted-6448.txt")
         XCTAssertFalse(DiagnosticsRedactor.containsResidualSecret(exported?.payload ?? ""))
 
-        // Clear volatile cache requires confirmation, survives SwiftUI dialog dismissal race,
-        // and preserves paired credentials
+        // Clear volatile cache requires single-use confirmation: genuine cancel invalidates it,
+        // while synchronous claim survives SwiftUI dialog dismissal and preserves paired credentials.
         vm.requestClearVolatileCacheConfirmation()
-        let capturedClear = try! XCTUnwrap(vm.pendingConfirmation)
+        let cancelledClear = try! XCTUnwrap(vm.pendingConfirmation)
         vm.cancelConfirmation()
         XCTAssertNil(vm.pendingConfirmation)
+        await vm.confirmClearVolatileCache(cancelledClear)
         XCTAssertGreaterThan(vm.snapshot?.storage.totalVolatileBytes ?? 0, 0)
 
-        await vm.confirmClearVolatileCache(capturedClear)
+        vm.requestClearVolatileCacheConfirmation()
+        let claimedClear = try! XCTUnwrap(vm.claimPendingConfirmation())
+        vm.cancelConfirmation() // subsequent SwiftUI dialog dismissal is harmless after claim
+        await vm.executeClaimedClearVolatileCache(claimedClear)
         XCTAssertEqual(vm.snapshot?.storage.totalVolatileBytes, 0)
         XCTAssertEqual(vm.snapshot?.storage.pairedMachineCredentialsCount, 4)
         XCTAssertEqual(vm.snapshot?.storage.durableMetadataCount, 14)

@@ -232,6 +232,10 @@ public struct NotificationsSnapshot: Sendable, Equatable {
         items.filter { !$0.isRead && !$0.isMuted }.count
     }
 
+    public var approvalsCount: Int {
+        items.filter { $0.category == .approval && !$0.isMuted }.count
+    }
+
     public var mutedCount: Int {
         items.filter(\.isMuted).count
     }

@@ -4,6 +4,12 @@ import Observation
 import UIKit
 #endif
 
+/// Single-use confirmation ticket claimed synchronously when the user taps Confirm.
+public struct ClaimedDiagnosticsConfirmation: Sendable, Equatable {
+    internal let token: UUID
+    public let confirmation: PendingDiagnosticsConfirmation
+}
+
 /// Presentation ViewModel for the M4-C Diagnostics surface handling health inspection,
 /// fail-closed redacted copy/export, and confirmed volatile cache clearing.
 @Observable
@@ -21,6 +27,8 @@ public final class DiagnosticsViewModel {
     public private(set) var actionErrorMessage: String?
 
     private var loadGeneration: UInt64 = 0
+    private var armedConfirmationToken: UUID?
+    private var claimedExecutionToken: UUID?
 
     public init(
         service: any DiagnosticsServiceProtocol,
@@ -125,6 +133,8 @@ public final class DiagnosticsViewModel {
 
     public func requestClearVolatileCacheConfirmation() {
         guard let storage = snapshot?.storage else { return }
+        claimedExecutionToken = nil
+        armedConfirmationToken = UUID()
         pendingConfirmation = .clearVolatileCache(
             volatileFormattedSize: storage.formattedTotalVolatile,
             preservedCredentialsCount: storage.pairedMachineCredentialsCount
@@ -133,15 +143,29 @@ public final class DiagnosticsViewModel {
 
     public func cancelConfirmation() {
         pendingConfirmation = nil
+        armedConfirmationToken = nil
     }
 
-    /// Accepts an explicitly captured confirmation so SwiftUI `.confirmationDialog` dismissal
-    /// clearing `pendingConfirmation` never races or drops the destructive action.
-    public func confirmClearVolatileCache(
-        _ confirmation: PendingDiagnosticsConfirmation? = nil
-    ) async {
-        guard (confirmation ?? pendingConfirmation) != nil, !isPerformingAction else { return }
+    /// Synchronously claims the active single-use clear-cache confirmation ticket.
+    public func claimPendingConfirmation(
+        matching expected: PendingDiagnosticsConfirmation? = nil
+    ) -> ClaimedDiagnosticsConfirmation? {
+        guard let active = pendingConfirmation,
+              let token = armedConfirmationToken,
+              !isPerformingAction else { return nil }
+        if let expected, expected != active { return nil }
         pendingConfirmation = nil
+        armedConfirmationToken = nil
+        claimedExecutionToken = token
+        return ClaimedDiagnosticsConfirmation(token: token, confirmation: active)
+    }
+
+    /// Executes a synchronously claimed single-use clear-cache confirmation after consuming the
+    /// ViewModel-owned `claimedExecutionToken`.
+    public func executeClaimedClearVolatileCache(_ claimed: ClaimedDiagnosticsConfirmation) async {
+        guard !isPerformingAction, claimedExecutionToken == claimed.token else { return }
+        claimedExecutionToken = nil
+        guard case .clearVolatileCache = claimed.confirmation else { return }
         isPerformingAction = true
         actionErrorMessage = nil
         loadGeneration &+= 1
@@ -157,5 +181,13 @@ public final class DiagnosticsViewModel {
         } catch {
             actionErrorMessage = error.localizedDescription
         }
+    }
+
+    /// Claims and executes the active clear-cache confirmation; fails closed (no-op) if cancelled.
+    public func confirmClearVolatileCache(
+        _ confirmation: PendingDiagnosticsConfirmation? = nil
+    ) async {
+        guard let claimed = claimPendingConfirmation(matching: confirmation) else { return }
+        await executeClaimedClearVolatileCache(claimed)
     }
 }

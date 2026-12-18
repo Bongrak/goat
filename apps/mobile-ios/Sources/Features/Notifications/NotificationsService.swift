@@ -64,7 +64,11 @@ public final class CutoverGatedNotificationsService: NotificationsServiceProtoco
 public final class PreviewNotificationsService: NotificationsServiceProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var snapshot: NotificationsSnapshot
-    public var forcedError: M4CServiceError?
+    private var _forcedError: M4CServiceError?
+    public var forcedError: M4CServiceError? {
+        get { lock.withLock { _forcedError } }
+        set { lock.withLock { _forcedError = newValue } }
+    }
 
     public init(snapshot: NotificationsSnapshot = PreviewNotificationsService.defaultSnapshot) {
         self.snapshot = snapshot
@@ -128,7 +132,7 @@ public final class PreviewNotificationsService: NotificationsServiceProtocol, @u
     }
 
     private func throwIfForced() throws {
-        if let err = lock.withLock({ forcedError }) {
+        if let err = lock.withLock({ _forcedError }) {
             throw err
         }
     }

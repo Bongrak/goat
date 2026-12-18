@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// M4-C Notifications inbox surface for approvals, mentions, read/unread & mute/unmute
-/// reverse controls, and deep-link routing.
+/// reverse controls, and deep-link routing with invariant header silhouette (PHIL-04)
+/// and overview metrics before lists (PHIL-07).
 public struct NotificationsScreenView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: NotificationsViewModel
@@ -33,11 +34,12 @@ public struct NotificationsScreenView: View {
     }
 
     private var headerBar: some View {
-        HStack(spacing: 8) {
+        let hasUnread = (viewModel.snapshot?.unreadCount ?? 0) > 0
+        return HStack(spacing: 4) {
             if let onNavigateBack {
                 Button(action: onNavigateBack) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(palette.icon.color)
                         .goatMinTouchTarget()
                 }
@@ -45,19 +47,30 @@ public struct NotificationsScreenView: View {
                 .accessibilityLabel("Back")
             }
             Text("Notifications")
-                .font(GoatTokens.Typography.headerTitle)
+                .font(.headline)
                 .foregroundStyle(palette.foreground.color)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
-            if (viewModel.snapshot?.unreadCount ?? 0) > 0 {
-                GoatSecondaryButton("Mark All Read") {
-                    Task { await viewModel.markAllRead() }
-                }
+            // PHIL-04: Invariant header control silhouette — stays in place and dims when unreadCount == 0
+            Button {
+                Task { await viewModel.markAllRead() }
+            } label: {
+                Image(systemName: "checkmark.circle")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(palette.icon.color)
+                    .opacity(hasUnread ? 1.0 : 0.35)
+                    .goatMinTouchTarget()
             }
+            .buttonStyle(.plain)
+            .disabled(!hasUnread || viewModel.busyNotificationID != nil)
+            .accessibilityLabel("Mark all notifications read")
+            .accessibilityHint(hasUnread ? "Marks all unread notifications as read." : "No unread notifications.")
+
             Button {
                 Task { await viewModel.load() }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(palette.icon.color)
                     .goatMinTouchTarget()
             }
@@ -65,7 +78,7 @@ public struct NotificationsScreenView: View {
             .accessibilityLabel("Refresh notifications")
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
+        .frame(minHeight: GoatTokens.Layout.workspaceHeaderHeight)
     }
 
     @ViewBuilder
@@ -91,13 +104,18 @@ public struct NotificationsScreenView: View {
                         }
                         if let error = viewModel.actionErrorMessage {
                             Text(error)
-                                .font(GoatTokens.Typography.caption)
+                                .font(.footnote)
                                 .foregroundStyle(palette.danger.color)
+                                .fixedSize(horizontal: false, vertical: true)
                         } else if let banner = viewModel.statusBannerMessage {
                             Text(banner)
-                                .font(GoatTokens.Typography.caption)
+                                .font(.footnote)
                                 .foregroundStyle(palette.foregroundMuted.color)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+
+                        // PHIL-07: Overview metrics BEFORE list
+                        NotificationsSummaryMetricsCard(snapshot: snapshot)
 
                         if viewModel.filteredItems.isEmpty {
                             GoatEmptyStateView(
@@ -165,14 +183,17 @@ public struct NotificationsScreenView: View {
     private var offlineBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "wifi.slash")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(palette.warning.color)
+                .accessibilityHidden(true)
             Text("Offline — showing cached notifications; read/mute changes sync on reconnect.")
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foreground.color)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .padding(12)
         .goatCardStyle(palette)
+        .accessibilityElement(children: .combine)
     }
 }

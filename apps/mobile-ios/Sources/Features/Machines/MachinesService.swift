@@ -84,7 +84,11 @@ public final class CutoverGatedMachinesService: MachinesServiceProtocol, Sendabl
 public final class PreviewMachinesService: MachinesServiceProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var snapshot: MachinesSnapshot
-    public var forcedError: M4CServiceError?
+    private var _forcedError: M4CServiceError?
+    public var forcedError: M4CServiceError? {
+        get { lock.withLock { _forcedError } }
+        set { lock.withLock { _forcedError = newValue } }
+    }
 
     public init(snapshot: MachinesSnapshot = PreviewMachinesService.defaultSnapshot) {
         self.snapshot = snapshot
@@ -156,7 +160,7 @@ public final class PreviewMachinesService: MachinesServiceProtocol, @unchecked S
     }
 
     private func throwIfForced() throws {
-        if let err = lock.withLock({ forcedError }) {
+        if let err = lock.withLock({ _forcedError }) {
             throw err
         }
     }

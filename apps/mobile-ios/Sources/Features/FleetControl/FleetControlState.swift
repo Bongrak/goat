@@ -52,6 +52,11 @@ public struct FleetAgentItem: Identifiable, Sendable, Equatable, Hashable {
 
     public var isPaused: Bool { status == .paused }
 
+    /// PHIL-02: Default/normal running state is silent; only non-running exception states surface a badge.
+    public var showsExceptionStatusBadge: Bool {
+        status != .running
+    }
+
     public func withStatus(_ next: FleetAgentStatus, lastActivityLabel: String? = nil) -> FleetAgentItem {
         FleetAgentItem(
             id: id,
@@ -105,6 +110,11 @@ public struct ScheduledRoutineItem: Identifiable, Sendable, Equatable, Hashable 
     }
 
     public var isPaused: Bool { status == .paused }
+
+    /// PHIL-02: Active schedules stay silent; only paused or failed schedules surface an exception badge.
+    public var showsExceptionStatusBadge: Bool {
+        status != .active
+    }
 
     public func updating(
         status: FleetRoutineStatus? = nil,
@@ -168,4 +178,56 @@ public enum FleetControlLoadState: Sendable, Equatable {
     case loading
     case loaded(FleetControlSnapshot)
     case failed(String)
+}
+
+/// Explicit confirmations required before high-impact Fleet operations (Run Now, Drain).
+public enum PendingFleetConfirmation: Identifiable, Sendable, Equatable {
+    case triggerRoutineNow(routineID: String, name: String, botName: String, machineName: String)
+    case drainAgent(agentID: String, name: String, machineName: String, activeRunsCount: Int)
+
+    public var id: String {
+        switch self {
+        case .triggerRoutineNow(let routineID, _, _, _):
+            return "run-now:\(routineID)"
+        case .drainAgent(let agentID, _, _, _):
+            return "drain-agent:\(agentID)"
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .triggerRoutineNow(_, let name, _, _):
+            return "Run \(name) now?"
+        case .drainAgent(_, let name, _, _):
+            return "Pause & drain \(name)?"
+        }
+    }
+
+    public var message: String {
+        switch self {
+        case .triggerRoutineNow(_, let name, let botName, let machineName):
+            return "Triggers an immediate run of \(name) on \(botName) (\(machineName)) outside its scheduled cadence. Once started, this run cannot be cancelled from this dialog; pausing the schedule only stops future scheduled runs."
+        case .drainAgent(_, let name, let machineName, let activeRunsCount):
+            let runPhrase = activeRunsCount == 1 ? "1 active run" : "\(activeRunsCount) active runs"
+            return "Pauses \(name) on \(machineName) and stops accepting new work (\(runPhrase) currently active). You can resume it in one tap."
+        }
+    }
+
+    public var confirmButtonTitle: String {
+        switch self {
+        case .triggerRoutineNow:
+            return "Run Now"
+        case .drainAgent:
+            return "Pause & Drain"
+        }
+    }
+
+    public var isDestructive: Bool {
+        switch self {
+        case .triggerRoutineNow:
+            return false
+        case .drainAgent:
+            return true
+        }
+    }
 }

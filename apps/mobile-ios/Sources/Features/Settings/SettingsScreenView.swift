@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// M4-C Settings surface covering Appearance, Notification Preferences, Privacy & Security
-/// (`showAgentCursor`, biometric lock, protected apps), and Account sign-out/sign-in.
+/// (`showAgentCursor`, biometric lock, biometric-gated protected apps), and Account sign-out/sign-in.
 public struct SettingsScreenView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: SettingsViewModel
@@ -40,9 +40,9 @@ public struct SettingsScreenView: View {
         ) {
             if let pending = viewModel.pendingConfirmation {
                 Button(pending.confirmButtonTitle, role: .destructive) {
-                    let confirmed = pending
-                    viewModel.cancelConfirmation()
-                    Task { await viewModel.confirmSignOut(confirmed) }
+                    if let claimed = viewModel.claimPendingConfirmation(matching: pending) {
+                        Task { await viewModel.executeClaimedConfirmation(claimed) }
+                    }
                 }
                 Button("Cancel", role: .cancel) {
                     viewModel.cancelConfirmation()
@@ -58,7 +58,7 @@ public struct SettingsScreenView: View {
             if let onNavigateBack {
                 Button(action: onNavigateBack) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(palette.icon.color)
                         .goatMinTouchTarget()
                 }
@@ -66,14 +66,15 @@ public struct SettingsScreenView: View {
                 .accessibilityLabel("Back")
             }
             Text("Settings")
-                .font(GoatTokens.Typography.headerTitle)
+                .font(.headline)
                 .foregroundStyle(palette.foreground.color)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
                 Task { await viewModel.load() }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(palette.icon.color)
                     .goatMinTouchTarget()
             }
@@ -81,7 +82,7 @@ public struct SettingsScreenView: View {
             .accessibilityLabel("Refresh settings")
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
+        .frame(minHeight: GoatTokens.Layout.workspaceHeaderHeight)
     }
 
     @ViewBuilder
@@ -103,12 +104,14 @@ public struct SettingsScreenView: View {
                     }
                     if let error = viewModel.actionErrorMessage {
                         Text(error)
-                            .font(GoatTokens.Typography.caption)
+                            .font(.footnote)
                             .foregroundStyle(palette.danger.color)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else if let banner = viewModel.statusBannerMessage {
                         Text(banner)
-                            .font(GoatTokens.Typography.caption)
+                            .font(.footnote)
                             .foregroundStyle(palette.foregroundMuted.color)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     SettingsAppearanceCard(selected: snapshot.appearance) { pref in
@@ -164,14 +167,17 @@ public struct SettingsScreenView: View {
     private var offlineBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "wifi.slash")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(palette.warning.color)
+                .accessibilityHidden(true)
             Text("Offline mode — changes apply locally and sync once a host reconnects.")
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foreground.color)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .padding(12)
         .goatCardStyle(palette)
+        .accessibilityElement(children: .combine)
     }
 }

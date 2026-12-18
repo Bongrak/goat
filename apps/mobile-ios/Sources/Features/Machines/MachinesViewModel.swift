@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+/// Single-use confirmation ticket claimed synchronously when the user taps Confirm.
+public struct ClaimedMachineConfirmation: Sendable, Equatable {
+    internal let token: UUID
+    public let confirmation: PendingMachineConfirmation
+}
+
 /// Presentation ViewModel for the M4-C Machines & Connections surface.
 @Observable
 @MainActor
@@ -17,6 +23,8 @@ public final class MachinesViewModel {
     public private(set) var actionErrorMessage: String?
 
     private var loadGeneration: UInt64 = 0
+    private var armedConfirmationToken: UUID?
+    private var claimedExecutionToken: UUID?
 
     public init(service: any MachinesServiceProtocol) {
         self.service = service
@@ -128,19 +136,37 @@ public final class MachinesViewModel {
     }
 
     public func requestForgetConfirmation(host: MachineHostItem) {
+        claimedExecutionToken = nil
+        armedConfirmationToken = UUID()
         pendingConfirmation = .forgetHost(id: host.id, name: host.name, isHomeHost: host.isHomeHost)
     }
 
     public func cancelConfirmation() {
         pendingConfirmation = nil
+        armedConfirmationToken = nil
     }
 
-    /// Accepts an explicitly captured confirmation so SwiftUI `.confirmationDialog` dismissal
-    /// clearing `pendingConfirmation` never races or drops the destructive action.
-    public func confirmForgetMachine(_ confirmation: PendingMachineConfirmation? = nil) async {
-        guard let pending = confirmation ?? pendingConfirmation, busyHostID == nil else { return }
+    /// Synchronously claims the active single-use forget confirmation ticket.
+    public func claimPendingConfirmation(
+        matching expected: PendingMachineConfirmation? = nil
+    ) -> ClaimedMachineConfirmation? {
+        guard let active = pendingConfirmation,
+              let token = armedConfirmationToken,
+              busyHostID == nil else { return nil }
+        if let expected, expected != active { return nil }
         pendingConfirmation = nil
-        guard case .forgetHost(let id, let name, _) = pending else { return }
+        armedConfirmationToken = nil
+        claimedExecutionToken = token
+        return ClaimedMachineConfirmation(token: token, confirmation: active)
+    }
+
+    /// Executes a synchronously claimed single-use forget confirmation after consuming the
+    /// ViewModel-owned `claimedExecutionToken` and revalidating target existence.
+    public func executeClaimedForget(_ claimed: ClaimedMachineConfirmation) async {
+        guard busyHostID == nil, claimedExecutionToken == claimed.token else { return }
+        claimedExecutionToken = nil
+        guard case .forgetHost(let id, let name, _) = claimed.confirmation else { return }
+        guard snapshot?.hosts.contains(where: { $0.id == id }) == true else { return }
         busyHostID = id
         actionErrorMessage = nil
         loadGeneration &+= 1
@@ -153,6 +179,12 @@ public final class MachinesViewModel {
         } catch {
             actionErrorMessage = error.localizedDescription
         }
+    }
+
+    /// Claims and executes the active forget confirmation; fails closed (no-op) if cancelled.
+    public func confirmForgetMachine(_ confirmation: PendingMachineConfirmation? = nil) async {
+        guard let claimed = claimPendingConfirmation(matching: confirmation) else { return }
+        await executeClaimedForget(claimed)
     }
 
     /// Reverse action restoring a forgotten machine back into the active host catalog.

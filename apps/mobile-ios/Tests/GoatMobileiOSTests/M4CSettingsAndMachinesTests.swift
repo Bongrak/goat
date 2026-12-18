@@ -45,9 +45,13 @@ final class M4CSettingsAndMachinesTests: XCTestCase {
         await vm.setShowAgentCursor(true)
         XCTAssertEqual(vm.snapshot?.showAgentCursor, true)
 
+        // Shielding applies immediately; unshielding requires single-use confirmation + biometric verification
         await vm.toggleProtectedApp(appID: "app-messages")
         XCTAssertEqual(vm.snapshot?.protectedAppCount, 4)
         await vm.toggleProtectedApp(appID: "app-messages")
+        XCTAssertEqual(vm.snapshot?.protectedAppCount, 4)
+        let capturedUnshield = try! XCTUnwrap(vm.pendingConfirmation)
+        await vm.confirmPendingAction(capturedUnshield)
         XCTAssertEqual(vm.snapshot?.protectedAppCount, 3)
 
         // Biometric lock toggle succeeds when biometric authorizer authorizes
@@ -56,16 +60,19 @@ final class M4CSettingsAndMachinesTests: XCTestCase {
         await vm.setRequireBiometricLock(true)
         XCTAssertEqual(vm.snapshot?.requireBiometricLock, true)
 
-        // Sign out requires explicit confirmation, survives SwiftUI dialog dismissal race,
-        // and supports Sign Back In reverse state
+        // Sign out requires single-use confirmation: genuine cancel invalidates it,
+        // while synchronous claim survives SwiftUI dialog dismissal, and supports Sign Back In reverse state.
         vm.requestSignOutConfirmation()
-        let capturedSignOut = try! XCTUnwrap(vm.pendingConfirmation)
+        let cancelledSignOut = try! XCTUnwrap(vm.pendingConfirmation)
         vm.cancelConfirmation()
         XCTAssertNil(vm.pendingConfirmation)
+        await vm.confirmSignOut(cancelledSignOut)
         XCTAssertEqual(vm.snapshot?.account.isSignedIn, true)
 
-        // Simulate SwiftUI dismissing dialog (calling cancelConfirmation) before Task invokes confirmSignOut(captured)
-        await vm.confirmSignOut(capturedSignOut)
+        vm.requestSignOutConfirmation()
+        let claimedSignOut = try! XCTUnwrap(vm.claimPendingConfirmation())
+        vm.cancelConfirmation() // subsequent SwiftUI dialog dismissal does not drop claimed ticket
+        await vm.executeClaimedConfirmation(claimedSignOut)
         XCTAssertEqual(vm.snapshot?.account.isSignedIn, false)
         XCTAssertNil(vm.pendingConfirmation)
 
@@ -123,13 +130,19 @@ final class M4CSettingsAndMachinesTests: XCTestCase {
         XCTAssertEqual(reconnected?.status, .online)
         XCTAssertNotNil(reconnected?.latencyMillis)
 
-        // Forget requires confirmation, survives SwiftUI dialog dismissal race,
-        // and reassigns Home when forgetting Home host
+        // Forget requires single-use confirmation: genuine cancel invalidates it,
+        // synchronous claim survives SwiftUI dialog dismissal, and reassigns Home when forgetting Home host.
         let homeHost = try! XCTUnwrap(vm.snapshot?.homeHost)
         vm.requestForgetConfirmation(host: homeHost)
-        let capturedForget = try! XCTUnwrap(vm.pendingConfirmation)
+        let cancelledForget = try! XCTUnwrap(vm.pendingConfirmation)
         vm.cancelConfirmation()
-        await vm.confirmForgetMachine(capturedForget)
+        await vm.confirmForgetMachine(cancelledForget)
+        XCTAssertEqual(vm.snapshot?.hosts.count, 4)
+
+        vm.requestForgetConfirmation(host: homeHost)
+        let claimedForget = try! XCTUnwrap(vm.claimPendingConfirmation())
+        vm.cancelConfirmation()
+        await vm.executeClaimedForget(claimedForget)
         XCTAssertEqual(vm.snapshot?.hosts.count, 3)
         XCTAssertEqual(vm.snapshot?.forgottenHosts.map(\.id), ["host-cc-05"])
         XCTAssertNotEqual(vm.snapshot?.homeHost?.id, "host-cc-05")
