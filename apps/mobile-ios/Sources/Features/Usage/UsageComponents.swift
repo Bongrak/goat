@@ -3,11 +3,11 @@ import SwiftUI
 /// Dynamic Type-safe typography scale enforcing the `>=12pt` readability floor (`DESIGN.md`).
 enum UsageTypography {
     static let sectionTitle = Font.subheadline.weight(.semibold)
-    static let metricLabel = Font.caption.weight(.medium)
+    static let metricLabel = Font.footnote.weight(.medium)
     static let metricValue = Font.title3.weight(.semibold)
     static let rowTitle = Font.callout.weight(.medium)
     static let rowValue = Font.callout.weight(.semibold)
-    static let caption = Font.caption
+    static let caption = Font.footnote
     static let footnote = Font.footnote
     static let controlLabel = Font.footnote.weight(.semibold)
 }
@@ -58,7 +58,7 @@ public struct UsageRangeSelectorBar: View {
                     Text(range.shortLabel)
                         .font(UsageTypography.controlLabel)
                         .foregroundStyle(isSelected ? palette.primaryForeground.color : palette.foregroundMuted.color)
-                        .frame(maxWidth: .infinity)
+                        .frame(minWidth: GoatTokens.Layout.minTouchTarget, maxWidth: .infinity)
                         .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                         .background(
                             Capsule()
@@ -86,7 +86,7 @@ public struct UsageRangeSelectorBar: View {
                         .font(UsageTypography.controlLabel)
                         .foregroundStyle(isSelected ? palette.primaryForeground.color : palette.foregroundMuted.color)
                         .padding(.horizontal, 12)
-                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                        .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                         .background(
                             Capsule()
                                 .fill(isSelected ? palette.primary.color : Color.clear)
@@ -135,7 +135,7 @@ public struct UsageFleetStatusBar: View {
                             .font(UsageTypography.controlLabel)
                             .foregroundStyle(palette.foreground.color)
                             .padding(.horizontal, 10)
-                            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                            .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -283,49 +283,57 @@ public struct UsageDailyBarChartCard: View {
     }
 
     private var headerReadout: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 if let point = selectedPoint {
-                    Text(point.shortLabel)
+                    Text("\(point.shortLabel) · \(sessionSummary(for: point))")
                         .font(UsageTypography.metricLabel)
                         .foregroundStyle(palette.foregroundMuted.color)
+                        .goatTabularDigits()
+                        .lineLimit(1)
                     Text(primaryReadout(for: point))
                         .font(UsageTypography.rowValue)
                         .foregroundStyle(palette.foreground.color)
                         .goatTabularDigits()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 } else {
                     Text(metric == .tokens ? "Daily tokens" : "Daily cost")
                         .font(UsageTypography.sectionTitle)
                         .foregroundStyle(palette.foreground.color)
+                        .lineLimit(1)
                     Text("Drag or tap a bar to inspect")
                         .font(UsageTypography.caption)
                         .foregroundStyle(palette.foregroundMuted.color)
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
-            if selectedPoint != nil {
-                Button {
-                    onSelectIndex(nil)
-                } label: {
-                    Text("Clear")
-                        .font(UsageTypography.controlLabel)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear selected day")
+            Button {
+                onSelectIndex(nil)
+            } label: {
+                Text("Clear")
+                    .font(UsageTypography.controlLabel)
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .opacity(selectedPoint == nil ? 0 : 1)
+            .disabled(selectedPoint == nil)
+            .accessibilityHidden(selectedPoint == nil)
+            .accessibilityLabel("Clear selected day")
         }
-        .frame(minHeight: 44, alignment: .center)
+        .frame(minHeight: GoatTokens.Layout.minTouchTarget, alignment: .center)
     }
 
     private var barsPlot: some View {
         GeometryReader { proxy in
             let width = max(proxy.size.width, 1)
             let count = daily.count
-            let spacing: CGFloat = count > 18 ? 3 : 6
+            let spacing = resolvedBarSpacing(count: count, availableWidth: width)
+            let barRadius: CGFloat = spacing >= 3 ? 4 : (spacing >= 1 ? 2 : 0)
 
             HStack(alignment: .bottom, spacing: spacing) {
                 ForEach(Array(daily.enumerated()), id: \.element.id) { index, point in
@@ -335,7 +343,7 @@ public struct UsageDailyBarChartCard: View {
 
                     VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        RoundedRectangle(cornerRadius: count > 18 ? 2 : 4, style: .continuous)
+                        RoundedRectangle(cornerRadius: barRadius, style: .continuous)
                             .fill(barColor(ratio: ratio, isSelected: isSelected))
                             .frame(height: barHeight)
                     }
@@ -383,19 +391,23 @@ public struct UsageDailyBarChartCard: View {
                 .font(UsageTypography.caption)
                 .foregroundStyle(palette.foregroundMuted.color)
                 .goatTabularDigits()
-            Spacer()
-            if let point = selectedPoint {
-                Text(sessionSummary(for: point))
-                    .font(UsageTypography.caption)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .goatTabularDigits()
-                Spacer()
-            }
+                .lineLimit(1)
+            Spacer(minLength: 8)
             Text(daily.last?.shortLabel ?? "")
                 .font(UsageTypography.caption)
                 .foregroundStyle(palette.foregroundMuted.color)
                 .goatTabularDigits()
+                .lineLimit(1)
         }
+    }
+
+    private func resolvedBarSpacing(count: Int, availableWidth: CGFloat) -> CGFloat {
+        guard count > 1 else { return 0 }
+        let ideal: CGFloat = count > 18 ? 3 : 6
+        let minBarWidth: CGFloat = 2
+        let gaps = CGFloat(count - 1)
+        let maxSpacing = (availableWidth - (CGFloat(count) * minBarWidth)) / gaps
+        return max(0, min(ideal, floor(maxSpacing)))
     }
 
     private func barPixelHeight(ratio: Double, maxHeight: CGFloat) -> CGFloat {
@@ -477,7 +489,7 @@ public struct UsageModelBreakdownSection: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                providerInitialDisc(item.providerLabel)
+                providerInitialDisc(providerLabel: item.providerLabel, fallbackName: item.modelName)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.modelName)
                         .font(UsageTypography.rowTitle)
@@ -525,10 +537,13 @@ public struct UsageModelBreakdownSection: View {
         )
     }
 
-    private func providerInitialDisc(_ providerLabel: String) -> some View {
-        let initial = providerLabel.trimmingCharacters(in: .whitespacesAndNewlines).first.map { String($0).uppercased() } ?? "·"
+    private func providerInitialDisc(providerLabel: String, fallbackName: String) -> some View {
+        let trimmedProvider = providerLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedFallback = fallbackName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = trimmedProvider.isEmpty ? trimmedFallback : trimmedProvider
+        let initial = source.first.map { String($0).uppercased() } ?? "·"
         return Text(initial)
-            .font(.caption.weight(.bold))
+            .font(.system(size: 12, weight: .bold, design: .rounded))
             .foregroundStyle(palette.primaryForeground.color)
             .frame(width: 24, height: 24)
             .background(Circle().fill(palette.primary.color))
@@ -692,7 +707,7 @@ public struct UsageEmptyGuidanceCard: View {
                 .font(UsageTypography.footnote)
                 .foregroundStyle(palette.foregroundMuted.color)
             if range != .all, let onSelectAllRange {
-                GoatSecondaryButton("Show all time", action: onSelectAllRange)
+                GoatPrimaryButton("Show all time", action: onSelectAllRange)
                     .padding(.top, 2)
             }
         }

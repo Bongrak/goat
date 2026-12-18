@@ -117,9 +117,9 @@ public final class UsageViewModel {
         let models = sortedModels
         switch chartMetric {
         case .tokens:
-            let total = models.reduce(0) { $0 + $1.safeTotalTokens }
-            guard total > 0 else { return 0.0 }
-            return min(1.0, max(0.0, Double(item.safeTotalTokens) / Double(total)))
+            let total = models.reduce(0.0) { $0 + Double($1.safeTotalTokens) }
+            guard total.isFinite, total > 0 else { return 0.0 }
+            return min(1.0, max(0.0, Double(item.safeTotalTokens) / total))
         case .cost:
             guard let cost = item.safeEstimatedCostUsd else { return 0.0 }
             let total = models.reduce(0.0) { $0 + ($1.safeEstimatedCostUsd ?? 0.0) }
@@ -129,55 +129,41 @@ public final class UsageViewModel {
     }
 
     public func load() async {
-        loadGeneration &+= 1
-        let generation = loadGeneration
-        let targetRange = selectedRange
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        let generation = reserveLoadGeneration()
+        await performLoad(generation: generation, targetRange: selectedRange)
+    }
 
+    public func selectRange(_ range: UsageRange) async {
+        if range == selectedRange, !isRefreshing, snapshot?.range == range {
+            return
+        }
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        selectedRange = range
+        selectedDayIndex = nil
+        haptics.selectionTick()
+        let generation = reserveLoadGeneration()
+        await performLoad(generation: generation, targetRange: range)
+    }
+
+    public func selectRangeInBackground(_ range: UsageRange) {
+        if range == selectedRange, !isRefreshing, snapshot?.range == range {
+            return
+        }
+        activeLoadTask?.cancel()
+        selectedRange = range
+        selectedDayIndex = nil
+        haptics.selectionTick()
+        let generation = reserveLoadGeneration()
         if snapshot != nil {
             isRefreshing = true
         } else {
             loadState = .loading
         }
-
-        do {
-            let loaded = try await service.loadUsage(range: targetRange)
-            guard !Task.isCancelled, generation == loadGeneration else { return }
-            isRefreshing = false
-            selectedDayIndex = nil
-            loadState = .loaded(loaded)
-        } catch {
-            if error is CancellationError || Task.isCancelled {
-                return
-            }
-            guard generation == loadGeneration else { return }
-            isRefreshing = false
-            loadState = .failed(error.localizedDescription)
-            haptics.errorNotice()
-        }
-    }
-
-    public func selectRange(_ range: UsageRange) async {
-        if range == selectedRange, case .loaded = loadState {
-            return
-        }
-        selectedRange = range
-        selectedDayIndex = nil
-        activeLoadTask?.cancel()
-        activeLoadTask = nil
-        haptics.selectionTick()
-        await load()
-    }
-
-    public func selectRangeInBackground(_ range: UsageRange) {
-        if range == selectedRange, case .loaded = loadState {
-            return
-        }
-        selectedRange = range
-        selectedDayIndex = nil
-        activeLoadTask?.cancel()
-        haptics.selectionTick()
         activeLoadTask = Task { [weak self] in
-            await self?.load()
+            await self?.performLoad(generation: generation, targetRange: range)
         }
     }
 
@@ -211,13 +197,71 @@ public final class UsageViewModel {
         activeLoadTask?.cancel()
         activeLoadTask = nil
         haptics.tactileStep()
-        await load()
+        let generation = reserveLoadGeneration()
+        await performLoad(generation: generation, targetRange: selectedRange)
     }
 
     public func cancelPendingLoads() {
         loadGeneration &+= 1
         activeLoadTask?.cancel()
         activeLoadTask = nil
+        reconcileCancelledLoad()
+    }
+
+    private func reserveLoadGeneration() -> UInt64 {
+        loadGeneration &+= 1
+        return loadGeneration
+    }
+
+    private func performLoad(generation: UInt64, targetRange: UsageRange) async {
+        guard !Task.isCancelled, generation == loadGeneration else {
+            if generation == loadGeneration {
+                reconcileCancelledLoad()
+            }
+            return
+        }
+
+        if snapshot != nil {
+            isRefreshing = true
+        } else {
+            loadState = .loading
+        }
+
+        do {
+            let loaded = try await service.loadUsage(range: targetRange)
+            guard !Task.isCancelled, generation == loadGeneration else {
+                if generation == loadGeneration {
+                    reconcileCancelledLoad()
+                }
+                return
+            }
+            isRefreshing = false
+            selectedDayIndex = nil
+            selectedRange = loaded.range
+            loadState = .loaded(loaded)
+        } catch {
+            if error is CancellationError || Task.isCancelled {
+                if generation == loadGeneration {
+                    reconcileCancelledLoad()
+                }
+                return
+            }
+            guard generation == loadGeneration else { return }
+            isRefreshing = false
+            loadState = .failed(error.localizedDescription)
+            haptics.errorNotice()
+        }
+    }
+
+    private func reconcileCancelledLoad() {
         isRefreshing = false
+        switch loadState {
+        case .loading:
+            loadState = .idle
+        case .loaded(let snap):
+            selectedRange = snap.range
+        case .idle, .failed:
+            break
+        }
     }
 }

@@ -290,6 +290,130 @@ final class Wave8CUsageAndHapticsTests: XCTestCase {
         XCTAssertEqual(driver.triggeredEvents, [.errorNotice, .tactileStep])
     }
 
+    @MainActor
+    func testQueuedCancelledBackgroundRangeSwitchDoesNotHijackRetryGeneration() async {
+        let service = ControlledUsageService()
+        let sevenDayInitial = makePopulatedSnapshot(range: .sevenDays, machineCount: 2)
+        let thirtyDayRetried = makePopulatedSnapshot(range: .thirtyDays, machineCount: 6)
+
+        await service.setMode(.immediate(.success(sevenDayInitial)), for: .sevenDays)
+        await service.setMode(.immediate(.success(thirtyDayRetried)), for: .thirtyDays)
+
+        let driver = RecordingHapticDriver()
+        let vm = UsageViewModel(service: service, haptics: GoatHaptics(driver: driver, reduceMotionProvider: { false }))
+
+        await vm.load()
+        XCTAssertEqual(vm.snapshot?.range, .sevenDays)
+
+        // Enqueue background 30d load, then immediately trigger retry before the queued Task executes.
+        vm.selectRangeInBackground(.thirtyDays)
+        await vm.retry()
+        // Yield so any cancelled queued Task body has a chance to run on MainActor.
+        await Task.yield()
+        await Task.yield()
+
+        XCTAssertEqual(vm.selectedRange, .thirtyDays)
+        XCTAssertEqual(vm.snapshot?.range, .thirtyDays)
+        XCTAssertEqual(vm.snapshot?.machines.count, 6)
+        XCTAssertFalse(vm.isRefreshing, "Cancelled queued task must never orphan retry or leave isRefreshing stuck true")
+    }
+
+    @MainActor
+    func testCancelledInitialLoadResetsToIdleSoReturnReloads() async {
+        let service = ControlledUsageService()
+        await service.setMode(.gated, for: .sevenDays)
+
+        let vm = UsageViewModel(service: service, haptics: GoatHaptics(driver: RecordingHapticDriver(), reduceMotionProvider: { false }))
+        let initialTask = Task { await vm.load() }
+        await service.waitUntilGated(.sevenDays)
+        XCTAssertEqual(vm.loadState, .loading)
+
+        // Simulate view disappearing before initial load finishes.
+        vm.cancelPendingLoads()
+        XCTAssertEqual(vm.loadState, .idle, "Cancelled initial load must return to .idle so returning to the screen reloads")
+        XCTAssertFalse(vm.isRefreshing)
+
+        // Release the cancelled request; state must stay .idle.
+        let lateSnapshot = makePopulatedSnapshot(range: .sevenDays, machineCount: 2)
+        await service.resolveGated(.sevenDays, with: .success(lateSnapshot))
+        await initialTask.value
+        XCTAssertEqual(vm.loadState, .idle)
+
+        // Returning to the screen loads cleanly.
+        await service.setMode(.immediate(.success(lateSnapshot)), for: .sevenDays)
+        await vm.load()
+        XCTAssertEqual(vm.loadState, .loaded(lateSnapshot))
+    }
+
+    @MainActor
+    func testCancelledRangeSwitchRestoresDisplayedSnapshotRangeAndAllowsReselect() async {
+        let service = ControlledUsageService()
+        let sevenDay = makePopulatedSnapshot(range: .sevenDays, machineCount: 2)
+        let thirtyDay = makePopulatedSnapshot(range: .thirtyDays, machineCount: 4)
+
+        await service.setMode(.immediate(.success(sevenDay)), for: .sevenDays)
+        await service.setMode(.gated, for: .thirtyDays)
+
+        let vm = UsageViewModel(service: service, haptics: GoatHaptics(driver: RecordingHapticDriver(), reduceMotionProvider: { false }))
+        await vm.load()
+        XCTAssertEqual(vm.selectedRange, .sevenDays)
+
+        // Start switching to 30d in background, then cancel before it completes.
+        vm.selectRangeInBackground(.thirtyDays)
+        await service.waitUntilGated(.thirtyDays)
+        XCTAssertTrue(vm.isRefreshing)
+        XCTAssertEqual(vm.selectedRange, .thirtyDays)
+
+        vm.cancelPendingLoads()
+        XCTAssertFalse(vm.isRefreshing)
+        XCTAssertEqual(vm.selectedRange, .sevenDays, "Cancelled range switch must restore selectedRange to the displayed snapshot")
+        XCTAssertEqual(vm.snapshot?.range, .sevenDays)
+
+        // Release gated 30d response (stale) and verify reselecting 30d works cleanly.
+        await service.resolveGated(.thirtyDays, with: .success(thirtyDay))
+        await service.setMode(.immediate(.success(thirtyDay)), for: .thirtyDays)
+
+        await vm.selectRange(.thirtyDays)
+        XCTAssertEqual(vm.selectedRange, .thirtyDays)
+        XCTAssertEqual(vm.snapshot?.range, .thirtyDays)
+        XCTAssertEqual(vm.snapshot?.machines.count, 4)
+    }
+
+    @MainActor
+    func testLargeTokenCountsDoNotOverflowCacheRatioOrModelShare() async {
+        let summary = UsageOverviewSummary(
+            totalTokens: Int.max,
+            estimatedCostUsd: 1000.0,
+            cachedInputTokens: Int.max - 10,
+            uncachedInputTokens: Int.max - 10,
+            outputTokens: 0,
+            activeSessions: 1
+        )
+        XCTAssertEqual(summary.observedInputTokens, Int.max)
+        XCTAssertEqual(summary.cacheHitRatio, 0.5, accuracy: 0.0001)
+
+        let service = ControlledUsageService()
+        let hugeModels = [
+            UsageModelBreakdownItem(id: "m1", modelName: "Model A", providerLabel: "Anthropic", totalTokens: Int.max / 2 + 100, estimatedCostUsd: 500, sessionCount: 1),
+            UsageModelBreakdownItem(id: "m2", modelName: "Model B", providerLabel: "OpenAI", totalTokens: Int.max / 2 + 100, estimatedCostUsd: 500, sessionCount: 1),
+        ]
+        let hugeSnapshot = UsageSnapshot(
+            range: .all,
+            overview: summary,
+            daily: [],
+            models: hugeModels,
+            machines: [],
+            omittedMachineCount: 0,
+            fleetStatus: .silent
+        )
+        await service.setMode(.immediate(.success(hugeSnapshot)), for: .all)
+
+        let vm = UsageViewModel(service: service, haptics: GoatHaptics(driver: RecordingHapticDriver(), reduceMotionProvider: { false }), initialRange: .all)
+        await vm.load()
+        XCTAssertEqual(vm.modelShare(for: hugeModels[0]), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(vm.modelShare(for: hugeModels[1]), 0.5, accuracy: 0.0001)
+    }
+
     // MARK: - Zero-Cost, Cache-Ratio & Formatting Math Edge Cases
 
     func testZeroCostNegativeAndNonFiniteMathEdgeCases() {
@@ -394,13 +518,18 @@ final class Wave8CUsageAndHapticsTests: XCTestCase {
 
     @MainActor
     func testGoatHapticsDispatchesAllSemanticEventsAndHonorsMuteAndReduceMotion() {
+        @MainActor
+        final class ReduceMotionFlag {
+            var isEnabled = false
+        }
+
         let driver = RecordingHapticDriver()
-        var reduceMotionEnabled = false
+        let reduceMotion = ReduceMotionFlag()
         let haptics = GoatHaptics(
             driver: driver,
             isEnabled: true,
             respectsReduceMotion: true,
-            reduceMotionProvider: { reduceMotionEnabled }
+            reduceMotionProvider: { reduceMotion.isEnabled }
         )
 
         haptics.prepare(.selectionTick)
@@ -432,7 +561,7 @@ final class Wave8CUsageAndHapticsTests: XCTestCase {
         // Re-enable, then activate Reduce Motion -> suppressed while respectsReduceMotion is true.
         haptics.isMuted = false
         XCTAssertTrue(haptics.isEnabled)
-        reduceMotionEnabled = true
+        reduceMotion.isEnabled = true
         XCTAssertTrue(haptics.isSuppressed)
         haptics.confirmAction()
         XCTAssertEqual(driver.triggeredEvents.count, 5)

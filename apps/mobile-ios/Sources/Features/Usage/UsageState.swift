@@ -332,14 +332,16 @@ public struct UsageOverviewSummary: Sendable, Equatable, Hashable {
     }
 
     public var observedInputTokens: Int {
-        safeCachedInputTokens + safeUncachedInputTokens
+        let (sum, overflow) = safeCachedInputTokens.addingReportingOverflow(safeUncachedInputTokens)
+        return overflow ? Int.max : sum
     }
 
-    /// Fraction in `0.0 ... 1.0`, guaranteed finite even when observed input is zero or negative.
+    /// Fraction in `0.0 ... 1.0`, guaranteed finite and overflow-safe even near `Int.max`.
     public var cacheHitRatio: Double {
-        let observed = observedInputTokens
-        guard observed > 0 else { return 0.0 }
-        let ratio = Double(safeCachedInputTokens) / Double(observed)
+        let cached = Double(safeCachedInputTokens)
+        let observed = cached + Double(safeUncachedInputTokens)
+        guard observed.isFinite, observed > 0 else { return 0.0 }
+        let ratio = cached / observed
         guard ratio.isFinite else { return 0.0 }
         return min(1.0, max(0.0, ratio))
     }
