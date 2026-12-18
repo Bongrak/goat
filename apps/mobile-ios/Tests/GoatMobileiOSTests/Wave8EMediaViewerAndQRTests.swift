@@ -33,6 +33,7 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         relays: [String] = ["wss://158-180-76-7.sslip.io"],
         directIPv4: [([UInt8], UInt16)] = [],
         secretSeed: UInt8 = 0x5A,
+        expiresAt: UInt32 = 1_900_000_000,
         zeroServerKey: Bool = false,
         trailingGarbage: [UInt8] = []
     ) -> String {
@@ -41,12 +42,11 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         bytes.append(contentsOf: (0..<16).map { UInt8(($0 + Int(secretSeed)) & 0xFF) }) // 16-byte nodeId
         bytes.append(contentsOf: [UInt8](repeating: zeroServerKey ? 0x00 : 0x33, count: 32)) // 32-byte serverNoisePub
         bytes.append(contentsOf: (0..<32).map { UInt8(($0 ^ Int(secretSeed)) & 0xFF) }) // 32-byte secret
-        // 4-byte expiresAt (big-endian Unix seconds: 1_900_000_000)
-        let expires: UInt32 = 1_900_000_000
-        bytes.append(UInt8((expires >> 24) & 0xFF))
-        bytes.append(UInt8((expires >> 16) & 0xFF))
-        bytes.append(UInt8((expires >> 8) & 0xFF))
-        bytes.append(UInt8(expires & 0xFF))
+        // 4-byte expiresAt (big-endian Unix seconds)
+        bytes.append(UInt8((expiresAt >> 24) & 0xFF))
+        bytes.append(UInt8((expiresAt >> 16) & 0xFF))
+        bytes.append(UInt8((expiresAt >> 8) & 0xFF))
+        bytes.append(UInt8(expiresAt & 0xFF))
         bytes.append(UInt8(relays.count))
         for relay in relays {
             let utf8 = Array(relay.utf8)
@@ -183,21 +183,23 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         let maxHeightAt12x = viewport.height * (1.2 - 1.0) * 0.5
         XCTAssertLessThanOrEqual(abs(state.panOffset.height), maxHeightAt12x + 0.01)
 
-        // Pan clamping respects aspect-fitted content size inside viewport
+        // Pan clamping through ImageLightboxState honors aspect-fitted content size inside viewport
         let landscapeFit = ImageLightboxPhysics.aspectFitSize(
             imageSize: CGSize(width: 1600, height: 800),
             in: viewport
         )
         XCTAssertEqual(landscapeFit.width, 390, accuracy: 0.1)
         XCTAssertEqual(landscapeFit.height, 195, accuracy: 0.1)
-        let fittedPan = ImageLightboxPhysics.clampedPanOffset(
-            CGSize(width: 500, height: 500),
-            zoomScale: 2.0,
+        var fittedState = ImageLightboxState(items: makeSampleLightboxItems(count: 1))
+        fittedState.applyMagnification(2.0, baseScale: 1.0, viewportSize: viewport, fittedContentSize: landscapeFit)
+        fittedState.updatePan(
+            translation: CGSize(width: 500, height: 500),
+            baseOffset: .zero,
             viewportSize: viewport,
             fittedContentSize: landscapeFit
         )
-        XCTAssertEqual(fittedPan.height, 0, accuracy: 0.01, "Fitted 195pt*2 = 390pt <= 844pt viewport must not pan vertically")
-        XCTAssertEqual(fittedPan.width, 195, accuracy: 0.1)
+        XCTAssertEqual(fittedState.panOffset.height, 0, accuracy: 0.01, "Fitted 195pt*2 = 390pt <= 844pt viewport must not pan vertically")
+        XCTAssertEqual(fittedState.panOffset.width, 195, accuracy: 0.1)
 
         // Share URL resolution only exposes explicit shareURL (never falls back to potentially pre-signed imageURL)
         let urlOnlyItem = LightboxMediaItem(
@@ -358,6 +360,17 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
             secretSeed: 0x46
         )
         let trailingBytePen = makeValidPenQRPayload(version: 1, secretSeed: 0x47, trailingGarbage: [0xFF])
+        let unlistedRelayPen = makeValidPenQRPayload(
+            version: 1,
+            relays: ["wss://unlisted-relay.attacker.example"],
+            secretSeed: 0x48
+        )
+        let expiredAt: UInt32 = 1_765_000_000
+        let expiringPen = makeValidPenQRPayload(
+            version: 1,
+            secretSeed: 0x49,
+            expiresAt: expiredAt
+        )
 
         let invalidPayloads = [
             "",
@@ -386,6 +399,7 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
             "goat2://pair?pen=\(zeroKeyPen)",
             "goat2://pair?pen=\(publicIPPen)",
             "goat2://pair?pen=\(trailingBytePen)",
+            "goat2://pair?pen=\(unlistedRelayPen)",
             "goat2://pair?pen=abc+def=",
             "goat2://pair?pen=\(validPen)&extra=1",
             "goat2://pair?pen=\(validPen)#frag",
@@ -403,11 +417,36 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
             String(repeating: " ", count: 5000) + "goat2://pair?pen=\(validPen)",
         ]
 
+        let refNow = Date(timeIntervalSince1970: 1_800_000_000)
         for raw in invalidPayloads {
-            let result = QRPairingPayloadValidator.validate(raw)
+            let result = QRPairingPayloadValidator.validate(raw, now: refNow)
             if case .valid = result {
                 XCTFail("Validator MUST reject malicious/invalid QR payload: \(raw.prefix(64))")
             }
+        }
+
+        // Expiry boundary matches pairing.ts:361-362 (60s skew accepted, 61s past expiry rejected)
+        let expiryURL = "goat2://pair?pen=\(expiringPen)"
+        let withinSkew = Date(timeIntervalSince1970: Double(expiredAt) + 60)
+        let pastSkew = Date(timeIntervalSince1970: Double(expiredAt) + 61)
+        if case .invalid(let reason) = QRPairingPayloadValidator.validate(expiryURL, now: withinSkew) {
+            XCTFail("Expected QR within 60s skew to be accepted, got: \(reason)")
+        }
+        if case .valid = QRPairingPayloadValidator.validate(expiryURL, now: pastSkew) {
+            XCTFail("Validator MUST reject QR at expiresAt + 61s")
+        }
+
+        // Unlisted relay must not latch scanner state
+        var scanner = LiveQRScannerState()
+        if case .rejected = scanner.processScannedString("goat2://pair?pen=\(unlistedRelayPen)", now: refNow) {
+            XCTAssertFalse(scanner.isLatched)
+        } else {
+            XCTFail("Scanner MUST reject unlisted relay without latching")
+        }
+        if case .rejected = scanner.processScannedString(expiryURL, now: pastSkew) {
+            XCTAssertFalse(scanner.isLatched)
+        } else {
+            XCTFail("Scanner MUST reject expired QR without latching")
         }
 
         // Strict host-based route inference must not be fooled by substring spoofing

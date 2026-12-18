@@ -216,7 +216,8 @@ public struct ImageLightboxState: Sendable, Equatable {
     public mutating func applyMagnification(
         _ magnification: CGFloat,
         baseScale: CGFloat,
-        viewportSize: CGSize? = nil
+        viewportSize: CGSize? = nil,
+        fittedContentSize: CGSize? = nil
     ) {
         guard magnification.isFinite, baseScale.isFinite else {
             resetZoom()
@@ -230,7 +231,8 @@ public struct ImageLightboxState: Sendable, Equatable {
             panOffset = ImageLightboxPhysics.clampedPanOffset(
                 panOffset,
                 zoomScale: next,
-                viewportSize: viewportSize
+                viewportSize: viewportSize,
+                fittedContentSize: fittedContentSize
             )
         }
         dragDismissOffset = 0
@@ -252,7 +254,8 @@ public struct ImageLightboxState: Sendable, Equatable {
     public mutating func updatePan(
         translation: CGSize,
         baseOffset: CGSize,
-        viewportSize: CGSize
+        viewportSize: CGSize,
+        fittedContentSize: CGSize? = nil
     ) {
         guard isZoomed else {
             panOffset = .zero
@@ -265,7 +268,8 @@ public struct ImageLightboxState: Sendable, Equatable {
         panOffset = ImageLightboxPhysics.clampedPanOffset(
             proposed,
             zoomScale: zoomScale,
-            viewportSize: viewportSize
+            viewportSize: viewportSize,
+            fittedContentSize: fittedContentSize
         )
     }
 
@@ -581,6 +585,9 @@ public struct GoatMediaViewer: View {
     ) -> some View {
         let activeScale = isCurrent ? state.zoomScale : ImageLightboxPhysics.minZoomScale
         let activePan = isCurrent ? state.panOffset : .zero
+        let fittedSize = item.imageData
+            .flatMap { decodedImageSize(from: $0) }
+            .map { ImageLightboxPhysics.aspectFitSize(imageSize: $0, in: viewportSize) }
 
         return renderedMedia(item: item)
             .scaleEffect(activeScale)
@@ -600,7 +607,8 @@ public struct GoatMediaViewer: View {
                         state.applyMagnification(
                             value.magnification,
                             baseScale: gestureBaseScale,
-                            viewportSize: viewportSize
+                            viewportSize: viewportSize,
+                            fittedContentSize: fittedSize
                         )
                     }
                     .onEnded { _ in
@@ -633,7 +641,8 @@ public struct GoatMediaViewer: View {
                             state.updatePan(
                                 translation: value.translation,
                                 baseOffset: gestureBasePan,
-                                viewportSize: viewportSize
+                                viewportSize: viewportSize,
+                                fittedContentSize: fittedSize
                             )
                         } else if !isHorizontalPagingDrag {
                             if !isVerticalDismissDragging {
@@ -777,6 +786,18 @@ public struct GoatMediaViewer: View {
         #elseif canImport(AppKit)
         guard let nsImage = NSImage(data: data) else { return nil }
         return Image(nsImage: nsImage)
+        #else
+        return nil
+        #endif
+    }
+
+    private func decodedImageSize(from data: Data) -> CGSize? {
+        #if canImport(UIKit) && !os(macOS)
+        guard let uiImage = UIImage(data: data), uiImage.size.width > 0, uiImage.size.height > 0 else { return nil }
+        return uiImage.size
+        #elseif canImport(AppKit)
+        guard let nsImage = NSImage(data: data), nsImage.size.width > 0, nsImage.size.height > 0 else { return nil }
+        return nsImage.size
         #else
         return nil
         #endif

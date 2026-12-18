@@ -64,13 +64,27 @@ public enum QRPairingValidationResult: Sendable, Equatable {
 ///   messages, summaries, descriptions, or deduplication keys.
 public enum QRPairingPayloadValidator {
     public static let maxPayloadUTF8Bytes: Int = 4_096
-    /// Pen QR binary wire bounds synced to `packages/pen-protocol/src/client/pairing.ts`.
+    /// Pen QR binary wire bounds synced to `packages/pen-protocol/src/client/pairing.ts`
+    /// and compiled relays synced to `pen/internal/relays/{release,dev}.txt`.
     public static let penEnvelopeMinBytes: Int = 88
     public static let penEnvelopeV1MaxBytes: Int = 216
     public static let penEnvelopeV2MaxBytes: Int = 293
     public static let penEnvelopeMaxDirectAddresses: Int = 4
+    public static let penEnvelopeExpirySkewSeconds: TimeInterval = 60
     private static let penEnvelopeHeaderBytes: Int = 86
     private static let penBase64URLMaxChars: Int = ((penEnvelopeV2MaxBytes * 4) + 2) / 3
+
+    /// Compiled Pen relay origins per build channel (synced to `pen/internal/relays/{release,dev}.txt`).
+    public static func compiledRelayOrigins(for channel: GoatPenChannel) -> Set<String> {
+        switch channel {
+        case .release, .dev:
+            return [
+                "wss://158-180-76-7.sslip.io",
+                "wss://goat2-pen-relay.pos090001.workers.dev",
+                "wss://pen-relay.pos090001.workers.dev",
+            ]
+        }
+    }
 
     public static let defaultAllowedSchemes: Set<String> = [
         "goat",
@@ -116,7 +130,10 @@ public enum QRPairingPayloadValidator {
     public static func validate(
         _ rawInput: String,
         additionalAllowedSchemes: Set<String> = [],
-        additionalAllowedHTTPSHosts: Set<String> = []
+        additionalAllowedHTTPSHosts: Set<String> = [],
+        penChannel: GoatPenChannel = .release,
+        allowedPenRelays: Set<String>? = nil,
+        now: Date = Date()
     ) -> QRPairingValidationResult {
         // Bound raw input BEFORE trimming so huge whitespace-padded strings fail closed in O(1).
         guard rawInput.utf8.count <= maxPayloadUTF8Bytes else {
@@ -148,12 +165,19 @@ public enum QRPairingPayloadValidator {
             return .invalid(reason: decodedControlError)
         }
 
+        let resolvedRelays = normalizedAllowedRelaySet(
+            explicit: allowedPenRelays,
+            channel: penChannel
+        )
+
         if allowedSchemes.contains(rawScheme) {
             return validateGoatScheme(
                 trimmed: trimmed,
                 scheme: rawScheme,
                 components: components,
-                queryItems: queryItems
+                queryItems: queryItems,
+                allowedPenRelays: resolvedRelays,
+                now: now
             )
         }
 
@@ -165,7 +189,9 @@ public enum QRPairingPayloadValidator {
                 trimmed: trimmed,
                 components: components,
                 queryItems: queryItems,
-                additionalAllowedHTTPSHosts: extraHosts
+                additionalAllowedHTTPSHosts: extraHosts,
+                allowedPenRelays: resolvedRelays,
+                now: now
             )
         }
 
@@ -174,11 +200,21 @@ public enum QRPairingPayloadValidator {
         )
     }
 
+    private static func normalizedAllowedRelaySet(
+        explicit: Set<String>?,
+        channel: GoatPenChannel
+    ) -> Set<String> {
+        let source = explicit ?? compiledRelayOrigins(for: channel)
+        return Set(source.compactMap { normalizedPenRelayOrigin($0) })
+    }
+
     private static func validateGoatScheme(
         trimmed: String,
         scheme: String,
         components: URLComponents,
-        queryItems: [URLQueryItem]
+        queryItems: [URLQueryItem],
+        allowedPenRelays: Set<String>,
+        now: Date
     ) -> QRPairingValidationResult {
         let host = (components.host ?? "").lowercased()
         let path = components.path
@@ -206,7 +242,7 @@ public enum QRPairingPayloadValidator {
             guard validPenPath, queryItems.count == 1, components.fragment == nil else {
                 return .invalid(reason: "Pen pairing QR link contains unexpected extra parameters or path segments.")
             }
-            switch decodeAndValidatePenEnvelope(penValue) {
+            switch decodeAndValidatePenEnvelope(penValue, allowedPenRelays: allowedPenRelays, now: now) {
             case .success(let decoded):
                 parsedPenRoute = decoded.routePreview
             case .failure(let error):
@@ -272,7 +308,9 @@ public enum QRPairingPayloadValidator {
         trimmed: String,
         components: URLComponents,
         queryItems: [URLQueryItem],
-        additionalAllowedHTTPSHosts: Set<String>
+        additionalAllowedHTTPSHosts: Set<String>,
+        allowedPenRelays: Set<String>,
+        now: Date
     ) -> QRPairingValidationResult {
         guard let host = components.host?.lowercased(), !host.isEmpty else {
             return .invalid(reason: "HTTPS pairing link is missing a host.")
@@ -308,7 +346,7 @@ public enum QRPairingPayloadValidator {
         let penValue = queryItemValue(named: "pen", in: queryItems)
         var parsedPenRoute: PairingRoutePreview?
         if let penValue {
-            switch decodeAndValidatePenEnvelope(penValue) {
+            switch decodeAndValidatePenEnvelope(penValue, allowedPenRelays: allowedPenRelays, now: now) {
             case .success(let decoded):
                 parsedPenRoute = decoded.routePreview
             case .failure(let error):
@@ -377,7 +415,9 @@ public enum QRPairingPayloadValidator {
 
     /// Decodes and validates a Pen pairing binary envelope against `packages/pen-protocol/src/client/pairing.ts:273-364`.
     private static func decodeAndValidatePenEnvelope(
-        _ base64URL: String
+        _ base64URL: String,
+        allowedPenRelays: Set<String>,
+        now: Date
     ) -> Result<DecodedPenEnvelopeSummary, PenEnvelopeValidationFailure> {
         guard let data = decodeUnpaddedBase64URL(base64URL) else {
             return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR payload is not valid base64url."))
@@ -399,6 +439,15 @@ public enum QRPairingPayloadValidator {
         let serverNoisePub = bytes[17..<49]
         guard !serverNoisePub.allSatisfy({ $0 == 0 }) else {
             return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR carries a zero server key."))
+        }
+
+        // Bytes 81..<85: big-endian UInt32 expiresAt (Unix seconds) with 60s skew tolerance (pairing.ts:309, 361-362).
+        let expiresAtSeconds = (UInt32(bytes[81]) << 24)
+            | (UInt32(bytes[82]) << 16)
+            | (UInt32(bytes[83]) << 8)
+            | UInt32(bytes[84])
+        guard now.timeIntervalSince1970 <= Double(expiresAtSeconds) + penEnvelopeExpirySkewSeconds else {
+            return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR code has expired."))
         }
 
         let relayCount = Int(bytes[85])
@@ -425,6 +474,9 @@ public enum QRPairingPayloadValidator {
             }
             guard seenRelays.insert(normalizedOrigin).inserted else {
                 return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR names a duplicate relay."))
+            }
+            guard allowedPenRelays.contains(normalizedOrigin) else {
+                return .failure(PenEnvelopeValidationFailure(reason: "Pairing QR names a relay not allowed for this build."))
             }
         }
 
@@ -759,6 +811,8 @@ public struct LiveQRScannerState: Sendable, Equatable {
     public let cooldownInterval: TimeInterval
     public let allowedSchemes: Set<String>
     public let allowedHTTPSHosts: Set<String>
+    public let penChannel: GoatPenChannel
+    public let allowedPenRelays: Set<String>?
 
     public private(set) var isLatched: Bool = false
     public private(set) var lastAcceptedFingerprint: String?
@@ -771,11 +825,15 @@ public struct LiveQRScannerState: Sendable, Equatable {
     public init(
         cooldownInterval: TimeInterval = 2.5,
         allowedSchemes: Set<String> = [],
-        allowedHTTPSHosts: Set<String> = []
+        allowedHTTPSHosts: Set<String> = [],
+        penChannel: GoatPenChannel = .release,
+        allowedPenRelays: Set<String>? = nil
     ) {
         self.cooldownInterval = max(0, cooldownInterval)
         self.allowedSchemes = allowedSchemes
         self.allowedHTTPSHosts = allowedHTTPSHosts
+        self.penChannel = penChannel
+        self.allowedPenRelays = allowedPenRelays
     }
 
     public mutating func processScannedString(_ rawValue: String, now: Date = Date()) -> QRScanDecision {
@@ -787,7 +845,10 @@ public struct LiveQRScannerState: Sendable, Equatable {
         switch QRPairingPayloadValidator.validate(
             rawValue,
             additionalAllowedSchemes: allowedSchemes,
-            additionalAllowedHTTPSHosts: allowedHTTPSHosts
+            additionalAllowedHTTPSHosts: allowedHTTPSHosts,
+            penChannel: penChannel,
+            allowedPenRelays: allowedPenRelays,
+            now: now
         ) {
         case .invalid(let reason):
             lastRejectionReason = reason
@@ -858,7 +919,8 @@ public struct LiveQRScannerView: View {
         self._scannerState = State(
             initialValue: LiveQRScannerState(
                 allowedSchemes: [identity.urlScheme],
-                allowedHTTPSHosts: allowedHTTPSHosts
+                allowedHTTPSHosts: allowedHTTPSHosts,
+                penChannel: identity.penChannel
             )
         )
         self._permissionState = State(
