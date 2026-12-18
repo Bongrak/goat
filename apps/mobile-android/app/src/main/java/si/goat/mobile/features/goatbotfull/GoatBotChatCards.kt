@@ -167,14 +167,16 @@ internal fun GoatBotProposalCard(
     proposal: GoatBotProposal,
     settled: GoatBotProposalStatus?,
     saving: Boolean,
+    nowMillis: Long,
     onResolve: (Boolean) -> Unit,
 ) {
     val colors = GoatTheme.colors
     val effective = if (settled != null) proposal.copy(status = settled) else proposal
-    val nowMillis = remember(proposal.proposalId, proposal.status, proposal.expiresAtMillis, settled) {
-        System.currentTimeMillis()
+    // RN GoatBotProposalCard captures the clock once at mount; use the view model's injected clock.
+    val mountedNow = remember(proposal.proposalId, proposal.status, proposal.expiresAtMillis, settled) {
+        nowMillis
     }
-    val open = effective.isOpen(nowMillis)
+    val open = effective.isOpen(mountedNow)
     GoatBotInsetCard {
         Text(
             text = effective.name,
@@ -241,7 +243,7 @@ internal fun GoatBotProposalCard(
             }
         } else {
             Text(
-                text = effective.closedLabel(nowMillis),
+                text = effective.closedLabel(mountedNow),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.foregroundMuted,
             )

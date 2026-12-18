@@ -426,6 +426,15 @@ class Wave12FGoatBotFullTest {
         assertEquals("Couldn't resume this routine: offline", resumeVm.uiState.value.actionErrorMessage)
     }
 
+    @Test fun b12_screensFormatRelativeTimesWithTheInjectedClock() = runTest(dispatcher) {
+        val now = 1_700_000_000_000L
+        val digest = routine("r", "Digest", GoatBotRoutineSchedule.Interval(60_000), next = now + 3 * 3_600_000L)
+        val vm = loaded(RecordingGoatBotService(snap(routines = listOf(digest))))
+        val state = vm.uiState.value
+        assertEquals(now, state.nowMillis)
+        assertEquals("Next run in 3h", GoatBotRoutineFormat.nextText(state.visibleRoutines.single(), state.nowMillis))
+    }
+
     private fun TestScope.loaded(
         service: GoatBotFullService,
         authorizer: M4CBiometricAuthorizer = FailClosedM4CBiometricAuthorizer(),

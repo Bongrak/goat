@@ -222,6 +222,7 @@ private fun GoatBotEntryBody(
             proposal = entry.proposal,
             settled = state.settledProposals[entry.proposal.proposalId],
             saving = entry.proposal.proposalId in state.savingProposalIds,
+            nowMillis = state.nowMillis,
             onResolve = { accept -> onResolve(entry.proposal.proposalId, accept) },
         )
         is GoatBotEntry.Artifact -> GoatBotArtifactRow(

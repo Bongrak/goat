@@ -33,6 +33,8 @@ data class GoatBotFullUiState(
     val rows: List<GoatBotChatRow> = emptyList(),
     val canSubmit: Boolean = false,
     val visibleRoutines: List<GoatBotRoutine> = emptyList(),
+    /** Injected-clock reading taken when this state was rendered; screens format relative times with it. */
+    val nowMillis: Long = 0L,
 ) {
     val snapshot: GoatBotFullSnapshot?
         get() = (loadState as? GoatBotLoadState.Loaded)?.snapshot
@@ -313,10 +315,12 @@ class GoatBotFullViewModel(
     }
 
     private fun render(state: GoatBotFullUiState): GoatBotFullUiState {
+        val now = clock()
         val snap = (state.loadState as? GoatBotLoadState.Loaded)?.snapshot
         val sorted = GoatBotRoutineFormat.sort(snap?.routines.orEmpty())
         return state.copy(
-            rows = GoatBotTimeline.build(snap?.entries.orEmpty(), zone, clock(), locale),
+            rows = GoatBotTimeline.build(snap?.entries.orEmpty(), zone, now, locale),
+            nowMillis = now,
             canSubmit = snap?.isOnline == true && GoatBotComposerRules.canSubmit(state.composerText, true),
             visibleRoutines = if (state.showAllRoutines) sorted else sorted.take(GoatBotRoutineFormat.VISIBLE_LIMIT),
         )

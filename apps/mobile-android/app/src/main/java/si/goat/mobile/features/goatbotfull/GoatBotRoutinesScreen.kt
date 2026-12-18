@@ -219,7 +219,7 @@ private fun GoatBotRoutineMessage(
 @Composable
 private fun GoatBotRoutineList(state: GoatBotFullUiState, viewModel: GoatBotFullViewModel) {
     val colors = GoatTheme.colors
-    val nowMillis = System.currentTimeMillis()
+    val nowMillis = state.nowMillis
     val routines = state.visibleRoutines
     val total = state.snapshot?.routines?.size ?: routines.size
     LazyColumn(
