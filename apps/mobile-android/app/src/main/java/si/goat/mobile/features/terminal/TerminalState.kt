@@ -66,8 +66,8 @@ data class TerminalStyledSpan(
  * Parses ANSI/VT100 escape sequences (CSI SGR including 16-color, 256-color `38;5;N`/`48;5;N`,
  * 24-bit truecolor `38;2;R;G;B`/`48;2;R;G;B`, ITU colon subparameters, SGR 22 bold/dim off,
  * CSI K line erase preserving cursor column, OSC, DCS/PM/APC, charset designations, bare ESC)
- * and Unicode-aware `\r` carriage-return line overwrites with East Asian / Emoji display-width
- * continuation cells so raw control bytes and unpaired surrogates never leak to the UI.
+ * and Unicode grapheme-cluster-aware `\r` line overwrites (handling surrogate pairs, East Asian
+ * double-width glyphs, ZWJ emoji clusters, and skin-tone modifiers).
  */
 object TerminalAnsiParser {
     private data class CellStyle(
@@ -85,7 +85,6 @@ object TerminalAnsiParser {
         val width: Int = 1,
     )
 
-    // Standard 16-color xterm table aligned with TerminalPalette dark-canvas readability.
     private val ANSI_16_RGB = intArrayOf(
         0x7A8291, // 0: black (lifted for dark canvas legibility)
         0xF87171, // 1: red
@@ -126,11 +125,9 @@ object TerminalAnsiParser {
             if (col !in currentLine.indices) return
             val existing = currentLine[col]
             if (existing.width == 0 && col > 0) {
-                // Overwriting trailing half of a wide glyph: clear its leading half.
                 blankCellAt(col - 1)
                 blankCellAt(col)
             } else if (existing.width == 2 && col + 1 < currentLine.size) {
-                // Overwriting leading half of a wide glyph: clear its trailing continuation cell.
                 blankCellAt(col)
                 blankCellAt(col + 1)
             }
@@ -142,19 +139,35 @@ object TerminalAnsiParser {
             }
         }
 
+        fun attachToPrecedingCell(suffix: String): Boolean {
+            var target = minOf(cursorCol - 1, currentLine.lastIndex)
+            while (target > 0 && currentLine[target].width == 0) {
+                target -= 1
+            }
+            if (target !in currentLine.indices) return false
+            val prev = currentLine[target]
+            currentLine[target] = prev.copy(text = prev.text + suffix)
+            return true
+        }
+
+        fun precedingCellEndsWithZwj(): Boolean {
+            var target = minOf(cursorCol - 1, currentLine.lastIndex)
+            while (target > 0 && currentLine[target].width == 0) {
+                target -= 1
+            }
+            return target in currentLine.indices && currentLine[target].text.endsWith('\u200D')
+        }
+
         fun writeCodePoint(cp: Int) {
             val glyph = String(Character.toChars(cp))
+            // Extended grapheme cluster continuation: ZWJ-joined emoji, skin-tone modifiers, VS, combining marks.
+            if (precedingCellEndsWithZwj() || isEmojiModifierOrClusterJoiner(cp)) {
+                if (attachToPrecedingCell(glyph)) return
+            }
+
             val w = codePointDisplayWidth(cp)
             if (w == 0) {
-                // Combining mark or variation selector attaches to preceding visible cell.
-                var target = minOf(cursorCol - 1, currentLine.lastIndex)
-                while (target > 0 && currentLine[target].width == 0) {
-                    target -= 1
-                }
-                if (target in currentLine.indices) {
-                    val prev = currentLine[target]
-                    currentLine[target] = prev.copy(text = prev.text + glyph)
-                }
+                attachToPrecedingCell(glyph)
                 return
             }
 
@@ -279,7 +292,6 @@ object TerminalAnsiParser {
                 else -> {
                     val cp = Character.codePointAt(raw, i)
                     val charCount = Character.charCount(cp)
-                    // Strip unsupported C0/DEL/C1 control bytes (e.g., bare BEL U+0007).
                     if (!isUnsupportedControlCodePoint(cp)) {
                         writeCodePoint(cp)
                     }
@@ -348,6 +360,13 @@ object TerminalAnsiParser {
     private fun isUnsupportedControlCodePoint(cp: Int): Boolean =
         (cp < 0x20 && cp != '\t'.code && cp != '\n'.code) || cp == 0x7F || (cp in 0x80..0x9F)
 
+    private fun isEmojiModifierOrClusterJoiner(cp: Int): Boolean =
+        cp == 0x200D || // ZWJ
+            cp == 0x20E3 || // Combining enclosing keycap
+            cp in 0xFE00..0xFE0F || // Variation selectors
+            cp in 0x1F3FB..0x1F3FF || // Fitzpatrick skin-tone modifiers
+            cp in 0xE0020..0xE007F // Emoji tag sequences
+
     private fun codePointDisplayWidth(cp: Int): Int {
         if (cp == 0x200D || cp in 0xFE00..0xFE0F || cp in 0xE0100..0xE01EF) return 0
         val type = Character.getType(cp)
@@ -358,22 +377,22 @@ object TerminalAnsiParser {
     }
 
     private fun isWideCodePoint(cp: Int): Boolean =
-        cp in 0x1100..0x115F || // Hangul Jamo
+        cp in 0x1100..0x115F ||
             cp in 0x2329..0x232A ||
-            cp in 0x2600..0x27BF || // Misc symbols / Dingbats
-            cp in 0x2E80..0x303E || // CJK radicals & punctuation
-            cp in 0x3040..0x33FF || // Hiragana, Katakana, CJK compat
-            cp in 0x3400..0x4DBF || // CJK Extension A
-            cp in 0x4E00..0xA4CF || // CJK Unified Ideographs & Yi
-            cp in 0xA960..0xA97C || // Hangul Jamo Extended-A
-            cp in 0xAC00..0xD7A3 || // Hangul Syllables
-            cp in 0xF900..0xFAFF || // CJK Compatibility Ideographs
+            cp in 0x2600..0x27BF ||
+            cp in 0x2E80..0x303E ||
+            cp in 0x3040..0x33FF ||
+            cp in 0x3400..0x4DBF ||
+            cp in 0x4E00..0xA4CF ||
+            cp in 0xA960..0xA97C ||
+            cp in 0xAC00..0xD7A3 ||
+            cp in 0xF900..0xFAFF ||
             cp in 0xFE10..0xFE19 ||
             cp in 0xFE30..0xFE6F ||
-            cp in 0xFF00..0xFF60 || // Fullwidth forms
+            cp in 0xFF00..0xFF60 ||
             cp in 0xFFE0..0xFFE6 ||
-            cp in 0x1F300..0x1FAFF || // Emoji & Pictographs
-            cp in 0x20000..0x3FFFD // CJK Extensions B..G
+            cp in 0x1F300..0x1FAFF ||
+            cp in 0x20000..0x3FFFD
 
     private fun applySgr(paramString: String, initial: CellStyle): CellStyle {
         if (paramString.isEmpty()) return CellStyle()
@@ -571,6 +590,7 @@ data class TerminalUiState(
     val softWrapEnabled: Boolean = true,
     val pendingScrollToBottomSessionId: String? = null,
     val failedQueuedInputsBySession: Map<String, Int> = emptyMap(),
+    val failedQueueErrorBySession: Map<String, String> = emptyMap(),
     val bannerMessage: String? = null,
     val bannerIsError: Boolean = false,
 ) {
@@ -589,6 +609,9 @@ data class TerminalUiState(
 
     val activeFailedQueuedCount: Int
         get() = activeSession?.sessionId?.let { failedQueuedInputsBySession[it] } ?: 0
+
+    val activeFailedQueueError: String?
+        get() = activeSession?.sessionId?.let { failedQueueErrorBySession[it] }
 
     val showsDisconnectedBanner: Boolean
         get() = when (activeSession?.status) {

@@ -343,11 +343,12 @@ fun PrDetailOverlayScreen(
         }
         HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
 
-        // Pinned outside LazyColumn so action/validation feedback is always visible even when scrolled to bottom.
-        if (state.actionMessage != null) {
+        // Pinned outside LazyColumn and scoped to the open PR so late feedback for another PR never bleeds in.
+        val scopedMessage = state.visibleDetailActionMessage
+        if (scopedMessage != null) {
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 GoatFeedbackBanner(
-                    message = state.actionMessage.orEmpty(),
+                    message = scopedMessage,
                     isWarning = state.actionMessageTone == PrFeedbackTone.WARNING,
                     isDanger = state.actionMessageTone == PrFeedbackTone.DANGER,
                     onDismiss = viewModel::dismissActionMessage,

@@ -51,9 +51,12 @@ import si.goat.mobile.core.TerminalStatus
 import si.goat.mobile.features.diffviewer.DiffViewerDestinationStoreHolder
 import si.goat.mobile.features.diffviewer.DiffViewerViewModel
 import si.goat.mobile.features.diffviewer.DiffVirtualItem
+import si.goat.mobile.features.diffviewer.MAX_DIFF_LINE_DISPLAY_COLUMNS
 import si.goat.mobile.features.diffviewer.MAX_DIFF_ROW_WIDTH_DP
 import si.goat.mobile.features.diffviewer.buildDiffVirtualItems
+import si.goat.mobile.features.diffviewer.chunkNormalizedDiffText
 import si.goat.mobile.features.diffviewer.computeDiffHunkRowWidthDp
+import si.goat.mobile.features.diffviewer.estimateDiffLineColumns
 import si.goat.mobile.features.diffviewer.normalizeDiffLineText
 import si.goat.mobile.features.diffviewer.selectDiffMeasurementCandidates
 import si.goat.mobile.features.filesbrowser.FilePreviewLoadState
@@ -76,6 +79,7 @@ import si.goat.mobile.features.terminal.TerminalViewModel
 import si.goat.mobile.features.terminal.terminalSessionStatusDotColor
 import si.goat.mobile.ui.theme.GoatTokens
 import java.io.File
+import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 
@@ -166,6 +170,10 @@ class Wave7EM4ADevSurfacesQualityTest {
         // P2-2: Unsupported bare control bytes (e.g. BEL U+0007) are filtered out in parse and stripAnsi.
         assertEquals("xy", TerminalAnsiParser.parse("x\u0007y").joinToString("") { it.text })
         assertEquals("xy", TerminalAnsiParser.stripAnsi("x\u0007y"))
+
+        // R2 P2-1: Compound ZWJ emoji & skin-tone modifier clusters overwrite atomically without fragmenting.
+        assertEquals("ABx", TerminalAnsiParser.parse("👩\u200D💻x\rAB").joinToString("") { it.text })
+        assertEquals("XYz", TerminalAnsiParser.parse("👍🏽z\rXY").joinToString("") { it.text })
     }
 
     // -------------------------------------------------------------------------
@@ -287,7 +295,7 @@ class Wave7EM4ADevSurfacesQualityTest {
         firstGate.complete(Unit)
         assertFalse(vm.uiState.value.isSendingInput)
         assertEquals("All 3 queued items must be preserved on failure", 3, vm.uiState.value.activeFailedQueuedCount)
-        assertTrue(vm.uiState.value.bannerIsError)
+        assertEquals("Temporary relay blip", vm.uiState.value.activeFailedQueueError)
         assertTrue(delivered.isEmpty())
 
         // Retry after recovery delivers all 3 in exact FIFO order without loss.
@@ -371,14 +379,206 @@ class Wave7EM4ADevSurfacesQualityTest {
             vm.selectSession(session1Id)
             assertEquals("pwd", vm.uiState.value.commandInput)
 
-            // P1-3: Delayed send response resolving after clearScrollback must NOT resurrect old lines.
+            // P1-3: Serialized Send -> Clear leaves scrollback empty after both complete.
             vm.updateCommandInput("slow-cmd")
             vm.submitCommand()
             vm.clearScrollback()
-            assertEquals(0, vm.uiState.value.activeSession?.outputLines?.size)
-
             delayedSendGate.complete(Unit)
             assertEquals("Cleared scrollback must remain empty", 0, vm.uiState.value.activeSession?.outputLines?.size)
+        }
+
+    @Test
+    fun terminalR2RegressionsBannerDismissalNewerDraftIOExceptionSerializationFailedKillAndClientSwap() =
+        runTest(UnconfinedTestDispatcher()) {
+            // R2 P0-1: Dismissing an unrelated transient banner must NEVER discard a paused failed queue.
+            run {
+                var failTab = true
+                val delivered = mutableListOf<String>()
+                val gate = CompletableDeferred<Unit>()
+                val base = PreviewGoatCoreClient()
+                val client = object : GoatCoreClient by base {
+                    override suspend fun sendTerminalInput(
+                        sessionId: String,
+                        input: String,
+                    ): CoreValueResult<TerminalSessionItem> {
+                        if (failTab && input == "\t") {
+                            gate.await()
+                            return CoreValueResult.Failure("Relay offline")
+                        }
+                        delivered.add(input)
+                        return base.sendTerminalInput(sessionId, input)
+                    }
+                }
+                val vm = TerminalViewModel(threadId = "t1", coreClient = client, scope = backgroundScope)
+                vm.load()
+                val s1 = vm.uiState.value.activeSession!!.sessionId
+                vm.sendQuickKey(TerminalQuickKey.TAB)
+                vm.updateCommandInput("pwd")
+                vm.submitCommand()
+                vm.sendQuickKey(TerminalQuickKey.CTRL_C)
+                gate.complete(Unit)
+                assertEquals(3, vm.uiState.value.activeFailedQueuedCount)
+
+                // Switch tabs and return -> trigger unrelated copy banner -> dismiss banner.
+                vm.selectSession("term-relay-2")
+                vm.selectSession(s1)
+                vm.copyActiveSessionOutput()
+                assertNotNull(vm.uiState.value.bannerMessage)
+                vm.dismissBanner()
+                assertNull(vm.uiState.value.bannerMessage)
+                assertEquals("Dismissing copy banner must preserve paused queue", 3, vm.uiState.value.activeFailedQueuedCount)
+
+                failTab = false
+                vm.retryFailedInputs()
+                assertEquals(listOf("\t", "pwd", "\u0003"), delivered)
+                assertEquals(0, vm.uiState.value.activeFailedQueuedCount)
+            }
+
+            // R2 P1-1 + P1-2: Failed command when newer draft exists AND unhandled IOException preserve input.
+            run {
+                val gate1 = CompletableDeferred<Unit>()
+                val base = PreviewGoatCoreClient()
+                var throwIo = false
+                val delivered = mutableListOf<String>()
+                val client = object : GoatCoreClient by base {
+                    override suspend fun sendTerminalInput(
+                        sessionId: String,
+                        input: String,
+                    ): CoreValueResult<TerminalSessionItem> {
+                        if (input == "first") {
+                            gate1.await()
+                            return CoreValueResult.Failure("Send failed")
+                        }
+                        if (throwIo) throw IOException("Socket reset")
+                        delivered.add(input)
+                        return base.sendTerminalInput(sessionId, input)
+                    }
+                }
+                val vm = TerminalViewModel(threadId = "t1", coreClient = client, scope = backgroundScope)
+                vm.load()
+                vm.updateCommandInput("first")
+                vm.submitCommand()
+                vm.updateCommandInput("second")
+                gate1.complete(Unit)
+
+                assertEquals("Newer draft must remain intact", "second", vm.uiState.value.commandInput)
+                assertEquals("Failed 'first' must be preserved in retry queue", 1, vm.uiState.value.activeFailedQueuedCount)
+                vm.discardFailedInputs()
+
+                // Unhandled IOException must not kill drain or lose the failed item.
+                val ioGate = CompletableDeferred<Unit>()
+                throwIo = true
+                val ioClient = object : GoatCoreClient by base {
+                    override suspend fun sendTerminalInput(
+                        sessionId: String,
+                        input: String,
+                    ): CoreValueResult<TerminalSessionItem> {
+                        if (throwIo) {
+                            ioGate.await()
+                            throw IOException("Socket reset")
+                        }
+                        delivered.add(input)
+                        return base.sendTerminalInput(sessionId, input)
+                    }
+                }
+                val ioVm = TerminalViewModel(threadId = "t1", coreClient = ioClient, scope = backgroundScope)
+                ioVm.load()
+                ioVm.updateCommandInput("third")
+                ioVm.submitCommand()
+                ioVm.sendQuickKey(TerminalQuickKey.CTRL_C)
+                ioGate.complete(Unit)
+                assertFalse(ioVm.uiState.value.isSendingInput)
+                assertEquals(2, ioVm.uiState.value.activeFailedQueuedCount)
+                throwIo = false
+                ioVm.retryFailedInputs()
+                assertEquals(listOf("third", "\u0003"), delivered)
+            }
+
+            // R2 P1-3: Clear(slow) -> Send("pwd") preserves the 2 host output lines from "pwd".
+            run {
+                val clearGate = CompletableDeferred<Unit>()
+                val base = PreviewGoatCoreClient()
+                val client = object : GoatCoreClient by base {
+                    override suspend fun clearTerminalScrollback(sessionId: String): CoreValueResult<TerminalSessionItem> {
+                        clearGate.await()
+                        return base.clearTerminalScrollback(sessionId)
+                    }
+                }
+                val vm = TerminalViewModel(threadId = "t1", coreClient = client, scope = backgroundScope)
+                vm.load()
+                vm.clearScrollback()
+                vm.updateCommandInput("pwd")
+                vm.submitCommand()
+                clearGate.complete(Unit)
+                assertEquals(2, vm.uiState.value.activeSession?.outputLines?.size)
+            }
+
+            // R2 P1-4: Failed kill preserves paused queue; confirmed kill clears it.
+            run {
+                val base = PreviewGoatCoreClient()
+                var failClose = true
+                val client = object : GoatCoreClient by base {
+                    override suspend fun sendTerminalInput(
+                        sessionId: String,
+                        input: String,
+                    ): CoreValueResult<TerminalSessionItem> = CoreValueResult.Failure("Disconnected")
+
+                    override suspend fun closeTerminalSession(sessionId: String) =
+                        if (failClose) CoreValueResult.Failure("Kill RPC failed") else base.closeTerminalSession(sessionId)
+                }
+                val vm = TerminalViewModel(threadId = "t1", coreClient = client, scope = backgroundScope)
+                vm.load()
+                vm.sendQuickKey(TerminalQuickKey.TAB)
+                vm.sendQuickKey(TerminalQuickKey.CTRL_C)
+                assertEquals(2, vm.uiState.value.activeFailedQueuedCount)
+
+                vm.requestKillActiveSession()
+                vm.confirmKillSession()
+                assertEquals("Failed kill must preserve paused inputs", 2, vm.uiState.value.activeFailedQueuedCount)
+
+                failClose = false
+                vm.requestKillActiveSession()
+                vm.confirmKillSession()
+                assertEquals(0, vm.uiState.value.activeFailedQueuedCount)
+            }
+
+            // R2 P1-5: Swapping to a replacement same-class client quarantines old queued commands.
+            run {
+                val gate = CompletableDeferred<Unit>()
+                val client1Delivered = mutableListOf<String>()
+                val client2Delivered = mutableListOf<String>()
+                val base1 = PreviewGoatCoreClient()
+                val base2 = PreviewGoatCoreClient()
+
+                class SpyClient(
+                    private val delegate: PreviewGoatCoreClient,
+                    private val sink: MutableList<String>,
+                    private val holdFirst: Boolean,
+                ) : GoatCoreClient by delegate {
+                    override suspend fun sendTerminalInput(
+                        sessionId: String,
+                        input: String,
+                    ): CoreValueResult<TerminalSessionItem> {
+                        if (holdFirst && input == "cmd-1") gate.await()
+                        sink.add(input)
+                        return delegate.sendTerminalInput(sessionId, input)
+                    }
+                }
+
+                val c1 = SpyClient(base1, client1Delivered, holdFirst = true)
+                val c2 = SpyClient(base2, client2Delivered, holdFirst = false)
+                val vm = TerminalViewModel(threadId = "t1", coreClient = c1, scope = backgroundScope)
+                vm.load()
+                vm.updateCommandInput("cmd-1")
+                vm.submitCommand()
+                vm.updateCommandInput("cmd-2")
+                vm.submitCommand()
+
+                // Swap to replacement same-class client while cmd-2 is still queued.
+                vm.attachClient(c2)
+                gate.complete(Unit)
+                assertTrue("Replacement client must never execute old client's queued commands", client2Delivered.isEmpty())
+            }
         }
 
     @Test
@@ -527,7 +727,7 @@ class Wave7EM4ADevSurfacesQualityTest {
         val candidates = selectDiffMeasurementCandidates(lines)
         assertTrue(candidates.any { it.contains("            val tabbedLine") })
 
-        // Oversized minified line (>512 chars) is deterministically chunked into bounded virtual rows.
+        // Oversized minified line is deterministically chunked by display-column budget.
         val hugeHunk = DiffHunkItem(
             id = "h-huge",
             header = "@@ -1,1 +1,1 @@",
@@ -535,7 +735,7 @@ class Wave7EM4ADevSurfacesQualityTest {
             oldCount = 1,
             newStart = 1,
             newCount = 1,
-            lines = listOf(DiffLineItem("huge-1", DiffLineKind.ADDITION, null, 1, "a".repeat(1200))),
+            lines = listOf(DiffLineItem("huge-1", DiffLineKind.ADDITION, null, 1, "a".repeat(600))),
         )
         val hugeDetail = detail.copy(hunks = listOf(hugeHunk))
         val hugeItems = buildDiffVirtualItems(hugeDetail, emptySet()) { emptyList() }
@@ -544,6 +744,13 @@ class Wave7EM4ADevSurfacesQualityTest {
         assertFalse(hugeItems[0].isContinuationChunk)
         assertTrue(hugeItems[1].isContinuationChunk)
         assertTrue(hugeItems[2].isContinuationChunk)
+
+        // R2 P1-8: 512-char Korean line (1024 display cols) chunks into <= 240-col segments so it never clips.
+        val koreanChunks = chunkNormalizedDiffText("한".repeat(512))
+        assertEquals(5, koreanChunks.size)
+        assertTrue(koreanChunks.all { estimateDiffLineColumns(it) <= MAX_DIFF_LINE_DISPLAY_COLUMNS })
+        // Combining marks contribute 0 display columns and stay attached to their base glyph.
+        assertEquals(1, estimateDiffLineColumns("e\u0301\u0302"))
 
         // Row width spans at least viewportWidth and clamps safely below Compose's constraint ceiling.
         assertEquals(360f, computeDiffHunkRowWidthDp(viewportWidthDp = 360f, maxCodeWidthDp = 40f, gutterAndPaddingDp = 100f))
@@ -667,6 +874,51 @@ class Wave7EM4ADevSurfacesQualityTest {
                 "Initial load invalidated by failed refresh must transition to Failed, not remain Loading",
                 initVm.uiState.value.treeState is FilesBrowserLoadState.Failed,
             )
+
+            // R2 P1-9: Initial load -> navigateToDirectory fails -> initial load resolves -> must transition to Failed!
+            val navInitLoadGate = CompletableDeferred<CoreValueResult<FilesSnapshot>>()
+            val navInitFailGate = CompletableDeferred<CoreValueResult<FilesSnapshot>>()
+            val navRaceClient = object : GoatCoreClient by baseClient {
+                override suspend fun loadFilesSnapshot(threadId: String?, path: String) = navInitLoadGate.await()
+                override suspend fun setDirectoryExpanded(threadId: String?, path: String, expanded: Boolean) =
+                    navInitFailGate.await()
+            }
+            val navInitVm = FilesBrowserViewModel(threadId = "t1", coreClient = navRaceClient, scope = backgroundScope)
+            navInitVm.load()
+            navInitVm.navigateToDirectory("missing-dir")
+            navInitFailGate.complete(CoreValueResult.Failure("No such directory"))
+            navInitLoadGate.complete(CoreValueResult.Success(FilesSnapshot(1L, 0, 0, emptyList())))
+            assertTrue(
+                "Failed directory navigation during initial load must exit Loading into Failed",
+                navInitVm.uiState.value.treeState is FilesBrowserLoadState.Failed,
+            )
+
+            // R2 P2-2: Failed page-2 preview retry preserves lines 201..400 instead of resetting to page 1.
+            var failPage2Once = true
+            val pageRetryStarts = mutableListOf<Int>()
+            val retryClient = object : GoatCoreClient by fakeClient {
+                override suspend fun loadFilePreview(
+                    threadId: String?,
+                    path: String,
+                    startLine: Int,
+                    endLine: Int,
+                ): CoreValueResult<FilePreviewResult> {
+                    pageRetryStarts.add(startLine)
+                    if (startLine == 201 && failPage2Once) {
+                        failPage2Once = false
+                        return CoreValueResult.Failure("Transient timeout on page 2")
+                    }
+                    return fakeClient.loadFilePreview(threadId, path, startLine, endLine)
+                }
+            }
+            val retryVm = FilesBrowserViewModel(threadId = "t1", coreClient = retryClient, scope = backgroundScope)
+            retryVm.openFilePreview("big.kt")
+            retryVm.loadNextPreviewPage()
+            assertTrue(retryVm.uiState.value.previewState is FilePreviewLoadState.Failed)
+            retryVm.retryFilePreview()
+            val retriedSlice = (retryVm.uiState.value.previewState as FilePreviewLoadState.Loaded).result.slice!!
+            assertEquals(201, retriedSlice.startLine)
+            assertEquals(listOf(1, 201, 201), pageRetryStarts)
 
             interceptLoad = false
             interceptRefresh = false
@@ -826,7 +1078,38 @@ class Wave7EM4ADevSurfacesQualityTest {
             vm.updateReviewFeedbackDraft("Keep this PR 6437 draft")
             actionGate.complete(Unit)
             assertEquals("Keep this PR 6437 draft", vm.uiState.value.reviewFeedbackDraft)
+            // R2 P2-4: Late notification for PR 6436 must NOT bleed into visible detail feedback for PR 6437.
+            assertNull(vm.uiState.value.visibleDetailActionMessage)
             gateAction = false
+
+            // R2 P1-10: Reopening the same PR while a merge is in flight reconciles to MERGED upon completion.
+            val reopenMergeGate = CompletableDeferred<Unit>()
+            val reopenBase = PreviewGoatCoreClient()
+            val reopenClient = object : GoatCoreClient by reopenBase {
+                override suspend fun performPullRequestAction(
+                    prId: String,
+                    action: PrActionKind,
+                ): CoreValueResult<PrDetailItem> {
+                    reopenMergeGate.await()
+                    return reopenBase.performPullRequestAction(prId, action)
+                }
+            }
+            val reopenVm = PullRequestsViewModel(coreClient = reopenClient, scope = backgroundScope)
+            reopenVm.load()
+            reopenVm.openDetail("pr-6436")
+            reopenVm.requestMergeConfirmation()
+            reopenVm.confirmPendingAction()
+            // Close and reopen PR 6436 while merge is still in flight.
+            reopenVm.closeDetail()
+            reopenVm.openDetail("pr-6436")
+            assertEquals(PrState.OPEN, reopenVm.uiState.value.activeDetail?.summary?.state)
+            reopenMergeGate.complete(Unit)
+            assertEquals(
+                "Reopened PR detail must reconcile to MERGED when in-flight merge finishes",
+                PrState.MERGED,
+                reopenVm.uiState.value.activeDetail?.summary?.state,
+            )
+            assertNotNull(reopenVm.mergeGuardFailureReason(reopenVm.uiState.value.activeDetail!!))
 
             // P1-13: Delayed watch-detail refresh (captured OPEN state) resolving AFTER merge must NOT revert MERGED -> OPEN!
             vm.openDetail("pr-6436")

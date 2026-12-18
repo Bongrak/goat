@@ -62,6 +62,7 @@ class PullRequestsViewModel(
                 listState = PullRequestsLoadState.Loading,
                 actionMessage = if (preserveActionMessage) it.actionMessage else null,
                 actionMessageTone = if (preserveActionMessage) it.actionMessageTone else PrFeedbackTone.INFO,
+                actionMessagePrId = if (preserveActionMessage) it.actionMessagePrId else null,
             )
         }
         activeScope.launch {
@@ -105,12 +106,12 @@ class PullRequestsViewModel(
     }
 
     fun dismissActionMessage() {
-        _uiState.update { it.copy(actionMessage = null, actionMessageTone = PrFeedbackTone.INFO) }
+        _uiState.update { it.copy(actionMessage = null, actionMessageTone = PrFeedbackTone.INFO, actionMessagePrId = null) }
     }
 
     fun openDetail(prId: String) {
         val gen = ++detailGeneration
-        ++detailMutationGeneration
+        val observedMutationGen = detailMutationGeneration
         _uiState.update {
             it.copy(
                 selectedPrId = prId,
@@ -119,6 +120,7 @@ class PullRequestsViewModel(
                 pendingConfirmation = null,
                 actionMessage = null,
                 actionMessageTone = PrFeedbackTone.INFO,
+                actionMessagePrId = null,
             )
         }
         activeScope.launch {
@@ -129,7 +131,18 @@ class PullRequestsViewModel(
                 }
                 is CoreValueResult.Success -> {
                     if (gen != detailGeneration) return@launch
-                    _uiState.update { it.copy(detailState = PullRequestDetailLoadState.Loaded(res.value)) }
+                    _uiState.update { current ->
+                        // Never overwrite a newer in-session mutation (e.g., merge) with an older detail snapshot.
+                        val existing = current.activeDetail
+                        if (observedMutationGen != detailMutationGeneration &&
+                            existing != null &&
+                            existing.summary.prId == prId &&
+                            res.value.summary.observedSeq < existing.summary.observedSeq
+                        ) {
+                            return@update current
+                        }
+                        current.copy(detailState = PullRequestDetailLoadState.Loaded(res.value))
+                    }
                 }
             }
         }
@@ -159,11 +172,15 @@ class PullRequestsViewModel(
     fun toggleWatch(prId: String, currentlyWatched: Boolean) {
         val observedDetailGen = detailGeneration
         val observedMutationGen = detailMutationGeneration
-        _uiState.update { it.copy(actionMessage = null, actionMessageTone = PrFeedbackTone.INFO) }
+        _uiState.update { it.copy(actionMessage = null, actionMessageTone = PrFeedbackTone.INFO, actionMessagePrId = null) }
         activeScope.launch {
             when (val res = activeClient.setPullRequestWatched(prId, !currentlyWatched)) {
                 is CoreValueResult.Failure -> _uiState.update {
-                    it.copy(actionMessage = res.message, actionMessageTone = PrFeedbackTone.DANGER)
+                    it.copy(
+                        actionMessage = res.message,
+                        actionMessageTone = PrFeedbackTone.DANGER,
+                        actionMessagePrId = prId,
+                    )
                 }
                 is CoreValueResult.Success -> {
                     val updated = res.value
@@ -171,6 +188,7 @@ class PullRequestsViewModel(
                         it.copy(
                             actionMessage = if (updated.watched) "Watching PR #${updated.number}." else "Unwatched PR #${updated.number}.",
                             actionMessageTone = PrFeedbackTone.INFO,
+                            actionMessagePrId = prId,
                         )
                     }
                     load(preserveActionMessage = true)
@@ -202,7 +220,13 @@ class PullRequestsViewModel(
         if (state.isPerformingAction) return
         val detail = state.activeDetail ?: return
         mergeGuardFailureReason(detail)?.let { reason ->
-            _uiState.update { it.copy(actionMessage = reason, actionMessageTone = PrFeedbackTone.WARNING) }
+            _uiState.update {
+                it.copy(
+                    actionMessage = reason,
+                    actionMessageTone = PrFeedbackTone.WARNING,
+                    actionMessagePrId = detail.summary.prId,
+                )
+            }
             return
         }
         _uiState.update {
@@ -242,6 +266,7 @@ class PullRequestsViewModel(
                 it.copy(
                     actionMessage = "Enter review feedback before requesting changes.",
                     actionMessageTone = PrFeedbackTone.WARNING,
+                    actionMessagePrId = detail.summary.prId,
                 )
             }
             return
@@ -316,13 +341,15 @@ class PullRequestsViewModel(
                         isPerformingAction = false,
                         actionMessage = res.message,
                         actionMessageTone = PrFeedbackTone.DANGER,
+                        actionMessagePrId = pending.prId,
                     )
                 }
                 is CoreValueResult.Success -> {
                     ++detailMutationGeneration
                     _uiState.update { current ->
-                        val sameDetail = observedDetailGen == detailGeneration && current.selectedPrId == pending.prId
-                        val nextDetailState = if (sameDetail) {
+                        // Reconcile against the currently open PR by PR identity + observedSeq even if reopened mid-flight.
+                        val matchingOpenPr = current.selectedPrId == pending.prId
+                        val nextDetailState = if (matchingOpenPr) {
                             val existingSeq = current.activeDetail?.summary?.observedSeq
                             if (existingSeq == null || res.value.summary.observedSeq >= existingSeq) {
                                 PullRequestDetailLoadState.Loaded(res.value)
@@ -332,7 +359,8 @@ class PullRequestsViewModel(
                         } else {
                             current.detailState
                         }
-                        val nextDraft = if (sameDetail &&
+                        val sameDetailSession = observedDetailGen == detailGeneration && matchingOpenPr
+                        val nextDraft = if (sameDetailSession &&
                             submittedDraft != null &&
                             current.reviewFeedbackDraft == submittedDraft
                         ) {
@@ -346,6 +374,7 @@ class PullRequestsViewModel(
                             reviewFeedbackDraft = nextDraft,
                             actionMessage = "Updated PR #${res.value.summary.number} (${res.value.summary.state.label}).",
                             actionMessageTone = PrFeedbackTone.INFO,
+                            actionMessagePrId = pending.prId,
                         )
                     }
                     load(preserveActionMessage = true)

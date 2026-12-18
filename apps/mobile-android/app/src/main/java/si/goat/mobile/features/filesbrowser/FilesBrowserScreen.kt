@@ -1,8 +1,6 @@
 package si.goat.mobile.features.filesbrowser
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,13 +38,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -78,12 +74,6 @@ internal class FilesBrowserDestinationStoreHolder : ViewModel() {
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
 @Composable
 fun FilesBrowserScreen(
     threadId: String?,
@@ -92,7 +82,6 @@ fun FilesBrowserScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
-    val context = LocalContext.current
     val storeHolder: FilesBrowserDestinationStoreHolder = viewModel()
     val destinationKey = "files:${coreClient::class.java.name}:${threadId.orEmpty()}"
     val viewModel = remember(storeHolder, destinationKey) {
@@ -104,13 +93,12 @@ fun FilesBrowserScreen(
     }
     viewModel.attachClient(coreClient)
 
-    DisposableEffect(storeHolder, destinationKey, context) {
-        onDispose {
-            if (context.findActivity()?.isChangingConfigurations != true) {
-                storeHolder.clear(destinationKey)
-            }
-        }
+    val dismissDestination: () -> Unit = {
+        storeHolder.clear(destinationKey)
+        onNavigateBack()
     }
+
+    BackHandler(onBack = dismissDestination)
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -135,7 +123,7 @@ fun FilesBrowserScreen(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onNavigateBack, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
+            IconButton(onClick = dismissDestination, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.foreground)
             }
             Text(
@@ -268,12 +256,12 @@ fun FilesBrowserScreen(
                         state.currentDirectoryPath.split("/").count { it.isNotEmpty() }
                     }
                     val listState = rememberLazyListState()
-                    val previewStartLine = (state.previewState as? FilePreviewLoadState.Loaded)?.result?.slice?.startLine
 
-                    // Reveal the preview panel at the top of the list whenever a file is opened or paginated.
-                    LaunchedEffect(state.selectedFilePath, previewStartLine) {
-                        if (state.selectedFilePath != null) {
+                    // Consume one-shot scroll request ONLY on intentional file open or page navigation.
+                    LaunchedEffect(state.pendingScrollToPreview) {
+                        if (state.pendingScrollToPreview) {
                             listState.animateScrollToItem(0)
+                            viewModel.consumeScrollToPreview()
                         }
                     }
 
@@ -299,7 +287,7 @@ fun FilesBrowserScreen(
                                     headline = "Preview failed",
                                     detail = pState.message,
                                     primaryLabel = "Retry",
-                                    onPrimaryClick = { state.selectedFilePath?.let(viewModel::openFilePreview) },
+                                    onPrimaryClick = viewModel::retryFilePreview,
                                     modifier = Modifier.padding(bottom = 12.dp),
                                 )
                             }

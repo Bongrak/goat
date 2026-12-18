@@ -1,6 +1,7 @@
 package si.goat.mobile.features.terminal
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,8 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -59,6 +59,8 @@ import si.goat.mobile.core.TerminalStatus
 import si.goat.mobile.ui.theme.GoatColorTokens
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
+
+private const val TRAILING_EDGE_SCROLL_OFFSET = Int.MAX_VALUE / 2
 
 /**
  * Scoped terminal palette tokens for the always-dark terminal canvas.
@@ -181,6 +183,7 @@ fun TerminalSessionTabsBar(
 @Composable
 fun TerminalViewportCard(
     session: TerminalSessionItem,
+    activeSessionIds: Set<String>,
     softWrapEnabled: Boolean,
     pendingScrollToBottom: Boolean,
     onScrollToBottomConsumed: () -> Unit,
@@ -189,148 +192,157 @@ fun TerminalViewportCard(
     val colors = GoatTheme.colors
     val coroutineScope = rememberCoroutineScope()
 
-    key(session.sessionId) {
-        val listState = rememberLazyListState()
-        val horizontalScrollState = rememberScrollState()
+    // Retain per-session LazyListState & ScrollState across tab switches; prune only closed sessions.
+    val listStatesBySession = remember { mutableMapOf<String, LazyListState>() }
+    val horizStatesBySession = remember { mutableMapOf<String, ScrollState>() }
+    LaunchedEffect(activeSessionIds) {
+        listStatesBySession.keys.retainAll(activeSessionIds)
+        horizStatesBySession.keys.retainAll(activeSessionIds)
+    }
 
-        val isPinnedToBottom by remember(listState) {
-            derivedStateOf {
-                val layoutInfo = listState.layoutInfo
-                val total = layoutInfo.totalItemsCount
-                if (total == 0) {
-                    true
-                } else {
-                    val lastItem = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
-                    lastItem.index == total - 1 &&
-                        (lastItem.offset + lastItem.size) <= (layoutInfo.viewportEndOffset + 4)
-                }
+    val listState = listStatesBySession.getOrPut(session.sessionId) { LazyListState() }
+    val horizontalScrollState = horizStatesBySession.getOrPut(session.sessionId) { ScrollState(0) }
+
+    val isPinnedToBottom by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total == 0) {
+                true
+            } else {
+                val lastItem = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
+                lastItem.index == total - 1 &&
+                    (lastItem.offset + lastItem.size) <= (layoutInfo.viewportEndOffset + 4)
             }
         }
+    }
 
-        // Auto-scroll on new output ONLY when the actual tail end is visible inside the viewport.
-        LaunchedEffect(session.outputLines.lastOrNull()?.id) {
-            if (session.outputLines.isNotEmpty() && isPinnedToBottom) {
-                listState.scrollToItem(session.outputLines.lastIndex)
-            }
+    // Auto-scroll to the true trailing edge ONLY when the user is already pinned at the tail.
+    LaunchedEffect(session.sessionId, session.outputLines.lastOrNull()?.id) {
+        if (session.outputLines.isNotEmpty() && isPinnedToBottom) {
+            listState.scrollToItem(session.outputLines.lastIndex, scrollOffset = TRAILING_EDGE_SCROLL_OFFSET)
         }
+    }
 
-        // One-shot jump to bottom when the user submits input; consumed immediately so recomposition never replays.
-        LaunchedEffect(pendingScrollToBottom, session.outputLines.lastOrNull()?.id) {
-            if (pendingScrollToBottom) {
-                if (session.outputLines.isNotEmpty()) {
-                    listState.scrollToItem(session.outputLines.lastIndex)
-                }
-                onScrollToBottomConsumed()
+    // One-shot jump to the true trailing edge when the user submits input; consumed immediately.
+    LaunchedEffect(session.sessionId, pendingScrollToBottom, session.outputLines.lastOrNull()?.id) {
+        if (pendingScrollToBottom) {
+            if (session.outputLines.isNotEmpty()) {
+                listState.scrollToItem(session.outputLines.lastIndex, scrollOffset = TRAILING_EDGE_SCROLL_OFFSET)
             }
+            onScrollToBottomConsumed()
         }
+    }
 
-        Surface(
-            shape = RoundedCornerShape(GoatTokens.CardRadius),
-            color = colors.terminalCanvas,
-            border = BorderStroke(GoatTokens.BorderWidth, TerminalPalette.Divider),
-            modifier = modifier.fillMaxWidth(),
-        ) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+    Surface(
+        shape = RoundedCornerShape(GoatTokens.CardRadius),
+        color = colors.terminalCanvas,
+        border = BorderStroke(GoatTokens.BorderWidth, TerminalPalette.Divider),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = session.cwd,
+                    style = GoatTokens.MonoStyle,
+                    color = colors.terminalMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${session.dimensions.cols}×${session.dimensions.rows} · ${session.outputLines.size}/${session.metadata.scrollbackLimit}",
+                    style = GoatTokens.TabularNumericStyle,
+                    color = colors.terminalMuted,
+                )
+            }
+            HorizontalDivider(thickness = GoatTokens.BorderWidth, color = TerminalPalette.Divider)
+
+            if (session.outputLines.isEmpty()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
                     Text(
-                        text = session.cwd,
+                        text = "Scrollback cleared. Enter a command below.",
                         style = GoatTokens.MonoStyle,
                         color = colors.terminalMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "${session.dimensions.cols}×${session.dimensions.rows} · ${session.outputLines.size}/${session.metadata.scrollbackLimit}",
-                        style = GoatTokens.TabularNumericStyle,
-                        color = colors.terminalMuted,
                     )
                 }
-                HorizontalDivider(thickness = GoatTokens.BorderWidth, color = TerminalPalette.Divider)
-
-                if (session.outputLines.isEmpty()) {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
-                        Text(
-                            text = "Scrollback cleared. Enter a command below.",
-                            style = GoatTokens.MonoStyle,
-                            color = colors.terminalMuted,
-                        )
+            } else {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    val listModifier = if (softWrapEnabled) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier.fillMaxSize().horizontalScroll(horizontalScrollState)
                     }
-                } else {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        val listModifier = if (softWrapEnabled) {
-                            Modifier.fillMaxSize()
-                        } else {
-                            Modifier.fillMaxSize().horizontalScroll(horizontalScrollState)
-                        }
-                        LazyColumn(
-                            state = listState,
-                            contentPadding = PaddingValues(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = listModifier,
-                        ) {
-                            items(session.outputLines, key = { it.id }) { line ->
-                                val annotated = remember(
-                                    line.id,
-                                    line.text,
-                                    colors.terminalForeground,
-                                    colors.terminalMuted,
-                                ) {
-                                    buildTerminalAnnotatedLine(
-                                        raw = line.text,
-                                        defaultForeground = colors.terminalForeground,
-                                        mutedForeground = colors.terminalMuted,
-                                    )
-                                }
-                                Text(
-                                    text = annotated,
-                                    style = GoatTokens.MonoStyle,
-                                    softWrap = softWrapEnabled,
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = listModifier,
+                    ) {
+                        items(session.outputLines, key = { it.id }) { line ->
+                            val annotated = remember(
+                                line.id,
+                                line.text,
+                                colors.terminalForeground,
+                                colors.terminalMuted,
+                            ) {
+                                buildTerminalAnnotatedLine(
+                                    raw = line.text,
+                                    defaultForeground = colors.terminalForeground,
+                                    mutedForeground = colors.terminalMuted,
                                 )
                             }
+                            Text(
+                                text = annotated,
+                                style = GoatTokens.MonoStyle,
+                                softWrap = softWrapEnabled,
+                            )
                         }
+                    }
 
-                        if (!isPinnedToBottom) {
-                            Surface(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        if (session.outputLines.isNotEmpty()) {
-                                            listState.animateScrollToItem(session.outputLines.lastIndex)
-                                        }
+                    if (!isPinnedToBottom) {
+                        Surface(
+                            onClick = {
+                                coroutineScope.launch {
+                                    if (session.outputLines.isNotEmpty()) {
+                                        listState.scrollToItem(
+                                            index = session.outputLines.lastIndex,
+                                            scrollOffset = TRAILING_EDGE_SCROLL_OFFSET,
+                                        )
                                     }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                color = TerminalPalette.JumpPillSurface,
-                                border = BorderStroke(GoatTokens.BorderWidth, TerminalPalette.Divider),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(10.dp)
-                                    .heightIn(min = GoatTokens.MinTouchTarget)
-                                    .semantics { contentDescription = "Jump to latest terminal output" },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = TerminalPalette.JumpPillContent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                    Text(
-                                        text = "Bottom",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TerminalPalette.JumpPillContent,
-                                    )
                                 }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = TerminalPalette.JumpPillSurface,
+                            border = BorderStroke(GoatTokens.BorderWidth, TerminalPalette.Divider),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(10.dp)
+                                .heightIn(min = GoatTokens.MinTouchTarget)
+                                .semantics { contentDescription = "Jump to latest terminal output" },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = TerminalPalette.JumpPillContent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Text(
+                                    text = "Bottom",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TerminalPalette.JumpPillContent,
+                                )
                             }
                         }
                     }
@@ -392,7 +404,6 @@ fun TerminalQuickKeysRow(
         modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        // Sticky Ctrl modifier toggle key (PHIL-03 tactile monochrome active fill).
         Surface(
             onClick = { if (enabled) onToggleCtrlModifier() },
             enabled = enabled,

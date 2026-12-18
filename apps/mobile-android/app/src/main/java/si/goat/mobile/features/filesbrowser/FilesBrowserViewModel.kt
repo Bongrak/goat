@@ -69,20 +69,7 @@ class FilesBrowserViewModel(
             when (val res = activeClient.invalidateFilePath(threadId, dirPath)) {
                 is CoreValueResult.Failure -> {
                     if (gen != treeGeneration) return@launch
-                    _uiState.update { current ->
-                        // If initial load was in progress and invalidated by this refresh, fail out of Loading.
-                        val nextTreeState = if (current.treeState is FilesBrowserLoadState.Loading ||
-                            current.treeState is FilesBrowserLoadState.Idle
-                        ) {
-                            FilesBrowserLoadState.Failed(res.message)
-                        } else {
-                            current.treeState
-                        }
-                        current.copy(
-                            treeState = nextTreeState,
-                            actionErrorMessage = res.message,
-                        )
-                    }
+                    applyTreeFailureIfLoading(res.message)
                 }
                 is CoreValueResult.Success -> {
                     if (gen != treeGeneration) return@launch
@@ -96,6 +83,7 @@ class FilesBrowserViewModel(
                             path = capturedPreviewPath,
                             startLine = capturedStartLine,
                             endLine = capturedEndLine,
+                            scrollToPreview = false,
                         )
                     }
                 }
@@ -129,7 +117,7 @@ class FilesBrowserViewModel(
             when (val res = activeClient.setDirectoryExpanded(threadId, dirPath, expanded = true)) {
                 is CoreValueResult.Failure -> {
                     if (gen != treeGeneration) return@launch
-                    _uiState.update { it.copy(actionErrorMessage = res.message) }
+                    applyTreeFailureIfLoading(res.message)
                 }
                 is CoreValueResult.Success -> {
                     if (gen != treeGeneration) return@launch
@@ -160,7 +148,7 @@ class FilesBrowserViewModel(
             when (val res = activeClient.setDirectoryExpanded(threadId, entry.path, expanded = !entry.expanded)) {
                 is CoreValueResult.Failure -> {
                     if (gen != treeGeneration) return@launch
-                    _uiState.update { it.copy(actionErrorMessage = res.message) }
+                    applyTreeFailureIfLoading(res.message)
                 }
                 is CoreValueResult.Success -> {
                     if (gen != treeGeneration) return@launch
@@ -170,7 +158,12 @@ class FilesBrowserViewModel(
         }
     }
 
-    fun openFilePreview(path: String, startLine: Int = 1, endLine: Int = DEFAULT_PAGE_LINES) {
+    fun openFilePreview(
+        path: String,
+        startLine: Int = 1,
+        endLine: Int = DEFAULT_PAGE_LINES,
+        scrollToPreview: Boolean = true,
+    ) {
         WorkspacePathValidator.validateRelativePath(path, allowEmpty = false)?.let { error ->
             ++previewGeneration
             _uiState.update {
@@ -190,6 +183,7 @@ class FilesBrowserViewModel(
             it.copy(
                 selectedFilePath = path,
                 previewState = FilePreviewLoadState.Loading,
+                pendingScrollToPreview = scrollToPreview,
                 actionErrorMessage = null,
             )
         }
@@ -214,6 +208,37 @@ class FilesBrowserViewModel(
                     }
                 }
             }
+        }
+    }
+
+    /** Retries the active preview using its previously requested line window rather than resetting to page 1. */
+    fun retryFilePreview() {
+        val path = _uiState.value.selectedFilePath ?: return
+        openFilePreview(
+            path = path,
+            startLine = requestedPreviewStartLine,
+            endLine = requestedPreviewEndLine,
+            scrollToPreview = false,
+        )
+    }
+
+    fun consumeScrollToPreview() {
+        _uiState.update { it.copy(pendingScrollToPreview = false) }
+    }
+
+    private fun applyTreeFailureIfLoading(message: String) {
+        _uiState.update { current ->
+            val nextTreeState = if (current.treeState is FilesBrowserLoadState.Loading ||
+                current.treeState is FilesBrowserLoadState.Idle
+            ) {
+                FilesBrowserLoadState.Failed(message)
+            } else {
+                current.treeState
+            }
+            current.copy(
+                treeState = nextTreeState,
+                actionErrorMessage = message,
+            )
         }
     }
 

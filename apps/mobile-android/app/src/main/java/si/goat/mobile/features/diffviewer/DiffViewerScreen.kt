@@ -1,8 +1,6 @@
 package si.goat.mobile.features.diffviewer
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -40,14 +38,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -84,12 +80,6 @@ internal class DiffViewerDestinationStoreHolder : ViewModel() {
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
 @Composable
 fun DiffViewerScreen(
     threadId: String?,
@@ -100,7 +90,6 @@ fun DiffViewerScreen(
 ) {
     val colors = GoatTheme.colors
     val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
     val storeHolder: DiffViewerDestinationStoreHolder = viewModel()
     val destinationKey = "diff:${coreClient::class.java.name}:${threadId.orEmpty()}:${initialScope.name}"
     val viewModel = remember(storeHolder, destinationKey) {
@@ -116,13 +105,12 @@ fun DiffViewerScreen(
     }
     viewModel.attachClient(coreClient)
 
-    DisposableEffect(storeHolder, destinationKey, context) {
-        onDispose {
-            if (context.findActivity()?.isChangingConfigurations != true) {
-                storeHolder.clear(destinationKey)
-            }
-        }
+    val dismissDestination: () -> Unit = {
+        storeHolder.clear(destinationKey)
+        onNavigateBack()
     }
+
+    BackHandler(onBack = dismissDestination)
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -147,7 +135,7 @@ fun DiffViewerScreen(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onNavigateBack, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
+            IconButton(onClick = dismissDestination, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.foreground)
             }
             Text(

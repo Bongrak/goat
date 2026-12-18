@@ -169,12 +169,17 @@ data class PullRequestsUiState(
     val isPerformingAction: Boolean = false,
     val actionMessage: String? = null,
     val actionMessageTone: PrFeedbackTone = PrFeedbackTone.INFO,
+    val actionMessagePrId: String? = null,
 ) {
     val snapshot: PrSnapshot?
         get() = (listState as? PullRequestsLoadState.Loaded)?.snapshot
 
     val activeDetail: PrDetailItem?
         get() = (detailState as? PullRequestDetailLoadState.Loaded)?.detail
+
+    /** Detail feedback scoped to the currently open PR so late notifications for PR A never bleed into PR B. */
+    val visibleDetailActionMessage: String?
+        get() = actionMessage?.takeIf { actionMessagePrId == null || actionMessagePrId == selectedPrId }
 
     val currentFilter: PrFilter
         get() = PrFilter(

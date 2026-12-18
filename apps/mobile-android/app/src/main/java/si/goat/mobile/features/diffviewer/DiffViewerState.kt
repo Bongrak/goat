@@ -10,7 +10,7 @@ import si.goat.mobile.core.DiffSnapshot
 import si.goat.mobile.core.PrReviewCommentItem
 
 const val MAX_DIFF_ROW_WIDTH_DP = 4096f
-const val MAX_DIFF_LINE_SEGMENT_CHARS = 512
+const val MAX_DIFF_LINE_DISPLAY_COLUMNS = 240
 private const val TAB_STOP_SPACES = 4
 
 sealed interface DiffViewerLoadState {
@@ -54,24 +54,57 @@ fun normalizeDiffLineText(raw: String): String {
 }
 
 /**
- * Splits oversized single diff lines (e.g. minified bundles) into bounded chunks on code-point
- * boundaries so Compose layout constraints are never exceeded and content is never clipped.
+ * Computes visual display column width for a single Unicode code point (combining marks = 0,
+ * East Asian / Emoji wide glyphs = 2, narrow ASCII/Latin = 1).
+ */
+private fun diffCodePointDisplayColumns(cp: Int): Int {
+    if (cp == 0x200D || cp in 0xFE00..0xFE0F || cp in 0xE0100..0xE01EF || cp in 0x1F3FB..0x1F3FF) return 0
+    val type = Character.getType(cp)
+    if (type == Character.NON_SPACING_MARK.toInt() || type == Character.ENCLOSING_MARK.toInt()) return 0
+    val isWide = cp in 0x1100..0x115F ||
+        cp in 0x2600..0x27BF ||
+        cp in 0x2E80..0x303E ||
+        cp in 0x3040..0x33FF ||
+        cp in 0x3400..0x4DBF ||
+        cp in 0x4E00..0xA4CF ||
+        cp in 0xAC00..0xD7A3 ||
+        cp in 0xF900..0xFAFF ||
+        cp in 0xFF00..0xFF60 ||
+        cp in 0x1F300..0x1FAFF ||
+        cp in 0x20000..0x3FFFD
+    return if (isWide) 2 else 1
+}
+
+/**
+ * Splits oversized single diff lines (including double-width Korean/CJK/emoji lines and minified
+ * bundles) by display-column budget so no chunk ever exceeds [MAX_DIFF_ROW_WIDTH_DP] or clips
+ * visually, while keeping combining marks attached to their base glyph.
  */
 fun chunkNormalizedDiffText(
     normalized: String,
-    maxCharsPerChunk: Int = MAX_DIFF_LINE_SEGMENT_CHARS,
+    maxDisplayColumns: Int = MAX_DIFF_LINE_DISPLAY_COLUMNS,
 ): List<String> {
-    if (normalized.length <= maxCharsPerChunk) return listOf(normalized)
+    if (normalized.isEmpty()) return listOf("")
     val chunks = mutableListOf<String>()
-    var idx = 0
-    while (idx < normalized.length) {
-        var end = minOf(idx + maxCharsPerChunk, normalized.length)
-        if (end < normalized.length && Character.isHighSurrogate(normalized[end - 1])) {
-            end -= 1
-            if (end <= idx) end = minOf(idx + 2, normalized.length)
+    val current = StringBuilder()
+    var currentCols = 0
+    var i = 0
+    while (i < normalized.length) {
+        val cp = Character.codePointAt(normalized, i)
+        val charCount = Character.charCount(cp)
+        val cpCols = diffCodePointDisplayColumns(cp)
+        // Only start a new chunk on a non-combining base character once budget is reached.
+        if (cpCols > 0 && currentCols > 0 && currentCols + cpCols > maxDisplayColumns) {
+            chunks.add(current.toString())
+            current.clear()
+            currentCols = 0
         }
-        chunks.add(normalized.substring(idx, end))
-        idx = end
+        current.append(normalized, i, i + charCount)
+        currentCols += cpCols
+        i += charCount
+    }
+    if (current.isNotEmpty() || chunks.isEmpty()) {
+        chunks.add(current.toString())
     }
     return chunks
 }
@@ -186,11 +219,11 @@ fun computeDiffHunkRowWidthDp(
 
 /**
  * Selects candidate normalized line texts to measure with Compose's [TextMeasurer] so tabs,
- * wide Unicode characters, and long ASCII lines are all accurately measured.
+ * combining marks, wide Unicode characters, and long ASCII lines are all accurately measured.
  */
 fun selectDiffMeasurementCandidates(
     hunkLines: List<DiffLineItem>,
-    maxCandidates: Int = 32,
+    maxCandidates: Int = 64,
 ): List<String> {
     if (hunkLines.isEmpty()) return emptyList()
     val renderedSegments = hunkLines.flatMap { line ->
@@ -198,22 +231,18 @@ fun selectDiffMeasurementCandidates(
     }
     if (renderedSegments.size <= maxCandidates) return renderedSegments
 
+    val byDisplayCols = renderedSegments.sortedByDescending { estimateDiffLineColumns(it) }.take(maxCandidates / 2)
     val byLength = renderedSegments.sortedByDescending { it.length }.take(maxCandidates / 2)
-    val byWideCols = renderedSegments.sortedByDescending { estimateDiffLineColumns(it) }.take(maxCandidates / 2)
-    return (byLength + byWideCols).distinct()
+    return (byDisplayCols + byLength).distinct()
 }
 
-/** Estimates visual column count for selecting candidate wide lines in a hunk. */
+/** Estimates visual column count (combining marks = 0, wide CJK/emoji = 2, narrow = 1). */
 fun estimateDiffLineColumns(content: String): Int {
     var cols = 0
     var i = 0
     while (i < content.length) {
         val cp = Character.codePointAt(content, i)
-        cols += when {
-            cp == '\t'.code -> TAB_STOP_SPACES
-            cp > 0x7F -> 2
-            else -> 1
-        }
+        cols += if (cp == '\t'.code) TAB_STOP_SPACES else diffCodePointDisplayColumns(cp)
         i += Character.charCount(cp)
     }
     return cols
