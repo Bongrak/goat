@@ -1,6 +1,7 @@
 import SwiftUI
 
-// Inline comment editor and discussion sheet. Copy is PRReviewRules / ReviewDiscussionRules.
+// Inline comment editor (form sheet) and pushed discussion screen.
+// Copy is PRReviewRules / ReviewDiscussionRules.
 // Delete confirmation actions: PullRequest inline comment uses Delete (destructive) and Cancel.
 
 struct PRInlineCommentEditorSheet: View {
@@ -15,6 +16,10 @@ struct PRInlineCommentEditorSheet: View {
             }
         }
         .presentationBackground(palette.sheet.color)
+        #if os(iOS)
+        .presentationDetents([.fraction(0.75)])
+        .presentationDragIndicator(.visible)
+        #endif
         .confirmationDialog(
             PRReviewRules.deleteDraftConfirmTitle,
             isPresented: $confirmDelete,
@@ -142,30 +147,13 @@ struct PRInlineCommentEditorSheet: View {
 
 }
 
-struct PRInlineDiscussionSheet: View {
+/// Pushed discussion (RN PullRequestDiscussion, DETAIL_HEADER_OPTIONS). The host stack owns the push.
+struct PRInlineDiscussionScreen: View {
     @Environment(\.goatPalette) private var palette
     @Bindable var viewModel: PRInlineReviewViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ReviewDiscussionRules.title)
-                    .font(GoatTokens.Typography.headerTitle)
-                    .foregroundStyle(palette.foreground.color)
-                if let context = viewModel.context {
-                    // RN discussion subtitle is `#number` (PullRequestDiscussionScreen.tsx:184).
-                    Text("#\(context.number)")
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .goatTabularDigits()
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-            .padding(.top, GoatTokens.Layout.cardPadding)
-            .padding(.bottom, GoatTokens.Layout.sectionSpacing)
-
-            ScrollView {
+        ScrollView {
                 VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
                     if let thread = viewModel.openDiscussion {
                         threadBody(thread)
@@ -190,19 +178,39 @@ struct PRInlineDiscussionSheet: View {
                 .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
                 .padding(.bottom, GoatTokens.Layout.sectionSpacing)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
-        .background(palette.sheet.color.ignoresSafeArea())
+        .background(palette.screen.color.ignoresSafeArea())
         .safeAreaInset(edge: .bottom) {
             if canReply {
                 replyBar
             }
         }
-        .presentationBackground(palette.sheet.color)
+        .navigationTitle(ReviewDiscussionRules.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(viewModel.isDiscussionBusy)
+        #endif
+        .modifier(DiscussionNavigationSubtitle(text: numberSubtitle))
+        .toolbar {
+            if viewModel.permissions.canResolve, let thread = viewModel.openDiscussion {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(ReviewDiscussionRules.resolveLabel(isResolved: thread.isResolved)) {
+                        Task { _ = await viewModel.toggleResolved() }
+                    }
+                    .disabled(viewModel.isDiscussionBusy)
+                    .foregroundStyle(palette.foreground.color)
+                }
+            }
+        }
     }
 
     private var canReply: Bool {
         viewModel.permissions.canReply && viewModel.openDiscussion != nil
+    }
+
+    /// RN header subtitle is the pull-request number (PullRequestDiscussionScreen.tsx:184).
+    private var numberSubtitle: String? {
+        viewModel.context.map { "#\($0.number)" }
     }
 
     private var nowMs: UInt64 {
@@ -221,15 +229,6 @@ struct PRInlineDiscussionSheet: View {
             Text(ReviewDiscussionRules.statusLabel(thread))
                 .font(GoatTokens.Typography.caption)
                 .foregroundStyle(palette.foregroundMuted.color)
-            if viewModel.permissions.canResolve {
-                GoatSecondaryButton(
-                    ReviewDiscussionRules.resolveLabel(isResolved: thread.isResolved),
-                    isFullWidth: true,
-                    isDisabled: viewModel.isDiscussionBusy
-                ) {
-                    Task { _ = await viewModel.toggleResolved() }
-                }
-            }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(thread.orderedComments.enumerated()), id: \.element.id) { index, comment in
                     if index > 0 {
@@ -292,10 +291,43 @@ struct PRInlineDiscussionSheet: View {
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
         .padding(.vertical, GoatTokens.Layout.sectionSpacing)
-        .background(palette.sheet.color)
+        .background(palette.screen.color)
     }
 
     private var replyIsBlank: Bool {
         viewModel.replyBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// Nav-bar subtitle on iOS 26 and macOS 26. Older systems keep the same number caption under the bar.
+private struct DiscussionNavigationSubtitle: ViewModifier {
+    let text: String?
+    @Environment(\.goatPalette) private var palette
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let text, !text.isEmpty {
+            subtitled(content, text)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private func subtitled(_ content: Content, _ text: String) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            content.navigationSubtitle(text)
+        } else {
+            content.safeAreaInset(edge: .top, spacing: 0) {
+                Text(text)
+                    .font(GoatTokens.Typography.caption)
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .goatTabularDigits()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+                    .padding(.vertical, 4)
+                    .background(palette.screen.color)
+            }
+        }
     }
 }

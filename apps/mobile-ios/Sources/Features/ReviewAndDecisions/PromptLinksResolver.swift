@@ -205,17 +205,14 @@ public enum PromptLinksResolver {
         }
         let query = params.serialized()
         let suffix = query.isEmpty ? "" : "?" + query
-        guard let origin else {
+        // RN 'new URL("/new", origin)' throws for a non-URL origin. Only a credential-free http(s) origin with a host
+        // builds a web link; anything else opens the app directly, like a missing origin.
+        guard let origin, let base = ParsedLink(origin), base.isHTTP, !base.hostname.isEmpty,
+              base.username.isEmpty, base.password.isEmpty
+        else {
             return deepLink(appPath: "/new" + suffix)
         }
-        if let base = ParsedLink(origin), !base.hostname.isEmpty {
-            return base.originWithCredentials + "/new" + suffix
-        }
-        var trimmedOrigin = origin
-        while trimmedOrigin.hasSuffix("/") {
-            trimmedOrigin.removeLast()
-        }
-        return trimmedOrigin + "/new" + suffix
+        return base.origin + "/new" + suffix
     }
 
     public static func appPath(_ value: String, hostedAppURL: String? = nil) -> String? {

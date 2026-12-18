@@ -149,10 +149,12 @@ public final class PRInlineReviewViewModel {
     public func load() async {
         loadGeneration &+= 1
         let generation = loadGeneration
-        if context == nil || loadState != .loaded { loadState = .loading }
+        let isRefresh = context != nil && loadState == .loaded
+        if !isRefresh { loadState = .loading }
         do {
             let next = try await service.loadReviewContext(prID: prID)
             guard generation == loadGeneration else { return }
+            refreshError = nil
             context = next
             if selectedFilePath == nil || !next.files.contains(where: { $0.summary.path == selectedFilePath }) {
                 selectedFilePath = next.files.first?.summary.path
@@ -161,8 +163,14 @@ public final class PRInlineReviewViewModel {
             loadState = .loaded
         } catch {
             guard generation == loadGeneration else { return }
-            context = nil
-            loadState = .failed(ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: PRReviewRules.submitFailureFallback))
+            // RN 'PullRequestReadStatus' shows the error itself as the detail (PullRequestPresentation.tsx:26-31).
+            let message = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: "")
+            if isRefresh {
+                refreshError = message
+            } else {
+                context = nil
+                loadState = .failed(message)
+            }
         }
     }
 
@@ -355,6 +363,8 @@ public final class PRInlineReviewViewModel {
         }
         draft = PendingReviewDraft.clearSubmitted(current: draft, submitted: submitted)
         isSubmitSheetPresented = false
+        // RN refreshes the detail and activity before leaving the sheet (PullRequestReviewSheet.tsx:36-39).
+        await load()
         return true
     }
 
@@ -380,14 +390,20 @@ public final class PRInlineReviewViewModel {
         guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         beginDiscussionOperation()
         defer { isDiscussionBusy = false }
+        // The answer belongs to this thread even if another discussion is open when it arrives.
+        let threadID = thread.id
         do {
-            let comment = try await service.replyToThread(prID: prID, threadID: thread.id, body: submitted)
-            updateThread(id: thread.id) { $0.comments.append(comment) }
-            if replyBody == submitted { replyBody = "" }
-            discussionNotice = ReviewDiscussionRules.replyPosted
+            let comment = try await service.replyToThread(prID: prID, threadID: threadID, body: submitted)
+            updateThread(id: threadID) { $0.comments.append(comment) }
+            if openDiscussionID == threadID {
+                if replyBody == submitted { replyBody = "" }
+                discussionNotice = ReviewDiscussionRules.replyPosted
+            }
             return true
         } catch {
-            discussionError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: ReviewDiscussionRules.actionFailureFallback)
+            if openDiscussionID == threadID {
+                discussionError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: ReviewDiscussionRules.actionFailureFallback)
+            }
             return false
         }
     }
@@ -397,12 +413,15 @@ public final class PRInlineReviewViewModel {
         guard !isDiscussionBusy, let thread = openDiscussion, permissions.canResolve else { return false }
         beginDiscussionOperation()
         defer { isDiscussionBusy = false }
+        let threadID = thread.id
         do {
-            let updated = try await service.setThreadResolved(prID: prID, threadID: thread.id, resolved: !thread.isResolved)
-            updateThread(id: thread.id) { $0.isResolved = updated.isResolved }
+            let updated = try await service.setThreadResolved(prID: prID, threadID: threadID, resolved: !thread.isResolved)
+            updateThread(id: threadID) { $0.isResolved = updated.isResolved }
             return true
         } catch {
-            discussionError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: ReviewDiscussionRules.actionFailureFallback)
+            if openDiscussionID == threadID {
+                discussionError = ReviewAndDecisionsFormatting.actionErrorMessage(error, fallback: ReviewDiscussionRules.actionFailureFallback)
+            }
             return false
         }
     }

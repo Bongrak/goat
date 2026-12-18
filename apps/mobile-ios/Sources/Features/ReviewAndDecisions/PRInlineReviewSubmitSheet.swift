@@ -98,6 +98,11 @@ struct PRInlineSubmitSheet: View {
             .background(palette.sheet.color)
         }
         .presentationBackground(palette.sheet.color)
+        #if os(iOS)
+        .presentationDetents([.fraction(0.75)])
+        .presentationDragIndicator(.visible)
+        #endif
+        .interactiveDismissDisabled(viewModel.isSubmitting)
     }
 
     private var summary: Binding<String> {

@@ -1,6 +1,8 @@
 import SwiftUI
 
-// Wave 12E-iOS decision inbox. Visible controls follow SettingsDecisionInboxRouteScreen: no search, no filter chips
+// Wave 12E-iOS decision inbox. The host pushes this view inside its NavigationStack
+// (RN SettingsDecisionInbox from InboxTabScreen). This view does not wrap another NavigationStack.
+// Visible controls follow SettingsDecisionInboxRouteScreen: no search, no filter chips
 // and no open-thread button. Every string comes from DecisionHistoryRules.
 
 public struct DecisionHistoryScreenView: View {
@@ -14,18 +16,16 @@ public struct DecisionHistoryScreenView: View {
     }
 
     public var body: some View {
-        NavigationStack {
-            ScrollView {
-                DecisionHistoryContent(viewModel: viewModel, onPairMachine: onPairMachine)
-            }
-            .background(palette.screen.color.ignoresSafeArea())
-            .navigationTitle(DecisionHistoryRules.title)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .task {
-                await viewModel.load()
-            }
+        ScrollView {
+            DecisionHistoryContent(viewModel: viewModel, onPairMachine: onPairMachine)
+        }
+        .background(palette.screen.color.ignoresSafeArea())
+        .navigationTitle(DecisionHistoryRules.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .task {
+            await viewModel.load()
         }
     }
 }
