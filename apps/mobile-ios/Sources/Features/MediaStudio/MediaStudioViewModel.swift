@@ -347,6 +347,7 @@ public final class MediaStudioViewModel {
 
     public func requestDeleteConfirmation(for asset: MediaAsset) {
         guard assets.contains(where: { $0.assetId == asset.assetId }) else {
+            deleteConfirmationEpoch &+= 1
             deleteConfirmation = .none
             actionBanner = MediaStudioActionBanner(
                 message: "Asset \(asset.assetId) is no longer available in the current gallery.",
@@ -355,9 +356,11 @@ public final class MediaStudioViewModel {
             return
         }
         if let preview = selectedAssetForPreview, preview.assetId != asset.assetId {
+            deleteConfirmationEpoch &+= 1
             deleteConfirmation = .none
             return
         }
+        deleteConfirmationEpoch &+= 1
         deleteConfirmation = .pending(asset)
     }
 
@@ -369,13 +372,20 @@ public final class MediaStudioViewModel {
 
     /// Confirms deletion bound strictly to the pending asset's immutable ID (and optional `expectedAssetId`).
     /// Accepts an optional synchronously captured `(asset, epoch)` so SwiftUI dialog dismissal cannot race a confirmed tap,
-    /// while still failing closed if any preview switch, filter change, or catalog reload occurred.
+    /// while always rejecting stale epochs and failing closed on any preview switch, filter change, or catalog reload.
     @discardableResult
     public func confirmDeleteAsset(
         expectedAssetId: String? = nil,
         capturedAsset: MediaAsset? = nil,
         confirmationEpoch: UInt64? = nil
     ) async -> MediaDeletePlan? {
+        if let confirmationEpoch, confirmationEpoch != deleteConfirmationEpoch {
+            actionBanner = MediaStudioActionBanner(
+                message: "Delete cancelled because the confirmation expired.",
+                tone: .warning
+            )
+            return nil
+        }
         let asset: MediaAsset
         if case .pending(let pending) = deleteConfirmation {
             asset = pending

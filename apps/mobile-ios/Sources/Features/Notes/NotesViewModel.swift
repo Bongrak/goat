@@ -260,6 +260,13 @@ public final class NotesViewModel {
     public func requestDeleteConfirmation(for noteId: String) {
         let trimmed = noteId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if editorState?.draft.noteId == trimmed, hasUnsavedDraftChanges {
+            let guardMessage = "Save or discard unsaved draft changes before deleting this note."
+            editorState?.validationError = guardMessage
+            bannerMessage = guardMessage
+            pendingDeleteConfirmation = nil
+            return
+        }
         if let record = records.first(where: { $0.noteId == trimmed }) {
             pendingDeleteConfirmation = PendingNoteDeleteConfirmation(
                 noteId: record.noteId,
@@ -285,12 +292,18 @@ public final class NotesViewModel {
         return await confirmDelete(target: target)
     }
 
-    /// Executes a confirmed delete bound to a synchronously captured target and verifies the revision
-    /// has not changed remotely since confirmation was requested.
+    /// Executes a confirmed delete bound to a synchronously captured target, enforcing dirty-draft protection
+    /// and atomic revision verification so unsaved edits or newer remote revisions are never silently deleted.
     @discardableResult
     public func confirmDelete(target: PendingNoteDeleteConfirmation) async -> Bool {
         if pendingDeleteConfirmation?.noteId == target.noteId {
             pendingDeleteConfirmation = nil
+        }
+        if editorState?.draft.noteId == target.noteId, hasUnsavedDraftChanges {
+            let guardMessage = "Save or discard unsaved draft changes before deleting this note."
+            editorState?.validationError = guardMessage
+            bannerMessage = guardMessage
+            return false
         }
         guard let currentRecord = records.first(where: { $0.noteId == target.noteId }) else {
             let err = NotesDomainError.notFound(noteId: target.noteId)
@@ -390,6 +403,7 @@ public final class NotesViewModel {
         editorState = current
 
         let nowMs = nowProvider()
+        let submittedSessionId = current.editorSessionId
         let submittedIsNew = current.isNewNote
         let submittedNoteId = current.draft.noteId
         let submittedTitle = current.draft.title
@@ -410,6 +424,7 @@ public final class NotesViewModel {
                 activeConflict = nil
                 reconcileEditorAfterSave(
                     committed: created,
+                    submittedSessionId: submittedSessionId,
                     wasNewNote: true,
                     originalNoteId: submittedNoteId,
                     submittedTitle: submittedTitle,
@@ -433,6 +448,7 @@ public final class NotesViewModel {
                 activeConflict = nil
                 reconcileEditorAfterSave(
                     committed: saved,
+                    submittedSessionId: submittedSessionId,
                     wasNewNote: false,
                     originalNoteId: submittedNoteId,
                     submittedTitle: submittedTitle,
@@ -443,44 +459,72 @@ public final class NotesViewModel {
                 return true
             }
         } catch is CancellationError {
-            editorState?.isSaving = false
+            if editorState?.editorSessionId == submittedSessionId {
+                editorState?.isSaving = false
+            }
             return false
         } catch let error as NotesDomainError {
-            editorState?.isSaving = false
+            if editorState?.editorSessionId == submittedSessionId {
+                editorState?.isSaving = false
+            }
             switch error {
             case .revisionConflict(let noteId, let expectedVersion, let actualVersion):
+                let preRefreshEpoch = catalogEpoch
                 do {
                     let latestCatalog = try await client.loadCatalog()
                     guard !Task.isCancelled else { return false }
-                    records = latestCatalog
+                    if preRefreshEpoch == catalogEpoch {
+                        records = latestCatalog
+                    } else {
+                        // Never downgrade a newer remote revision received while conflict refresh was in flight.
+                        for candidate in latestCatalog {
+                            if let existing = records.first(where: { $0.noteId == candidate.noteId }),
+                               existing.version > candidate.version
+                            {
+                                continue
+                            }
+                            upsertLocalRecord(candidate)
+                        }
+                    }
                 } catch is CancellationError {
                     return false
                 } catch {
                     // Fall back to already loaded records if refresh fails.
                 }
+                guard editorState?.editorSessionId == submittedSessionId else { return false }
                 let remote = records.first(where: { $0.noteId == noteId })
-                activeConflict = NoteConflict(
+                let resolvedRemoteVersion = max(remote?.version ?? actualVersion, actualVersion)
+                let liveDraft = editorState?.draft
+                let conflict = NoteConflict(
                     noteId: noteId,
                     baseVersion: expectedVersion,
-                    remoteVersion: remote?.version ?? actualVersion,
-                    localTitle: current.draft.title,
-                    localBody: current.draft.body,
-                    localTags: NotesValidation.normalizeTagsLossy(current.draft.tags),
-                    remoteTitle: remote?.title ?? current.draft.title,
+                    remoteVersion: resolvedRemoteVersion,
+                    localTitle: liveDraft?.title ?? submittedTitle,
+                    localBody: liveDraft?.body ?? submittedBody,
+                    localTags: NotesValidation.normalizeTagsLossy(liveDraft?.tags ?? submittedTags),
+                    remoteTitle: remote?.title ?? submittedTitle,
                     remoteBody: remote?.body ?? "",
                     remoteTags: remote?.tags ?? []
                 )
+                await client.recordRemoteConflict(conflict)
+                activeConflict = conflict
                 editorState?.validationError = nil
             case .offline:
                 loadState = .offline(error.localizedDescription)
-                editorState?.validationError = error.localizedDescription
+                if editorState?.editorSessionId == submittedSessionId {
+                    editorState?.validationError = error.localizedDescription
+                }
             default:
-                editorState?.validationError = error.localizedDescription
+                if editorState?.editorSessionId == submittedSessionId {
+                    editorState?.validationError = error.localizedDescription
+                }
             }
             return false
         } catch {
-            editorState?.isSaving = false
-            editorState?.validationError = error.localizedDescription
+            if editorState?.editorSessionId == submittedSessionId {
+                editorState?.isSaving = false
+                editorState?.validationError = error.localizedDescription
+            }
             return false
         }
     }
@@ -705,13 +749,14 @@ public final class NotesViewModel {
 
     private func reconcileEditorAfterSave(
         committed: NoteRecord,
+        submittedSessionId: UUID,
         wasNewNote: Bool,
         originalNoteId: String,
         submittedTitle: String,
         submittedBody: String,
         submittedTags: [String]
     ) {
-        guard let live = editorState else { return }
+        guard let live = editorState, live.editorSessionId == submittedSessionId else { return }
         let matchesSession = wasNewNote
             ? live.isNewNote
             : (!live.isNewNote && live.draft.noteId == originalNoteId)
@@ -723,6 +768,7 @@ public final class NotesViewModel {
 
         if userEditedDuringSave {
             editorState = NotesEditorSheetState(
+                editorSessionId: live.editorSessionId,
                 isNewNote: false,
                 kind: committed.kind,
                 draft: NoteDraft(
@@ -741,6 +787,7 @@ public final class NotesViewModel {
             )
         } else {
             editorState = NotesEditorSheetState(
+                editorSessionId: live.editorSessionId,
                 isNewNote: false,
                 kind: committed.kind,
                 draft: NoteDraft(

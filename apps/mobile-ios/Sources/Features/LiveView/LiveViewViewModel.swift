@@ -21,11 +21,22 @@ public final class LiveViewViewModel {
     public private(set) var lastError: LiveViewDomainError?
     /// Non-sensitive last clamped viewport interaction point for visual reticle feedback (never stores text/keys).
     public private(set) var lastViewportInteractionPoint: (x: Double, y: Double)?
-    /// Currently held remote keys tracked per session so key-down/key-up can never cross sessions.
-    private var pressedKeysBySession: [String: Set<String>] = [:]
+    /// Reference-counted held remote keys per session (completed key-downs not yet released).
+    private var heldKeyCountsBySession: [String: [String: Int]] = [:]
+    /// Reference-counted in-flight key-downs per session (for visibility in `activePressedKeys` before completion).
+    private var inFlightKeyDownCountsBySession: [String: [String: Int]] = [:]
+    /// Per-session switch epoch incremented when switching away so in-flight key-downs send key-up after completing.
+    private var sessionSwitchEpochBySession: [String: UInt64] = [:]
     public var activePressedKeys: Set<String> {
         guard let id = selectedSession?.sessionId else { return [] }
-        return pressedKeysBySession[id] ?? []
+        var combined = Set<String>()
+        for (key, count) in heldKeyCountsBySession[id] ?? [:] where count > 0 {
+            combined.insert(key)
+        }
+        for (key, count) in inFlightKeyDownCountsBySession[id] ?? [:] where count > 0 {
+            combined.insert(key)
+        }
+        return combined
     }
 
     /// Monotonic fence incremented synchronously by `emergencyStop()` so in-flight async calls can never overwrite it.
@@ -34,9 +45,10 @@ public final class LiveViewViewModel {
     private var sessionMutationEpoch: [String: UInt64] = [:]
     /// Sessions currently locked by an explicit local emergency stop until a post-stop explicit re-enable succeeds.
     private var emergencyStoppedSessionIds: Set<String> = []
-    /// Sessions whose `emergencyStop` RPC is currently in flight.
-    private var inFlightEmergencyStopSessionIds: Set<String> = []
+    /// Reference-counted in-flight `emergencyStop` RPCs per session so overlapping stops stay locked until all finish.
+    private var inFlightEmergencyStopCountBySession: [String: Int] = [:]
     private var loadGeneration: UInt64 = 0
+    private var stableLoadStateBeforeLoading: LiveViewLoadState = .idle
 
     public init(
         client: any LiveViewClientProtocol,
@@ -88,14 +100,18 @@ public final class LiveViewViewModel {
         guard !Task.isCancelled else { return }
         loadGeneration &+= 1
         let expectedLoadGen = loadGeneration
-        let previousLoadState = loadState
+        if case .loading = loadState {
+            // Keep prior non-loading state across overlapping refreshes.
+        } else {
+            stableLoadStateBeforeLoading = loadState
+        }
         loadState = .loading
         lastError = nil
         do {
             let loaded = try await client.listSessions()
             guard !Task.isCancelled, expectedLoadGen == loadGeneration else {
-                if expectedLoadGen == loadGeneration {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
@@ -113,34 +129,38 @@ public final class LiveViewViewModel {
                 wipePendingSecureText()
                 lastViewportInteractionPoint = nil
                 if let previousSelectedId {
-                    releaseSessionKeysBestEffort(sessionId: previousSelectedId)
+                    sessionSwitchEpochBySession[previousSelectedId, default: 0] &+= 1
+                    releaseHeldSessionKeysBestEffort(sessionId: previousSelectedId)
                 }
             }
             if isCurtainOverlayVisible {
                 wipePendingSecureText()
             }
+            stableLoadStateBeforeLoading = .loaded
             loadState = .loaded
         } catch is CancellationError {
-            if expectedLoadGen == loadGeneration {
-                loadState = previousLoadState
+            if case .loading = loadState {
+                loadState = stableLoadStateBeforeLoading
             }
             return
         } catch let error as LiveViewDomainError {
             guard !Task.isCancelled, expectedLoadGen == loadGeneration else {
-                if expectedLoadGen == loadGeneration {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
             handleDomainError(error, updateLoadState: true)
+            stableLoadStateBeforeLoading = loadState
         } catch {
             guard !Task.isCancelled, expectedLoadGen == loadGeneration else {
-                if expectedLoadGen == loadGeneration {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
             loadState = .failed(error.localizedDescription)
+            stableLoadStateBeforeLoading = loadState
         }
     }
 
@@ -152,7 +172,9 @@ public final class LiveViewViewModel {
             wipePendingSecureText()
             lastViewportInteractionPoint = nil
             if let previousSelectedId {
-                releaseSessionKeysBestEffort(sessionId: previousSelectedId)
+                // Increment switch epoch so any still-in-flight key-down sends key-up AFTER completing (never up->down).
+                sessionSwitchEpochBySession[previousSelectedId, default: 0] &+= 1
+                releaseHeldSessionKeysBestEffort(sessionId: previousSelectedId)
             }
         }
         selectedSessionId = sessionId
@@ -238,15 +260,23 @@ public final class LiveViewViewModel {
         lastValidatedInput = nil
         lastViewportInteractionPoint = nil
         guard let sessionId = selectedSession?.sessionId else { return }
-        pressedKeysBySession[sessionId]?.removeAll()
+        heldKeyCountsBySession[sessionId]?.removeAll()
+        inFlightKeyDownCountsBySession[sessionId]?.removeAll()
         lastError = nil
 
         emergencyStopGeneration &+= 1
         sessionMutationEpoch[sessionId, default: 0] &+= 1
         let stopEpoch = sessionMutationEpoch[sessionId, default: 0]
         emergencyStoppedSessionIds.insert(sessionId)
-        inFlightEmergencyStopSessionIds.insert(sessionId)
-        defer { inFlightEmergencyStopSessionIds.remove(sessionId) }
+        inFlightEmergencyStopCountBySession[sessionId, default: 0] += 1
+        defer {
+            let nextCount = (inFlightEmergencyStopCountBySession[sessionId] ?? 1) - 1
+            if nextCount <= 0 {
+                inFlightEmergencyStopCountBySession.removeValue(forKey: sessionId)
+            } else {
+                inFlightEmergencyStopCountBySession[sessionId] = nextCount
+            }
+        }
 
         // Fail closed locally first so UI blocks immediately even if transport fails or races.
         if var local = selectedSession {
@@ -319,35 +349,40 @@ public final class LiveViewViewModel {
     }
 
     /// Sends a paired key-down followed by a guaranteed key-up pinned to the original session ID so remote
-    /// modifier/action keys can never stick or leak across sessions on cancellation or session switch.
+    /// modifier/action keys can never stick, invert order (up->down), or leak across sessions.
     @discardableResult
     public func sendRedactedKeyTap(key: String) async -> ValidatedLiveViewInput? {
         guard let targetSessionId = selectedSession?.sessionId else { return nil }
         guard validateLocalDispatchPreconditions(forSessionId: targetSessionId) != nil else { return nil }
 
-        // Track pressed key BEFORE awaiting key-down so concurrent releaseControl/cancellation never misses it.
-        pressedKeysBySession[targetSessionId, default: []].insert(key)
+        let startSwitchEpoch = sessionSwitchEpochBySession[targetSessionId, default: 0]
+        incrementKeyCount(&inFlightKeyDownCountsBySession, sessionId: targetSessionId, key: key)
         let downOutcome = await dispatchActionOutcome(
             .keyPress(key: key, down: true),
             sessionId: targetSessionId,
             successLabel: "Sent \(key.utf8.count) bytes redacted"
         )
+        decrementKeyCount(&inFlightKeyDownCountsBySession, sessionId: targetSessionId, key: key)
 
         switch downOutcome {
         case .rejected:
-            pressedKeysBySession[targetSessionId]?.remove(key)
             return nil
         case .cancelledAfterDispatch:
-            // Remote host may have accepted key-down before cancellation: always dispatch uncancelled key-up to targetSessionId.
+            // Remote host may have accepted key-down before cancellation: track as held and schedule uncancelled key-up.
+            incrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
             scheduleBestEffortKeyUp(sessionId: targetSessionId, key: key)
             return nil
         case .dispatched(let downResult):
+            incrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
             keystrokeState.dispatchedCount += 1
             keystrokeState.lastPayloadByteCount = key.utf8.count
             keystrokeState.lastDispatchedAtMs = nowProvider()
             keystrokeState.isMasked = true
 
-            if Task.isCancelled || selectedSession?.sessionId != targetSessionId {
+            let sessionSwitched = selectedSession?.sessionId != targetSessionId
+                || sessionSwitchEpochBySession[targetSessionId, default: 0] != startSwitchEpoch
+            if Task.isCancelled || sessionSwitched {
+                // Always send key-up AFTER key-down completed (never before), pinned to targetSessionId.
                 scheduleBestEffortKeyUp(sessionId: targetSessionId, key: key)
                 return downResult
             }
@@ -358,18 +393,18 @@ public final class LiveViewViewModel {
             )
             switch upOutcome {
             case .dispatched(let upResult):
-                pressedKeysBySession[targetSessionId]?.remove(key)
+                decrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
                 keystrokeState.dispatchedCount += 1
                 keystrokeState.lastPayloadByteCount = key.utf8.count
                 keystrokeState.lastDispatchedAtMs = nowProvider()
                 keystrokeState.isMasked = true
                 return upResult
             case .cancelledAfterDispatch:
-                // Keep tracked key present until scheduleBestEffortKeyUp consumes it and sends uncancelled key-up.
+                // Keep held count intact until scheduleBestEffortKeyUp dispatches recovery key-up.
                 scheduleBestEffortKeyUp(sessionId: targetSessionId, key: key)
                 return downResult
             case .rejected:
-                pressedKeysBySession[targetSessionId]?.remove(key)
+                decrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
                 return downResult
             }
         }
@@ -381,19 +416,29 @@ public final class LiveViewViewModel {
         guard validateLocalDispatchPreconditions(forSessionId: targetSessionId) != nil else { return nil }
 
         let byteCount = key.utf8.count
+        let startSwitchEpoch = sessionSwitchEpochBySession[targetSessionId, default: 0]
         if down {
-            // Track synchronously BEFORE await so concurrent releaseControl() always releases it.
-            pressedKeysBySession[targetSessionId, default: []].insert(key)
+            incrementKeyCount(&inFlightKeyDownCountsBySession, sessionId: targetSessionId, key: key)
         }
         let outcome = await dispatchActionOutcome(
             .keyPress(key: key, down: down),
             sessionId: targetSessionId,
             successLabel: "Sent \(byteCount) bytes redacted"
         )
+        if down {
+            decrementKeyCount(&inFlightKeyDownCountsBySession, sessionId: targetSessionId, key: key)
+        }
         switch outcome {
         case .dispatched(let validated):
-            if !down {
-                pressedKeysBySession[targetSessionId]?.remove(key)
+            if down {
+                incrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
+                if selectedSession?.sessionId != targetSessionId
+                    || sessionSwitchEpochBySession[targetSessionId, default: 0] != startSwitchEpoch
+                {
+                    scheduleBestEffortKeyUp(sessionId: targetSessionId, key: key)
+                }
+            } else {
+                decrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
             }
             keystrokeState.dispatchedCount += 1
             keystrokeState.lastPayloadByteCount = byteCount
@@ -402,15 +447,11 @@ public final class LiveViewViewModel {
             return validated
         case .cancelledAfterDispatch:
             if down {
-                scheduleBestEffortKeyUp(sessionId: targetSessionId, key: key)
-            } else {
-                scheduleBestEffortKeyUp(sessionId: targetSessionId, key: key)
+                incrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
             }
+            scheduleBestEffortKeyUp(sessionId: targetSessionId, key: key)
             return nil
         case .rejected:
-            if down {
-                pressedKeysBySession[targetSessionId]?.remove(key)
-            }
             return nil
         }
     }
@@ -428,7 +469,7 @@ public final class LiveViewViewModel {
         if !state.isClear {
             wipePendingSecureText()
             lastValidatedInput = nil
-            pressedKeysBySession[sessionId]?.removeAll()
+            heldKeyCountsBySession[sessionId]?.removeAll()
         }
         let startStopGen = emergencyStopGeneration
         let startEpoch = sessionMutationEpoch[sessionId, default: 0]
@@ -463,7 +504,10 @@ public final class LiveViewViewModel {
         if mode == .off {
             wipePendingSecureText()
             lastValidatedInput = nil
-            pressedKeysBySession[sessionId]?.removeAll()
+            heldKeyCountsBySession[sessionId]?.removeAll()
+        }
+        if mode != .off && isEmergencyStopInFlight(for: sessionId) {
+            return
         }
         let startStopGen = emergencyStopGeneration
         let startEpoch = sessionMutationEpoch[sessionId, default: 0]
@@ -473,7 +517,7 @@ public final class LiveViewViewModel {
             guard !Task.isCancelled,
                   emergencyStopGeneration == startStopGen,
                   sessionMutationEpoch[sessionId, default: 0] == startEpoch,
-                  !inFlightEmergencyStopSessionIds.contains(sessionId)
+                  !isEmergencyStopInFlight(for: sessionId)
             else { return }
             if updated.accessMode != .off {
                 emergencyStoppedSessionIds.remove(sessionId)
@@ -499,9 +543,7 @@ public final class LiveViewViewModel {
 
     public func ingestTelemetry(_ frame: LiveViewFrameTelemetryInput) async {
         guard let sessionId = selectedSession?.sessionId else { return }
-        guard !emergencyStoppedSessionIds.contains(sessionId),
-              !inFlightEmergencyStopSessionIds.contains(sessionId)
-        else { return }
+        guard !isSessionEmergencyStopped(sessionId) else { return }
         let startStopGen = emergencyStopGeneration
         let startEpoch = sessionMutationEpoch[sessionId, default: 0]
         lastError = nil
@@ -510,13 +552,12 @@ public final class LiveViewViewModel {
             guard !Task.isCancelled,
                   emergencyStopGeneration == startStopGen,
                   sessionMutationEpoch[sessionId, default: 0] == startEpoch,
-                  !emergencyStoppedSessionIds.contains(sessionId),
-                  !inFlightEmergencyStopSessionIds.contains(sessionId)
+                  !isSessionEmergencyStopped(sessionId)
             else { return }
             replaceLocalSession(updated)
             if !updated.privacyCurtain.isClear || updated.telemetry.frameRedacted {
                 wipePendingSecureText()
-                pressedKeysBySession[sessionId]?.removeAll()
+                heldKeyCountsBySession[sessionId]?.removeAll()
             }
         } catch is CancellationError {
             return
@@ -539,47 +580,96 @@ public final class LiveViewViewModel {
         case rejected
     }
 
-    private func scheduleBestEffortKeyUp(sessionId: String, key: String) {
-        guard pressedKeysBySession[sessionId]?.remove(key) != nil else { return }
-        let client = self.client
-        let nowMs = self.nowProvider()
-        Task { @MainActor in
-            _ = try? await client.dispatchInput(
-                sessionId: sessionId,
-                action: .keyPress(key: key, down: false),
-                nowMs: nowMs
-            )
-        }
+    private func isEmergencyStopInFlight(for sessionId: String) -> Bool {
+        (inFlightEmergencyStopCountBySession[sessionId] ?? 0) > 0
     }
 
-    private func releaseSessionKeysBestEffort(sessionId: String) {
-        guard let held = pressedKeysBySession.removeValue(forKey: sessionId), !held.isEmpty else { return }
+    private func isSessionEmergencyStopped(_ sessionId: String) -> Bool {
+        emergencyStoppedSessionIds.contains(sessionId) || isEmergencyStopInFlight(for: sessionId)
+    }
+
+    private func incrementKeyCount(_ map: inout [String: [String: Int]], sessionId: String, key: String) {
+        map[sessionId, default: [:]][key, default: 0] += 1
+    }
+
+    @discardableResult
+    private func decrementKeyCount(_ map: inout [String: [String: Int]], sessionId: String, key: String) -> Bool {
+        guard let current = map[sessionId]?[key], current > 0 else { return false }
+        if current == 1 {
+            map[sessionId]?.removeValue(forKey: key)
+        } else {
+            map[sessionId]?[key] = current - 1
+        }
+        return true
+    }
+
+    private func scheduleBestEffortKeyUp(sessionId: String, key: String) {
+        guard (heldKeyCountsBySession[sessionId]?[key] ?? 0) > 0 else { return }
         let client = self.client
         let nowMs = self.nowProvider()
-        let sortedKeys = held.sorted()
-        Task { @MainActor in
-            for key in sortedKeys {
-                _ = try? await client.dispatchInput(
+        Task { @MainActor [weak self] in
+            do {
+                _ = try await client.dispatchInput(
                     sessionId: sessionId,
                     action: .keyPress(key: key, down: false),
                     nowMs: nowMs
                 )
+                guard let self else { return }
+                self.decrementKeyCount(&self.heldKeyCountsBySession, sessionId: sessionId, key: key)
+            } catch is CancellationError {
+                // Keep key tracked so a later release/stop can still clean up.
+            } catch let error as LiveViewDomainError {
+                guard let self else { return }
+                switch error {
+                case .sessionInactive, .sessionNotFound, .accessModeDenied, .leaseExpired, .controlLeaseRequired:
+                    self.decrementKeyCount(&self.heldKeyCountsBySession, sessionId: sessionId, key: key)
+                default:
+                    self.handleDomainError(error, updateLoadState: false)
+                }
+            } catch {
+                guard let self else { return }
+                self.feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
+            }
+        }
+    }
+
+    private func releaseHeldSessionKeysBestEffort(sessionId: String) {
+        guard let counts = heldKeyCountsBySession[sessionId], !counts.isEmpty else { return }
+        for (key, count) in counts.sorted(by: { $0.key < $1.key }) where count > 0 {
+            for _ in 0..<count {
+                scheduleBestEffortKeyUp(sessionId: sessionId, key: key)
             }
         }
     }
 
     private func releaseHeldKeysIfNeeded(sessionId: String) async {
-        guard let heldSet = pressedKeysBySession.removeValue(forKey: sessionId), !heldSet.isEmpty else { return }
-        let held = heldSet.sorted()
-        guard !emergencyStoppedSessionIds.contains(sessionId),
-              !inFlightEmergencyStopSessionIds.contains(sessionId)
-        else { return }
-        for key in held {
-            _ = try? await client.dispatchInput(
-                sessionId: sessionId,
-                action: .keyPress(key: key, down: false),
-                nowMs: nowProvider()
-            )
+        // Bump switch epoch so any in-flight key-down sends its own key-up after finishing.
+        sessionSwitchEpochBySession[sessionId, default: 0] &+= 1
+        guard let counts = heldKeyCountsBySession[sessionId], !counts.isEmpty else { return }
+        guard !isSessionEmergencyStopped(sessionId) else {
+            heldKeyCountsBySession[sessionId]?.removeAll()
+            return
+        }
+        for (key, count) in counts.sorted(by: { $0.key < $1.key }) where count > 0 {
+            for _ in 0..<count {
+                do {
+                    _ = try await client.dispatchInput(
+                        sessionId: sessionId,
+                        action: .keyPress(key: key, down: false),
+                        nowMs: nowProvider()
+                    )
+                    decrementKeyCount(&heldKeyCountsBySession, sessionId: sessionId, key: key)
+                } catch is CancellationError {
+                    scheduleBestEffortKeyUp(sessionId: sessionId, key: key)
+                    return
+                } catch let error as LiveViewDomainError {
+                    decrementKeyCount(&heldKeyCountsBySession, sessionId: sessionId, key: key)
+                    if case .leaseExpired = error { return }
+                } catch {
+                    feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
+                    return
+                }
+            }
         }
     }
 
@@ -587,7 +677,7 @@ public final class LiveViewViewModel {
         guard let sessionId, let session = sessions.first(where: { $0.sessionId == sessionId }) else { return nil }
         let nowMs = nowProvider()
 
-        if emergencyStoppedSessionIds.contains(sessionId) || inFlightEmergencyStopSessionIds.contains(sessionId) {
+        if isSessionEmergencyStopped(sessionId) {
             handleDomainError(.accessModeDenied(sessionId: sessionId, mode: .off), updateLoadState: false)
             return nil
         }
@@ -619,7 +709,7 @@ public final class LiveViewViewModel {
             var expiredSession = session
             expiredSession.controlLease = .none
             replaceLocalSession(expiredSession)
-            pressedKeysBySession[sessionId]?.removeAll()
+            heldKeyCountsBySession[sessionId]?.removeAll()
             handleDomainError(.leaseExpired(sessionId: sessionId), updateLoadState: false)
             return nil
         }
@@ -664,8 +754,7 @@ public final class LiveViewViewModel {
             }
             guard emergencyStopGeneration == startStopGen,
                   sessionMutationEpoch[sessionId, default: 0] == startEpoch,
-                  !emergencyStoppedSessionIds.contains(sessionId),
-                  !inFlightEmergencyStopSessionIds.contains(sessionId)
+                  !isSessionEmergencyStopped(sessionId)
             else { return .rejected }
             lastValidatedInput = isSensitiveInput(action) ? nil : validated
             feedback = LiveViewActionFeedback(message: successLabel, tone: .success)
@@ -679,7 +768,7 @@ public final class LiveViewViewModel {
             if case .leaseExpired = error, var local = sessions.first(where: { $0.sessionId == sessionId }) {
                 local.controlLease = .none
                 replaceLocalSession(local)
-                pressedKeysBySession[sessionId]?.removeAll()
+                heldKeyCountsBySession[sessionId]?.removeAll()
             }
             handleDomainError(error, updateLoadState: isOfflineError(error))
             return .rejected
@@ -708,9 +797,7 @@ public final class LiveViewViewModel {
     }
 
     private func enforcedSessionIfEmergencyStopped(_ session: LiveViewSession) -> LiveViewSession {
-        guard emergencyStoppedSessionIds.contains(session.sessionId)
-            || inFlightEmergencyStopSessionIds.contains(session.sessionId)
-        else {
+        guard isSessionEmergencyStopped(session.sessionId) else {
             return session
         }
         var enforced = session

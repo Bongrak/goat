@@ -347,6 +347,19 @@ public protocol NotesClientProtocol: Sendable {
 
 public extension NotesClientProtocol {
     func deleteNote(noteId: String, expectedVersion: UInt64?) async throws {
+        if let expectedVersion {
+            let catalog = try await loadCatalog()
+            guard let existing = catalog.first(where: { $0.noteId == noteId }) else {
+                throw NotesDomainError.notFound(noteId: noteId)
+            }
+            guard existing.version == expectedVersion else {
+                throw NotesDomainError.revisionConflict(
+                    noteId: noteId,
+                    expectedVersion: expectedVersion,
+                    actualVersion: existing.version
+                )
+            }
+        }
         try await deleteNote(noteId: noteId)
     }
 
@@ -496,6 +509,25 @@ public actor PreviewNotesClient: NotesClientProtocol {
         guard let remote = recordsById[noteId] else {
             conflictsById.removeValue(forKey: noteId)
             throw NotesDomainError.notFound(noteId: noteId)
+        }
+        if remote.version > conflict.remoteVersion {
+            let updatedConflict = NoteConflict(
+                noteId: noteId,
+                baseVersion: conflict.baseVersion,
+                remoteVersion: remote.version,
+                localTitle: localTitle,
+                localBody: localBody,
+                localTags: NotesValidation.normalizeTagsLossy(localTags),
+                remoteTitle: remote.title,
+                remoteBody: remote.body,
+                remoteTags: remote.tags
+            )
+            conflictsById[noteId] = updatedConflict
+            throw NotesDomainError.revisionConflict(
+                noteId: noteId,
+                expectedVersion: conflict.remoteVersion,
+                actualVersion: remote.version
+            )
         }
 
         switch strategy {

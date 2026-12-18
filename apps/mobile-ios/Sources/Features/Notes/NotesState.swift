@@ -62,6 +62,7 @@ public struct NotesEditorSheetState: Sendable, Equatable, Identifiable {
         isNewNote ? "new-\(kind.rawValue)" : draft.noteId
     }
 
+    public let editorSessionId: UUID
     public let isNewNote: Bool
     public var kind: NoteItemKind
     public var draft: NoteDraft
@@ -71,6 +72,7 @@ public struct NotesEditorSheetState: Sendable, Equatable, Identifiable {
     public var validationError: String?
 
     public init(
+        editorSessionId: UUID = UUID(),
         isNewNote: Bool,
         kind: NoteItemKind,
         draft: NoteDraft,
@@ -79,6 +81,7 @@ public struct NotesEditorSheetState: Sendable, Equatable, Identifiable {
         isSaving: Bool = false,
         validationError: String? = nil
     ) {
+        self.editorSessionId = editorSessionId
         self.isNewNote = isNewNote
         self.kind = kind
         self.draft = draft

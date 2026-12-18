@@ -1201,6 +1201,11 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         XCTAssertEqual(vm.editorState?.draft.body, "Body v2 submitted + newer typing")
         XCTAssertEqual(vm.editorState?.draft.dirty, true)
 
+        // 1b. Deleting while dirty MUST be blocked until unsaved edits are saved or discarded.
+        vm.requestDeleteConfirmation(for: "note-guard-1")
+        XCTAssertNil(vm.pendingDeleteConfirmation, "Dirty draft must block delete confirmation")
+        vm.confirmDiscardDraftAndClose()
+
         // 2. Delete confirmation checks revision: confirming captured v2 after remote bumped to v3 fails closed.
         vm.requestDeleteConfirmation(for: "note-guard-1")
         guard let capturedV2 = vm.pendingDeleteConfirmation else {
@@ -1500,5 +1505,75 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         XCTAssertNil(deletedExcluded, "Captured confirmation must fail closed once filter excludes the asset")
         mediaVM.cancelPendingLoads()
         XCTAssertEqual(mediaVM.loadState, .loaded, "cancelPendingLoads must restore stable .loaded state")
+    }
+
+    @MainActor
+    func testFinalCGateEdgeCasesOverlappingStopsNewDraftIdentityAndStaleMediaEpoch() async throws {
+        // 1. LiveView: two overlapping emergency stops stay locked until BOTH finish.
+        let clock = Wave7GClock()
+        let liveClient = SpyLiveViewClient()
+        let liveVM = LiveViewViewModel(client: liveClient, nowProvider: { clock.now() })
+        await liveVM.load()
+        await liveVM.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 2, frameWidth: 1440, frameHeight: 900, viewportWidth: 1440, viewportHeight: 900,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        await liveVM.takeControl(ttlMs: 60_000)
+
+        let stop2Gate = AsyncGate()
+        let stop1Task = Task { @MainActor in await liveVM.emergencyStop() }
+        await stop1Task.value
+        await liveClient.setEmergencyStopGate(stop2Gate)
+        let stop2Task = Task { @MainActor in await liveVM.emergencyStop() }
+        await stop2Gate.waitUntilArrived()
+
+        // While stop 2 is still in flight, attempting to re-enable access MUST NOT unlock control.
+        await liveVM.updateAccessMode(.control)
+        XCTAssertEqual(liveVM.selectedSession?.accessMode, .off)
+        await stop2Gate.release()
+        await stop2Task.value
+
+        // 2. Notes: creating draft A, discarding it, and opening new draft B must NEVER let B adopt A's ID.
+        let notesClient = SpyNotesClient(records: [])
+        let notesVM = NotesViewModel(client: notesClient)
+        await notesVM.load()
+        notesVM.openNewNote(kind: .note)
+        notesVM.updateDraft(title: "Draft A", body: "Body A")
+        let savedA = await notesVM.saveActiveDraft()
+        XCTAssertTrue(savedA)
+        let noteAId = try XCTUnwrap(notesVM.records.first?.noteId)
+        notesVM.closeEditor()
+        notesVM.openNewNote(kind: .note)
+        XCTAssertTrue(notesVM.editorState?.isNewNote == true)
+        XCTAssertNotEqual(notesVM.editorState?.draft.noteId, noteAId)
+
+        // 3. MediaStudio: stale epoch 1 approval MUST be rejected even if a newer confirmation exists for the same asset!
+        let mediaClient = SpyMediaStudioClient()
+        let mediaVM = MediaStudioViewModel(client: mediaClient)
+        await mediaVM.load()
+        guard let assetA = mediaVM.assets.first(where: { $0.assetId == "asset-studio-01" }),
+              let assetB = mediaVM.assets.first(where: { $0.assetId == "asset-studio-02" })
+        else {
+            return XCTFail("Expected preview assets")
+        }
+        mediaVM.openPreview(for: assetA)
+        mediaVM.requestDeleteConfirmation(for: assetA)
+        let staleEpoch = mediaVM.deleteConfirmationEpoch
+        mediaVM.cancelDeleteConfirmation()
+        mediaVM.openPreview(for: assetB)
+        mediaVM.openPreview(for: assetA)
+        mediaVM.requestDeleteConfirmation(for: assetA)
+        XCTAssertNotEqual(mediaVM.deleteConfirmationEpoch, staleEpoch)
+
+        let deletedWithStaleEpoch = await mediaVM.confirmDeleteAsset(
+            expectedAssetId: assetA.assetId,
+            capturedAsset: assetA,
+            confirmationEpoch: staleEpoch
+        )
+        XCTAssertNil(deletedWithStaleEpoch, "Stale approval epoch must be rejected even when a newer confirmation is pending")
+        let deletedIds = await mediaClient.deletedAssetIds
+        XCTAssertTrue(deletedIds.isEmpty)
     }
 }

@@ -611,15 +611,13 @@ public struct GitConfirmationChallengeDialog: View {
                             Text("Branch: \(confirmation.branchName)")
                                 .font(GoatTokens.Typography.mono)
                                 .foregroundStyle(palette.foreground.color)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         if !confirmation.repoPath.isEmpty {
                             Text(confirmation.repoPath)
                                 .font(GoatTokens.Typography.mono)
                                 .foregroundStyle(palette.foregroundMuted.color)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -637,8 +635,7 @@ public struct GitConfirmationChallengeDialog: View {
                                     Text(path)
                                         .font(GoatTokens.Typography.mono)
                                         .foregroundStyle(palette.foreground.color)
-                                        .lineLimit(1)
-                                        .truncationMode(.middle)
+                                        .fixedSize(horizontal: false, vertical: true)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                             }

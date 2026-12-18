@@ -29,6 +29,7 @@ public final class GitWriteViewModel {
     private var inFlightConfirmationTokens: Set<String> = []
     private var consumedConfirmationTokens: Set<String> = []
     private var loadGeneration: UInt64 = 0
+    private var stableLoadStateBeforeLoading: GitWriteLoadState = .idle
 
     public init(
         client: any GitWriteClientProtocol,
@@ -107,28 +108,32 @@ public final class GitWriteViewModel {
         guard !Task.isCancelled else { return }
         loadGeneration &+= 1
         let expectedGen = loadGeneration
-        let previousLoadState = loadState
+        if case .loading = loadState {
+            // Preserve prior non-loading state across overlapping refreshes.
+        } else {
+            stableLoadStateBeforeLoading = loadState
+        }
         loadState = .loading
         lastError = nil
         feedback = nil
         do {
             let loaded = try await client.loadSnapshot()
             guard !Task.isCancelled, expectedGen == loadGeneration else {
-                if expectedGen == loadGeneration {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
             applyLoadedSnapshot(loaded)
         } catch is CancellationError {
-            if expectedGen == loadGeneration {
-                loadState = previousLoadState
+            if case .loading = loadState {
+                loadState = stableLoadStateBeforeLoading
             }
             return
         } catch let error as GitWriteDomainError {
             guard !Task.isCancelled, expectedGen == loadGeneration else {
-                if expectedGen == loadGeneration {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
@@ -138,16 +143,18 @@ public final class GitWriteViewModel {
             } else {
                 loadState = .failed(error.localizedDescription)
             }
+            stableLoadStateBeforeLoading = loadState
         } catch {
             guard !Task.isCancelled, expectedGen == loadGeneration else {
-                if expectedGen == loadGeneration {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
             let wrapped = GitWriteDomainError.domain(error.localizedDescription)
             lastError = wrapped
             loadState = .failed(error.localizedDescription)
+            stableLoadStateBeforeLoading = loadState
         }
     }
 
@@ -406,10 +413,28 @@ public final class GitWriteViewModel {
             isBusy = false
         }
 
-        let nowMs = nowProvider()
         do {
             // Re-fetch authoritative snapshot before executing a destructive mutation so external branch/file changes fail closed.
             let liveSnap = try await client.loadSnapshot()
+            guard !Task.isCancelled else { return }
+
+            // Re-verify active confirmation, armed state, and fresh timestamp AFTER awaiting live snapshot.
+            guard let livePending = activeConfirmation, livePending.challenge.token == token else {
+                consumedConfirmationTokens.insert(token)
+                recordError(GitWriteDomainError.invalidConfirmationToken)
+                return
+            }
+            if requireArmed && !livePending.isArmed {
+                recordError(
+                    GitWriteDomainError.confirmationRequired(
+                        action: livePending.challenge.action,
+                        target: livePending.challenge.targetSummary
+                    )
+                )
+                return
+            }
+            let freshNowMs = nowProvider()
+
             let liveRepoMismatch = !pending.repoPath.isEmpty && liveSnap.repoPath != pending.repoPath
             let liveEnvMismatch = !pending.environmentId.isEmpty && liveSnap.environmentId != pending.environmentId
             let liveBranchMismatch = !pending.branchName.isEmpty && liveSnap.currentBranch != pending.branchName
@@ -451,7 +476,7 @@ public final class GitWriteViewModel {
                 updated = try await client.discardChanges(
                     paths: paths,
                     confirmationToken: token,
-                    nowMs: nowMs
+                    nowMs: freshNowMs
                 )
                 message = "Discarded \(paths.count) file(s)."
             case .stash(let stashMsg, let includeUntracked):
@@ -459,7 +484,7 @@ public final class GitWriteViewModel {
                     message: stashMsg,
                     includeUntracked: includeUntracked,
                     confirmationToken: token,
-                    nowMs: nowMs
+                    nowMs: freshNowMs
                 )
                 stashMessage = ""
                 message = includeUntracked ? "Stashed working tree and untracked files." : "Stashed working tree."
@@ -526,6 +551,7 @@ public final class GitWriteViewModel {
         lastLoadedRepoPath = snapshot.repoPath
         lastLoadedEnvironmentId = snapshot.environmentId
         loadState = .loaded(snapshot)
+        stableLoadStateBeforeLoading = loadState
         if switchedRepo {
             if let token = activeConfirmation?.challenge.token {
                 consumedConfirmationTokens.insert(token)

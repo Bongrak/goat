@@ -224,11 +224,25 @@ public struct MemoryEntryCardView: View {
             }
 
             if !entry.readOnly {
-                HStack(spacing: 8) {
-                    GoatSecondaryButton("Edit", systemImage: "pencil", action: onEdit)
-                        .accessibilityLabel("Edit \(entry.title)")
-                    GoatSecondaryButton("Delete", systemImage: "trash", isDestructive: true, action: onDelete)
-                        .accessibilityLabel("Delete \(entry.title)")
+                HStack(spacing: 16) {
+                    Button(action: onEdit) {
+                        Label("Edit", systemImage: "pencil")
+                            .font(GoatTokens.Typography.pill)
+                            .foregroundStyle(palette.foreground.color)
+                            .goatMinTouchTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit \(entry.title)")
+
+                    Button(action: onDelete) {
+                        Label("Delete", systemImage: "trash")
+                            .font(GoatTokens.Typography.pill)
+                            .foregroundStyle(palette.danger.color)
+                            .goatMinTouchTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Delete \(entry.title)")
+
                     Spacer(minLength: 0)
                 }
             }
