@@ -1,6 +1,12 @@
 import Foundation
 import Observation
 
+/// Single-use confirmation ticket claimed synchronously when the user taps Confirm.
+public struct ClaimedMachineConfirmation: Sendable, Equatable {
+    internal let token: UUID
+    public let confirmation: PendingMachineConfirmation
+}
+
 /// Presentation ViewModel for the M4-C Machines & Connections surface.
 @Observable
 @MainActor
@@ -18,6 +24,7 @@ public final class MachinesViewModel {
 
     private var loadGeneration: UInt64 = 0
     private var armedConfirmationToken: UUID?
+    private var claimedExecutionToken: UUID?
 
     public init(service: any MachinesServiceProtocol) {
         self.service = service
@@ -129,6 +136,7 @@ public final class MachinesViewModel {
     }
 
     public func requestForgetConfirmation(host: MachineHostItem) {
+        claimedExecutionToken = nil
         armedConfirmationToken = UUID()
         pendingConfirmation = .forgetHost(id: host.id, name: host.name, isHomeHost: host.isHomeHost)
     }
@@ -141,20 +149,23 @@ public final class MachinesViewModel {
     /// Synchronously claims the active single-use forget confirmation ticket.
     public func claimPendingConfirmation(
         matching expected: PendingMachineConfirmation? = nil
-    ) -> PendingMachineConfirmation? {
+    ) -> ClaimedMachineConfirmation? {
         guard let active = pendingConfirmation,
-              armedConfirmationToken != nil,
+              let token = armedConfirmationToken,
               busyHostID == nil else { return nil }
         if let expected, expected != active { return nil }
         pendingConfirmation = nil
         armedConfirmationToken = nil
-        return active
+        claimedExecutionToken = token
+        return ClaimedMachineConfirmation(token: token, confirmation: active)
     }
 
-    /// Executes a synchronously claimed single-use forget confirmation after revalidating target existence.
-    public func executeClaimedForget(_ confirmation: PendingMachineConfirmation) async {
-        guard busyHostID == nil else { return }
-        guard case .forgetHost(let id, let name, _) = confirmation else { return }
+    /// Executes a synchronously claimed single-use forget confirmation after consuming the
+    /// ViewModel-owned `claimedExecutionToken` and revalidating target existence.
+    public func executeClaimedForget(_ claimed: ClaimedMachineConfirmation) async {
+        guard busyHostID == nil, claimedExecutionToken == claimed.token else { return }
+        claimedExecutionToken = nil
+        guard case .forgetHost(let id, let name, _) = claimed.confirmation else { return }
         guard snapshot?.hosts.contains(where: { $0.id == id }) == true else { return }
         busyHostID = id
         actionErrorMessage = nil

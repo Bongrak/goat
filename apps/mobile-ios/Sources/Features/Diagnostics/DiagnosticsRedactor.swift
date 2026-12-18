@@ -5,8 +5,8 @@ import Foundation
 /// Guarantees that raw Authorization headers (Bearer, Basic, Token, Digest, ApiKey, DPoP, custom),
 /// JWTs, cookies, API keys, pair codes, signatures, passwords, single-token and user:pass URL
 /// userinfo, wrapped/percent-encoded pairing links, vendor/GOAT tokens (`tskey-`, `AIza`, `sk-`,
-/// `ghp_`, `goat_`), escaped JSON string secrets, and full or truncated PEM private keys NEVER
-/// appear in displayed logs or copied/exported diagnostics bundles.
+/// `ghp_`, `goat_`), escaped JSON string secrets, decoded JSON string leaves, and full or truncated
+/// PEM private keys NEVER appear in displayed logs or copied/exported diagnostics bundles.
 ///
 /// All regular expressions are pre-compiled once as static constants. If any pattern ever fails to
 /// compile, the engine fails closed rather than leaking raw text.
@@ -55,8 +55,10 @@ public enum DiagnosticsRedactor {
         public var isCompiled: Bool { regex != nil }
     }
 
+    /// Sensitive key alternation; preserves benign diagnostic phrases like `HTTP status code: 404`,
+    /// `status code: 200`, `exit code: 1`, and `error code: 500` via fixed-width negative lookbehinds.
     private static let secretKeyAlternation =
-        "access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|pairing[_-]?token|pairing[_-]?code|pair[_-]?code|client[_-]?secret|api[_-]?key|x-api-key|x-auth-token|private[_-]?key|signing[_-]?key|session[_-]?id|password|passwd|secret|token|set-cookie|cookie|session|sid|credential|dpop|jwt|authorization|proxy-authorization|auth|pen|signature|sig|code|key"
+        "access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|pairing[_-]?token|pairing[_-]?code|pair[_-]?code|client[_-]?secret|api[_-]?key|x-api-key|x-auth-token|private[_-]?key|signing[_-]?key|session[_-]?id|password|passwd|secret|token|set-cookie|cookie|session|sid|credential|dpop|jwt|authorization|proxy-authorization|auth|pen|signature|sig|(?<!status )(?<!http )(?<!exit )(?<!error )code|key"
 
     private static let sensitiveNormalizedKeys: Set<String> = [
         "accesstoken", "refreshtoken", "authtoken", "idtoken", "pairingtoken",
@@ -115,7 +117,7 @@ public enum DiagnosticsRedactor {
         ),
         // 4c. Unquoted Authorization / Proxy-Authorization headers (Bearer, Basic, Token, Digest, ApiKey, AWS4, custom)
         CompiledRedactionRule(
-            pattern: #"(\b(?:proxy-)?authorization[\t ]*+[:=][\t ]*+)(?!\[REDACTED\](?:[\t ]*$|\r|\n))[^\r\n]+"#,
+            pattern: #"(\b(?:proxy-)?authorization[\t ]*+[:=][\t ]*+)(?!\[REDACTED\](?:[\t ]*$|[\r\n"',;}]))[^\r\n]+"#,
             replacement: "$1[REDACTED]",
             options: [.caseInsensitive]
         ),
@@ -139,7 +141,7 @@ public enum DiagnosticsRedactor {
         ),
         // 6c. Unquoted Cookie / Set-Cookie headers
         CompiledRedactionRule(
-            pattern: #"\b((?:set-)?cookie[\t ]*+[:=][\t ]*+)(?!\[REDACTED\](?:[\t ]*$|\r|\n))[^\r\n]+"#,
+            pattern: #"\b((?:set-)?cookie[\t ]*+[:=][\t ]*+)(?!\[REDACTED\](?:[\t ]*$|[\r\n"',;}]))[^\r\n]+"#,
             replacement: "$1[REDACTED]",
             options: [.caseInsensitive]
         ),
@@ -225,8 +227,9 @@ public enum DiagnosticsRedactor {
     public static var compiledRuleCount: Int { compiledRules.count }
     public static var compiledResidualPatternCount: Int { compiledResidualPatterns.count }
 
-    /// Deterministically scrubs all sensitive values from arbitrary text (including structured JSON
-    /// and escaped JSON strings). Fails closed if any pre-compiled pattern failed to compile.
+    /// Deterministically scrubs all sensitive values from arbitrary text (including structured JSON,
+    /// decoded JSON string leaves, and escaped JSON strings). Fails closed if any pre-compiled
+    /// pattern failed to compile.
     public static func redact(_ rawText: String) -> String {
         redact(rawText, using: compiledRules)
     }
@@ -236,7 +239,14 @@ public enum DiagnosticsRedactor {
         guard !rules.contains(where: { !$0.isCompiled }) else {
             return failClosedRedactionMarker
         }
-        var current = redactStructuredJSONIfApplicable(rawText) ?? rawText
+        if let jsonScrubbed = redactStructuredJSONIfApplicable(rawText, using: rules) {
+            return jsonScrubbed
+        }
+        return applyRegexRules(rawText, using: rules)
+    }
+
+    private static func applyRegexRules(_ input: String, using rules: [CompiledRedactionRule]) -> String {
+        var current = input
         for rule in rules {
             guard let regex = rule.regex else {
                 return failClosedRedactionMarker
@@ -252,8 +262,8 @@ public enum DiagnosticsRedactor {
         return current
     }
 
-    /// Returns `true` if `text` still contains a high-confidence unredacted credential pattern,
-    /// or if any residual pattern failed to compile (fail-closed).
+    /// Returns `true` if `text` still contains a high-confidence unredacted credential pattern
+    /// (including inside decoded JSON string leaves), or if any residual pattern failed to compile (fail-closed).
     public static func containsResidualSecret(_ text: String) -> Bool {
         containsResidualSecret(text, using: compiledResidualPatterns)
     }
@@ -266,9 +276,16 @@ public enum DiagnosticsRedactor {
         guard !patterns.contains(where: { !$0.isCompiled }) else {
             return true
         }
-        if structuredJSONContainsUnredactedSecret(text) {
+        if structuredJSONContainsUnredactedSecret(text, using: patterns) {
             return true
         }
+        return matchesAnyResidualPattern(text, using: patterns)
+    }
+
+    private static func matchesAnyResidualPattern(
+        _ text: String,
+        using patterns: [CompiledResidualPattern]
+    ) -> Bool {
         for entry in patterns {
             guard let regex = entry.regex else {
                 return true
@@ -356,7 +373,10 @@ public enum DiagnosticsRedactor {
         return sensitiveNormalizedKeys.contains(normalized)
     }
 
-    private static func redactStructuredJSONIfApplicable(_ rawText: String) -> String? {
+    private static func redactStructuredJSONIfApplicable(
+        _ rawText: String,
+        using rules: [CompiledRedactionRule]
+    ) -> String? {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
             || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
@@ -364,16 +384,24 @@ public enum DiagnosticsRedactor {
               let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
             return nil
         }
-        let sanitized = scrubJSONObject(parsed)
+        let sanitized = scrubJSONObject(parsed, using: rules)
         guard JSONSerialization.isValidJSONObject(sanitized),
-              let outData = try? JSONSerialization.data(withJSONObject: sanitized, options: [.sortedKeys]),
+              let outData = try? JSONSerialization.data(
+                withJSONObject: sanitized,
+                options: [.sortedKeys, .withoutEscapingSlashes]
+              ),
               let outString = String(data: outData, encoding: .utf8) else {
             return nil
         }
         return outString
     }
 
-    private static func scrubJSONObject(_ value: Any) -> Any {
+    /// Recursively redacts sensitive keys AND applies regex rules to every decoded string leaf
+    /// before JSON serialization (preventing escaped-slash or escaped-quote URL/token bypasses).
+    private static func scrubJSONObject(
+        _ value: Any,
+        using rules: [CompiledRedactionRule]
+    ) -> Any {
         if let dict = value as? [String: Any] {
             var next: [String: Any] = [:]
             next.reserveCapacity(dict.count)
@@ -385,18 +413,24 @@ public enum DiagnosticsRedactor {
                         next[k] = redactionMarker
                     }
                 } else {
-                    next[k] = scrubJSONObject(v)
+                    next[k] = scrubJSONObject(v, using: rules)
                 }
             }
             return next
         }
         if let array = value as? [Any] {
-            return array.map { scrubJSONObject($0) }
+            return array.map { scrubJSONObject($0, using: rules) }
+        }
+        if let leafString = value as? String {
+            return applyRegexRules(leafString, using: rules)
         }
         return value
     }
 
-    private static func structuredJSONContainsUnredactedSecret(_ rawText: String) -> Bool {
+    private static func structuredJSONContainsUnredactedSecret(
+        _ rawText: String,
+        using patterns: [CompiledResidualPattern]
+    ) -> Bool {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
             || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
@@ -404,10 +438,14 @@ public enum DiagnosticsRedactor {
               let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
             return false
         }
-        return jsonObjectHasUnredactedSensitiveValue(parsed)
+        return jsonObjectHasUnredactedSensitiveValue(parsed, using: patterns)
     }
 
-    private static func jsonObjectHasUnredactedSensitiveValue(_ value: Any) -> Bool {
+    /// Validates both sensitive keys AND decoded string leaves against residual secret patterns.
+    private static func jsonObjectHasUnredactedSensitiveValue(
+        _ value: Any,
+        using patterns: [CompiledResidualPattern]
+    ) -> Bool {
         if let dict = value as? [String: Any] {
             for (k, v) in dict {
                 if isSensitiveKey(k) {
@@ -418,14 +456,17 @@ public enum DiagnosticsRedactor {
                     }
                     return true
                 }
-                if jsonObjectHasUnredactedSensitiveValue(v) {
+                if jsonObjectHasUnredactedSensitiveValue(v, using: patterns) {
                     return true
                 }
             }
             return false
         }
         if let array = value as? [Any] {
-            return array.contains(where: jsonObjectHasUnredactedSensitiveValue)
+            return array.contains(where: { jsonObjectHasUnredactedSensitiveValue($0, using: patterns) })
+        }
+        if let leafString = value as? String {
+            return matchesAnyResidualPattern(leafString, using: patterns)
         }
         return false
     }

@@ -28,6 +28,7 @@ public final class FleetControlViewModel {
 
     private var loadGeneration: UInt64 = 0
     private var armedConfirmationToken: UUID?
+    private var claimedExecutionToken: UUID?
 
     public init(service: any FleetControlServiceProtocol) {
         self.service = service
@@ -126,6 +127,7 @@ public final class FleetControlViewModel {
               let agent = snapshot?.agents.first(where: { $0.id == agentID }),
               !agent.isPaused else { return }
         actionErrorMessage = nil
+        claimedExecutionToken = nil
         armedConfirmationToken = UUID()
         pendingConfirmation = .drainAgent(
             agentID: agent.id,
@@ -198,6 +200,7 @@ public final class FleetControlViewModel {
             return
         }
         actionErrorMessage = nil
+        claimedExecutionToken = nil
         armedConfirmationToken = UUID()
         pendingConfirmation = .triggerRoutineNow(
             routineID: routine.id,
@@ -227,12 +230,15 @@ public final class FleetControlViewModel {
         }
         pendingConfirmation = nil
         armedConfirmationToken = nil
+        claimedExecutionToken = token
         return ClaimedFleetConfirmation(token: token, confirmation: active)
     }
 
-    /// Executes a synchronously claimed single-use confirmation ticket after revalidating target state.
+    /// Executes a synchronously claimed single-use confirmation ticket after consuming the
+    /// ViewModel-owned `claimedExecutionToken` and revalidating target state.
     public func executeClaimedConfirmation(_ claimed: ClaimedFleetConfirmation) async {
-        guard busyItemID == nil else { return }
+        guard busyItemID == nil, claimedExecutionToken == claimed.token else { return }
+        claimedExecutionToken = nil
         switch claimed.confirmation {
         case .triggerRoutineNow(let routineID, let name, _, _):
             guard let routine = snapshot?.routines.first(where: { $0.id == routineID }) else { return }

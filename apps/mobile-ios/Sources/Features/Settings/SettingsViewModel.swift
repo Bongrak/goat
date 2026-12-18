@@ -33,6 +33,10 @@ public final class SettingsViewModel {
 
     /// Active single-use token for `pendingConfirmation`; cleared immediately on cancel or claim.
     private var armedConfirmationToken: UUID?
+    /// Single-use execution token owned by this ViewModel; consumed immediately when execution begins.
+    private var claimedExecutionToken: UUID?
+    /// Retains the most recent loaded snapshot so pull-to-refresh never drops concurrent mutations.
+    private var lastLoadedSnapshot: SettingsSnapshot?
 
     public init(
         service: any SettingsServiceProtocol,
@@ -50,7 +54,9 @@ public final class SettingsViewModel {
     public func load(preserveBanner: Bool = false) async {
         stateRevision &+= 1
         let rev = stateRevision
-        loadState = .loading
+        if lastLoadedSnapshot == nil {
+            loadState = .loading
+        }
         actionErrorMessage = nil
         if !preserveBanner {
             statusBannerMessage = nil
@@ -58,10 +64,15 @@ public final class SettingsViewModel {
         do {
             let loaded = try await service.loadSettings()
             guard rev == stateRevision else { return }
+            lastLoadedSnapshot = loaded
             loadState = .loaded(loaded)
         } catch {
             guard rev == stateRevision else { return }
-            loadState = .failed(error.localizedDescription)
+            if lastLoadedSnapshot == nil {
+                loadState = .failed(error.localizedDescription)
+            } else {
+                actionErrorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -234,6 +245,7 @@ public final class SettingsViewModel {
         guard let current = snapshot?.protectedApps.first(where: { $0.id == appID }),
               current.isProtected else { return }
         actionErrorMessage = nil
+        claimedExecutionToken = nil
         armedConfirmationToken = UUID()
         pendingConfirmation = .unshieldProtectedApp(
             appID: current.id,
@@ -245,6 +257,7 @@ public final class SettingsViewModel {
     public func requestSignOutConfirmation() {
         guard case .signedIn(_, let email, _, _) = snapshot?.account else { return }
         actionErrorMessage = nil
+        claimedExecutionToken = nil
         armedConfirmationToken = UUID()
         pendingConfirmation = .signOut(email: email)
     }
@@ -270,12 +283,15 @@ public final class SettingsViewModel {
         }
         pendingConfirmation = nil
         armedConfirmationToken = nil
+        claimedExecutionToken = token
         return ClaimedSettingsConfirmation(token: token, confirmation: active)
     }
 
     /// Executes a synchronously claimed single-use confirmation ticket.
+    /// Consumes the ViewModel-owned `claimedExecutionToken` immediately so a ticket can NEVER execute twice.
     public func executeClaimedConfirmation(_ claimed: ClaimedSettingsConfirmation) async {
-        guard !isMutating else { return }
+        guard !isMutating, claimedExecutionToken == claimed.token else { return }
+        claimedExecutionToken = nil
         switch claimed.confirmation {
         case .signOut:
             guard snapshot?.account.isSignedIn == true else { return }
@@ -370,18 +386,28 @@ public final class SettingsViewModel {
     }
 
     /// Applies the full snapshot if no newer mutation landed in between; otherwise merges only
-    /// the updated field onto the newer snapshot so delayed responses never clobber newer state.
+    /// the updated field onto the newer snapshot (falling back to `lastLoadedSnapshot` or `updated`
+    /// so an overlapping refresh can NEVER drop a successful mutation).
     private func applyFieldScopedSnapshot(
         _ updated: SettingsSnapshot,
         startedAtRevision rev: UInt64,
         merge: (SettingsSnapshot) -> SettingsSnapshot
     ) {
-        if rev == stateRevision {
-            stateRevision &+= 1
+        stateRevision &+= 1
+        if rev == stateRevision - 1 {
+            lastLoadedSnapshot = updated
             loadState = .loaded(updated)
         } else if case .loaded(let current) = loadState {
-            stateRevision &+= 1
-            loadState = .loaded(merge(current))
+            let merged = merge(current)
+            lastLoadedSnapshot = merged
+            loadState = .loaded(merged)
+        } else if let cached = lastLoadedSnapshot {
+            let merged = merge(cached)
+            lastLoadedSnapshot = merged
+            loadState = .loaded(merged)
+        } else {
+            lastLoadedSnapshot = updated
+            loadState = .loaded(updated)
         }
     }
 }

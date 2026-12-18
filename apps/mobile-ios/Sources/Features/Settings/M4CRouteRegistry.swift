@@ -36,6 +36,12 @@ public enum M4CRoute: String, CaseIterable, Identifiable, Sendable, Equatable, H
     }
 }
 
+/// Optional explicit stable identity protocol for value-type services or authorizers
+/// (especially closure-backed configurations) mounted inside `M4CServiceContainer`.
+public protocol M4CRouteIdentityProviding: Sendable {
+    var m4cRouteIdentity: String { get }
+}
+
 /// Aggregated service container passed into `M4CScreenFactory` with fail-closed cutover helper.
 public struct M4CServiceContainer: Sendable {
     public let settings: any SettingsServiceProtocol
@@ -45,6 +51,8 @@ public struct M4CServiceContainer: Sendable {
     public let diagnostics: any DiagnosticsServiceProtocol
     public let biometricAuthorizer: any BiometricApprovalAuthorizer
     public let identity: GoatAppIdentity
+    public let configurationID: String?
+    private let instanceNonce: UUID
 
     public init(
         settings: any SettingsServiceProtocol,
@@ -53,7 +61,8 @@ public struct M4CServiceContainer: Sendable {
         notifications: any NotificationsServiceProtocol,
         diagnostics: any DiagnosticsServiceProtocol,
         biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
-        identity: GoatAppIdentity = .preview
+        identity: GoatAppIdentity = .preview,
+        configurationID: String? = nil
     ) {
         self.settings = settings
         self.machines = machines
@@ -62,6 +71,8 @@ public struct M4CServiceContainer: Sendable {
         self.diagnostics = diagnostics
         self.biometricAuthorizer = biometricAuthorizer
         self.identity = identity
+        self.configurationID = configurationID
+        self.instanceNonce = UUID()
     }
 
     /// Honest fail-closed default before M1-INT UniFFI native bindings are linked.
@@ -118,40 +129,41 @@ public struct M4CServiceContainer: Sendable {
             identity.keychainAccessGroup,
             identity.appGroupIdentifier,
             identity.penChannel.rawValue,
+            configurationID ?? "",
         ].joined(separator: "|")
         switch route {
         case .settings:
             return M4CRouteServiceIdentityKey(
                 route: route,
-                primaryService: M4CServiceInstanceFingerprint(settings),
-                secondaryService: M4CServiceInstanceFingerprint(biometricAuthorizer),
+                primaryService: M4CServiceInstanceFingerprint(settings, fallbackNonce: instanceNonce),
+                secondaryService: M4CServiceInstanceFingerprint(biometricAuthorizer, fallbackNonce: instanceNonce),
                 identityFingerprint: identityFingerprint
             )
         case .machines:
             return M4CRouteServiceIdentityKey(
                 route: route,
-                primaryService: M4CServiceInstanceFingerprint(machines),
+                primaryService: M4CServiceInstanceFingerprint(machines, fallbackNonce: instanceNonce),
                 secondaryService: nil,
                 identityFingerprint: identityFingerprint
             )
         case .fleetControl:
             return M4CRouteServiceIdentityKey(
                 route: route,
-                primaryService: M4CServiceInstanceFingerprint(fleetControl),
+                primaryService: M4CServiceInstanceFingerprint(fleetControl, fallbackNonce: instanceNonce),
                 secondaryService: nil,
                 identityFingerprint: identityFingerprint
             )
         case .notifications:
             return M4CRouteServiceIdentityKey(
                 route: route,
-                primaryService: M4CServiceInstanceFingerprint(notifications),
+                primaryService: M4CServiceInstanceFingerprint(notifications, fallbackNonce: instanceNonce),
                 secondaryService: nil,
                 identityFingerprint: identityFingerprint
             )
         case .diagnostics:
             return M4CRouteServiceIdentityKey(
                 route: route,
-                primaryService: M4CServiceInstanceFingerprint(diagnostics),
+                primaryService: M4CServiceInstanceFingerprint(diagnostics, fallbackNonce: instanceNonce),
                 secondaryService: nil,
                 identityFingerprint: identityFingerprint
             )
@@ -162,18 +174,57 @@ public struct M4CServiceContainer: Sendable {
 internal struct M4CServiceInstanceFingerprint: Hashable, Sendable {
     let typeName: String
     let objectID: ObjectIdentifier?
+    let explicitIdentity: String?
     let valueSignature: String?
+    let opaqueClosureNonce: UUID?
 
-    init(_ value: Any) {
+    init(_ value: Any, fallbackNonce: UUID) {
         let runtimeType = type(of: value)
         self.typeName = String(reflecting: runtimeType)
-        if runtimeType is AnyClass {
-            self.objectID = ObjectIdentifier(value as AnyObject)
+        if let explicit = value as? any M4CRouteIdentityProviding {
+            self.objectID = nil
+            self.explicitIdentity = explicit.m4cRouteIdentity
             self.valueSignature = nil
+            self.opaqueClosureNonce = nil
+        } else if runtimeType is AnyClass {
+            self.objectID = ObjectIdentifier(value as AnyObject)
+            self.explicitIdentity = nil
+            self.valueSignature = nil
+            self.opaqueClosureNonce = nil
+        } else if Self.containsOpaqueClosure(value) {
+            // Fail safe: closure-backed value types without explicit M4CRouteIdentityProviding
+            // cannot be compared reliably via reflection, so treat each container instance as distinct.
+            self.objectID = nil
+            self.explicitIdentity = nil
+            self.valueSignature = nil
+            self.opaqueClosureNonce = fallbackNonce
         } else {
             self.objectID = nil
+            self.explicitIdentity = nil
             self.valueSignature = String(reflecting: value)
+            self.opaqueClosureNonce = nil
         }
+    }
+
+    private static func containsOpaqueClosure(_ value: Any, depth: Int = 0) -> Bool {
+        guard depth < 6 else { return true }
+        let typeDescription = String(describing: type(of: value))
+        if typeDescription.contains("->") {
+            return true
+        }
+        let mirror = Mirror(reflecting: value)
+        for child in mirror.children {
+            let childTypeDesc = String(describing: type(of: child.value))
+            if childTypeDesc.contains("->") {
+                return true
+            }
+            if !(type(of: child.value) is AnyClass) && !Mirror(reflecting: child.value).children.isEmpty {
+                if containsOpaqueClosure(child.value, depth: depth + 1) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 }
 

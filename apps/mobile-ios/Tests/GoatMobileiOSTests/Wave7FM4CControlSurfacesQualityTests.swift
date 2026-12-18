@@ -7,15 +7,58 @@ private struct Wave7FStubBiometricAuthorizer: BiometricApprovalAuthorizer {
     func authorizeApproval(reason: String) async -> BiometricAuthorizationOutcome { outcome }
 }
 
+private struct ClosureBackedBiometricAuthorizer: BiometricApprovalAuthorizer {
+    let handler: @Sendable (String) async -> BiometricAuthorizationOutcome
+    func authorizeApproval(reason: String) async -> BiometricAuthorizationOutcome {
+        await handler(reason)
+    }
+}
+
+private struct ExplicitIdentityClosureAuthorizer: BiometricApprovalAuthorizer, M4CRouteIdentityProviding {
+    let m4cRouteIdentity: String
+    let handler: @Sendable (String) async -> BiometricAuthorizationOutcome
+    func authorizeApproval(reason: String) async -> BiometricAuthorizationOutcome {
+        await handler(reason)
+    }
+}
+
 /// Controllable Settings service allowing deterministic out-of-order response interleaving in tests.
 private final class InterleavedSettingsService: SettingsServiceProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var snapshot: SettingsSnapshot
     private var appearanceContinuation: CheckedContinuation<SettingsSnapshot, any Error>?
     private var appearanceStartedContinuation: CheckedContinuation<Void, Never>?
+    private var loadContinuation: CheckedContinuation<SettingsSnapshot, any Error>?
+    private var loadStartedContinuation: CheckedContinuation<Void, Never>?
+    private var delayNextLoad: Bool = false
 
     init(snapshot: SettingsSnapshot = PreviewSettingsService.defaultSnapshot) {
         self.snapshot = snapshot
+    }
+
+    func armDelayedLoad() {
+        lock.withLock { delayNextLoad = true }
+    }
+
+    func waitForLoadToStart() async {
+        await withCheckedContinuation { continuation in
+            lock.withLock {
+                if loadContinuation != nil {
+                    continuation.resume()
+                } else {
+                    loadStartedContinuation = continuation
+                }
+            }
+        }
+    }
+
+    func completeLoad(with staleSnapshot: SettingsSnapshot) {
+        let cont = lock.withLock { () -> CheckedContinuation<SettingsSnapshot, any Error>? in
+            let c = loadContinuation
+            loadContinuation = nil
+            return c
+        }
+        cont?.resume(returning: staleSnapshot)
     }
 
     func waitForAppearanceCallToStart() async {
@@ -39,7 +82,25 @@ private final class InterleavedSettingsService: SettingsServiceProtocol, @unchec
         cont?.resume(returning: staleSnapshot)
     }
 
-    func loadSettings() async throws -> SettingsSnapshot { lock.withLock { snapshot } }
+    func loadSettings() async throws -> SettingsSnapshot {
+        let shouldDelay = lock.withLock { () -> Bool in
+            let flag = delayNextLoad
+            delayNextLoad = false
+            return flag
+        }
+        if shouldDelay {
+            return try await withCheckedThrowingContinuation { continuation in
+                let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                    loadContinuation = continuation
+                    let w = loadStartedContinuation
+                    loadStartedContinuation = nil
+                    return w
+                }
+                waiter?.resume()
+            }
+        }
+        return lock.withLock { snapshot }
+    }
 
     func updateAppearance(_ preference: AppearancePreference) async throws -> SettingsSnapshot {
         try await withCheckedThrowingContinuation { continuation in
@@ -185,14 +246,25 @@ final class Wave7FM4CControlSurfacesQualityTests: XCTestCase {
         XCTAssertFalse(DiagnosticsRedactor.containsResidualSecret(scrubbedJSON))
         XCTAssertEqual(DiagnosticsRedactor.redact(scrubbedJSON), scrubbedJSON)
 
-        // Mixed log line containing embedded escaped JSON string
-        let embeddedLine = #"event payload={"secret":"first\"second_leaked","token":"tok\"tail_leaked"} status_code=200"#
+        // Mixed log line containing embedded escaped JSON string + benign HTTP status code
+        let embeddedLine = #"event payload={"secret":"first\"second_leaked","token":"tok\"tail_leaked"} HTTP status code: 404 status_code=200"#
         let scrubbedLine = try DiagnosticsRedactor.safeRedactedExport(embeddedLine)
         XCTAssertFalse(scrubbedLine.contains("second_leaked"))
         XCTAssertFalse(scrubbedLine.contains("tail_leaked"))
+        XCTAssertTrue(scrubbedLine.contains("HTTP status code: 404"))
         XCTAssertTrue(scrubbedLine.contains("status_code=200"))
         XCTAssertFalse(DiagnosticsRedactor.containsResidualSecret(scrubbedLine))
         XCTAssertEqual(DiagnosticsRedactor.redact(scrubbedLine), scrubbedLine)
+
+        // JSON with non-sensitive keys whose decoded string leaves contain URL userinfo / auth headers
+        let leafJSON = #"{"url":"https://leaf_secret_token@relay.goat.si/ws","note":"Authorization: Token leaf_tok_99","safe":"ok"}"#
+        XCTAssertTrue(DiagnosticsRedactor.containsResidualSecret(leafJSON))
+        let scrubbedLeafJSON = try DiagnosticsRedactor.safeRedactedExport(leafJSON)
+        XCTAssertFalse(scrubbedLeafJSON.contains("leaf_secret_token"))
+        XCTAssertFalse(scrubbedLeafJSON.contains("leaf_tok_99"))
+        XCTAssertTrue(scrubbedLeafJSON.contains("https://[REDACTED]@relay.goat.si/ws"))
+        XCTAssertFalse(DiagnosticsRedactor.containsResidualSecret(scrubbedLeafJSON))
+        XCTAssertEqual(DiagnosticsRedactor.redact(scrubbedLeafJSON), scrubbedLeafJSON)
     }
 
     func testDiagnosticsRedactorScrubsSingleTokenURLUserinfo() throws {
@@ -449,6 +521,13 @@ final class Wave7FM4CControlSurfacesQualityTests: XCTestCase {
             authorizedVM.snapshot?.protectedApps.first(where: { $0.id == "app-banking" })?.isProtected,
             true
         )
+
+        // P0-2: Re-executing the already-consumed claimed ticket MUST be rejected (strict single-use!)
+        await authorizedVM.executeClaimedConfirmation(claimed)
+        XCTAssertEqual(
+            authorizedVM.snapshot?.protectedApps.first(where: { $0.id == "app-banking" })?.isProtected,
+            true
+        )
     }
 
     // MARK: - P0-2, P0-3, P0-4: FleetControl Run Now & Active-Agent Drain Confirmation
@@ -531,6 +610,13 @@ final class Wave7FM4CControlSurfacesQualityTests: XCTestCase {
             .running
         )
 
+        // P0-2: Re-executing the already-consumed claimedDrain ticket MUST be rejected (strict single-use!)
+        await vm.executeClaimedConfirmation(claimedDrain)
+        XCTAssertEqual(
+            vm.snapshot?.agents.first(where: { $0.id == "bot-goat-lead" })?.status,
+            .running
+        )
+
         // Idle agent (0 active runs) pauses immediately without requiring Drain confirmation
         await vm.toggleAgentPaused(agentID: "bot-docs-sync")
         XCTAssertNil(vm.pendingConfirmation)
@@ -569,6 +655,20 @@ final class Wave7FM4CControlSurfacesQualityTests: XCTestCase {
 
         // Both mutations must be preserved: appearance is .dark AND protectedAppCount stayed 4!
         XCTAssertEqual(vm.snapshot?.appearance, .dark)
+        XCTAssertEqual(vm.snapshot?.protectedAppCount, 4)
+
+        // P1-2: Refresh interleaved with a protection mutation must NOT drop or revert the write
+        let staleBeforeRefresh = try! XCTUnwrap(vm.snapshot)
+        interleaved.armDelayedLoad()
+        let refreshTask = Task { await vm.load() }
+        await interleaved.waitForLoadToStart()
+
+        await vm.setQuietHoursEnabled(true)
+        XCTAssertEqual(vm.snapshot?.quietHoursEnabled, true)
+
+        interleaved.completeLoad(with: staleBeforeRefresh.updating(quietHoursEnabled: false))
+        await refreshTask.value
+        XCTAssertEqual(vm.snapshot?.quietHoursEnabled, true)
         XCTAssertEqual(vm.snapshot?.protectedAppCount, 4)
     }
 
@@ -700,6 +800,67 @@ final class Wave7FM4CControlSurfacesQualityTests: XCTestCase {
             XCTAssertNotEqual(container1.serviceIdentityKey(for: route), container2.serviceIdentityKey(for: route))
             XCTAssertNotEqual(container1.serviceIdentityKey(for: route), unconfigured.serviceIdentityKey(for: route))
         }
+
+        // P1-1: Closure-backed value authorizers without explicit identity MUST NOT collide
+        let closureA = M4CServiceContainer(
+            settings: sharedSettings,
+            machines: sharedMachines,
+            fleetControl: sharedFleet,
+            notifications: sharedNotifications,
+            diagnostics: sharedDiagnostics,
+            biometricAuthorizer: ClosureBackedBiometricAuthorizer { _ in .authorized },
+            identity: .preview
+        )
+        let closureB = M4CServiceContainer(
+            settings: sharedSettings,
+            machines: sharedMachines,
+            fleetControl: sharedFleet,
+            notifications: sharedNotifications,
+            diagnostics: sharedDiagnostics,
+            biometricAuthorizer: ClosureBackedBiometricAuthorizer { _ in .denied("no") },
+            identity: .preview
+        )
+        XCTAssertNotEqual(
+            closureA.serviceIdentityKey(for: .settings),
+            closureB.serviceIdentityKey(for: .settings)
+        )
+
+        // Closure-backed authorizers conforming to M4CRouteIdentityProviding share key when ID matches
+        let explicitA1 = M4CServiceContainer(
+            settings: sharedSettings,
+            machines: sharedMachines,
+            fleetControl: sharedFleet,
+            notifications: sharedNotifications,
+            diagnostics: sharedDiagnostics,
+            biometricAuthorizer: ExplicitIdentityClosureAuthorizer(m4cRouteIdentity: "bio-v1") { _ in .authorized },
+            identity: .preview
+        )
+        let explicitA2 = M4CServiceContainer(
+            settings: sharedSettings,
+            machines: sharedMachines,
+            fleetControl: sharedFleet,
+            notifications: sharedNotifications,
+            diagnostics: sharedDiagnostics,
+            biometricAuthorizer: ExplicitIdentityClosureAuthorizer(m4cRouteIdentity: "bio-v1") { _ in .authorized },
+            identity: .preview
+        )
+        let explicitB = M4CServiceContainer(
+            settings: sharedSettings,
+            machines: sharedMachines,
+            fleetControl: sharedFleet,
+            notifications: sharedNotifications,
+            diagnostics: sharedDiagnostics,
+            biometricAuthorizer: ExplicitIdentityClosureAuthorizer(m4cRouteIdentity: "bio-v2") { _ in .denied("no") },
+            identity: .preview
+        )
+        XCTAssertEqual(
+            explicitA1.serviceIdentityKey(for: .settings),
+            explicitA2.serviceIdentityKey(for: .settings)
+        )
+        XCTAssertNotEqual(
+            explicitA1.serviceIdentityKey(for: .settings),
+            explicitB.serviceIdentityKey(for: .settings)
+        )
     }
 
     // MARK: - P3-1: Strengthened Concurrent PreviewService Assertions
