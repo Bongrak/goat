@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// M4-C Settings surface covering Appearance, Notification Preferences, Privacy & Security
-/// (`showAgentCursor`, biometric lock, biometric-gated protected apps), and Account sign-out/sign-in.
+/// Native iOS Settings surface matching RN inset-grouped `24pt` section chrome on the
+/// `#F1F2F4` / `#0B0B0D` sheet floor with Appearance, Notifications, Privacy & Security, and Account.
 public struct SettingsScreenView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: SettingsViewModel
     public let onNavigateBack: (() -> Void)?
     public let onAppearanceApplied: ((AppearancePreference) -> Void)?
+
+    @ScaledMetric(relativeTo: .subheadline) private var bannerFontSize: CGFloat = RNInsetGroupedMetrics.rowSubtitleFontSize
 
     public init(
         viewModel: SettingsViewModel,
@@ -19,12 +21,19 @@ public struct SettingsScreenView: View {
     }
 
     public var body: some View {
+        let chrome = RNInsetGroupedPalette.resolved(for: palette)
         VStack(spacing: 0) {
-            headerBar
-            Divider().overlay(palette.border.color)
-            contentBody
+            RNInsetGroupedHeaderBar(
+                chrome: chrome,
+                title: "Settings",
+                refreshAccessibilityLabel: "Refresh settings",
+                onNavigateBack: onNavigateBack,
+                onRefresh: { Task { await viewModel.load() } }
+            )
+            contentBody(chrome: chrome)
         }
-        .background(palette.screen.color)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(chrome.sheetFloor.color)
         .task {
             if case .idle = viewModel.loadState {
                 await viewModel.load()
@@ -53,131 +62,144 @@ public struct SettingsScreenView: View {
         }
     }
 
-    private var headerBar: some View {
-        HStack(spacing: 8) {
-            if let onNavigateBack {
-                Button(action: onNavigateBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(palette.icon.color)
-                        .goatMinTouchTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Back")
-            }
-            Text("Settings")
-                .font(.headline)
-                .foregroundStyle(palette.foreground.color)
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button {
-                Task { await viewModel.load() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(palette.icon.color)
-                    .goatMinTouchTarget()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Refresh settings")
-        }
-        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .frame(minHeight: GoatTokens.Layout.workspaceHeaderHeight)
-    }
-
     @ViewBuilder
-    private var contentBody: some View {
+    private func contentBody(chrome: RNInsetGroupedPalette) -> some View {
         switch viewModel.loadState {
         case .idle, .loading:
             GoatLoadingSkeletonView(label: "Loading settings", rowCount: 4)
+                .background(chrome.sheetFloor.color)
         case .failed(let message):
             GoatErrorStateView(
                 title: "Could not load settings",
-                message: message,
+                message: DiagnosticsDisplayCopy.sanitizeUserFacingText(message),
                 onRetry: { Task { await viewModel.load() } }
             )
+            .background(chrome.sheetFloor.color)
         case .loaded(let snapshot):
             ScrollView {
-                VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
-                    if snapshot.isOffline {
-                        offlineBanner
-                    }
-                    if let error = viewModel.actionErrorMessage {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(palette.danger.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if let banner = viewModel.statusBannerMessage {
-                        Text(banner)
-                            .font(.footnote)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    SettingsAppearanceCard(selected: snapshot.appearance) { pref in
-                        Task {
-                            if let saved = await viewModel.updateAppearance(pref) {
-                                onAppearanceApplied?(saved)
-                            }
-                        }
-                    }
-
-                    SettingsNotificationPrefsCard(
-                        snapshot: snapshot,
-                        onTogglePush: { enabled in
-                            Task { await viewModel.setPushNotificationsEnabled(enabled) }
-                        },
-                        onToggleQuietHours: { enabled in
-                            Task { await viewModel.setQuietHoursEnabled(enabled) }
-                        },
-                        onSelectPrivacy: { mode in
-                            Task { await viewModel.updateNotificationPrivacy(mode) }
-                        }
-                    )
-
-                    SettingsPrivacySecurityCard(
-                        snapshot: snapshot,
-                        isBusy: viewModel.isMutating,
-                        onToggleAgentCursor: { enabled in
-                            Task { await viewModel.setShowAgentCursor(enabled) }
-                        },
-                        onToggleBiometricLock: { enabled in
-                            Task { await viewModel.setRequireBiometricLock(enabled) }
-                        },
-                        onToggleProtectedApp: { appID in
-                            Task { await viewModel.toggleProtectedApp(appID: appID) }
-                        }
-                    )
-
-                    SettingsAccountCard(
-                        account: snapshot.account,
-                        isBusy: viewModel.isMutating,
-                        onRequestSignOut: { viewModel.requestSignOutConfirmation() },
-                        onSignBackIn: { Task { await viewModel.signBackIn() } }
-                    )
-                }
-                .padding(GoatTokens.Layout.screenHorizontalPadding)
+                loadedSectionsContent(snapshot: snapshot, chrome: chrome)
             }
+            .background(chrome.sheetFloor.color)
             .refreshable {
                 await viewModel.load()
             }
         }
     }
 
-    private var offlineBanner: some View {
-        HStack(spacing: 8) {
+    @ViewBuilder
+    internal func loadedSectionsContent(
+        snapshot: SettingsSnapshot,
+        chrome: RNInsetGroupedPalette
+    ) -> some View {
+        VStack(alignment: .leading, spacing: RNInsetGroupedMetrics.sectionSpacing) {
+            if snapshot.isOffline {
+                offlineBanner(chrome: chrome)
+            }
+            if let error = viewModel.actionErrorMessage {
+                Text(DiagnosticsDisplayCopy.sanitizeUserFacingText(error))
+                    .font(.system(size: bannerFontSize, weight: .regular))
+                    .foregroundStyle(chrome.dangerInk.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, RNInsetGroupedMetrics.sectionHeaderHorizontalPadding)
+            } else if let banner = viewModel.statusBannerMessage {
+                Text(DiagnosticsDisplayCopy.sanitizeUserFacingText(banner))
+                    .font(.system(size: bannerFontSize, weight: .regular))
+                    .foregroundStyle(chrome.foregroundMuted.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, RNInsetGroupedMetrics.sectionHeaderHorizontalPadding)
+            }
+
+            SettingsAppearanceCard(selected: snapshot.appearance) { pref in
+                Task {
+                    if let saved = await viewModel.updateAppearance(pref) {
+                        onAppearanceApplied?(saved)
+                    }
+                }
+            }
+
+            SettingsNotificationPrefsCard(
+                snapshot: snapshot,
+                onTogglePush: { enabled in
+                    Task { await viewModel.setPushNotificationsEnabled(enabled) }
+                },
+                onToggleQuietHours: { enabled in
+                    Task { await viewModel.setQuietHoursEnabled(enabled) }
+                },
+                onSelectPrivacy: { mode in
+                    Task { await viewModel.updateNotificationPrivacy(mode) }
+                }
+            )
+
+            SettingsPrivacySecurityCard(
+                snapshot: snapshot,
+                isBusy: viewModel.isMutating,
+                onToggleAgentCursor: { enabled in
+                    Task { await viewModel.setShowAgentCursor(enabled) }
+                },
+                onToggleBiometricLock: { enabled in
+                    Task { await viewModel.setRequireBiometricLock(enabled) }
+                },
+                onToggleProtectedApp: { appID in
+                    Task { await viewModel.toggleProtectedApp(appID: appID) }
+                }
+            )
+
+            SettingsAccountCard(
+                account: snapshot.account,
+                isBusy: viewModel.isMutating,
+                onRequestSignOut: { viewModel.requestSignOutConfirmation() },
+                onSignBackIn: { Task { await viewModel.signBackIn() } }
+            )
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 28)
+    }
+
+    /// Non-scrolling composite of the exact header + loaded sections for headless `ImageRenderer` snapshot proof.
+    @ViewBuilder
+    internal func snapshotRenderableView(
+        for snapshot: SettingsSnapshot,
+        palette resolvedPalette: GoatColorPalette
+    ) -> some View {
+        let chrome = RNInsetGroupedPalette.resolved(for: resolvedPalette)
+        VStack(spacing: 0) {
+            RNInsetGroupedHeaderBar(
+                chrome: chrome,
+                title: "Settings",
+                refreshAccessibilityLabel: "Refresh settings",
+                onNavigateBack: onNavigateBack,
+                onRefresh: { Task { await viewModel.load() } }
+            )
+            loadedSectionsContent(snapshot: snapshot, chrome: chrome)
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+        .background(chrome.sheetFloor.color)
+        .environment(\.goatPalette, resolvedPalette)
+    }
+
+    private func offlineBanner(chrome: RNInsetGroupedPalette) -> some View {
+        HStack(spacing: 12) {
             Image(systemName: "wifi.slash")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(palette.warning.color)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(chrome.warningInk.color)
+                .frame(width: RNInsetGroupedMetrics.rowIconLeadingWidth)
                 .accessibilityHidden(true)
             Text("Offline mode — changes apply locally and sync once a host reconnects.")
-                .font(.footnote)
-                .foregroundStyle(palette.foreground.color)
+                .font(.system(size: bannerFontSize, weight: .regular))
+                .foregroundStyle(chrome.foreground.color)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer()
+            Spacer(minLength: 8)
         }
-        .padding(12)
-        .goatCardStyle(palette)
+        .padding(.horizontal, RNInsetGroupedMetrics.rowHorizontalPadding)
+        .padding(.vertical, 14)
+        .background(chrome.groupedSection.color)
+        .clipShape(
+            RoundedRectangle(
+                cornerRadius: RNInsetGroupedMetrics.sectionCornerRadius,
+                style: .continuous
+            )
+        )
+        .padding(.horizontal, RNInsetGroupedMetrics.sectionHorizontalInset)
         .accessibilityElement(children: .combine)
     }
 }
