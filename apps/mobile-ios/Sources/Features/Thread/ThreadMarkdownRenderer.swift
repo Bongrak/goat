@@ -24,6 +24,113 @@ public enum ThreadOpenURLResolution: Sendable, Equatable {
     case discarded
 }
 
+/// RN-Exact 1:1 Recessed Precision feed tokens, typography, and geometry (`RN-Parity-Spec-2` §1.2–§1.5),
+/// matching `apps/mobile/src/lib/mobileThemePaletteColors.ts` and `GoatThreadFeedCore` (`FeedCells.swift`,
+/// `FeedTheme.swift`, `FeedMarkdownView.swift`) without modifying `GoatTokens.swift`.
+public enum ThreadRNFeedStyle {
+    // MARK: - Geometry & Radii (1:1 RN FeedCells / FeedMarkdownView / PendingApprovalCard / PendingUserInputCard)
+
+    public static let showsTopAuthorHeaderRow: Bool = false
+    public static let userBubbleMaxWidthFraction: CGFloat = 0.82
+    public static let userBubbleFallbackMaxWidth: CGFloat = 320
+    public static let userBubbleCornerRadius: CGFloat = 18
+    public static let userBubbleBorderWidth: CGFloat = 0
+    public static let userBubbleHorizontalPadding: CGFloat = 14
+    public static let userBubbleVerticalPadding: CGFloat = 10
+
+    public static let messageFooterHeight: CGFloat = 30
+    public static let messageFooterIconSize: CGFloat = 13
+    public static let messageFooterTimestampSize: CGFloat = 12
+
+    public static let codeBlockCornerRadius: CGFloat = 10
+    public static let blockquoteCornerRadius: CGFloat = 8
+    public static let blockquoteVerticalPadding: CGFloat = 8
+    public static let blockquoteHorizontalPadding: CGFloat = 10
+    public static let blockquoteBorderWidth: CGFloat = 1
+
+    public static let decisionCardCornerRadius: CGFloat = 20
+    public static let decisionControlCornerRadius: CGFloat = 16
+    public static let toolCardCornerRadius: CGFloat = 12
+    public static let diffCardCornerRadius: CGFloat = 12
+
+    // MARK: - Typography (1:1 RN FeedTheme: body 16/23, headings [21, 19, 17, 15, 15, 15] bold, code 13/19)
+
+    public static let bodyFontSize: CGFloat = 16
+    public static let bodyLineHeight: CGFloat = 23
+    /// SF Pro 16pt natural line height is ~19pt; +4pt lineSpacing yields ~23pt optical line height.
+    public static let bodyLineSpacing: CGFloat = 4
+
+    public static let codeFontSize: CGFloat = 13
+    public static let codeLineHeight: CGFloat = 19
+    /// SF Mono 13pt natural line height is ~15.5pt; +3.5pt lineSpacing yields ~19pt optical line height.
+    public static let codeLineSpacing: CGFloat = 3.5
+
+    public static let headingFontSizes: [CGFloat] = [21, 19, 17, 15, 15, 15]
+
+    public static let bodyFont = Font.system(size: bodyFontSize, weight: .regular, design: .default)
+    public static let codeFont = Font.system(size: codeFontSize, weight: .regular, design: .monospaced)
+    public static let inlineCodeFont = Font.system(size: 14.5, weight: .regular, design: .monospaced)
+    public static let footerTimestampFont = Font.system(size: messageFooterTimestampSize, weight: .medium, design: .default)
+    public static let codeHeaderFont = Font.system(size: 12, weight: .medium, design: .default)
+
+    // MARK: - Appearance & RN Exact Colors
+
+    public static func isDark(_ palette: GoatColorPalette) -> Bool {
+        palette.screen.relativeLuminance < 0.18
+    }
+
+    /// `--color-user-bubble`: `#EFF1F5` Light / `#24262C` Dark.
+    public static func userBubble(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x24262C) : GoatHexColor(hex: 0xEFF1F5)
+    }
+
+    /// Subtle inline code tint inside user bubble (high contrast against `#EFF1F5` / `#24262C`).
+    public static func userBubbleInlineCodeBg(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x31343C) : GoatHexColor(hex: 0xE1E4EB)
+    }
+
+    /// `--color-md-code-bg`: `#F5F6F8` Light / `#101114` Dark.
+    public static func mdCodeBg(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x101114) : GoatHexColor(hex: 0xF5F6F8)
+    }
+
+    /// `--color-card-alt`: `#FDFDFE` Light / `#2B2E35` Dark (inline approval & ask cards).
+    public static func cardAlt(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x2B2E35) : GoatHexColor(hex: 0xFDFDFE)
+    }
+
+    /// Borderless recessed input well inside `cardAlt` for custom answer `TextField`.
+    public static func customAnswerInputBg(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x1D1F24) : GoatHexColor(hex: 0xEFF1F5)
+    }
+
+    /// Opaque tonal action surface inside `cardAlt` (`#F3F3F3` Light -> 5.9:1 disabled contrast;
+    /// `#1D1F24` Dark -> 6.5:1 disabled contrast with crisp tonal separation from `#2B2E35` `cardAlt`).
+    public static func cardTonalActionBg(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x1D1F24) : palette.groupedCard
+    }
+
+    /// `--color-md-blockquote-bg`: `#EFF1F5` Light / `#24262C` Dark.
+    public static func blockquoteBg(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x24262C) : GoatHexColor(hex: 0xEFF1F5)
+    }
+
+    /// `--color-md-blockquote-border` / `--color-border`: `#DCDFE5` Light / `#2D3038` Dark.
+    public static func subtleBorder(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x2D3038) : GoatHexColor(hex: 0xDCDFE5)
+    }
+
+    /// Quiet secondary ink for message footers (`>= 4.5:1` WCAG AA on both Light `#FFFFFF` and Dark `#181818`).
+    public static func footerSecondaryInk(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x9BA3B3) : GoatHexColor(hex: 0x555E6B)
+    }
+
+    /// Quiet icon tint for message footer actions (`>= 4.5:1` WCAG AA on Light & Dark canvas).
+    public static func footerIconSubtle(for palette: GoatColorPalette) -> GoatHexColor {
+        isDark(palette) ? GoatHexColor(hex: 0x9BA3B3) : GoatHexColor(hex: 0x555E6B)
+    }
+}
+
 /// Builds styled SwiftUI `AttributedString` values from deterministic `InlineMarkdownParser` spans
 /// with clickable links, `singleTilde: false` strikethrough, inline code wells, and neutral
 /// monochrome `goat-thread://` chips (`INLINE-THREAD-REF-01`, `DESIGN.md §9`).
@@ -37,21 +144,30 @@ public enum ThreadInlineMarkdownRenderer {
     public static func attributedString(
         for source: String,
         palette: GoatColorPalette,
-        baseFont: Font = GoatTokens.Typography.body,
-        baseColor: Color? = nil
+        baseFont: Font = ThreadRNFeedStyle.bodyFont,
+        baseColor: Color? = nil,
+        inlineCodeBackground: Color? = nil
     ) -> AttributedString {
         let spans = InlineMarkdownParser.parseCached(source)
-        return attributedString(from: spans, palette: palette, baseFont: baseFont, baseColor: baseColor)
+        return attributedString(
+            from: spans,
+            palette: palette,
+            baseFont: baseFont,
+            baseColor: baseColor,
+            inlineCodeBackground: inlineCodeBackground
+        )
     }
 
     /// Builds `AttributedString` directly from already-parsed spans so views never parse a block more than once.
     public static func attributedString(
         from spans: [MarkdownInlineSpan],
         palette: GoatColorPalette,
-        baseFont: Font = GoatTokens.Typography.body,
-        baseColor: Color? = nil
+        baseFont: Font = ThreadRNFeedStyle.bodyFont,
+        baseColor: Color? = nil,
+        inlineCodeBackground: Color? = nil
     ) -> AttributedString {
         let resolvedBaseColor = baseColor ?? palette.foreground.color
+        let resolvedCodeBg = inlineCodeBackground ?? ThreadRNFeedStyle.mdCodeBg(for: palette).color
         var result = AttributedString()
 
         for span in spans {
@@ -88,10 +204,10 @@ public enum ThreadInlineMarkdownRenderer {
                 result.append(part)
 
             case .inlineCode(let value):
-                var part = AttributedString(" \(value) ")
-                part.font = GoatTokens.Typography.mono
+                var part = AttributedString(value)
+                part.font = ThreadRNFeedStyle.inlineCodeFont
                 part.foregroundColor = palette.foreground.color
-                part.backgroundColor = palette.groupedCard.color
+                part.backgroundColor = resolvedCodeBg
                 result.append(part)
 
             case .link(let label, let urlString):
@@ -106,7 +222,7 @@ public enum ThreadInlineMarkdownRenderer {
 
             case .threadReference(let label, let urlString):
                 // INLINE-THREAD-REF-01: Neutral monochrome inline chip (never blue underlined link)
-                var part = AttributedString(" \(label) ")
+                var part = AttributedString("\u{00A0}\(label)\u{00A0}")
                 part.font = GoatTokens.Typography.pill
                 part.foregroundColor = palette.foreground.color
                 part.backgroundColor = palette.groupedCard.color
@@ -163,18 +279,15 @@ public enum ThreadInlineMarkdownRenderer {
         return .discarded
     }
 
-    /// Stepped heading font scale above `15pt` body prose (`DESIGN.md §9`, `>= 12pt` hard floor `INV-07`).
+    /// RN-exact heading font size scale `[21, 19, 17, 15, 15, 15]pt` (`FeedTheme.swift`, `RN-Parity-Spec-2` §1.4).
+    public static func headingFontSize(for level: Int) -> CGFloat {
+        let index = max(0, min(ThreadRNFeedStyle.headingFontSizes.count - 1, level - 1))
+        return ThreadRNFeedStyle.headingFontSizes[index]
+    }
+
+    /// Stepped RN-exact heading font scale `[21, 19, 17, 15, 15, 15]pt` bold above `16pt` body prose (`>= 12pt` hard floor `INV-07`).
     public static func headingFont(for level: Int) -> Font {
-        switch level {
-        case 1:
-            return Font.system(size: 20, weight: .semibold, design: .default)
-        case 2:
-            return Font.system(size: 18, weight: .semibold, design: .default)
-        case 3:
-            return Font.system(size: 16, weight: .semibold, design: .default)
-        default:
-            return Font.system(size: 14, weight: .semibold, design: .default)
-        }
+        Font.system(size: headingFontSize(for: level), weight: .bold, design: .default)
     }
 }
 
@@ -250,6 +363,12 @@ private struct ThreadInlineProseView: View {
     let insideBorderedSurface: Bool
     let onOpenThreadReference: ((String) -> Void)?
 
+    private var resolvedInlineCodeBackground: Color {
+        insideBorderedSurface
+            ? ThreadRNFeedStyle.userBubbleInlineCodeBg(for: palette).color
+            : ThreadRNFeedStyle.mdCodeBg(for: palette).color
+    }
+
     var body: some View {
         let spans = InlineMarkdownParser.parseCached(source)
         let standaloneRefs = extractStandaloneThreadRefs(from: spans)
@@ -290,7 +409,8 @@ private struct ThreadInlineProseView: View {
                     from: spans,
                     palette: palette,
                     baseFont: baseFont,
-                    baseColor: baseColor
+                    baseColor: baseColor,
+                    inlineCodeBackground: resolvedInlineCodeBackground
                 )
             )
             .lineSpacing(lineSpacing)
@@ -346,7 +466,8 @@ private struct ThreadInlineProseView: View {
                 from: buffer,
                 palette: palette,
                 baseFont: baseFont,
-                baseColor: baseColor
+                baseColor: baseColor,
+                inlineCodeBackground: resolvedInlineCodeBackground
             )
             combined = combined + Text(attr)
             buffer.removeAll(keepingCapacity: true)
@@ -358,7 +479,7 @@ private struct ThreadInlineProseView: View {
                 let iconText = Text(Image(systemName: "text.bubble"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(palette.iconMuted.color)
-                var labelAttr = AttributedString(" \(label) ")
+                var labelAttr = AttributedString("\u{00A0}\(label)\u{00A0}")
                 labelAttr.font = GoatTokens.Typography.pill
                 labelAttr.foregroundColor = palette.foreground.color
                 labelAttr.backgroundColor = insideBorderedSurface ? palette.card.color : palette.groupedCard.color
@@ -433,7 +554,7 @@ public struct ThreadMarkdownRendererView: View {
                         source: text,
                         baseFont: font,
                         baseColor: proseColor,
-                        lineSpacing: 2,
+                        lineSpacing: 3,
                         insideBorderedSurface: insideBorderedSurface,
                         onOpenThreadReference: onOpenThreadReference
                     )
@@ -443,9 +564,9 @@ public struct ThreadMarkdownRendererView: View {
                 case .paragraph(_, let text):
                     ThreadInlineProseView(
                         source: text,
-                        baseFont: GoatTokens.Typography.body,
+                        baseFont: ThreadRNFeedStyle.bodyFont,
                         baseColor: proseColor,
-                        lineSpacing: 3,
+                        lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
                         insideBorderedSurface: insideBorderedSurface,
                         onOpenThreadReference: onOpenThreadReference
                     )
@@ -455,13 +576,13 @@ public struct ThreadMarkdownRendererView: View {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(alignment: .top, spacing: 6) {
                                 Text("•")
-                                    .font(GoatTokens.Typography.body)
+                                    .font(ThreadRNFeedStyle.bodyFont)
                                     .foregroundStyle(palette.foregroundMuted.color)
                                 ThreadInlineProseView(
                                     source: item,
-                                    baseFont: GoatTokens.Typography.body,
+                                    baseFont: ThreadRNFeedStyle.bodyFont,
                                     baseColor: proseColor,
-                                    lineSpacing: 2,
+                                    lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
                                     insideBorderedSurface: insideBorderedSurface,
                                     onOpenThreadReference: onOpenThreadReference
                                 )
@@ -474,13 +595,13 @@ public struct ThreadMarkdownRendererView: View {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(alignment: .top, spacing: 6) {
                                 Text(item.indentLevel % 2 == 0 ? "•" : "◦")
-                                    .font(GoatTokens.Typography.body)
+                                    .font(ThreadRNFeedStyle.bodyFont)
                                     .foregroundStyle(palette.foregroundMuted.color)
                                 ThreadInlineProseView(
                                     source: item.text,
-                                    baseFont: GoatTokens.Typography.body,
+                                    baseFont: ThreadRNFeedStyle.bodyFont,
                                     baseColor: proseColor,
-                                    lineSpacing: 2,
+                                    lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
                                     insideBorderedSurface: insideBorderedSurface,
                                     onOpenThreadReference: onOpenThreadReference
                                 )
@@ -494,14 +615,14 @@ public struct ThreadMarkdownRendererView: View {
                         ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
                             HStack(alignment: .top, spacing: 6) {
                                 Text("\(startIndex + offset).")
-                                    .font(GoatTokens.Typography.body)
+                                    .font(ThreadRNFeedStyle.bodyFont)
                                     .foregroundStyle(palette.foregroundMuted.color)
                                     .goatTabularDigits()
                                 ThreadInlineProseView(
                                     source: item,
-                                    baseFont: GoatTokens.Typography.body,
+                                    baseFont: ThreadRNFeedStyle.bodyFont,
                                     baseColor: proseColor,
-                                    lineSpacing: 2,
+                                    lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
                                     insideBorderedSurface: insideBorderedSurface,
                                     onOpenThreadReference: onOpenThreadReference
                                 )
@@ -514,14 +635,14 @@ public struct ThreadMarkdownRendererView: View {
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             HStack(alignment: .top, spacing: 6) {
                                 Text("\(item.number).")
-                                    .font(GoatTokens.Typography.body)
+                                    .font(ThreadRNFeedStyle.bodyFont)
                                     .foregroundStyle(palette.foregroundMuted.color)
                                     .goatTabularDigits()
                                 ThreadInlineProseView(
                                     source: item.text,
-                                    baseFont: GoatTokens.Typography.body,
+                                    baseFont: ThreadRNFeedStyle.bodyFont,
                                     baseColor: proseColor,
-                                    lineSpacing: 2,
+                                    lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
                                     insideBorderedSurface: insideBorderedSurface,
                                     onOpenThreadReference: onOpenThreadReference
                                 )
@@ -531,30 +652,29 @@ public struct ThreadMarkdownRendererView: View {
                     }
 
                 case .blockquote(_, let text):
-                    // Uniform 4-side 1pt hairline border on L1-Flat; borderless concentric 8pt inside L2-Bubble
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "quote.opening")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(palette.iconMuted.color)
-                            .padding(.top, 2)
-                        ThreadInlineProseView(
-                            source: text,
-                            baseFont: GoatTokens.Typography.caption,
-                            baseColor: palette.foregroundMuted.color,
-                            lineSpacing: 2,
-                            insideBorderedSurface: true,
-                            onOpenThreadReference: onOpenThreadReference
-                        )
-                    }
-                    .padding(10)
+                    // 1:1 RN FeedTextView.setQuoteStyle: 8pt radius, subtle 1pt uniform border/fill, 8pt x 10pt inset (zero left bar)
+                    ThreadInlineProseView(
+                        source: text,
+                        baseFont: ThreadRNFeedStyle.bodyFont,
+                        baseColor: palette.foregroundMuted.color,
+                        lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
+                        insideBorderedSurface: true,
+                        onOpenThreadReference: onOpenThreadReference
+                    )
+                    .padding(.vertical, ThreadRNFeedStyle.blockquoteVerticalPadding)
+                    .padding(.horizontal, ThreadRNFeedStyle.blockquoteHorizontalPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(insideBorderedSurface ? palette.card.color : palette.groupedCard.color)
-                    .clipShape(RoundedRectangle(cornerRadius: insideBorderedSurface ? 8 : 10, style: .continuous))
+                    .background(
+                        insideBorderedSurface
+                            ? palette.card.color
+                            : ThreadRNFeedStyle.blockquoteBg(for: palette).color
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: ThreadRNFeedStyle.blockquoteCornerRadius, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: insideBorderedSurface ? 8 : 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: ThreadRNFeedStyle.blockquoteCornerRadius, style: .continuous)
                             .strokeBorder(
-                                insideBorderedSurface ? Color.clear : palette.border.color,
-                                lineWidth: GoatTokens.Layout.borderWidth
+                                insideBorderedSurface ? Color.clear : ThreadRNFeedStyle.subtleBorder(for: palette).color,
+                                lineWidth: ThreadRNFeedStyle.blockquoteBorderWidth
                             )
                     )
 
@@ -669,56 +789,62 @@ public struct ThreadCodeBlockView: View {
     }
 
     public var body: some View {
-        let cornerRadius: CGFloat = insideBorderedSurface ? 8 : 10
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(language ?? "code")
-                    .font(GoatTokens.Typography.badge)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                Spacer()
+        let cornerRadius: CGFloat = insideBorderedSurface ? 8 : ThreadRNFeedStyle.codeBlockCornerRadius
+        let surfaceColor = ThreadRNFeedStyle.mdCodeBg(for: palette).color
+        let borderColor = insideBorderedSurface ? Color.clear : ThreadRNFeedStyle.subtleBorder(for: palette).color
+        let quietInk = ThreadRNFeedStyle.footerSecondaryInk(for: palette).color
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(language?.isEmpty == false ? (language ?? "code") : "code")
+                    .font(ThreadRNFeedStyle.codeHeaderFont)
+                    .foregroundStyle(quietInk)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
                 Button {
                     copyToClipboard(code)
                     didCopy = true
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12, weight: .regular))
                         Text(didCopy ? "Copied" : "Copy")
-                            .font(GoatTokens.Typography.badge)
+                            .font(ThreadRNFeedStyle.codeHeaderFont)
                     }
-                    .foregroundStyle(palette.foreground.color)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                    .foregroundStyle(quietInk)
+                    .padding(.horizontal, 6)
+                    .frame(height: 28)
+                    .contentShape(Rectangle().inset(by: -8))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(didCopy ? "Copied code block" : "Copy code block")
             }
+            .padding(.top, 8)
             .padding(.leading, 12)
-            .padding(.trailing, 4)
-            .background(insideBorderedSurface ? palette.screen.color : palette.groupedCard.color)
-
-            Divider().overlay(palette.border.color)
+            .padding(.trailing, 8)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(GoatTokens.Typography.mono)
+                Text(code.isEmpty ? " " : code)
+                    .font(ThreadRNFeedStyle.codeFont)
+                    .lineSpacing(ThreadRNFeedStyle.codeLineSpacing)
                     .foregroundStyle(palette.foreground.color)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: true, vertical: true)
                     .textSelection(.enabled)
-                    .padding(12)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
             }
         }
-        .background(palette.card.color)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(surfaceColor)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(
-                    insideBorderedSurface ? Color.clear : palette.border.color,
-                    lineWidth: GoatTokens.Layout.borderWidth
-                )
+                .strokeBorder(borderColor, lineWidth: GoatTokens.Layout.borderWidth)
         )
         .task(id: didCopy) {
             guard didCopy else { return }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(1.2))
             if !Task.isCancelled {
                 didCopy = false
             }
@@ -782,30 +908,33 @@ public struct ThreadDiffPreviewCard: View {
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
 
             if isExpanded {
-                Divider().overlay(palette.border.color)
+                Divider().overlay(ThreadRNFeedStyle.subtleBorder(for: palette).color)
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
                         let classified = ThreadDiffLineKind.classifyUnifiedDiff(diff.unifiedDiff)
                         ForEach(Array(classified.enumerated()), id: \.offset) { _, entry in
                             Text(entry.line.isEmpty ? " " : entry.line)
-                                .font(GoatTokens.Typography.mono)
+                                .font(ThreadRNFeedStyle.codeFont)
+                                .lineSpacing(ThreadRNFeedStyle.codeLineSpacing)
                                 .foregroundStyle(foregroundColor(for: entry.kind))
-                                .padding(.horizontal, 10)
+                                .padding(.horizontal, 12)
                                 .padding(.vertical, 2)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(backgroundColor(for: entry.kind))
                                 .textSelection(.enabled)
                         }
                     }
+                    .fixedSize(horizontal: true, vertical: true)
                     .padding(.vertical, 6)
                 }
+                .background(ThreadRNFeedStyle.mdCodeBg(for: palette).color)
             }
         }
         .background(palette.card.color)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ThreadRNFeedStyle.diffCardCornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+            RoundedRectangle(cornerRadius: ThreadRNFeedStyle.diffCardCornerRadius, style: .continuous)
+                .strokeBorder(ThreadRNFeedStyle.subtleBorder(for: palette).color, lineWidth: GoatTokens.Layout.borderWidth)
         )
     }
 
