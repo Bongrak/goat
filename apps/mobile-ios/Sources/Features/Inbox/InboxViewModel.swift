@@ -23,35 +23,18 @@ public final class InboxViewModel {
     }
 
     /// Resolves the target `(threadID, machineID)` when opening an inbox item's thread.
-    /// Rejects ambiguous multi-host thread ID collisions instead of picking by array order.
+    /// Shares exact canonical resolution with filtering and rejects any ambiguous or conflicting host collision.
     public func resolveThreadOpen(
         for item: InboxDecisionItem,
         in snapshot: WorkspaceSnapshot?
     ) -> InboxThreadOpenResolution {
-        if let exactMachineID = resolvedMachineID(for: item, in: snapshot) {
+        let state = resolveHostState(for: item, in: snapshot)
+        if let exactMachineID = state.resolved {
             return .resolved(threadID: item.threadID, machineID: exactMachineID)
         }
-        let machines = snapshot?.machines ?? []
-        let threads = snapshot?.threads ?? []
-        let linkedMachineIDs = Set(
-            threads
-                .filter { $0.id == item.threadID && !$0.machineID.isEmpty }
-                .map { thread -> String in
-                    if let byID = machines.first(where: { $0.id == thread.machineID }) { return byID.id }
-                    if let byName = machines.first(where: { $0.name == thread.machineID }) { return byName.id }
-                    return thread.machineID
-                }
-        )
-        let segments = item.sourceLabel
-            .components(separatedBy: "·")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        let matchedSources = Set(segments.compactMap { seg -> String? in
-            machines.first(where: { $0.id == seg || $0.name == seg })?.id
-        })
-        if linkedMachineIDs.count > 1 || matchedSources.count > 1 {
+        if state.isAmbiguous {
             return .ambiguous(
-                message: "Cannot open \"\(item.title)\" because multiple machines share thread \(item.threadID)."
+                message: "Cannot open \"\(item.title)\" because multiple machines match thread \(item.threadID)."
             )
         }
         return .resolved(threadID: item.threadID, machineID: snapshot?.activeMachine?.id)
@@ -61,25 +44,29 @@ public final class InboxViewModel {
         actionErrorMessage = message
     }
 
-    /// Resolves an inbox item's exact canonical machine ID independent of `snapshot.threads` array order:
-    /// 1) Exact `" · "` sourceLabel segment match against `snapshot.machines` (disambiguates duplicate threadIDs across hosts).
-    /// 2) Unique canonical machine ID among linked threads matching `item.threadID` (never guesses `.first` when ambiguous).
+    /// Resolves an inbox item's exact canonical machine ID independent of `snapshot.threads` and `snapshot.machines` order.
     public func resolvedMachineID(
         for item: InboxDecisionItem,
         in snapshot: WorkspaceSnapshot?
     ) -> String? {
+        resolveHostState(for: item, in: snapshot).resolved
+    }
+
+    private func resolveHostState(
+        for item: InboxDecisionItem,
+        in snapshot: WorkspaceSnapshot?
+    ) -> (resolved: String?, isAmbiguous: Bool) {
         let machines = snapshot?.machines ?? []
         let threads = snapshot?.threads ?? []
 
-        func canonicalID(for raw: String) -> String {
+        func canonicalIDs(for raw: String) -> Set<String> {
             let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let byID = machines.first(where: { $0.id == trimmed }) {
-                return byID.id
-            }
-            if let byName = machines.first(where: { $0.name == trimmed }) {
-                return byName.id
-            }
-            return trimmed
+            guard !trimmed.isEmpty else { return [] }
+            let byID = machines.filter { $0.id == trimmed }.map(\.id)
+            if !byID.isEmpty { return Set(byID) }
+            let byName = machines.filter { $0.name == trimmed }.map(\.id)
+            if !byName.isEmpty { return Set(byName) }
+            return [trimmed]
         }
 
         let segments = item.sourceLabel
@@ -89,45 +76,44 @@ public final class InboxViewModel {
 
         var sourceMachineIDs = Set<String>()
         for segment in segments {
-            if let byID = machines.first(where: { $0.id == segment }) {
-                sourceMachineIDs.insert(byID.id)
-            } else if let byName = machines.first(where: { $0.name == segment }) {
-                sourceMachineIDs.insert(byName.id)
+            let byID = machines.filter { $0.id == segment }.map(\.id)
+            if !byID.isEmpty {
+                sourceMachineIDs.formUnion(byID)
+            } else {
+                let byName = machines.filter { $0.name == segment }.map(\.id)
+                sourceMachineIDs.formUnion(byName)
             }
         }
 
-        let linkedMachineIDs = Set(
-            threads
-                .filter { $0.id == item.threadID && !$0.machineID.isEmpty }
-                .map { canonicalID(for: $0.machineID) }
-        )
+        var linkedMachineIDs = Set<String>()
+        for thread in threads where thread.id == item.threadID && !thread.machineID.isEmpty {
+            linkedMachineIDs.formUnion(canonicalIDs(for: thread.machineID))
+        }
 
         if !linkedMachineIDs.isEmpty {
-            let intersection = sourceMachineIDs.intersection(linkedMachineIDs)
-            if intersection.count == 1, let exact = intersection.first {
-                return exact
+            if !sourceMachineIDs.isEmpty {
+                let intersection = sourceMachineIDs.intersection(linkedMachineIDs)
+                if intersection.count == 1, let exact = intersection.first {
+                    return (exact, false)
+                }
+                return (nil, true)
             }
-            if sourceMachineIDs.count == 1, let exactSource = sourceMachineIDs.first {
-                // Source explicitly names one known machine; honor it unless multiple conflicting linked hosts exist without it.
-                return linkedMachineIDs.count == 1 ? exactSource : (intersection.count == 1 ? intersection.first : exactSource)
+            if linkedMachineIDs.count == 1, let uniqueLinked = linkedMachineIDs.first {
+                return (uniqueLinked, false)
             }
-            if sourceMachineIDs.isEmpty && linkedMachineIDs.count == 1, let uniqueLinked = linkedMachineIDs.first {
-                return uniqueLinked
-            }
-            // Ambiguous across multiple hosts — fail closed rather than picking by array order.
-            return nil
+            return (nil, true)
         }
 
         if sourceMachineIDs.count == 1, let exactSource = sourceMachineIDs.first {
-            return exactSource
+            return (exactSource, false)
         }
         if sourceMachineIDs.count > 1 {
-            return nil
+            return (nil, true)
         }
         if machines.isEmpty {
-            return segments.last
+            return (segments.last, false)
         }
-        return nil
+        return (nil, false)
     }
 
     public func matchesMachineAndKind(

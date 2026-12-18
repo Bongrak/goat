@@ -399,6 +399,37 @@ final class Wave10ARNExactCloneTests: XCTestCase {
                 XCTFail("Ambiguous duplicate threadID must not guess host by array order")
             }
         }
+
+        // Duplicate machine display names ("Studio" on IDs A and B) + disjoint third machine ("Third", ID C)
+        let machineA = MachineSummary(id: "env-a", name: "Studio", transportLabel: "Direct LAN", status: .online, activeThreadCount: 1)
+        let machineB = MachineSummary(id: "env-b", name: "Studio", transportLabel: "Tailscale Direct", status: .online, activeThreadCount: 1)
+        let machineC = MachineSummary(id: "env-c", name: "Third", transportLabel: "Pen Relay", status: .online, activeThreadCount: 0)
+        let threadA = ThreadSummary(id: "thr-ab", title: "A", projectName: "goat", machineName: "Studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
+        let threadB = ThreadSummary(id: "thr-ab", title: "B", projectName: "goat", machineName: "Studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-b")
+        let sameNameItem = InboxDecisionItem(id: "dec-same-name", threadID: "thr-ab", kind: .approval, title: "Studio approval", summary: "Verify", sourceLabel: "GOAT · Studio", ageLabel: "1m", requiresBiometricApproval: false, bucket: .needsYou)
+        let disjointSourceItem = InboxDecisionItem(id: "dec-disjoint", threadID: "thr-ab", kind: .approval, title: "Third approval", summary: "Verify", sourceLabel: "GOAT · Third", ageLabel: "1m", requiresBiometricApproval: false, bucket: .needsYou)
+
+        let machinesAB = WorkspaceSnapshot(accountInitials: "J", activeMachine: machineA, machines: [machineA, machineB, machineC], bots: [], threads: [threadA, threadB], inboxItems: [sameNameItem, disjointSourceItem], librarySections: [])
+        let machinesBA = WorkspaceSnapshot(accountInitials: "J", activeMachine: machineB, machines: [machineB, machineA, machineC], bots: [], threads: [threadA, threadB], inboxItems: [sameNameItem, disjointSourceItem], librarySections: [])
+
+        for snap in [machinesAB, machinesBA] {
+            // Same display name across A/B must fail closed identically in BOTH machine orders
+            XCTAssertNil(inboxVM.resolvedMachineID(for: sameNameItem, in: snap))
+            if case .ambiguous = inboxVM.resolveThreadOpen(for: sameNameItem, in: snap) {} else {
+                XCTFail("Duplicate machine display name 'Studio' across IDs A/B must be ambiguous in both machine orders")
+            }
+            inboxVM.selectedMachineID = "env-a"
+            XCTAssertEqual(inboxVM.filteredItems(from: [sameNameItem], in: snap), [])
+            inboxVM.selectedMachineID = "env-b"
+            XCTAssertEqual(inboxVM.filteredItems(from: [sameNameItem], in: snap), [])
+            inboxVM.selectedMachineID = nil
+
+            // Disjoint source "Third" (env-c) against linked {env-a, env-b} must fail closed rather than resolve env-c
+            XCTAssertNil(inboxVM.resolvedMachineID(for: disjointSourceItem, in: snap))
+            if case .ambiguous = inboxVM.resolveThreadOpen(for: disjointSourceItem, in: snap) {} else {
+                XCTFail("Disjoint source 'Third' against linked hosts {env-a, env-b} must be ambiguous")
+            }
+        }
     }
 
     // MARK: - 4. Visual Verification Snapshot Generator (8 PNGs: 4 Tabs x Light/Dark @ 393x852pt 2x)
