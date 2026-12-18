@@ -30,6 +30,8 @@ public final class DiffViewerViewModel {
     private var pendingReviewToggles: [QueuedReviewToggle] = []
     private var isDrainingReviewToggles: Bool = false
 
+    internal var pendingReviewToggleCount: Int { pendingReviewToggles.count }
+
     public init(
         threadID: String? = nil,
         initialScope: DiffScope = .workingTree,
@@ -182,43 +184,77 @@ public final class DiffViewerViewModel {
     }
 
     private func performSingleReviewToggle(path: String, scope targetScope: DiffScope) async {
-        guard selectedScope == targetScope else { return }
-        actionBannerMessage = nil
+        if selectedScope == targetScope {
+            actionBannerMessage = nil
+        }
+
+        // Always execute an already-accepted review toggle in its captured scope;
+        // guard only UI publication when the user switches to a different scope.
+        let reviewed: Bool
         do {
-            let reviewed = try await client.toggleDiffFileReviewed(threadID: threadID, scope: targetScope, path: path)
-            guard selectedScope == targetScope else { return }
-            snapshotGeneration &+= 1
-            let gen = snapshotGeneration
+            reviewed = try await client.toggleDiffFileReviewed(threadID: threadID, scope: targetScope, path: path)
+        } catch {
+            if selectedScope == targetScope {
+                actionBannerMessage = error.localizedDescription
+            }
+            return
+        }
+
+        guard selectedScope == targetScope else { return }
+
+        snapshotGeneration &+= 1
+        let gen = snapshotGeneration
+        do {
             let updatedSnapshot = try await client.loadDiffSnapshot(threadID: threadID, scope: targetScope)
             guard gen == snapshotGeneration, selectedScope == targetScope else { return }
             snapshotState = .loaded(updatedSnapshot)
-            if let currentPath = selectedFilePath {
-                // Mint a fresh fileGeneration so any earlier in-flight loadFile cannot overwrite post-toggle detail.
-                fileGeneration &+= 1
-                let fileGen = fileGeneration
+        } catch {
+            guard gen == snapshotGeneration, selectedScope == targetScope else { return }
+            if case .loading = snapshotState {
+                snapshotState = .failed(error.localizedDescription)
+            }
+            actionBannerMessage = error.localizedDescription
+            return
+        }
+
+        if let currentPath = selectedFilePath {
+            // Mint a fresh fileGeneration so any earlier in-flight loadFile cannot overwrite post-toggle detail.
+            fileGeneration &+= 1
+            let fileGen = fileGeneration
+            do {
                 let updatedFile = try await client.loadDiffFile(threadID: threadID, scope: targetScope, path: currentPath)
                 guard fileGen == fileGeneration,
                       selectedScope == targetScope,
                       selectedFilePath == currentPath else { return }
                 fileState = .loaded(updatedFile)
-                do {
-                    let comments = try await client.loadDiffReviewComments(threadID: threadID, path: currentPath)
-                    guard fileGen == fileGeneration,
-                          selectedScope == targetScope,
-                          selectedFilePath == currentPath else { return }
-                    reviewComments = comments
-                    commentsWarningMessage = nil
-                } catch {
-                    guard fileGen == fileGeneration,
-                          selectedScope == targetScope,
-                          selectedFilePath == currentPath else { return }
-                    commentsWarningMessage = "Review comments unavailable: \(error.localizedDescription)"
+            } catch {
+                guard fileGen == fileGeneration,
+                      selectedScope == targetScope,
+                      selectedFilePath == currentPath else { return }
+                if case .loading = fileState {
+                    fileState = .failed(error.localizedDescription)
                 }
+                actionBannerMessage = error.localizedDescription
+                return
             }
+
+            do {
+                let comments = try await client.loadDiffReviewComments(threadID: threadID, path: currentPath)
+                guard fileGen == fileGeneration,
+                      selectedScope == targetScope,
+                      selectedFilePath == currentPath else { return }
+                reviewComments = comments
+                commentsWarningMessage = nil
+            } catch {
+                guard fileGen == fileGeneration,
+                      selectedScope == targetScope,
+                      selectedFilePath == currentPath else { return }
+                commentsWarningMessage = "Review comments unavailable: \(error.localizedDescription)"
+            }
+        }
+
+        if selectedScope == targetScope {
             actionBannerMessage = reviewed ? "Marked \(shortFileName(path)) reviewed." : "Marked \(shortFileName(path)) unreviewed."
-        } catch {
-            guard selectedScope == targetScope else { return }
-            actionBannerMessage = error.localizedDescription
         }
     }
 

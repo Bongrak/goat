@@ -461,6 +461,53 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         XCTAssertEqual(vm.selectedFilePath, "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
     }
 
+    @MainActor
+    func testDiffViewerPreservesQueuedWritesAcrossScopeSwitchAndRecoversFromReplacementFetchFailure() async {
+        let client = Wave7EControlledDevClient()
+        let vm = DiffViewerViewModel(threadID: "thr-ios-scaffold", client: client)
+        await vm.load()
+        XCTAssertEqual(vm.snapshot?.reviewedFiles, 1)
+
+        // 1) Switching to Staged while a Working Tree toggle is queued MUST still execute the queued write
+        client.pauseNextDiffToggleReviewed()
+        let t1 = Task { await vm.toggleReviewed(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift") }
+        let paused = await client.waitUntilDiffToggleReviewedPaused(timeoutMs: 2_000)
+        XCTAssertTrue(paused)
+
+        let t2 = Task { await vm.toggleReviewed(path: "apps/mobile-ios/Generated/uniffi_bindings_dump.swift") }
+        let t2Queued = await waitUntil(timeoutMs: 2_000) { vm.pendingReviewToggleCount >= 1 }
+        XCTAssertTrue(t2Queued, "Timed out waiting for second review toggle to enqueue before scope switch")
+
+        await vm.selectScope(.staged)
+        XCTAssertEqual(vm.selectedScope, .staged)
+
+        client.resumePausedDiffToggleReviewed()
+        _ = await (t1.value, t2.value)
+
+        // Switching back to Working Tree observes all 3 reviewed files (zero dropped accepted writes)
+        await vm.selectScope(.workingTree)
+        XCTAssertEqual(vm.snapshot?.reviewedFiles, 3)
+
+        // 2) If toggleReviewed invalidates an in-flight loadFile and replacement loadDiffFile fails,
+        //    fileState transitions to retryable .failed instead of sticking in .loading forever!
+        client.pauseNextDiffFileLoad()
+        let inFlightLoad = Task { await vm.loadFile(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift") }
+        let loadPaused = await client.waitUntilDiffFileLoadPaused(timeoutMs: 2_000)
+        XCTAssertTrue(loadPaused)
+        XCTAssertEqual(vm.fileState, .loading)
+
+        client.failNextDiffFileLoad = true
+        await vm.toggleReviewed(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
+        client.resumePausedDiffFileLoad()
+        await inFlightLoad.value
+
+        if case .failed(let msg) = vm.fileState {
+            XCTAssertTrue(msg.contains("Diff file reload failed"))
+        } else {
+            XCTFail("Expected retryable .failed state instead of stuck .loading; got \(vm.fileState)")
+        }
+    }
+
     // MARK: - P0-9: PR Action Feedback Tone, Human-Readable Labels, Cancellation Recovery & Detail Scoping
 
     @MainActor
@@ -643,6 +690,7 @@ private final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecke
 
     private var _recordedTerminalInputs: [String] = []
     private var _failDiffReviewComments = false
+    private var _failNextDiffFileLoad = false
     private var _failNextTerminalInput = false
     private var _failNextFileSearch = false
 
@@ -653,6 +701,11 @@ private final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecke
     var failDiffReviewComments: Bool {
         get { lock.withLock { _failDiffReviewComments } }
         set { lock.withLock { _failDiffReviewComments = newValue } }
+    }
+
+    var failNextDiffFileLoad: Bool {
+        get { lock.withLock { _failNextDiffFileLoad } }
+        set { lock.withLock { _failNextDiffFileLoad = newValue } }
     }
 
     var failNextTerminalInput: Bool {
@@ -790,6 +843,16 @@ private final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecke
         try await inner.loadDiffSnapshot(threadID: threadID, scope: scope)
     }
     func loadDiffFile(threadID: String?, scope: DiffScope, path: String) async throws -> DiffFileDetail {
+        let shouldFail = lock.withLock { () -> Bool in
+            if _failNextDiffFileLoad {
+                _failNextDiffFileLoad = false
+                return true
+            }
+            return false
+        }
+        if shouldFail {
+            throw GoatCoreError.rpcFailure(message: "Diff file reload failed")
+        }
         let result = try await inner.loadDiffFile(threadID: threadID, scope: scope, path: path)
         await diffFileGate.pauseIfArmed()
         return result
