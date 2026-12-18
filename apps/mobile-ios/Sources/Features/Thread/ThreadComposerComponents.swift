@@ -113,19 +113,95 @@ public struct ThreadOutboxStripView: View {
     }
 }
 
-/// Full composer bar with attachment chips, model/effort/mode picker trigger, `@`/`/` autocomplete,
-/// send/stop controls, and offline outbox queueing.
+/// Layout mode of the RN-exact floating composer capsule (`MOBILE_COMPOSER`):
+/// starts as a single compact 1-row pill (`48pt`) and expands smoothly to a 2-row capsule
+/// with full-width editor above a quiet bottom control rail when multiline, long text, or attachments exist.
+public enum ComposerCapsuleLayoutMode: Sendable, Equatable {
+    case compactOneRow
+    case expandedTwoRow
+
+    public static func resolve(
+        isMultilineDraft: Bool,
+        hasStagedAttachments: Bool
+    ) -> ComposerCapsuleLayoutMode {
+        (isMultilineDraft || hasStagedAttachments) ? .expandedTwoRow : .compactOneRow
+    }
+}
+
+/// Pure visual specification for the RN-exact floating composer capsule (`MOBILE_COMPOSER`),
+/// keeping every surface hex, border opacity, radius, and opaque disabled contrast ratio testable.
+public struct ComposerCapsuleStyle: Sendable, Equatable {
+    public static let compactRowHeight: CGFloat = GoatTokens.Layout.minTouchTarget
+    public static let verticalPadding: CGFloat = 2
+    public static let actionCircleSize: CGFloat = 32
+    public static let stopSquareSize: CGFloat = 11
+    public static let stopSquareCornerRadius: CGFloat = 2.5
+    public static let horizontalScreenInset: CGFloat = 12
+    public static let expandedEditorHorizontalPadding: CGFloat = 14
+
+    public let isDark: Bool
+    public let cornerRadius: CGFloat
+    public let surface: GoatHexColor
+    public let border: GoatHexColor
+    public let borderOpacity: Double
+    public let shadowOpacity: Double
+    public let shadowRadius: CGFloat
+    public let shadowYOffset: CGFloat
+    public let sendEnabledBackground: GoatHexColor
+    public let sendEnabledForeground: GoatHexColor
+    public let sendDisabledBackground: GoatHexColor
+    public let sendDisabledForeground: GoatHexColor
+    public let stopBackground: GoatHexColor
+    public let stopForeground: GoatHexColor
+    public let stopPendingBackground: GoatHexColor
+
+    public static func resolved(for palette: GoatColorPalette) -> ComposerCapsuleStyle {
+        let isDark = palette.screen.relativeLuminance < 0.18
+        let surface = isDark ? palette.groupedCard : palette.card
+        return ComposerCapsuleStyle(
+            isDark: isDark,
+            cornerRadius: GoatTokens.Radius.composerCompact,
+            surface: surface,
+            border: palette.border,
+            borderOpacity: isDark ? 0.68 : 0.85,
+            shadowOpacity: isDark ? 0.30 : 0.08,
+            shadowRadius: isDark ? 16 : 12,
+            shadowYOffset: 4,
+            sendEnabledBackground: palette.primary,
+            sendEnabledForeground: palette.primaryForeground,
+            sendDisabledBackground: palette.iconMuted,
+            sendDisabledForeground: palette.primaryForeground,
+            stopBackground: palette.primary,
+            stopForeground: palette.primaryForeground,
+            stopPendingBackground: palette.iconMuted
+        )
+    }
+}
+
+/// Full composer bar with RN-exact floating `27pt` capsule, 1-row compact -> 2-row expanded geometry,
+/// monochrome `+` attachment trigger, quiet bottom rail phrase, solid monochrome Send/Stop CTA,
+/// `@`/`/` autocomplete, and offline outbox queueing.
 public struct ThreadComposerBarView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: ThreadDetailViewModel
     public let onMessageSent: () -> Void
+    private let extras: ComposerPickerExtras
     @State private var isFileImporterPresented: Bool = false
 
     public init(
         viewModel: ThreadDetailViewModel,
         onMessageSent: @escaping () -> Void
     ) {
+        self.init(viewModel: viewModel, extras: ComposerPickerExtras(), onMessageSent: onMessageSent)
+    }
+
+    public init(
+        viewModel: ThreadDetailViewModel,
+        extras: ComposerPickerExtras,
+        onMessageSent: @escaping () -> Void
+    ) {
         self.viewModel = viewModel
+        self.extras = extras
         self.onMessageSent = onMessageSent
     }
 
@@ -134,11 +210,23 @@ public struct ThreadComposerBarView: View {
         return false
     }
 
+    private var capsuleStyle: ComposerCapsuleStyle {
+        ComposerCapsuleStyle.resolved(for: palette)
+    }
+
+    private var layoutMode: ComposerCapsuleLayoutMode {
+        ComposerCapsuleLayoutMode.resolve(
+            isMultilineDraft: viewModel.isMultilineDraft,
+            hasStagedAttachments: !viewModel.stagedAttachments.isEmpty
+        )
+    }
+
     private var railPhrase: ComposerRailPhrase {
         let config = viewModel.composerConfig
         let model = viewModel.availableModels.first { $0.id == config.modelID }
         return ComposerRailPhrase(
             config: config,
+            extras: extras,
             supportsEffort: model?.supportsReasoningEffort ?? true,
             providerLabel: model?.providerLabel
         )
@@ -164,131 +252,26 @@ public struct ThreadComposerBarView: View {
                 Text(error)
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(palette.danger.color)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 6)
             }
 
-            if !viewModel.stagedAttachments.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(viewModel.stagedAttachments) { item in
-                            HStack(spacing: 6) {
-                                Image(systemName: "paperclip")
-                                    .font(.system(size: 12))
-                                    .foregroundStyle(palette.iconMuted.color)
-                                Text(item.fileName)
-                                    .font(GoatTokens.Typography.caption)
-                                    .foregroundStyle(palette.foreground.color)
-                                    .lineLimit(1)
-                                Button {
-                                    viewModel.removeStagedAttachment(id: item.id)
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 14))
-                                        .foregroundStyle(palette.iconMuted.color)
-                                        .goatMinTouchTarget()
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Remove \(item.fileName)")
-                            }
-                            .padding(.leading, 12)
-                            .padding(.trailing, 2)
-                            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                            .background(palette.groupedCard.color)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule().strokeBorder(palette.border.color, lineWidth: 1)
-                            )
-                        }
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    viewModel.isModelPickerPresented = true
-                } label: {
-                    ComposerRailPhraseView(phrase: railPhrase)
-                }
-                .buttonStyle(.plain)
-                // The picker edits the loaded thread's settings; before load there is nothing to edit.
-                .disabled(!isThreadLoaded)
-                .opacity(isThreadLoaded ? 1 : 0.5)
-                .accessibilityLabel(railPhrase.accessibilityLabel)
-                .accessibilityHint("Opens model, effort and mode settings")
-
-                Spacer()
-
-                if viewModel.isMachineOffline {
+            if viewModel.isMachineOffline {
+                HStack(spacing: 5) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 11, weight: .semibold))
                     Text("Offline · Outbox")
                         .font(GoatTokens.Typography.badge)
-                        .foregroundStyle(palette.warning.color)
                 }
+                .foregroundStyle(palette.warning.color)
+                .padding(.horizontal, 6)
             }
 
-            HStack(alignment: .bottom, spacing: 8) {
-                Button {
-                    isFileImporterPresented = true
-                } label: {
-                    Image(systemName: "paperclip")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(palette.icon.color)
-                        .goatMinTouchTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Attach file")
-
-                TextField("Reply, @mention, or /command", text: $viewModel.draftText, axis: .vertical)
-                    .lineLimit(1...6)
-                    .font(GoatTokens.Typography.body)
-                    .foregroundStyle(palette.foreground.color)
-                    .padding(.vertical, 10)
-
-                if viewModel.isStreamingActive && !viewModel.canSendDraft {
-                    Button {
-                        Task { await viewModel.stopActiveRun() }
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(palette.primaryForeground.color)
-                            .frame(width: 34, height: 34)
-                            .background(palette.danger.color)
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(viewModel.isStoppingRun)
-                    .goatMinTouchTarget()
-                    .padding(.trailing, 4)
-                    .accessibilityLabel("Stop run")
-                } else {
-                    Button {
-                        Task {
-                            await viewModel.sendDraft()
-                            onMessageSent()
-                        }
-                    } label: {
-                        Image(systemName: viewModel.isMachineOffline ? "tray.and.arrow.down" : "arrow.up")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(palette.primaryForeground.color)
-                            .frame(width: 34, height: 34)
-                            .background(palette.primary.color.opacity(viewModel.canSendDraft ? 1.0 : 0.45))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!viewModel.canSendDraft)
-                    .goatMinTouchTarget()
-                    .padding(.trailing, 4)
-                    .accessibilityLabel(viewModel.isMachineOffline ? "Queue message to outbox" : "Send message")
-                }
-            }
-            .background(palette.groupedCard.color)
-            .clipShape(RoundedRectangle(cornerRadius: viewModel.composerCornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: viewModel.composerCornerRadius, style: .continuous)
-                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
-            )
+            composerCapsule
+                .animation(.snappy(duration: 0.18), value: layoutMode)
         }
-        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .padding(.vertical, 10)
+        .padding(.horizontal, ComposerCapsuleStyle.horizontalScreenInset)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
         .background(palette.screen.color)
         .fileImporter(
             isPresented: $isFileImporterPresented,
@@ -303,45 +286,306 @@ public struct ThreadComposerBarView: View {
             }
         }
     }
+
+    private var composerCapsule: some View {
+        let style = capsuleStyle
+        let shape = RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
+
+        return Group {
+            switch layoutMode {
+            case .compactOneRow:
+                compactOneRowContent
+            case .expandedTwoRow:
+                expandedTwoRowContent
+            }
+        }
+        .padding(.vertical, ComposerCapsuleStyle.verticalPadding)
+        .background(style.surface.color)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                style.border.color.opacity(style.borderOpacity),
+                lineWidth: GoatTokens.Layout.borderWidth
+            )
+        )
+        .shadow(
+            color: Color.black.opacity(style.shadowOpacity),
+            radius: style.shadowRadius,
+            x: 0,
+            y: style.shadowYOffset
+        )
+    }
+
+    private var compactOneRowContent: some View {
+        HStack(alignment: .center, spacing: 0) {
+            attachmentButton
+
+            plainComposerField
+                .padding(.leading, 2)
+                .padding(.trailing, 4)
+
+            HStack(spacing: 2) {
+                modelPickerTrigger(iconOnly: true)
+                trailingActionButton
+            }
+            .padding(.trailing, 2)
+        }
+        .frame(minHeight: ComposerCapsuleStyle.compactRowHeight)
+    }
+
+    private var expandedTwoRowContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !viewModel.stagedAttachments.isEmpty {
+                stagedAttachmentsStrip
+            }
+
+            plainComposerField
+                .padding(.horizontal, ComposerCapsuleStyle.expandedEditorHorizontalPadding)
+                .padding(.top, viewModel.stagedAttachments.isEmpty ? 10 : 6)
+                .padding(.bottom, 4)
+
+            HStack(alignment: .center, spacing: 0) {
+                attachmentButton
+                modelPickerTrigger(iconOnly: false)
+                Spacer(minLength: 8)
+                trailingActionButton
+                    .padding(.trailing, 2)
+            }
+            .frame(minHeight: ComposerCapsuleStyle.compactRowHeight)
+        }
+    }
+
+    private var plainComposerField: some View {
+        TextField(
+            "",
+            text: $viewModel.draftText,
+            prompt: Text("Message").foregroundStyle(palette.iconMuted.color),
+            axis: .vertical
+        )
+        .textFieldStyle(.plain)
+        .lineLimit(1...6)
+        .font(.system(size: 16, weight: .regular))
+        .foregroundStyle(palette.foreground.color)
+        .tint(palette.focus.color)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel("Message")
+    }
+
+    private var attachmentButton: some View {
+        Button {
+            isFileImporterPresented = true
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(palette.icon.color)
+                .frame(
+                    width: GoatTokens.Layout.minTouchTarget,
+                    height: GoatTokens.Layout.minTouchTarget
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add attachment")
+    }
+
+    private func modelPickerTrigger(iconOnly: Bool) -> some View {
+        Button {
+            viewModel.isModelPickerPresented = true
+        } label: {
+            ComposerRailPhraseView(phrase: railPhrase, iconOnly: iconOnly)
+        }
+        .buttonStyle(.plain)
+        // The picker edits the loaded thread's settings; before load there is nothing to edit.
+        .disabled(!isThreadLoaded)
+        .opacity(isThreadLoaded ? 1 : 0.5)
+        .accessibilityLabel(railPhrase.accessibilityLabel)
+        .accessibilityHint("Opens model, effort and mode settings")
+    }
+
+    @ViewBuilder
+    private var trailingActionButton: some View {
+        let style = capsuleStyle
+        if viewModel.isStreamingActive && !viewModel.canSendDraft {
+            Button {
+                Task { await viewModel.stopActiveRun() }
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(
+                            (viewModel.isStoppingRun ? style.stopPendingBackground : style.stopBackground).color
+                        )
+                        .frame(
+                            width: ComposerCapsuleStyle.actionCircleSize,
+                            height: ComposerCapsuleStyle.actionCircleSize
+                        )
+                    RoundedRectangle(
+                        cornerRadius: ComposerCapsuleStyle.stopSquareCornerRadius,
+                        style: .continuous
+                    )
+                    .fill(style.stopForeground.color)
+                    .frame(
+                        width: ComposerCapsuleStyle.stopSquareSize,
+                        height: ComposerCapsuleStyle.stopSquareSize
+                    )
+                }
+                .frame(
+                    width: GoatTokens.Layout.minTouchTarget,
+                    height: GoatTokens.Layout.minTouchTarget
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isStoppingRun)
+            .accessibilityLabel("Stop run")
+        } else {
+            let enabled = viewModel.canSendDraft
+            Button {
+                Task {
+                    await viewModel.sendDraft()
+                    onMessageSent()
+                }
+            } label: {
+                ZStack {
+                    Circle()
+                        .fill(
+                            (enabled ? style.sendEnabledBackground : style.sendDisabledBackground).color
+                        )
+                        .frame(
+                            width: ComposerCapsuleStyle.actionCircleSize,
+                            height: ComposerCapsuleStyle.actionCircleSize
+                        )
+                    Image(systemName: viewModel.isMachineOffline ? "tray.and.arrow.down" : "arrow.up")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(
+                            (enabled ? style.sendEnabledForeground : style.sendDisabledForeground).color
+                        )
+                }
+                .frame(
+                    width: GoatTokens.Layout.minTouchTarget,
+                    height: GoatTokens.Layout.minTouchTarget
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .accessibilityLabel(viewModel.isMachineOffline ? "Queue message to outbox" : "Send message")
+        }
+    }
+
+    private var stagedAttachmentsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(viewModel.stagedAttachments) { item in
+                    HStack(spacing: 6) {
+                        Image(systemName: "doc")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.iconMuted.color)
+                        Text(item.fileName)
+                            .font(GoatTokens.Typography.caption)
+                            .foregroundStyle(palette.foreground.color)
+                            .lineLimit(1)
+                        Button {
+                            viewModel.removeStagedAttachment(id: item.id)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(palette.iconMuted.color)
+                                .goatMinTouchTarget()
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(item.fileName)")
+                    }
+                    .padding(.leading, 10)
+                    .padding(.trailing, 2)
+                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                    .background(palette.recessedTray.color)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+            }
+            .padding(.horizontal, ComposerCapsuleStyle.expandedEditorHorizontalPadding)
+            .padding(.top, 10)
+            .padding(.bottom, 2)
+        }
+    }
 }
 
-/// The closed composer rail's fused model phrase: `[⚡] [provider] Model Effort-or-∞ [Mode]`.
-/// Default values stay silent: no bolt at Standard speed, no mode at Auto (`PHIL-02`, `PHIL-06`).
+/// Icon-only permission / execution mode cue for the closed composer rail (`PHIL-02`).
+enum ComposerModeCue {
+    static func symbolName(for modeLabel: String?) -> String {
+        switch modeLabel {
+        case AgentExecutionMode.plan.rawValue:
+            return "list.bullet.clipboard"
+        case AgentExecutionMode.ask.rawValue:
+            return "lock.shield"
+        default:
+            return "checkmark.shield"
+        }
+    }
+
+    static func isDefaultMode(_ modeLabel: String?) -> Bool {
+        modeLabel == nil
+    }
+}
+
+/// The closed composer rail's fused model phrase: `[⚡] [provider] Model Effort-or-∞ [mode icon] [▾]`.
+/// Default values stay silent: no bolt at Standard speed, icon-only permission cue (`PHIL-02`, `PHIL-06`).
 struct ComposerRailPhraseView: View {
     @Environment(\.goatPalette) private var palette
     let phrase: ComposerRailPhrase
+    var iconOnly: Bool = false
+
+    private var showsModeIcon: Bool {
+        !iconOnly || !ComposerModeCue.isDefaultMode(phrase.modeLabel)
+    }
+
+    private var isNonDefaultMode: Bool {
+        !ComposerModeCue.isDefaultMode(phrase.modeLabel)
+    }
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: iconOnly ? 4 : 5) {
             if phrase.boltCount > 0 {
                 ComposerSpeedGlyph(level: phrase.boltCount >= 2 ? .ultrafast : .fast, size: 11)
             }
-            if let providerLabel = phrase.providerLabel {
-                GoatProviderGlyph(provider: providerLabel, size: 14, renderingMode: .monochrome, decorative: true)
-                    .foregroundStyle(palette.icon.color)
+            if phrase.providerLabel != nil || iconOnly {
+                GoatProviderGlyph(
+                    provider: phrase.providerLabel,
+                    size: iconOnly ? 16 : 14,
+                    renderingMode: .monochrome,
+                    decorative: true
+                )
+                .foregroundStyle(palette.icon.color)
             }
-            Text(phrase.modelLabel)
-                .font(GoatTokens.Typography.badge)
-                .foregroundStyle(palette.foreground.color)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if let effort = phrase.effortLabel {
-                Text(effort)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.foregroundMuted.color)
+            if !iconOnly {
+                Text(phrase.modelLabel)
+                    .font(GoatTokens.Typography.badge)
+                    .foregroundStyle(palette.foreground.color)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                if let effort = phrase.effortLabel {
+                    Text(effort)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .lineLimit(1)
+                }
+            } else if phrase.isPersistent {
+                Image(systemName: "infinity")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.iconMuted.color)
+                    .accessibilityHidden(true)
             }
-            if let mode = phrase.modeLabel {
-                Text(mode)
+            if showsModeIcon {
+                Image(systemName: ComposerModeCue.symbolName(for: phrase.modeLabel))
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .lineLimit(1)
+                    .foregroundStyle(isNonDefaultMode ? palette.icon.color : palette.iconMuted.color)
+                    .accessibilityHidden(true)
             }
             Image(systemName: "chevron.down")
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(palette.iconMuted.color)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, iconOnly ? 6 : 8)
         .frame(minHeight: GoatTokens.Layout.minTouchTarget)
         .contentShape(Rectangle())
     }

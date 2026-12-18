@@ -1,0 +1,396 @@
+import Foundation
+import SwiftUI
+import XCTest
+@testable import GoatMobileiOSCore
+#if canImport(AppKit)
+import AppKit
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+/// Wave 10C-iOS verification suite:
+/// - RN `MOBILE_COMPOSER` 1:1 capsule geometry, surface hexes, border alphas, and opaque disabled contrast (`>= 3.0:1`).
+/// - 1-row compact <-> 2-row expanded layout mode transitions.
+/// - Quiet bottom rail phrase (Wave 7I SVGs, silent Standard, `⚡` Fast, `∞` Persistent, icon-only mode cue).
+/// - `ComposerEffortSlider` single-step AX `"nan"` regression guard.
+/// - Backward compatibility with `ThreadDetailView` + opt-in 2x Light & Dark `ImageRenderer` proof.
+final class Wave10CRNExactComposerTests: XCTestCase {
+    func testCapsuleStyleMatchesRNExactSurfacesRadiusBordersAndOpaqueContrast() {
+        let light = ComposerCapsuleStyle.resolved(for: .light)
+        XCTAssertFalse(light.isDark)
+        XCTAssertEqual(light.cornerRadius, 27)
+        XCTAssertEqual(light.surface.hexString, "#FDFDFE")
+        XCTAssertGreaterThanOrEqual(light.borderOpacity, 0.72)
+        XCTAssertLessThanOrEqual(light.borderOpacity, 0.85)
+        XCTAssertEqual(light.sendEnabledBackground.hexString, "#15171B")
+        XCTAssertEqual(light.sendEnabledForeground.hexString, "#FFFFFF")
+        XCTAssertEqual(light.stopBackground.hexString, "#15171B")
+        XCTAssertEqual(light.stopForeground.hexString, "#FFFFFF")
+
+        // Opaque disabled Send CTA must clear >= 3.0:1 both for icon-on-circle and circle-on-capsule.
+        XCTAssertGreaterThanOrEqual(
+            light.sendDisabledForeground.contrastRatio(against: light.sendDisabledBackground),
+            3.0,
+            "Light disabled Send arrow must have >= 3.0:1 contrast against its circle fill"
+        )
+        XCTAssertGreaterThanOrEqual(
+            light.sendDisabledBackground.contrastRatio(against: light.surface),
+            3.0,
+            "Light disabled Send circle must have >= 3.0:1 contrast against the #FDFDFE capsule"
+        )
+        XCTAssertNotEqual(
+            light.sendDisabledBackground,
+            light.sendEnabledBackground,
+            "Disabled Send CTA must be tonally distinct from enabled primary CTA"
+        )
+
+        let dark = ComposerCapsuleStyle.resolved(for: .dark)
+        XCTAssertTrue(dark.isDark)
+        XCTAssertEqual(dark.cornerRadius, 27)
+        XCTAssertEqual(dark.surface.hexString, "#2B2E35")
+        XCTAssertEqual(dark.borderOpacity, 0.68, accuracy: 0.001)
+        XCTAssertEqual(dark.sendEnabledBackground.hexString, "#F1F2F5")
+        XCTAssertEqual(dark.sendEnabledForeground.hexString, "#15171B")
+        XCTAssertEqual(dark.stopBackground.hexString, "#F1F2F5")
+        XCTAssertEqual(dark.stopForeground.hexString, "#15171B")
+
+        XCTAssertGreaterThanOrEqual(
+            dark.sendDisabledForeground.contrastRatio(against: dark.sendDisabledBackground),
+            3.0,
+            "Dark disabled Send arrow must have >= 3.0:1 contrast against its circle fill"
+        )
+        XCTAssertGreaterThanOrEqual(
+            dark.sendDisabledBackground.contrastRatio(against: dark.surface),
+            3.0,
+            "Dark disabled Send circle must have >= 3.0:1 contrast against the #2B2E35 capsule"
+        )
+        XCTAssertNotEqual(
+            dark.sendDisabledBackground,
+            dark.sendEnabledBackground,
+            "Dark disabled Send CTA must be tonally distinct from enabled primary CTA"
+        )
+    }
+
+    func testCapsuleLayoutExpandsFromOneRowCompactToTwoRowForMultilineOrAttachments() {
+        XCTAssertEqual(
+            ComposerCapsuleLayoutMode.resolve(isMultilineDraft: false, hasStagedAttachments: false),
+            .compactOneRow
+        )
+        XCTAssertEqual(
+            ComposerCapsuleLayoutMode.resolve(isMultilineDraft: true, hasStagedAttachments: false),
+            .expandedTwoRow
+        )
+        XCTAssertEqual(
+            ComposerCapsuleLayoutMode.resolve(isMultilineDraft: false, hasStagedAttachments: true),
+            .expandedTwoRow
+        )
+        XCTAssertEqual(
+            ComposerCapsuleLayoutMode.resolve(isMultilineDraft: true, hasStagedAttachments: true),
+            .expandedTwoRow
+        )
+        XCTAssertEqual(ComposerCapsuleStyle.compactRowHeight, 44)
+        XCTAssertEqual(ComposerCapsuleStyle.verticalPadding, 2)
+    }
+
+    func testQuietBottomRailModeCueUsesIconOnlyMonochromeSymbolsAndSilentDefaults() {
+        let autoConfig = ComposerConfiguration(
+            modelID: "claude-opus-4-6",
+            modelLabel: "Claude Opus 4.6",
+            effort: .high,
+            mode: .auto
+        )
+        let standardPhrase = ComposerRailPhrase(
+            config: autoConfig,
+            extras: ComposerPickerExtras(speed: .standard, isPersistent: false),
+            supportsEffort: true,
+            providerLabel: "Anthropic"
+        )
+        XCTAssertEqual(standardPhrase.boltCount, 0)
+        XCTAssertEqual(standardPhrase.effortLabel, "High")
+        XCTAssertNil(standardPhrase.modeLabel)
+        XCTAssertTrue(ComposerModeCue.isDefaultMode(standardPhrase.modeLabel))
+        XCTAssertEqual(ComposerModeCue.symbolName(for: standardPhrase.modeLabel), "checkmark.shield")
+
+        let fastPersistentPlan = ComposerRailPhrase(
+            config: ComposerConfiguration(
+                modelID: "gpt-6-3-astra",
+                modelLabel: "GPT-6.3 Astra",
+                effort: .high,
+                mode: .plan
+            ),
+            extras: ComposerPickerExtras(speed: .fast, isPersistent: true),
+            supportsEffort: true,
+            providerLabel: "OpenAI"
+        )
+        XCTAssertEqual(fastPersistentPlan.boltCount, 1)
+        XCTAssertEqual(fastPersistentPlan.effortLabel, "∞")
+        XCTAssertFalse(ComposerModeCue.isDefaultMode(fastPersistentPlan.modeLabel))
+        XCTAssertEqual(ComposerModeCue.symbolName(for: fastPersistentPlan.modeLabel), "list.bullet.clipboard")
+
+        let askPhrase = ComposerRailPhrase(
+            config: ComposerConfiguration(
+                modelID: "gemini-4-neon",
+                modelLabel: "Gemini 4 Neon",
+                effort: .medium,
+                mode: .ask
+            ),
+            supportsEffort: true,
+            providerLabel: "Google"
+        )
+        XCTAssertFalse(ComposerModeCue.isDefaultMode(askPhrase.modeLabel))
+        XCTAssertEqual(ComposerModeCue.symbolName(for: askPhrase.modeLabel), "lock.shield")
+    }
+
+    func testEffortSliderAccessibilityNeverEmitsNaNForSingleStepEmptyOrOutOfBoundsIndex() {
+        // Regression guard for iPhone 17e E2E P3 catch: single-step slider must never advertise adjustable or emit "nan".
+        let singleStep = ComposerEffortSliderAccessibility.resolve(
+            steps: [.high],
+            index: 0,
+            isInteractive: true
+        )
+        XCTAssertEqual(singleStep.value, "High")
+        XCTAssertNotEqual(singleStep.value.lowercased(), "nan")
+        XCTAssertFalse(singleStep.isAdjustable, "Single-step slider must not advertise adjustable trait")
+
+        // Verify slider geometry also remains finite at stepCount == 1.
+        let singleGeometry = ComposerEffortSliderGeometry(width: 280, stepCount: 1)
+        XCTAssertTrue(singleGeometry.fraction(at: 0).isFinite)
+        XCTAssertTrue(singleGeometry.stopCenter(at: 0).isFinite)
+        XCTAssertTrue(singleGeometry.fillWidth(at: 0).isFinite)
+        XCTAssertTrue(singleGeometry.thumbLeading(at: 0).isFinite)
+
+        let emptySteps = ComposerEffortSliderAccessibility.resolve(
+            steps: [],
+            index: 0,
+            isInteractive: true
+        )
+        XCTAssertEqual(emptySteps.value, "Not available")
+        XCTAssertFalse(emptySteps.isAdjustable)
+
+        let nilIndex = ComposerEffortSliderAccessibility.resolve(
+            steps: ReasoningEffortLevel.allCases,
+            index: nil,
+            isInteractive: false
+        )
+        XCTAssertEqual(nilIndex.value, "Not available")
+        XCTAssertFalse(nilIndex.isAdjustable)
+
+        let outOfBounds = ComposerEffortSliderAccessibility.resolve(
+            steps: [.low, .high],
+            index: 99,
+            isInteractive: true
+        )
+        XCTAssertEqual(outOfBounds.value, "Not available")
+        XCTAssertFalse(outOfBounds.isAdjustable)
+
+        let multiStepInteractive = ComposerEffortSliderAccessibility.resolve(
+            steps: [.low, .medium, .high, .max],
+            index: 2,
+            isInteractive: true
+        )
+        XCTAssertEqual(multiStepInteractive.value, "High")
+        XCTAssertTrue(multiStepInteractive.isAdjustable)
+
+        let multiStepReadOnly = ComposerEffortSliderAccessibility.resolve(
+            steps: [.low, .medium, .high, .max],
+            index: 2,
+            isInteractive: false
+        )
+        XCTAssertEqual(multiStepReadOnly.value, "High")
+        XCTAssertFalse(multiStepReadOnly.isAdjustable)
+    }
+
+    func testComposerSourceUsesPlainTextFieldPlusAttachIconAndZeroMurkySendOpacity() throws {
+        let sourceURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/Thread/ThreadComposerComponents.swift")
+        let source = try String(contentsOf: sourceURL, encoding: .utf8)
+
+        XCTAssertTrue(source.contains(".textFieldStyle(.plain)"), "Composer TextField must use .textFieldStyle(.plain)")
+        XCTAssertTrue(source.contains(#"Image(systemName: "plus")"#), "Leading attach trigger must use monochrome plus symbol")
+        XCTAssertFalse(source.contains(#"Image(systemName: "paperclip")"#), "Legacy paperclip attach icon must not remain")
+        XCTAssertFalse(source.contains(".opacity(viewModel.canSendDraft ? 1.0 : 0.45)"), "Murky 0.45 opacity disabled CTA must not remain")
+    }
+
+    @MainActor
+    func testThreadComposerBarViewRetainsExactPublicInitCompatibleWithThreadDetailView() async {
+        let client = PreviewGoatCoreClient()
+        let vm = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: client)
+        await vm.load()
+
+        // Exact 2-parameter trailing-closure call shape used by ThreadDetailView.swift.
+        let bar = ThreadComposerBarView(viewModel: vm) {}
+        XCTAssertEqual(bar.viewModel.threadID, "thr-ios-scaffold")
+
+        // Single-argument ComposerRailPhraseView call shape used by existing snapshot tests.
+        let phraseView = ComposerRailPhraseView(
+            phrase: ComposerRailPhrase(
+                config: vm.composerConfig,
+                supportsEffort: true,
+                providerLabel: "Anthropic"
+            )
+        )
+        XCTAssertFalse(phraseView.iconOnly)
+    }
+
+    @MainActor
+    func testOptInRenderWave10CComposerCapsuleProofSheet() async throws {
+        guard let outputPath = ProcessInfo.processInfo.environment["GOAT_WAVE10C_PREVIEW_PATH"],
+              !outputPath.isEmpty else {
+            return
+        }
+
+        let emptyVM = await makeLoadedViewModel(
+            draft: "",
+            streaming: false,
+            config: ComposerConfiguration(modelID: "claude-opus-4-6", modelLabel: "Claude Opus 4.6", effort: .high, mode: .auto)
+        )
+        let typingVM = await makeLoadedViewModel(
+            draft: "Fix slider AX nan guard",
+            streaming: false,
+            config: ComposerConfiguration(modelID: "gpt-6-3-astra", modelLabel: "GPT-6.3 Astra", effort: .high, mode: .auto)
+        )
+        let multilineVM = await makeLoadedViewModel(
+            draft: "Verify 1:1 RN composer capsule geometry\nwith quiet bottom rail and provider SVG",
+            streaming: false,
+            config: ComposerConfiguration(modelID: "gpt-6-3-astra", modelLabel: "GPT-6.3 Astra", effort: .high, mode: .auto)
+        )
+        let persistentPlanVM = await makeLoadedViewModel(
+            draft: "Audit stacked PR changes across Light and Dark\nand capture 2x ImageRenderer proofs",
+            streaming: false,
+            config: ComposerConfiguration(modelID: "claude-opus-4-6", modelLabel: "Claude Opus 4.6", effort: .max, mode: .plan)
+        )
+        let streamingVM = await makeLoadedViewModel(
+            draft: "",
+            streaming: true,
+            config: ComposerConfiguration(modelID: "gemini-4-neon", modelLabel: "Gemini 4 Neon", effort: .medium, mode: .auto)
+        )
+
+        let sheet = HStack(alignment: .top, spacing: 24) {
+            proofColumn(
+                title: "Light (#F1F2F4 / #FDFDFE)",
+                palette: .light,
+                scheme: .light,
+                emptyVM: emptyVM,
+                typingVM: typingVM,
+                multilineVM: multilineVM,
+                persistentPlanVM: persistentPlanVM,
+                streamingVM: streamingVM
+            )
+            proofColumn(
+                title: "Dark (#0B0B0D / #2B2E35)",
+                palette: .dark,
+                scheme: .dark,
+                emptyVM: emptyVM,
+                typingVM: typingVM,
+                multilineVM: multilineVM,
+                persistentPlanVM: persistentPlanVM,
+                streamingVM: streamingVM
+            )
+        }
+        .padding(24)
+        .background(GoatColorPalette.light.border.color)
+
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2.0
+
+        let url = URL(fileURLWithPath: outputPath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        #if canImport(AppKit)
+        let cgImage = try XCTUnwrap(renderer.cgImage, "ImageRenderer failed to produce CGImage on macOS")
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]), "Failed to encode PNG")
+        try png.write(to: url)
+        #elseif canImport(UIKit)
+        let uiImage = try XCTUnwrap(renderer.uiImage, "ImageRenderer failed to produce UIImage on iOS")
+        let png = try XCTUnwrap(uiImage.pngData(), "Failed to encode PNG")
+        try png.write(to: url)
+        #else
+        throw XCTSkip("ImageRenderer PNG encoding requires AppKit or UIKit")
+        #endif
+    }
+
+    @MainActor
+    private func makeLoadedViewModel(
+        draft: String,
+        streaming: Bool,
+        config: ComposerConfiguration
+    ) async -> ThreadDetailViewModel {
+        let client = PreviewGoatCoreClient()
+        let vm = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: client)
+        await vm.load()
+        if !streaming {
+            await vm.stopActiveRun()
+        }
+        await vm.updateComposerConfiguration(config)
+        vm.draftText = draft
+        return vm
+    }
+
+    @MainActor
+    private func proofColumn(
+        title: String,
+        palette: GoatColorPalette,
+        scheme: ColorScheme,
+        emptyVM: ThreadDetailViewModel,
+        typingVM: ThreadDetailViewModel,
+        multilineVM: ThreadDetailViewModel,
+        persistentPlanVM: ThreadDetailViewModel,
+        streamingVM: ThreadDetailViewModel
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(palette.foreground.color)
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+
+            proofSection("1. Empty (1-row compact, disabled CTA >= 3.0:1)", palette: palette) {
+                ThreadComposerBarView(viewModel: emptyVM) {}
+            }
+            proofSection("2. Typing (1-row compact, solid primary Send CTA)", palette: palette) {
+                ThreadComposerBarView(viewModel: typingVM) {}
+            }
+            proofSection("3. Multiline (2-row expanded, Fast ⚡ + OpenAI SVG + Auto)", palette: palette) {
+                ThreadComposerBarView(
+                    viewModel: multilineVM,
+                    extras: ComposerPickerExtras(speed: .fast, isPersistent: false)
+                ) {}
+            }
+            proofSection("4. Multiline (2-row expanded, Persistent ∞ + Claude SVG + Plan)", palette: palette) {
+                ThreadComposerBarView(
+                    viewModel: persistentPlanVM,
+                    extras: ComposerPickerExtras(speed: .standard, isPersistent: true)
+                ) {}
+            }
+            proofSection("5. Streaming (1-row compact, solid Stop square CTA)", palette: palette) {
+                ThreadComposerBarView(viewModel: streamingVM) {}
+            }
+        }
+        .padding(.bottom, 12)
+        .frame(width: 390)
+        .background(palette.screen.color)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .environment(\.goatPalette, palette)
+        .environment(\.colorScheme, scheme)
+    }
+
+    @MainActor
+    private func proofSection<Content: View>(
+        _ label: String,
+        palette: GoatColorPalette,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(palette.foregroundMuted.color)
+                .padding(.horizontal, 12)
+            content()
+        }
+    }
+}
