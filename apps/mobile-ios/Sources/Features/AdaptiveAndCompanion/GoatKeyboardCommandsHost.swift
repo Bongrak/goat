@@ -4,6 +4,52 @@ import SwiftUI
 import UIKit
 #endif
 
+@MainActor
+struct AdaptiveWorkspaceKeyboardHost: View {
+    let binding: AdaptiveKeyboardBinding
+    let sidebarPinned: Bool
+    let usesSplitView: Bool
+    let onToggleSidebar: () -> Void
+    let onNewThread: () -> Void
+
+    var body: some View {
+        GoatHardwareKeyboardCommandsHost(
+            enabledCommands: AdaptiveKeyboardBinding.enabledCommands(
+                registered: binding.dispatcher.registeredCommands,
+                pathname: binding.pathname,
+                canGoBack: binding.canGoBack,
+                showsLocalWorkspace: binding.showsLocalWorkspace,
+                sidebarPinned: sidebarPinned
+            ),
+            onCommand: handle
+        )
+    }
+
+    private func handle(_ command: GoatKeyboardCommand) {
+        if command == .toggleSidebar {
+            onToggleSidebar()
+            return
+        }
+        let action = GoatKeyboardCommandRouter.route(
+            command,
+            context: GoatKeyboardRouteContext(
+                pathname: binding.pathname,
+                canGoBack: binding.canGoBack,
+                showsLocalWorkspace: binding.showsLocalWorkspace,
+                workspaceHasColumns: usesSplitView,
+                firstDetailOpen: binding.firstDetailOpen,
+                hasCopyTarget: binding.hasCopyTarget
+            ),
+            dispatcher: binding.dispatcher
+        )
+        if action == .newThreadDraft {
+            onNewThread()
+        } else {
+            binding.onAction(action)
+        }
+    }
+}
+
 // iOS hardware keyboard host: port of origin/goat2:apps/mobile/modules/goat-native-controls/ios/GoatKeyboardCommandsModule.swift
 // (UIKeyCommand table, IME marked-text guard, first-responder reclaim). macOS renders an empty view.
 

@@ -165,6 +165,30 @@ final class Wave12DAdaptiveLayoutTests: XCTestCase {
         XCTAssertEqual(hidden.sidebarToggleLabel, "Show thread sidebar")
         XCTAssertEqual(hidden.columns, .detail)
     }
+
+    func testSidebarToggleSymbolFollowsVisibility() {
+        XCTAssertEqual(layout(.iPadPro13Landscape).sidebarToggleSymbol, "arrow.up.left.and.arrow.down.right")
+        XCTAssertEqual(layout(.iPadPro13Landscape).sidebarToggleLabel, "Maximize content")
+        let hidden = layout(.iPadPro13Landscape, preferences: AdaptivePanePreferences(sidebarPreferredVisible: false))
+        XCTAssertEqual(hidden.sidebarToggleSymbol, "sidebar.left")
+        XCTAssertEqual(hidden.sidebarToggleLabel, "Show thread sidebar")
+    }
+
+    func testEmptyDetailOffersNewThreadForThreadsAndBotsOnly() {
+        let threads = AdaptiveEmptyDetailContent.make(tab: .threads, settingsOpen: false)
+        XCTAssertEqual(threads?.symbol, "sidebar.left")
+        XCTAssertEqual(threads?.title, "Select a thread")
+        XCTAssertEqual(threads?.message, "Choose a thread from the sidebar or start a new thread.")
+        XCTAssertEqual(threads?.showsNewThread, true)
+        XCTAssertEqual(AdaptiveEmptyDetailContent.make(tab: .bots, settingsOpen: false), threads)
+        let settings = AdaptiveEmptyDetailContent.make(tab: .threads, settingsOpen: true)
+        XCTAssertEqual(settings?.symbol, "sidebar.left")
+        XCTAssertEqual(settings?.title, "Select a setting")
+        XCTAssertEqual(settings?.message, "Choose a page from the sidebar.")
+        XCTAssertEqual(settings?.showsNewThread, false)
+        XCTAssertNil(AdaptiveEmptyDetailContent.make(tab: .inbox, settingsOpen: false))
+        XCTAssertNil(AdaptiveEmptyDetailContent.make(tab: .library, settingsOpen: false))
+    }
 }
 
 // MARK: - State survives compact <-> regular transitions

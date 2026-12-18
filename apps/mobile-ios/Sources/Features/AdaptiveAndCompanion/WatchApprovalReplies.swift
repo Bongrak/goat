@@ -199,7 +199,7 @@ public enum WatchApprovalReplyOutcome: Equatable, Sendable {
 }
 
 public actor WatchApprovalReplyHandler {
-    private let now: @Sendable () -> Int64
+    private let now: @Sendable () async -> Int64
     private let maxTokenAgeMs: Int64
     private let maxTrackedTokens: Int
     private let onApprovalDecision: @Sendable (WatchApprovalReply) async throws -> Void
@@ -208,7 +208,7 @@ public actor WatchApprovalReplyHandler {
     private var inflight: [String: InflightBox] = [:]
 
     public init(
-        now: @escaping @Sendable () -> Int64,
+        now: @escaping @Sendable () async -> Int64,
         maxTokenAgeMs: Int64 = 600_000,
         maxTrackedTokens: Int = 256,
         onApprovalDecision: @escaping @Sendable (WatchApprovalReply) async throws -> Void
@@ -223,7 +223,7 @@ public actor WatchApprovalReplyHandler {
         guard let reply = WatchApprovalReply.decode(incoming.payload) else {
             return .rejectedInvalid(reason: "malformed_watch_approval_reply")
         }
-        let current = now()
+        let current = await now()
         if reply.issuedAtMs > current {
             if reply.issuedAtMs - current > 60_000 {
                 return .rejectedExpired(approvalID: reply.approvalID)

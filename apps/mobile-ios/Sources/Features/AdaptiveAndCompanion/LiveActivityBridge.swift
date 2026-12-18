@@ -48,7 +48,7 @@ public final class GoatMainTimerScheduler: GoatTimerScheduling {
 public protocol LiveActivityDriving: AnyObject {
     var isSupported: Bool { get }
     func currentActivityIDs() -> [String]
-    func dismissEnded()
+    func dismissEnded() async
     func start(_ content: AgentActivityContent, staleDate: Date) -> String?
     func update(_ id: String, content: AgentActivityContent, staleDate: Date) async
     func end(_ id: String, policy: LiveActivityDismissalPolicy) async
@@ -219,7 +219,7 @@ public final class GoatLiveActivityBridge: LiveActivityPublishing {
             if signature == self.lastFlushedSignature {
                 return
             }
-            self.driver.dismissEnded()
+            await self.driver.dismissEnded()
             let existing = self.driver.currentActivityIDs()
             let primary = existing.first
             if existing.count > 1 {

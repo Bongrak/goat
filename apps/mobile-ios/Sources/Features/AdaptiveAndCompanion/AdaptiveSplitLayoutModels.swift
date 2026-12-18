@@ -159,6 +159,12 @@ public struct AdaptiveWorkspaceLayout: Equatable, Sendable {
         sidebarVisible ? "Maximize content" : "Show thread sidebar"
     }
 
+    /// RN `useWorkspaceSidebarHeaderItem.ts`: the split column uses the maximize glyph while the
+    /// sidebar is showing. This layout has no overlay column, so visible means that glyph.
+    public var sidebarToggleSymbol: String {
+        sidebarVisible ? "arrow.up.left.and.arrow.down.right" : "sidebar.left"
+    }
+
     /// Native iOS split: regular size class and room for a 280 sidebar plus a 320 detail.
     /// There is no height floor. Compact, Slide Over, and a narrow Stage Manager window stay one column.
     public static func derive(
@@ -352,4 +358,41 @@ public final class AdaptiveWorkspaceState {
 
 private func adaptiveClamp(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
     Swift.min(upper, Swift.max(lower, value))
+}
+
+/// Empty detail copy from RN `WorkspaceEmptyDetail.tsx`. Inbox and Library render a blank column.
+public struct AdaptiveEmptyDetailContent: Equatable, Sendable {
+    public var symbol: String
+    public var title: String
+    public var message: String
+    public var showsNewThread: Bool
+
+    public init(symbol: String, title: String, message: String, showsNewThread: Bool) {
+        self.symbol = symbol
+        self.title = title
+        self.message = message
+        self.showsNewThread = showsNewThread
+    }
+
+    public static func make(tab: WorkspaceTab, settingsOpen: Bool) -> AdaptiveEmptyDetailContent? {
+        if settingsOpen {
+            return AdaptiveEmptyDetailContent(
+                symbol: "sidebar.left",
+                title: "Select a setting",
+                message: "Choose a page from the sidebar.",
+                showsNewThread: false
+            )
+        }
+        switch tab {
+        case .inbox, .library:
+            return nil
+        case .threads, .bots:
+            return AdaptiveEmptyDetailContent(
+                symbol: "sidebar.left",
+                title: "Select a thread",
+                message: "Choose a thread from the sidebar or start a new thread.",
+                showsNewThread: true
+            )
+        }
+    }
 }

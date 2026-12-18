@@ -21,6 +21,7 @@ public struct IPadAdaptiveWorkspaceView<
     private let detail: (String) -> Detail
     private let inspector: () -> Inspector
     private let settings: () -> Settings
+    private let keyboard: AdaptiveKeyboardBinding?
 
     public init(
         state: AdaptiveWorkspaceState,
@@ -33,7 +34,8 @@ public struct IPadAdaptiveWorkspaceView<
         sidebarList: @escaping (WorkspaceTab) -> SidebarList,
         detail: @escaping (String) -> Detail,
         inspector: @escaping () -> Inspector,
-        settings: @escaping () -> Settings
+        settings: @escaping () -> Settings,
+        keyboard: AdaptiveKeyboardBinding? = nil
     ) {
         self.init(
             state: state,
@@ -46,7 +48,8 @@ public struct IPadAdaptiveWorkspaceView<
             sidebarList: sidebarList,
             detail: detail,
             inspector: inspector,
-            settings: settings
+            settings: settings,
+            keyboard: keyboard
         )
     }
 
@@ -62,7 +65,8 @@ public struct IPadAdaptiveWorkspaceView<
         sidebarList: @escaping (WorkspaceTab) -> SidebarList,
         detail: @escaping (String) -> Detail,
         inspector: @escaping () -> Inspector,
-        settings: @escaping () -> Settings
+        settings: @escaping () -> Settings,
+        keyboard: AdaptiveKeyboardBinding? = nil
     ) {
         self.init(
             state: state,
@@ -75,7 +79,8 @@ public struct IPadAdaptiveWorkspaceView<
             sidebarList: sidebarList,
             detail: detail,
             inspector: inspector,
-            settings: settings
+            settings: settings,
+            keyboard: keyboard
         )
     }
 
@@ -90,7 +95,8 @@ public struct IPadAdaptiveWorkspaceView<
         sidebarList: @escaping (WorkspaceTab) -> SidebarList,
         detail: @escaping (String) -> Detail,
         inspector: @escaping () -> Inspector,
-        settings: @escaping () -> Settings
+        settings: @escaping () -> Settings,
+        keyboard: AdaptiveKeyboardBinding?
     ) {
         self.state = state
         self.viewportSource = viewportSource
@@ -103,22 +109,30 @@ public struct IPadAdaptiveWorkspaceView<
         self.detail = detail
         self.inspector = inspector
         self.settings = settings
+        self.keyboard = keyboard
     }
 
     public var body: some View {
         measuredRoot
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.screen.color)
-            .background(alignment: .topLeading) {
-                keyboardCommandsHost
-            }
     }
 
-    /// Hook for the keyboard-commands background host.
-    /// This slice stays free of keyboard types so that host can be added later.
     @ViewBuilder
-    private var keyboardCommandsHost: some View {
-        EmptyView()
+    private func keyboardCommandsHost(for viewport: AdaptiveViewport) -> some View {
+        if let keyboard {
+            let layout = state.layout(for: viewport)
+            AdaptiveWorkspaceKeyboardHost(
+                binding: keyboard,
+                sidebarPinned: AdaptiveWorkspaceLayout.isPrimarySidebarPinned(
+                    isListRoot: state.isListRoot,
+                    usesSplitView: layout.usesSplitView
+                ),
+                usesSplitView: layout.usesSplitView,
+                onToggleSidebar: { state.toggleSidebar(in: viewport) },
+                onNewThread: onNewThread
+            )
+        }
     }
 
     @ViewBuilder
@@ -143,12 +157,17 @@ public struct IPadAdaptiveWorkspaceView<
     @ViewBuilder
     private func workspace(for viewport: AdaptiveViewport) -> some View {
         let layout = state.layout(for: viewport)
-        if layout.usesSplitView {
-            splitColumns(layout, viewport: viewport)
-        } else if state.compactColumn == .detail, !state.isSettingsOpen {
-            detailColumn(layout, viewport: viewport, showsBack: true)
-        } else {
-            sidebarColumn(usesSplitView: layout.usesSplitView)
+        let columns = Group {
+            if layout.usesSplitView {
+                splitColumns(layout, viewport: viewport)
+            } else if state.compactColumn == .detail, !state.isSettingsOpen {
+                detailColumn(layout, viewport: viewport, showsBack: true)
+            } else {
+                sidebarColumn(usesSplitView: layout.usesSplitView)
+            }
+        }
+        columns.background(alignment: .topLeading) {
+            keyboardCommandsHost(for: viewport)
         }
     }
 
@@ -276,7 +295,7 @@ public struct IPadAdaptiveWorkspaceView<
                     }
                 } else {
                     AdaptiveFloatingHeaderButton(
-                        systemName: "sidebar.left",
+                        systemName: layout.sidebarToggleSymbol,
                         accessibilityLabel: layout.sidebarToggleLabel
                     ) {
                         state.toggleSidebar(in: viewport)
@@ -312,13 +331,14 @@ public struct IPadAdaptiveWorkspaceView<
             detail(threadID)
                 .frame(maxWidth: layout.chatContentWidth, maxHeight: .infinity, alignment: .top)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        } else if state.isSettingsOpen {
-            AdaptiveEmptyDestinationDetail(kind: .settings)
-        } else if state.selectedTab == .inbox || state.selectedTab == .library {
+        } else if let content = AdaptiveEmptyDetailContent.make(
+            tab: state.selectedTab,
+            settingsOpen: state.isSettingsOpen
+        ) {
+            AdaptiveEmptyDestinationDetail(content: content, onNewThread: onNewThread)
+        } else {
             palette.screen.color
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            AdaptiveEmptyDestinationDetail(kind: .thread)
         }
     }
 
@@ -392,50 +412,41 @@ private struct AdaptiveAccountAvatarButton: View {
 
 private struct AdaptiveEmptyDestinationDetail: View {
     @Environment(\.goatPalette) private var palette
-    let kind: Kind
+    let content: AdaptiveEmptyDetailContent
+    let onNewThread: () -> Void
 
     var body: some View {
         VStack(spacing: AdaptiveEmptyDetailMetrics.stackSpacing) {
-            Image(systemName: "sidebar.left")
+            Image(systemName: content.symbol)
                 .font(.system(size: AdaptiveEmptyDetailMetrics.symbolSize, weight: .regular))
                 .foregroundStyle(palette.iconMuted.color)
                 .accessibilityHidden(true)
-            Text(title)
+            Text(content.title)
                 .font(GoatTokens.Typography.headerTitle)
                 .foregroundStyle(palette.foreground.color)
                 .multilineTextAlignment(.center)
-            Text(message)
+            Text(content.message)
                 .font(GoatTokens.Typography.body)
                 .foregroundStyle(palette.foregroundMuted.color)
                 .multilineTextAlignment(.center)
+            if content.showsNewThread {
+                Button(action: onNewThread) {
+                    Text("New thread")
+                        .font(GoatTokens.Typography.rowTitle)
+                        .foregroundStyle(palette.primaryForeground.color)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                        .background(palette.primary.color, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 8)
+                .accessibilityLabel("New thread")
+            }
         }
         .frame(maxWidth: AdaptiveEmptyDetailMetrics.textMaxWidth)
         .padding(.horizontal, AdaptiveEmptyDetailMetrics.horizontalPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.screen.color)
-    }
-
-    private var title: String {
-        switch kind {
-        case .thread:
-            "Select a thread"
-        case .settings:
-            "Select a setting"
-        }
-    }
-
-    private var message: String {
-        switch kind {
-        case .thread:
-            "Choose a thread from the sidebar or start a new thread."
-        case .settings:
-            "Choose a page from the sidebar."
-        }
-    }
-
-    enum Kind {
-        case thread
-        case settings
     }
 }
 
@@ -479,7 +490,8 @@ extension IPadAdaptiveWorkspaceView where Settings == EmptyView {
         onNewThread: @escaping () -> Void = {},
         sidebarList: @escaping (WorkspaceTab) -> SidebarList,
         detail: @escaping (String) -> Detail,
-        inspector: @escaping () -> Inspector
+        inspector: @escaping () -> Inspector,
+        keyboard: AdaptiveKeyboardBinding? = nil
     ) {
         self.init(
             state: state,
@@ -492,7 +504,8 @@ extension IPadAdaptiveWorkspaceView where Settings == EmptyView {
             sidebarList: sidebarList,
             detail: detail,
             inspector: inspector,
-            settings: { EmptyView() }
+            settings: { EmptyView() },
+            keyboard: keyboard
         )
     }
 
@@ -507,7 +520,8 @@ extension IPadAdaptiveWorkspaceView where Settings == EmptyView {
         onNewThread: @escaping () -> Void = {},
         sidebarList: @escaping (WorkspaceTab) -> SidebarList,
         detail: @escaping (String) -> Detail,
-        inspector: @escaping () -> Inspector
+        inspector: @escaping () -> Inspector,
+        keyboard: AdaptiveKeyboardBinding? = nil
     ) {
         self.init(
             state: state,
@@ -521,7 +535,8 @@ extension IPadAdaptiveWorkspaceView where Settings == EmptyView {
             sidebarList: sidebarList,
             detail: detail,
             inspector: inspector,
-            settings: { EmptyView() }
+            settings: { EmptyView() },
+            keyboard: keyboard
         )
     }
 }

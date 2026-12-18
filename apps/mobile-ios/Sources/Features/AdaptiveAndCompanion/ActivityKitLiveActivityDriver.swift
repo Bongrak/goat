@@ -24,20 +24,25 @@ public final class ActivityKitLiveActivityDriver: LiveActivityDriving {
     }
 
     public func currentActivityIDs() -> [String] {
-        Activity<GoatAgentActivityAttributes>.activities.map(\.id)
+        Activity<GoatAgentActivityAttributes>.activities.compactMap { activity in
+            switch activity.activityState {
+            case .active, .stale:
+                return activity.id
+            default:
+                return nil
+            }
+        }
     }
 
-    public func dismissEnded() {
+    public func dismissEnded() async {
         let finished = Activity<GoatAgentActivityAttributes>.activities.filter {
             $0.activityState == .ended || $0.activityState == .dismissed
         }
-        guard !finished.isEmpty else { return }
-        Task { @MainActor in
-            for activity in finished {
-                // ActivityKit's end(_:) is @concurrent and Activity is not Sendable.
-                nonisolated(unsafe) let ending = activity
-                await ending.end(nil, dismissalPolicy: .immediate)
-            }
+        for activity in finished {
+            // Activity is not Sendable and end(_:) suspends. Safe: this method awaits each
+            // end itself, and GoatLiveActivityBridge runs one driver call at a time.
+            nonisolated(unsafe) let ending = activity
+            await ending.end(nil, dismissalPolicy: .immediate)
         }
     }
 
@@ -58,6 +63,7 @@ public final class ActivityKitLiveActivityDriver: LiveActivityDriving {
         guard let activity = Activity<GoatAgentActivityAttributes>.activities.first(where: { $0.id == id }) else {
             return
         }
+        // Activity is not Sendable and update(_:) suspends. Safe: one in-flight driver call on the main actor.
         nonisolated(unsafe) let updating = activity
         await updating.update(ActivityContent(state: content, staleDate: staleDate))
     }
@@ -67,6 +73,7 @@ public final class ActivityKitLiveActivityDriver: LiveActivityDriving {
             return
         }
         let dismissal: ActivityUIDismissalPolicy = policy == .immediate ? .immediate : .default
+        // Activity is not Sendable and end(_:) suspends. Safe: one in-flight driver call on the main actor.
         nonisolated(unsafe) let ending = activity
         await ending.end(nil, dismissalPolicy: dismissal)
     }

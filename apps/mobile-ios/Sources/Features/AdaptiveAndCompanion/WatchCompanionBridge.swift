@@ -40,6 +40,7 @@ public protocol WatchSessionDriving: AnyObject {
     func updateApplicationContext(_ json: String) async -> Bool
     func setApprovalReplyListener(_ listener: (@MainActor (WatchIncomingReply) -> Void)?)
     func acknowledgeApprovalReply(replyID: String, accepted: Bool, status: String) async
+    func invalidate()
 }
 
 @MainActor
@@ -127,6 +128,7 @@ public final class GoatWatchCompanionBridge {
         pendingSnapshot = nil
         onOutcome = nil
         driver.setApprovalReplyListener(nil)
+        driver.invalidate()
     }
 
     private func receive(_ reply: WatchIncomingReply, handler: WatchApprovalReplyHandler) {

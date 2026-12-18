@@ -70,21 +70,25 @@ private final class WatchConnectivityDelegateProxy: NSObject, WCSessionDelegate,
 public final class WatchConnectivitySessionDriver: WatchSessionDriving {
     private let queue = DispatchQueue(label: "si.goat.watch-bridge")
     private let proxy = WatchConnectivityDelegateProxy()
-    private var listener: (@MainActor (WatchIncomingReply) -> Void)?
-    private var pendingReplies: [String: WatchReplyBox] = [:]
-    private var pendingTimeouts: [String: DispatchWorkItem] = [:]
+    private let mailbox = WatchApprovalReplyMailbox()
 
     public init() {
         let proxy = proxy
         let queue = queue
         proxy.onUserInfo = { [weak self] box in
             Task { @MainActor in
-                self?.listener?(WatchIncomingReply(payload: box.value))
+                self?.mailbox.receiveUserInfo(box.value)
             }
         }
         proxy.onInteractive = { [weak self] box, reply in
             Task { @MainActor in
-                self?.handleInteractive(box.value, reply: reply)
+                guard let self else {
+                    reply.call(["accepted": false, "status": "module_destroyed", "retryable": true])
+                    return
+                }
+                self.mailbox.receiveInteractive(box.value) { payload in
+                    reply.call(payload)
+                }
             }
         }
         queue.async {
@@ -158,39 +162,16 @@ public final class WatchConnectivitySessionDriver: WatchSessionDriving {
     }
 
     public func setApprovalReplyListener(_ listener: (@MainActor (WatchIncomingReply) -> Void)?) {
-        self.listener = listener
+        mailbox.setListener(listener)
     }
 
     public func acknowledgeApprovalReply(replyID: String, accepted: Bool, status: String) async {
-        pendingTimeouts.removeValue(forKey: replyID)?.cancel()
-        guard let reply = pendingReplies.removeValue(forKey: replyID) else { return }
-        reply.call([
-            "accepted": accepted,
-            "status": status,
-            "retryable": !accepted && status == "failed",
-        ])
+        _ = mailbox.acknowledge(replyID: replyID, accepted: accepted, status: status)
     }
 
-    private func handleInteractive(_ payload: [String: Any], reply: WatchReplyBox) {
-        guard listener != nil else {
-            reply.call(["accepted": false, "status": "no_listener", "retryable": true])
-            return
-        }
-        let replyID = UUID().uuidString
-        pendingReplies[replyID] = reply
-        let timeout = DispatchWorkItem { [weak self] in
-            Task { @MainActor in
-                guard let self else { return }
-                self.pendingTimeouts[replyID] = nil
-                guard let pending = self.pendingReplies.removeValue(forKey: replyID) else { return }
-                pending.call(["accepted": false, "status": "timeout", "retryable": true])
-            }
-        }
-        pendingTimeouts[replyID] = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12, execute: timeout)
-        var enriched = payload
-        enriched["replyId"] = replyID
-        listener?(WatchIncomingReply(payload: enriched))
+    public func invalidate() {
+        mailbox.invalidate()
     }
+
 }
 #endif

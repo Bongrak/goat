@@ -162,4 +162,29 @@ final class Wave12DKeyboardTests: XCTestCase {
         XCTAssertEqual(GoatKeyboardShortcutRegistry.nextEnvironmentID(["a", "b"], current: "b"), "a")
         XCTAssertEqual(GoatKeyboardShortcutRegistry.nextEnvironmentID(["a", "b"], current: nil), "a")
     }
+
+    func testAdaptiveKeyboardAddsToggleSidebarUnlessTheSidebarIsPinned() {
+        let jumps = Set((1...9).map(GoatKeyboardCommand.threadJump))
+        let splitThread = AdaptiveKeyboardBinding.enabledCommands(
+            registered: jumps,
+            pathname: "/threads/env-1/thr-1",
+            canGoBack: true,
+            showsLocalWorkspace: true,
+            sidebarPinned: false
+        )
+        XCTAssertTrue(splitThread.contains(.toggleSidebar))
+        XCTAssertTrue(splitThread.contains(.files))
+        XCTAssertTrue(splitThread.contains(.terminal))
+        XCTAssertTrue(splitThread.contains(.review))
+        XCTAssertTrue(splitThread.contains(.copyThreadReference))
+        let pinned = AdaptiveKeyboardBinding.enabledCommands(
+            registered: [],
+            pathname: "/",
+            canGoBack: false,
+            showsLocalWorkspace: true,
+            sidebarPinned: true
+        )
+        XCTAssertFalse(pinned.contains(.toggleSidebar))
+        XCTAssertEqual(pinned, [.newTask, .commandPalette])
+    }
 }

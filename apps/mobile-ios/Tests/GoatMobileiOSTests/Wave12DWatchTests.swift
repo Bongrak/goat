@@ -243,6 +243,7 @@ private final class FakeWatchDriver: WatchSessionDriving {
     func acknowledgeApprovalReply(replyID: String, accepted: Bool, status: String) async {
         acks.append("\(replyID):\(accepted):\(status)")
     }
+    func invalidate() {}
 }
 
 @MainActor
@@ -311,5 +312,188 @@ final class Wave12DWatchSyncTests: XCTestCase {
         XCTAssertEqual(outcomes.count, 2)
         bridge.dispose()
         XCTAssertNil(driver.listener)
+    }
+}
+
+@MainActor
+private final class WatchDecisionLog {
+    var items: [String] = []
+}
+
+@MainActor
+private final class WatchCoordinatorCardSink: LiveActivityPublishing {
+    func publish(_ content: AgentActivityContent) async {}
+    func clear(_ policy: LiveActivityDismissalPolicy) async {}
+    func flush() async {}
+}
+
+@MainActor
+final class Wave12DWatchCoordinatorSubscriptionTests: XCTestCase {
+    func testIssuedReplyReachesApprovalAndForgedTokenFailsAndStopClearsListener() async throws {
+        let driver = FakeWatchDriver()
+        let bridge = GoatWatchCompanionBridge(
+            driver: driver,
+            scheduler: ManualScheduler(),
+            now: { t0 },
+            isLowPowerMode: { false }
+        )
+        let responded = WatchDecisionLog()
+        var tokens = 0
+        let coordinator = LocalAgentActivityCoordinator(
+            liveActivity: WatchCoordinatorCardSink(),
+            watch: bridge,
+            liveActivitySupported: { true },
+            hasLiveActivity: { false },
+            now: { t0 },
+            newToken: { tokens += 1; return "tok-\(tokens)" },
+            respondToApproval: { ref, decision in
+                responded.items.append("\(ref.requestID):\(decision)")
+            }
+        )
+        XCTAssertNotNil(driver.listener, "the coordinator subscribes when it is given a watch bridge")
+        await coordinator.publish(
+            LocalAgentActivityInput(
+                threads: [thread("a", approvals: true)],
+                approvals: [LocalApprovalRef(environmentID: "env-1", threadID: "a", requestID: "r1")],
+                liveActivitiesEnabled: true
+            )
+        )
+        let token = try XCTUnwrap(coordinator.lastWatchSnapshot?.items.first?.actionToken)
+        let issuedAt = Int64(t0.timeIntervalSince1970 * 1000)
+        func deliver(_ actionToken: String, replyID: String) {
+            driver.listener?(WatchIncomingReply(payload: [
+                "v": 1,
+                "approvalId": "r1",
+                "actionToken": actionToken,
+                "decision": "approve",
+                "environmentId": "env-1",
+                "threadId": "a",
+                "nonce": "n-\(replyID)",
+                "issuedAtMs": issuedAt,
+                "replyId": replyID,
+            ]))
+        }
+        deliver(token, replyID: "r-ok")
+        await bridge.waitForPendingReplies()
+        XCTAssertEqual(responded.items, ["r1:accept"])
+        XCTAssertEqual(driver.acks, ["r-ok:true:applied"])
+
+        deliver("forged", replyID: "r-bad")
+        await bridge.waitForPendingReplies()
+        XCTAssertEqual(responded.items, ["r1:accept"])
+        XCTAssertEqual(driver.acks, ["r-ok:true:applied", "r-bad:false:failed"])
+
+        coordinator.stop()
+        XCTAssertNil(driver.listener)
+    }
+}
+
+@MainActor
+final class Wave12DWatchReplyMailboxTests: XCTestCase {
+    private final class ReplyLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [[String: Any]] = []
+        func add(_ payload: [String: Any]) {
+            lock.lock()
+            items.append(payload)
+            lock.unlock()
+        }
+        var all: [[String: Any]] {
+            lock.lock()
+            defer { lock.unlock() }
+            return items
+        }
+    }
+
+    private final class TimeoutBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var item: DispatchWorkItem?
+        func store(_ item: DispatchWorkItem) {
+            lock.lock()
+            self.item = item
+            lock.unlock()
+        }
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return item?.isCancelled ?? false
+        }
+    }
+
+    func testBuffersUserInfoUntilListenerThenFlushesInOrderAndDropsOldest() {
+        let mailbox = WatchApprovalReplyMailbox()
+        func userInfo(_ n: Int) -> [String: Any] { ["n": n] }
+        mailbox.receiveUserInfo(userInfo(0))
+        for n in 1...WatchApprovalReplyMailbox.maxBufferedUserInfoReplies {
+            mailbox.receiveUserInfo(userInfo(n))
+        }
+        XCTAssertEqual(mailbox.bufferedCount, WatchApprovalReplyMailbox.maxBufferedUserInfoReplies)
+        var flushed: [Int] = []
+        mailbox.setListener { reply in
+            flushed.append(reply.payload["n"] as! Int)
+        }
+        XCTAssertEqual(flushed, Array(1...WatchApprovalReplyMailbox.maxBufferedUserInfoReplies))
+        XCTAssertEqual(mailbox.bufferedCount, 0)
+        mailbox.receiveUserInfo(userInfo(99))
+        XCTAssertEqual(flushed, Array(1...WatchApprovalReplyMailbox.maxBufferedUserInfoReplies) + [99])
+        XCTAssertEqual(mailbox.bufferedCount, 0)
+    }
+
+    func testInteractiveWithoutListenerIsRetryable() {
+        let mailbox = WatchApprovalReplyMailbox()
+        let answers = ReplyLog()
+        mailbox.receiveInteractive(
+            ["approvalId": "a", "actionToken": "t"] as [String: Any],
+            reply: { answers.add($0) },
+            makeTimeout: { _ in DispatchWorkItem {} },
+            arm: { _ in }
+        )
+        XCTAssertEqual(answers.all.count, 1)
+        XCTAssertEqual(answers.all[0]["accepted"] as? Bool, false)
+        XCTAssertEqual(answers.all[0]["status"] as? String, "no_listener")
+        XCTAssertEqual(answers.all[0]["retryable"] as? Bool, true)
+        XCTAssertEqual(mailbox.bufferedCount, 0)
+    }
+
+    func testInvalidateAndDeinitAnswerPendingSendMessageAndCancelTimeout() {
+        let mailbox = WatchApprovalReplyMailbox()
+        var delivered = [String: Any]()
+        mailbox.setListener { delivered = $0.payload }
+        let answers = ReplyLog()
+        let timeout = TimeoutBox()
+        mailbox.receiveInteractive(
+            ["approvalId": "a", "actionToken": "t"] as [String: Any],
+            reply: { answers.add($0) },
+            makeTimeout: { _ in
+                let item = DispatchWorkItem {}
+                timeout.store(item)
+                return item
+            },
+            arm: { _ in }
+        )
+        let replyID = delivered["replyId"] as? String
+        XCTAssertNotNil(replyID)
+        mailbox.invalidate()
+        XCTAssertEqual(answers.all.count, 1)
+        XCTAssertEqual(answers.all[0]["accepted"] as? Bool, false)
+        XCTAssertEqual(answers.all[0]["status"] as? String, "module_destroyed")
+        XCTAssertEqual(answers.all[0]["retryable"] as? Bool, true)
+        XCTAssertTrue(timeout.isCancelled)
+        XCTAssertFalse(mailbox.acknowledge(replyID: replyID ?? "", accepted: true, status: "applied"))
+        XCTAssertEqual(answers.all.count, 1)
+
+        let destroyed = ReplyLog()
+        do {
+            let dying = WatchApprovalReplyMailbox()
+            dying.setListener { _ in }
+            dying.receiveInteractive(
+                ["approvalId": "a", "actionToken": "t"] as [String: Any],
+                reply: { destroyed.add($0) },
+                makeTimeout: { _ in DispatchWorkItem {} },
+                arm: { _ in }
+            )
+        }
+        XCTAssertEqual(destroyed.all.first?["status"] as? String, "module_destroyed")
+        XCTAssertEqual(destroyed.all.first?["retryable"] as? Bool, true)
     }
 }

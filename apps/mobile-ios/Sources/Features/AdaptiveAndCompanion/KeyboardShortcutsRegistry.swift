@@ -505,3 +505,57 @@ public enum GoatKeyboardCommandRouter {
         pathname.range(of: "/\(segment)(?:/|$)", options: .regularExpression) != nil
     }
 }
+
+/// Optional hardware-keyboard binding for the iPad workspace. Nil leaves current call sites unchanged.
+@MainActor
+public struct AdaptiveKeyboardBinding {
+    public var dispatcher: GoatKeyboardCommandDispatcher
+    public var pathname: String
+    public var canGoBack: Bool
+    public var showsLocalWorkspace: Bool
+    public var hasCopyTarget: Bool
+    /// The shell's "first detail page is open beside the list" flag (RN `firstWorkspaceDetailOpen`):
+    /// with columns up, Back is then a no-op (HardwareKeyboardCommandProvider.tsx:207-209).
+    public var firstDetailOpen: Bool
+    public var onAction: (GoatKeyboardAction) -> Void
+
+    public init(
+        dispatcher: GoatKeyboardCommandDispatcher,
+        pathname: String,
+        canGoBack: Bool,
+        showsLocalWorkspace: Bool,
+        hasCopyTarget: Bool,
+        firstDetailOpen: Bool = false,
+        onAction: @escaping (GoatKeyboardAction) -> Void
+    ) {
+        self.dispatcher = dispatcher
+        self.pathname = pathname
+        self.canGoBack = canGoBack
+        self.showsLocalWorkspace = showsLocalWorkspace
+        self.hasCopyTarget = hasCopyTarget
+        self.firstDetailOpen = firstDetailOpen
+        self.onAction = onAction
+    }
+
+    /// RN `AdaptiveWorkspaceLayout.tsx` registers toggleSidebar unless the primary sidebar is pinned.
+    public nonisolated static func enabledCommands(
+        registered: Set<GoatKeyboardCommand>,
+        pathname: String,
+        canGoBack: Bool,
+        showsLocalWorkspace: Bool,
+        sidebarPinned: Bool
+    ) -> Set<GoatKeyboardCommand> {
+        var registered = registered
+        if !sidebarPinned {
+            registered.insert(.toggleSidebar)
+        }
+        return GoatKeyboardShortcutRegistry.enabledCommands(
+            GoatKeyboardEnablementContext(
+                pathname: pathname,
+                registeredCommands: registered,
+                canGoBack: canGoBack,
+                showsLocalWorkspace: showsLocalWorkspace
+            )
+        )
+    }
+}

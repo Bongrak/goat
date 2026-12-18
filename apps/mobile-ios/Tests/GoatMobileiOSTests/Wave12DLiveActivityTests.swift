@@ -139,11 +139,15 @@ final class Wave12DLiveActivityModelTests: XCTestCase {
 private final class FakeLiveActivityDriver: LiveActivityDriving {
     var isSupported = true
     var ids: [String] = []
+    /// Ended cards stay in currentActivityIDs until dismissEnded is awaited.
+    var endedIDs: [String] = []
     var log: [String] = []
     var staleDates: [Date] = []
 
-    func currentActivityIDs() -> [String] { ids }
-    func dismissEnded() {}
+    func currentActivityIDs() -> [String] { ids + endedIDs }
+    func dismissEnded() async {
+        endedIDs.removeAll()
+    }
     func start(_ content: AgentActivityContent, staleDate: Date) -> String? {
         ids.append("act-\(ids.count + 1)")
         staleDates.append(staleDate)
@@ -217,6 +221,24 @@ final class Wave12DLiveActivityBridgeTests: XCTestCase {
         let bridge = GoatLiveActivityBridge(driver: driver, scheduler: ManualScheduler(), now: { [unowned self] in self.clock }, isLowPowerMode: { false })
         await bridge.publish(content([thread("a")]))
         XCTAssertEqual(driver.log, ["end:old-2:immediate", "update:old-1:Working"])
+    }
+
+    func testBridgeNeverUpdatesAnEndedCard() async {
+        let driver = FakeLiveActivityDriver()
+        driver.endedIDs = ["ended-card"]
+        let bridge = GoatLiveActivityBridge(
+            driver: driver,
+            scheduler: ManualScheduler(),
+            now: { [unowned self] in self.clock },
+            isLowPowerMode: { false }
+        )
+        await bridge.publish(content([thread("a")]))
+        XCTAssertFalse(
+            driver.log.contains { $0.hasPrefix("update:ended-card") },
+            "an ended card must be dismissed before the bridge chooses an activity id"
+        )
+        XCTAssertEqual(driver.log, ["start:Working"])
+        XCTAssertEqual(driver.endedIDs, [])
     }
 
     func testUrgentFlushRule() {

@@ -22,6 +22,7 @@ public final class LocalAgentActivityCoordinator {
     private var cardShown: Bool
     private var lastWatchKey: WatchSnapshotInput?
     private var issuer = WatchApprovalTokenIssuer()
+    private var approvalReplies: WatchApprovalReplyHandler?
 
     public init(
         liveActivity: any LiveActivityPublishing,
@@ -40,6 +41,25 @@ public final class LocalAgentActivityCoordinator {
         self.newToken = newToken
         self.respondToApproval = respondToApproval
         self.cardShown = liveActivitySupported() && hasLiveActivity()
+        self.approvalReplies = nil
+        guard let watch else { return }
+        let handler = WatchApprovalReplyHandler(
+            now: { [weak self] in
+                let date: Date
+                if let self {
+                    date = await self.currentDate()
+                } else {
+                    date = Date()
+                }
+                return Int64(date.timeIntervalSince1970 * 1000)
+            },
+            onApprovalDecision: { [weak self] reply in
+                guard let self else { throw WatchApprovalClosedError() }
+                try await self.handleWatchDecision(reply)
+            }
+        )
+        approvalReplies = handler
+        watch.startListening(handler: handler, onOutcome: { _ in })
     }
 
     public func publish(_ input: LocalAgentActivityInput) async {
@@ -97,6 +117,11 @@ public final class LocalAgentActivityCoordinator {
         guard !stopped else { return }
         stopped = true
         issuer = WatchApprovalTokenIssuer()
+        approvalReplies = nil
         watch?.dispose()
+    }
+
+    private func currentDate() -> Date {
+        now()
     }
 }
