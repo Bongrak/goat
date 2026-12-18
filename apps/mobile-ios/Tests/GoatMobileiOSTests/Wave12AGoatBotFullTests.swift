@@ -373,6 +373,8 @@ final class Wave12AGoatBotFullTests: XCTestCase {
             expectedGeneration: pickedUnder
         )
         XCTAssertTrue(viewModel.attachments.isEmpty)
+        viewModel.reportAttachmentFailure(title: GoatBotChatCopy.attachFailed, message: "Failed to read 'late.jpg'.", expectedGeneration: pickedUnder)
+        XCTAssertNil(viewModel.attachmentAlert, "a stale pick's failure stays silent")
         XCTAssertEqual(GoatBotChatCopy.cameraUnavailableTitle, "Camera unavailable")
         XCTAssertEqual(
             GoatBotChatCopy.cameraUnavailableMessage,

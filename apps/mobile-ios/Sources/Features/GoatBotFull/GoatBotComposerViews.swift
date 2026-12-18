@@ -173,7 +173,11 @@ struct GoatBotComposerBar: View {
                         expectedGeneration: generation
                     )
                 } catch {
-                    viewModel.reportAttachmentFailure(title: GoatBotChatCopy.attachFailed, message: "Failed to read '\(name)'.")
+                    viewModel.reportAttachmentFailure(
+                        title: GoatBotChatCopy.attachFailed,
+                        message: "Failed to read '\(name)'.",
+                        expectedGeneration: generation
+                    )
                 }
             }
         }
