@@ -94,12 +94,13 @@ fun resolveVoiceTranscriptCommit(
 
 private val LOCALE_SEPARATOR = Regex("[-_]")
 
-// Edge tests from packages/client-runtime/src/voice-input/controller.ts.
-// JS \\p{Script=Latin} is Kotlin \\p{IsLatin}.
-private val AUTO_LEFT_EDGE = Regex("""[A-Za-z0-9.!?,:)\]}'"]$""")
-private val OTHER_LEFT_EDGE = Regex("""(?:\p{L}|\p{M}|\p{N}|[.!?,:)\]}'"])$""")
-private val AUTO_RIGHT_EDGE = Regex("""^[A-Za-z0-9([{'"]""")
-private val OTHER_RIGHT_EDGE = Regex("""^[\p{L}\p{M}\p{N}([{'"]""")
+// Edge tests from packages/client-runtime/src/voice-input/controller.ts:103-104.
+// JS \p{Script=Latin} is Kotlin \p{IsLatin}. Java treats an unescaped '['
+// inside a character class as a nested class, so a literal '[' is written '\['.
+private val AUTO_LEFT_EDGE = Regex("""[A-Za-z0-9.!?,:;)\]}'"]$""")
+private val OTHER_LEFT_EDGE = Regex("""(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$""")
+private val AUTO_RIGHT_EDGE = Regex("""^[A-Za-z0-9(\[{'"]""")
+private val OTHER_RIGHT_EDGE = Regex("""^[\p{L}\p{M}\p{N}(\[{'"]""")
 private val AUTO_TRANSCRIPT_START = Regex("""^[\p{IsLatin}\p{N}]""")
 private val AUTO_TRANSCRIPT_END = Regex("""(?:\p{IsLatin}|\p{N})$""")
 private val STARTS_WITH_WHITESPACE = Regex("""(?U)^\s""")
@@ -239,6 +240,7 @@ object VoiceInputMessages {
     const val UNSUPPORTED_LOCALE = "Voice transcription is not available for this language."
     const val PREPARE_FAILED = "Could not prepare voice transcription."
     const val START_FAILED = "Could not start voice recording."
+    const val FINISH_FAILED = "Could not finish voice recording."
     const val STALE = "The draft changed while voice input was running. The transcript was not added."
     const val NO_SPEECH = "No speech was detected."
     const val TRANSCRIBE_FAILED = "Could not transcribe this recording."

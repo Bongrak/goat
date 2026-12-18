@@ -1358,6 +1358,8 @@ class Wave11FRemoteAndInteractiveTest {
             vm.start()
             assertEquals(listOf(300), transcriber.records)
             assertEquals(VoicePhase.RECORDING, vm.state.value.phase)
+            vm.cancel()
+            assertEquals(VoicePhase.IDLE, vm.state.value.phase)
             failedVm.start()
             assertEquals(VoicePhase.ERROR, failedVm.state.value.phase)
             assertEquals(VoiceInputMessages.START_FAILED, failedVm.state.value.error)
@@ -2227,7 +2229,7 @@ class Wave11FRemoteAndInteractiveTest {
         VoiceInputViewModel(transcriber, FakeDraft(draft("Hello", 5, 5)), "auto", VoiceLocation.ThisDevice)
 
     private fun boardEvent(
-        seq: Long,
+        seq: Long = 1L,
         id: String = "e" + seq,
         author: BoardAuthor = BoardAuthor.Member("m1"),
         kind: BoardEventKind = BoardEventKind.ASK,

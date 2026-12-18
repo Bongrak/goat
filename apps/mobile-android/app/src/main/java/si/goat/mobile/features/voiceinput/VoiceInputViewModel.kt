@@ -57,8 +57,11 @@ class VoiceInputViewModel(
             try {
                 runStart(op, initiating)
             } catch (error: CancellationException) {
-                if (isCurrent(op)) releaseSession()
                 throw error
+            } catch (_: Throwable) {
+                if (isCurrent(op)) enterError(VoiceInputMessages.START_FAILED, VoiceErrorAction.RETRY)
+            } finally {
+                recoverStuckStart(op)
             }
         }
     }
@@ -77,7 +80,7 @@ class VoiceInputViewModel(
             )
         }
         if (active == null) {
-            if (isCurrent(op)) enterError(VoiceInputMessages.TRANSCRIBE_FAILED, VoiceErrorAction.RETRY)
+            if (isCurrent(op)) enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
             return
         }
         viewModelScope.launch {
@@ -92,7 +95,7 @@ class VoiceInputViewModel(
                 }
                 if (!isCurrent(op)) return@launch
                 if (uri == null || captured == null) {
-                    enterError(VoiceInputMessages.TRANSCRIBE_FAILED, VoiceErrorAction.RETRY)
+                    enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
                     return@launch
                 }
                 val transcript = try {
@@ -116,10 +119,14 @@ class VoiceInputViewModel(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                if (isCurrent(op)) enterError(VoiceInputMessages.TRANSCRIBE_FAILED, VoiceErrorAction.RETRY)
+            } catch (_: Throwable) {
+                if (isCurrent(op)) enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
             } finally {
-                releaseRecording(active, uri)
+                try {
+                    recoverStuckFinish(op)
+                } finally {
+                    releaseRecording(active, uri)
+                }
             }
         }
     }
@@ -288,6 +295,18 @@ class VoiceInputViewModel(
     }
 
     private fun isCurrent(op: Int): Boolean = op == operationToken
+
+    private fun recoverStuckStart(op: Int) {
+        if (isCurrent(op) && _state.value.phase == VoicePhase.PREPARING) {
+            enterError(VoiceInputMessages.START_FAILED, VoiceErrorAction.RETRY)
+        }
+    }
+
+    private fun recoverStuckFinish(op: Int) {
+        if (isCurrent(op) && _state.value.phase == VoicePhase.TRANSCRIBING) {
+            enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
+        }
+    }
 
     private fun acquireSession(): Boolean = owner.compareAndSet(null, this)
 
