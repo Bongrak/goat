@@ -77,6 +77,14 @@ struct SettingsHubModelTests {
         #expect(rows.last?.request == SettingsRouteRequest(.settingsMemory, params: ["environmentId": "m1"]))
     }
 
+    @Test func memoryRowsSkipOfflineMachinesLikeRNSelectedTargets() {
+        var capabilities = SettingsHostCapabilities.notExposed
+        capabilities.memoryReachableMachineIDs = ["m1", "m2"]
+        let machines = [machine("m1", "Studio"), machine("m2", "Mini", online: false)]
+        let rows = SettingsHubModel.sections(SettingsHubInput(machines: machines, capabilities: capabilities))[3].rows
+        #expect(rows.filter { $0.title.hasPrefix("Memory") }.map(\.title) == ["Memory · Studio"])
+    }
+
     @Test func languageValueFollowsTheStoredPreference() {
         func value(_ language: String?) -> String? {
             var document = SettingsPreferenceDocument()
@@ -87,6 +95,7 @@ struct SettingsHubModelTests {
         #expect(value(nil) == "English")
         #expect(value("ko") == "한국어")
         #expect(value("pt-BR") == "Português (Brasil)")
+        #expect(value("zh") == "中文（简体）")
         #expect(value("system") == "System default")
         #expect(value("xx") == "System default")
     }

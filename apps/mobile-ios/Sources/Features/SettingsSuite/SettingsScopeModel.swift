@@ -14,13 +14,14 @@ public struct SettingsScopeSelection: Equatable, Sendable {
     public static let allEnvironmentsActionTitle = "All connected environments"
     public static let allProjectsTitle = "All projects"
 
-    /// RN toggleSettingsEnvironment (settings-environment-filter.logic.ts:7-20): from "all", toggling one id selects
-    /// every other id; selecting the last missing id returns to "all"; an id that is not available is ignored.
-    public mutating func toggleEnvironment(_ id: String, available: [String]) {
-        guard available.contains(id) else { return }
-        var next = selectedIDs ?? Set(available)
+    /// RN toggleSettingsEnvironment (settings-environment-filter.logic.ts:7-19): only a connected environment can be
+    /// toggled; from "all" the selection starts as every known environment (offline ones stay selected for when they
+    /// reconnect); once every known environment is selected again it returns to "all".
+    public mutating func toggleEnvironment(_ id: String, connected: [String], known: [String]) {
+        guard connected.contains(id) else { return }
+        var next = selectedIDs ?? Set(known)
         if next.contains(id) { next.remove(id) } else { next.insert(id) }
-        selectedIDs = next == Set(available) ? nil : next
+        selectedIDs = known.allSatisfy(next.contains) ? nil : next
     }
 
     public mutating func selectAllEnvironments() {
@@ -51,9 +52,11 @@ public struct SettingsScopeSelection: Equatable, Sendable {
             : "line.3.horizontal.decrease.circle.fill"
     }
 
-    public func environmentSummary(availableCount: Int) -> String {
-        guard let selectedIDs else { return "All environments" }
-        return selectedIDs.count == 1 ? "1 environment" : "\(selectedIDs.count) environments"
+    /// SettingsEnvironmentFilterHeader.tsx:34-39: counts the selected connected environments.
+    public func environmentSummary(connected: [String]) -> String {
+        guard selectedIDs != nil else { return "All environments" }
+        let count = connected.filter(includes).count
+        return count == 1 ? "1 environment" : "\(count) environments"
     }
 
     public func projectLabel(groups: [SettingsProjectGroup]) -> String {

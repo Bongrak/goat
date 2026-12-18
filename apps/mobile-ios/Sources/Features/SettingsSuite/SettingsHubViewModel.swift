@@ -66,7 +66,10 @@ public final class SettingsHubViewModel {
     /// before its catalog loads.
     public func load() async {
         notificationPermission = await permissionReader.currentPermission()
-        machines = (try? await loadMachines()) ?? []
+        // A failed reload keeps the machines already shown; only a first failure leaves the list empty.
+        if let loaded = try? await loadMachines() {
+            machines = loaded
+        }
     }
 
     public var sections: [SettingsHubSection] {
@@ -83,7 +86,9 @@ public final class SettingsHubViewModel {
             notificationPermission: notificationPermission,
             goatBotLocalAlerts: preferences.document.goatBotLocalAlerts,
             dismissed: preferences.document.resolvedOnboardingChecklistDismissed,
-            computerUse: capabilities.computerUseStatus,
+            // RN probes Computer Use only while the checklist is open or under review (MobileSetupChecklistSection.tsx:110-114).
+            computerUse: preferences.document.resolvedOnboardingChecklistDismissed && !checklistReviewOpen
+                ? nil : capabilities.computerUseStatus,
             liveMachineID: machines.first(where: \.isOnline)?.id
         ))
     }
@@ -103,8 +108,11 @@ public final class SettingsHubViewModel {
 
     public var projectGroups: [SettingsProjectGroup] { capabilities.projectGroups ?? [] }
 
+    /// Connected machines are the ones the scope menu lists (RN connectedSettingsTargets).
+    public var connectedMachines: [SettingsHubMachine] { machines.filter(\.isOnline) }
+
     public func toggleEnvironment(_ id: String) {
-        scope.toggleEnvironment(id, available: machines.map(\.id))
+        scope.toggleEnvironment(id, connected: connectedMachines.map(\.id), known: machines.map(\.id))
     }
 
     public func selectAllEnvironments() {

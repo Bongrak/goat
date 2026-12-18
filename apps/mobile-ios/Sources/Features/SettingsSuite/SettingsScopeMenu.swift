@@ -9,14 +9,14 @@ struct SettingsScopeMenu: View {
     var body: some View {
         Menu {
             Section(SettingsScopeSelection.menuTitle) {
-                Menu(model.scope.environmentSummary(availableCount: model.machines.count)) {
+                Menu(model.scope.environmentSummary(connected: model.connectedMachines.map(\.id))) {
                     Toggle(isOn: Binding(
                         get: { model.scope.selectedIDs == nil },
                         set: { _ in model.selectAllEnvironments() }
                     )) {
                         Text(SettingsScopeSelection.allEnvironmentsActionTitle)
                     }
-                    ForEach(model.machines) { machine in
+                    ForEach(model.connectedMachines) { machine in
                         Toggle(isOn: Binding(
                             get: { model.scope.isEnvironmentChecked(machine.id) },
                             set: { _ in model.toggleEnvironment(machine.id) }

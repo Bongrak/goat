@@ -43,7 +43,8 @@ public struct SettingsHubInput: Equatable, Sendable {
 public enum SettingsHubModel {
     public static func sections(_ input: SettingsHubInput) -> [SettingsHubSection] {
         let capabilities = input.capabilities
-        let scopedMachines = input.machines.filter { input.scope.includes($0.id) }
+        // RN selectedTargets: connected environments inside the scope (settings-environment-filter.tsx:123-130).
+        let scopedMachines = input.machines.filter { $0.isOnline && input.scope.includes($0.id) }
         func page(_ name: SettingsRouteName, _ symbol: String, _ title: String, value: String? = nil) -> SettingsHubRow {
             SettingsHubRow(id: name.rawValue, symbol: symbol, title: title, value: value, request: SettingsRouteRequest(name))
         }
@@ -115,6 +116,19 @@ public enum SettingsHubModel {
 
     /// SettingsRouteScreen.tsx:316-320: a supported locale shows its own name, anything else "System default".
     static func languageValue(_ language: String) -> String {
-        GoatSupportedLocale(rawValue: language)?.nativeDisplayName ?? "System default"
+        nativeLanguageNames[language] ?? "System default"
     }
+
+    /// RN NATIVE_LANGUAGE_NAMES (packages/goat2-client/src/shared/locales.ts:4-14).
+    static let nativeLanguageNames: [String: String] = [
+        "en": "English",
+        "de": "Deutsch",
+        "es": "Español",
+        "fr": "Français",
+        "ja": "日本語",
+        "ko": "한국어",
+        "pt-BR": "Português (Brasil)",
+        "ru": "Русский",
+        "zh": "中文（简体）",
+    ]
 }

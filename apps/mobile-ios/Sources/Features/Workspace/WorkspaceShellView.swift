@@ -83,7 +83,11 @@ public struct WorkspaceShellView: View {
             Group {
                 switch destination {
                 case .settings:
-                    WorkspaceSettingsView(workspace: viewModel)
+                    SettingsTabRootView(
+                        client: viewModel.client,
+                        preferences: SettingsPreferences(storage: UserDefaultsPreferenceStorage()),
+                        onExternalRoute: { _ in }
+                    )
                 case .pullRequests:
                     WorkspacePullRequestsSheet(client: viewModel.client) { detail in
                         destinationAfterDismiss = viewModel.resolvePullRequestDiff(detail)

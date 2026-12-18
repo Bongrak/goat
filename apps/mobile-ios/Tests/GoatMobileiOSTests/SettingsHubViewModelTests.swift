@@ -68,6 +68,40 @@ struct SettingsHubViewModelTests {
         #expect(SettingsPreferences(storage: storage).document.onboardingChecklistDismissed == true)
     }
 
+    @Test func aFailedReloadKeepsTheMachinesAlreadyShown() async {
+        final class Flaky: @unchecked Sendable { var fail = false }
+        let flaky = Flaky()
+        let model = SettingsHubViewModel(
+            loadMachines: {
+                if flaky.fail { throw GoatCoreError.rpcFailure(message: "offline") }
+                return [SettingsHubMachine(id: "m1", label: "Studio", hostAddress: "", isOnline: true, hasConnectionError: false)]
+            },
+            preferences: SettingsPreferences(storage: MemoryPreferenceStorage()),
+            permissionReader: FixedPermission(value: .enabled),
+            onOpen: { _ in }
+        )
+        await model.load()
+        flaky.fail = true
+        await model.load()
+        #expect(model.machines.map(\.id) == ["m1"])
+    }
+
+    @Test func computerUseLeavesTheCountWhileTheChecklistIsDismissed() async {
+        let storage = MemoryPreferenceStorage()
+        SettingsPreferences(storage: storage).update { $0.onboardingChecklistDismissed = true }
+        let model = SettingsHubViewModel(
+            loadMachines: { [] },
+            preferences: SettingsPreferences(storage: storage),
+            capabilities: SettingsHostCapabilities(computerUseStatus: SettingsComputerUseStatus(platformSupported: true, ready: false)),
+            permissionReader: FixedPermission(value: .undetermined),
+            onOpen: { _ in }
+        )
+        await model.load()
+        #expect(!model.checklist.items.contains { $0.step == .computerUse })
+        model.toggleChecklist()
+        #expect(model.checklist.items.contains { $0.step == .computerUse })
+    }
+
     @Test func closingSettingsResetsTheScope() async {
         let machines = [
             SettingsHubMachine(id: "m1", label: "Studio", hostAddress: "", isOnline: true, hasConnectionError: false),
