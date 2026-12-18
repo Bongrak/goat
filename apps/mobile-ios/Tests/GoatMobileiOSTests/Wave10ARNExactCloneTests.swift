@@ -297,6 +297,110 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot).count, 5)
     }
 
+    @MainActor
+    func testCGateR3Fix_InboxDuplicateThreadIDAcrossHostsIsOrderIndependentAndGuardsAmbiguity() {
+        let base = PreviewGoatCoreFixtures.sampleSnapshot
+        let threadOnMacBook = ThreadSummary(
+            id: "thr-dup-shared",
+            title: "Shared ID on macbookpro2",
+            projectName: "pen-node",
+            machineName: "macbookpro2",
+            previewText: "MacBook run",
+            updatedRelativeLabel: "2m",
+            runState: .idle,
+            unreadCount: 0,
+            isPinned: false,
+            machineID: "macbookpro2"
+        )
+        let threadOnMacStudio = ThreadSummary(
+            id: "thr-dup-shared",
+            title: "Shared ID on mac-studio",
+            projectName: "goat",
+            machineName: "mac-studio",
+            previewText: "Studio run",
+            updatedRelativeLabel: "1m",
+            runState: .needsApproval,
+            unreadCount: 1,
+            isPinned: false,
+            machineID: "mac-studio"
+        )
+        let studioApproval = InboxDecisionItem(
+            id: "dec-dup-studio",
+            threadID: "thr-dup-shared",
+            kind: .approval,
+            title: "Approve signing on Studio",
+            summary: "Confirm key",
+            sourceLabel: "GOAT · mac-studio",
+            ageLabel: "1m",
+            requiresBiometricApproval: true,
+            bucket: .needsYou
+        )
+        let ambiguousItem = InboxDecisionItem(
+            id: "dec-dup-ambig",
+            threadID: "thr-dup-shared",
+            kind: .approval,
+            title: "Ambiguous host approval",
+            summary: "No machine in source",
+            sourceLabel: "GOAT",
+            ageLabel: "2m",
+            requiresBiometricApproval: false,
+            bucket: .needsYou
+        )
+
+        let orderA = WorkspaceSnapshot(
+            accountInitials: base.accountInitials,
+            activeMachine: base.activeMachine,
+            machines: base.machines,
+            bots: base.bots,
+            threads: [threadOnMacBook, threadOnMacStudio],
+            inboxItems: [studioApproval, ambiguousItem],
+            librarySections: []
+        )
+        let orderB = WorkspaceSnapshot(
+            accountInitials: base.accountInitials,
+            activeMachine: base.activeMachine,
+            machines: base.machines,
+            bots: base.bots,
+            threads: [threadOnMacStudio, threadOnMacBook],
+            inboxItems: [studioApproval, ambiguousItem],
+            librarySections: []
+        )
+
+        let inboxVM = InboxViewModel()
+        for snap in [orderA, orderB] {
+            XCTAssertEqual(
+                inboxVM.resolvedMachineID(for: studioApproval, in: snap),
+                "mac-studio",
+                "Duplicate threadID must disambiguate to mac-studio regardless of thread array order"
+            )
+            XCTAssertEqual(
+                inboxVM.resolveThreadOpen(for: studioApproval, in: snap),
+                .resolved(threadID: "thr-dup-shared", machineID: "mac-studio")
+            )
+
+            inboxVM.selectedMachineID = "macbookpro2"
+            XCTAssertEqual(
+                inboxVM.filteredItems(from: [studioApproval], in: snap),
+                [],
+                "mac-studio approval must NOT appear under macbookpro2 in either thread order"
+            )
+            inboxVM.selectedMachineID = "mac-studio"
+            XCTAssertEqual(
+                inboxVM.filteredItems(from: [studioApproval], in: snap).map(\.id),
+                ["dec-dup-studio"]
+            )
+            inboxVM.selectedMachineID = nil
+
+            // Ambiguous duplicate threadID with no host in sourceLabel MUST fail closed (nil / .ambiguous)
+            XCTAssertNil(inboxVM.resolvedMachineID(for: ambiguousItem, in: snap))
+            if case .ambiguous(let msg) = inboxVM.resolveThreadOpen(for: ambiguousItem, in: snap) {
+                XCTAssertTrue(msg.contains("multiple machines"))
+            } else {
+                XCTFail("Ambiguous duplicate threadID must not guess host by array order")
+            }
+        }
+    }
+
     // MARK: - 4. Visual Verification Snapshot Generator (8 PNGs: 4 Tabs x Light/Dark @ 393x852pt 2x)
 
     #if os(macOS)

@@ -290,7 +290,7 @@ struct InboxDecisionHistorySheet: View {
     let items: [InboxDecisionItem]
     let unreadCount: Int
     let onMarkAllRead: () -> Void
-    let onOpenThread: (String) -> Void
+    let onOpenThread: (InboxDecisionItem) -> Void
 
     var body: some View {
         NavigationStack {
@@ -317,7 +317,7 @@ struct InboxDecisionHistorySheet: View {
                         } else {
                             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                 Button {
-                                    onOpenThread(item.threadID)
+                                    onOpenThread(item)
                                 } label: {
                                     HStack(spacing: 12) {
                                         VStack(alignment: .leading, spacing: 2) {

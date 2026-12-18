@@ -80,9 +80,9 @@ public struct InboxTabView: View {
                         }
                     }
                 },
-                onOpenThread: { threadID in
+                onOpenThread: { item in
                     isHistorySheetPresented = false
-                    workspace.openThread(id: threadID)
+                    openInboxItemThread(item)
                 }
             )
             .environment(\.goatPalette, palette)
@@ -369,7 +369,7 @@ public struct InboxTabView: View {
                                 }
                             }
                             GoatCardActionButton("Open thread", systemImage: "arrow.up.right") {
-                                workspace.openThread(id: focused.item.threadID)
+                                openInboxItemThread(focused.item)
                             }
                             Spacer()
                         }
@@ -469,8 +469,18 @@ public struct InboxTabView: View {
                 }
             },
             onOpenThread: {
-                workspace.openThread(id: item.threadID)
+                openInboxItemThread(item)
             }
         )
+    }
+
+    /// Opens an inbox item's linked thread with its exact disambiguated canonical machine ID, guarding ambiguity.
+    private func openInboxItemThread(_ item: InboxDecisionItem) {
+        switch viewModel.resolveThreadOpen(for: item, in: workspace.snapshot) {
+        case .resolved(let threadID, let machineID):
+            workspace.openThread(id: threadID, machineID: machineID)
+        case .ambiguous(let message):
+            viewModel.reportActionError(message)
+        }
     }
 }
