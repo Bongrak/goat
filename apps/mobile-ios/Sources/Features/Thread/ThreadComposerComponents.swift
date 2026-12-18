@@ -115,16 +115,36 @@ public struct ThreadOutboxStripView: View {
 
 /// Layout mode of the RN-exact floating composer capsule (`MOBILE_COMPOSER`):
 /// starts as a single compact 1-row pill (`48pt`) and expands smoothly to a 2-row capsule
-/// with full-width editor above a quiet bottom control rail when multiline, long text, or attachments exist.
+/// with full-width editor above a quiet bottom control rail when multiline, wrapped, or attachments exist.
 public enum ComposerCapsuleLayoutMode: Sendable, Equatable {
     case compactOneRow
     case expandedTwoRow
 
     public static func resolve(
         isMultilineDraft: Bool,
-        hasStagedAttachments: Bool
+        hasStagedAttachments: Bool,
+        hasWrappedCompactLine: Bool = false
     ) -> ComposerCapsuleLayoutMode {
-        (isMultilineDraft || hasStagedAttachments) ? .expandedTwoRow : .compactOneRow
+        (isMultilineDraft || hasStagedAttachments || hasWrappedCompactLine) ? .expandedTwoRow : .compactOneRow
+    }
+
+    /// Hysteresis helper for measured compact-line wrapping (prevents expand->widen->collapse loops
+    /// when wide CJK/Dynamic-Type lines fit on 1 line after widening into the 2-row editor).
+    public static func updatedWrapLatch(
+        currentLatch: Int?,
+        draftLength: Int,
+        measuredEditorHeight: CGFloat,
+        wasExpanded: Bool,
+        threshold: CGFloat = ComposerCapsuleStyle.multilineWrapHeightThreshold
+    ) -> Int? {
+        guard draftLength > 0 else { return nil }
+        if !wasExpanded && measuredEditorHeight > threshold {
+            return min(currentLatch ?? draftLength, draftLength)
+        }
+        if let latch = currentLatch, draftLength < latch {
+            return nil
+        }
+        return currentLatch
     }
 }
 
@@ -138,6 +158,9 @@ public struct ComposerCapsuleStyle: Sendable, Equatable {
     public static let stopSquareCornerRadius: CGFloat = 2.5
     public static let horizontalScreenInset: CGFloat = 12
     public static let expandedEditorHorizontalPadding: CGFloat = 14
+    /// Single-line 16pt plain `TextField` with 8pt vertical padding measures ~36–39pt;
+    /// crossing 48pt signals a real wrapped second line inside the compact slot.
+    public static let multilineWrapHeightThreshold: CGFloat = 48
 
     public let isDark: Bool
     public let cornerRadius: CGFloat
@@ -178,7 +201,140 @@ public struct ComposerCapsuleStyle: Sendable, Equatable {
     }
 }
 
-/// Full composer bar with RN-exact floating `27pt` capsule, 1-row compact -> 2-row expanded geometry,
+/// Custom button style preserving 100% opaque disabled styling (preventing SwiftUI `.plain`
+/// disabled opacity attenuation from eroding the >= 3.0:1 opaque disabled Send CTA contrast).
+private struct OpaqueComposerActionButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.72 : 1.0)
+    }
+}
+
+/// Single-identity SwiftUI `Layout` repositioning the 4 composer subviews (`[attach, editor, model, action]`)
+/// between 1-row compact and 2-row expanded geometry without remounting `TextField` or losing IME/focus state.
+struct ComposerCapsuleLayout: Layout {
+    let isExpanded: Bool
+    let hasStagedAttachments: Bool
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard subviews.count == 4 else { return .zero }
+        let width = proposal.width ?? 366
+        let attach = subviews[0]
+        let editor = subviews[1]
+        let model = subviews[2]
+        let action = subviews[3]
+        let rowHeight = ComposerCapsuleStyle.compactRowHeight
+
+        if !isExpanded {
+            let attachSize = attach.sizeThatFits(ProposedViewSize(width: rowHeight, height: rowHeight))
+            let actionSize = action.sizeThatFits(ProposedViewSize(width: rowHeight, height: rowHeight))
+            let maxModelWidth = max(0, width - attachSize.width - actionSize.width - 80)
+            let modelSize = model.sizeThatFits(ProposedViewSize(width: maxModelWidth, height: rowHeight))
+            let editorWidth = max(
+                0,
+                width - attachSize.width - actionSize.width - modelSize.width - 10
+            )
+            let editorSize = editor.sizeThatFits(ProposedViewSize(width: editorWidth, height: nil))
+            return CGSize(width: width, height: max(rowHeight, editorSize.height))
+        }
+
+        let topPad: CGFloat = hasStagedAttachments ? 6 : 10
+        let editorGap: CGFloat = 4
+        let editorWidth = max(0, width - ComposerCapsuleStyle.expandedEditorHorizontalPadding * 2)
+        let editorSize = editor.sizeThatFits(ProposedViewSize(width: editorWidth, height: nil))
+        let totalHeight = topPad + max(36, editorSize.height) + editorGap + rowHeight
+        return CGSize(width: width, height: totalHeight)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard subviews.count == 4 else { return }
+        let attach = subviews[0]
+        let editor = subviews[1]
+        let model = subviews[2]
+        let action = subviews[3]
+        let rowHeight = ComposerCapsuleStyle.compactRowHeight
+
+        let attachSize = attach.sizeThatFits(ProposedViewSize(width: rowHeight, height: rowHeight))
+        let actionSize = action.sizeThatFits(ProposedViewSize(width: rowHeight, height: rowHeight))
+
+        if !isExpanded {
+            let railMidY = bounds.maxY - rowHeight / 2
+            let actionX = bounds.maxX - actionSize.width - 2
+            let maxModelWidth = max(0, actionX - bounds.minX - attachSize.width - 60)
+            let modelSize = model.sizeThatFits(ProposedViewSize(width: maxModelWidth, height: rowHeight))
+            let modelX = actionX - modelSize.width - 2
+            let editorX = bounds.minX + attachSize.width + 2
+            let editorWidth = max(0, modelX - editorX - 4)
+            let editorSize = editor.sizeThatFits(ProposedViewSize(width: editorWidth, height: nil))
+
+            attach.place(
+                at: CGPoint(x: bounds.minX, y: railMidY),
+                anchor: .leading,
+                proposal: ProposedViewSize(attachSize)
+            )
+            editor.place(
+                at: CGPoint(x: editorX, y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: editorWidth, height: editorSize.height)
+            )
+            model.place(
+                at: CGPoint(x: modelX, y: railMidY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: modelSize.width, height: min(rowHeight, modelSize.height))
+            )
+            action.place(
+                at: CGPoint(x: actionX, y: railMidY),
+                anchor: .leading,
+                proposal: ProposedViewSize(actionSize)
+            )
+        } else {
+            let topPad: CGFloat = hasStagedAttachments ? 6 : 10
+            let editorX = bounds.minX + ComposerCapsuleStyle.expandedEditorHorizontalPadding
+            let editorWidth = max(0, bounds.width - ComposerCapsuleStyle.expandedEditorHorizontalPadding * 2)
+            let editorSize = editor.sizeThatFits(ProposedViewSize(width: editorWidth, height: nil))
+            let editorHeight = max(36, editorSize.height)
+
+            editor.place(
+                at: CGPoint(x: editorX, y: bounds.minY + topPad),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: editorWidth, height: editorHeight)
+            )
+
+            let railMidY = bounds.maxY - rowHeight / 2
+            let actionX = bounds.maxX - actionSize.width - 2
+            let modelX = bounds.minX + attachSize.width
+            let maxModelWidth = max(0, actionX - modelX - 8)
+            let modelSize = model.sizeThatFits(ProposedViewSize(width: maxModelWidth, height: rowHeight))
+
+            attach.place(
+                at: CGPoint(x: bounds.minX, y: railMidY),
+                anchor: .leading,
+                proposal: ProposedViewSize(attachSize)
+            )
+            model.place(
+                at: CGPoint(x: modelX, y: railMidY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: min(maxModelWidth, modelSize.width), height: min(rowHeight, modelSize.height))
+            )
+            action.place(
+                at: CGPoint(x: actionX, y: railMidY),
+                anchor: .leading,
+                proposal: ProposedViewSize(actionSize)
+            )
+        }
+    }
+}
+
+/// Full composer bar with RN-exact floating `27pt` capsule, single-identity 1-row compact -> 2-row expanded layout,
 /// monochrome `+` attachment trigger, quiet bottom rail phrase, solid monochrome Send/Stop CTA,
 /// `@`/`/` autocomplete, and offline outbox queueing.
 public struct ThreadComposerBarView: View {
@@ -187,6 +343,8 @@ public struct ThreadComposerBarView: View {
     public let onMessageSent: () -> Void
     private let extras: ComposerPickerExtras
     @State private var isFileImporterPresented: Bool = false
+    @State private var measuredEditorHeight: CGFloat = 0
+    @State private var wrappedCompactLatchLength: Int?
 
     public init(
         viewModel: ThreadDetailViewModel,
@@ -217,7 +375,8 @@ public struct ThreadComposerBarView: View {
     private var layoutMode: ComposerCapsuleLayoutMode {
         ComposerCapsuleLayoutMode.resolve(
             isMultilineDraft: viewModel.isMultilineDraft,
-            hasStagedAttachments: !viewModel.stagedAttachments.isEmpty
+            hasStagedAttachments: !viewModel.stagedAttachments.isEmpty,
+            hasWrappedCompactLine: wrappedCompactLatchLength != nil
         )
     }
 
@@ -273,6 +432,9 @@ public struct ThreadComposerBarView: View {
         .padding(.top, 8)
         .padding(.bottom, 10)
         .background(palette.screen.color)
+        .onChange(of: viewModel.draftText) { _, newDraft in
+            updateWrapLatch(draftLength: newDraft.count, editorHeight: measuredEditorHeight)
+        }
         .fileImporter(
             isPresented: $isFileImporterPresented,
             allowedContentTypes: [.item],
@@ -287,16 +449,36 @@ public struct ThreadComposerBarView: View {
         }
     }
 
+    private func updateWrapLatch(draftLength: Int, editorHeight: CGFloat) {
+        let next = ComposerCapsuleLayoutMode.updatedWrapLatch(
+            currentLatch: wrappedCompactLatchLength,
+            draftLength: draftLength,
+            measuredEditorHeight: editorHeight,
+            wasExpanded: layoutMode == .expandedTwoRow
+        )
+        if next != wrappedCompactLatchLength {
+            wrappedCompactLatchLength = next
+        }
+    }
+
     private var composerCapsule: some View {
         let style = capsuleStyle
         let shape = RoundedRectangle(cornerRadius: style.cornerRadius, style: .continuous)
+        let isExpanded = layoutMode == .expandedTwoRow
 
-        return Group {
-            switch layoutMode {
-            case .compactOneRow:
-                compactOneRowContent
-            case .expandedTwoRow:
-                expandedTwoRowContent
+        return VStack(alignment: .leading, spacing: 0) {
+            if !viewModel.stagedAttachments.isEmpty {
+                stagedAttachmentsStrip
+            }
+
+            ComposerCapsuleLayout(
+                isExpanded: isExpanded,
+                hasStagedAttachments: !viewModel.stagedAttachments.isEmpty
+            ) {
+                attachmentButton
+                plainComposerField
+                modelPickerTrigger(iconOnly: !isExpanded)
+                trailingActionButton
             }
         }
         .padding(.vertical, ComposerCapsuleStyle.verticalPadding)
@@ -316,45 +498,6 @@ public struct ThreadComposerBarView: View {
         )
     }
 
-    private var compactOneRowContent: some View {
-        HStack(alignment: .center, spacing: 0) {
-            attachmentButton
-
-            plainComposerField
-                .padding(.leading, 2)
-                .padding(.trailing, 4)
-
-            HStack(spacing: 2) {
-                modelPickerTrigger(iconOnly: true)
-                trailingActionButton
-            }
-            .padding(.trailing, 2)
-        }
-        .frame(minHeight: ComposerCapsuleStyle.compactRowHeight)
-    }
-
-    private var expandedTwoRowContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !viewModel.stagedAttachments.isEmpty {
-                stagedAttachmentsStrip
-            }
-
-            plainComposerField
-                .padding(.horizontal, ComposerCapsuleStyle.expandedEditorHorizontalPadding)
-                .padding(.top, viewModel.stagedAttachments.isEmpty ? 10 : 6)
-                .padding(.bottom, 4)
-
-            HStack(alignment: .center, spacing: 0) {
-                attachmentButton
-                modelPickerTrigger(iconOnly: false)
-                Spacer(minLength: 8)
-                trailingActionButton
-                    .padding(.trailing, 2)
-            }
-            .frame(minHeight: ComposerCapsuleStyle.compactRowHeight)
-        }
-    }
-
     private var plainComposerField: some View {
         TextField(
             "",
@@ -369,6 +512,12 @@ public struct ThreadComposerBarView: View {
         .tint(palette.focus.color)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { _, newHeight in
+            measuredEditorHeight = newHeight
+            updateWrapLatch(draftLength: viewModel.draftText.count, editorHeight: newHeight)
+        }
         .accessibilityLabel("Message")
     }
 
@@ -435,7 +584,7 @@ public struct ThreadComposerBarView: View {
                 )
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OpaqueComposerActionButtonStyle())
             .disabled(viewModel.isStoppingRun)
             .accessibilityLabel("Stop run")
         } else {
@@ -467,7 +616,7 @@ public struct ThreadComposerBarView: View {
                 )
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(OpaqueComposerActionButtonStyle())
             .disabled(!enabled)
             .accessibilityLabel(viewModel.isMachineOffline ? "Queue message to outbox" : "Send message")
         }

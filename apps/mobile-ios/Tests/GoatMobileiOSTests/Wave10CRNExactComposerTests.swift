@@ -89,8 +89,43 @@ final class Wave10CRNExactComposerTests: XCTestCase {
             ComposerCapsuleLayoutMode.resolve(isMultilineDraft: true, hasStagedAttachments: true),
             .expandedTwoRow
         )
+        XCTAssertEqual(
+            ComposerCapsuleLayoutMode.resolve(isMultilineDraft: false, hasStagedAttachments: false, hasWrappedCompactLine: true),
+            .expandedTwoRow,
+            "Measured compact-width wrap must expand to 2-row even when character count <= 44"
+        )
         XCTAssertEqual(ComposerCapsuleStyle.compactRowHeight, 44)
         XCTAssertEqual(ComposerCapsuleStyle.verticalPadding, 2)
+
+        // Hysteresis latch: compact wrap latches expansion, stays expanded after widening, clears on shorten/empty.
+        let latched = ComposerCapsuleLayoutMode.updatedWrapLatch(
+            currentLatch: nil,
+            draftLength: 28,
+            measuredEditorHeight: 58,
+            wasExpanded: false
+        )
+        XCTAssertEqual(latched, 28)
+        let heldAfterWiden = ComposerCapsuleLayoutMode.updatedWrapLatch(
+            currentLatch: latched,
+            draftLength: 28,
+            measuredEditorHeight: 36,
+            wasExpanded: true
+        )
+        XCTAssertEqual(heldAfterWiden, 28, "Widening the editor into 2-row must not trigger a collapse loop")
+        let collapsedOnDelete = ComposerCapsuleLayoutMode.updatedWrapLatch(
+            currentLatch: heldAfterWiden,
+            draftLength: 27,
+            measuredEditorHeight: 36,
+            wasExpanded: true
+        )
+        XCTAssertNil(collapsedOnDelete)
+        let clearedOnEmpty = ComposerCapsuleLayoutMode.updatedWrapLatch(
+            currentLatch: latched,
+            draftLength: 0,
+            measuredEditorHeight: 58,
+            wasExpanded: true
+        )
+        XCTAssertNil(clearedOnEmpty)
     }
 
     func testQuietBottomRailModeCueUsesIconOnlyMonochromeSymbolsAndSilentDefaults() {
@@ -147,11 +182,24 @@ final class Wave10CRNExactComposerTests: XCTestCase {
         let singleStep = ComposerEffortSliderAccessibility.resolve(
             steps: [.high],
             index: 0,
-            isInteractive: true
+            isInteractive: true,
+            commitsCurrentStep: false
         )
         XCTAssertEqual(singleStep.value, "High")
         XCTAssertNotEqual(singleStep.value.lowercased(), "nan")
         XCTAssertFalse(singleStep.isAdjustable, "Single-step slider must not advertise adjustable trait")
+        XCTAssertFalse(singleStep.isActivatable)
+
+        // Single-step slider with commitsCurrentStep (leaving Persistent or fallback commit) preserves VoiceOver activate.
+        let singleStepCommit = ComposerEffortSliderAccessibility.resolve(
+            steps: [.high],
+            index: 0,
+            isInteractive: true,
+            commitsCurrentStep: true
+        )
+        XCTAssertEqual(singleStepCommit.value, "High")
+        XCTAssertFalse(singleStepCommit.isAdjustable)
+        XCTAssertTrue(singleStepCommit.isActivatable, "Single-step commit fallback must remain VoiceOver-activatable")
 
         // Verify slider geometry also remains finite at stepCount == 1.
         let singleGeometry = ComposerEffortSliderGeometry(width: 280, stepCount: 1)
@@ -210,6 +258,8 @@ final class Wave10CRNExactComposerTests: XCTestCase {
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
         XCTAssertTrue(source.contains(".textFieldStyle(.plain)"), "Composer TextField must use .textFieldStyle(.plain)")
+        XCTAssertTrue(source.contains("ComposerCapsuleLayout("), "Composer must keep a single mounted TextField via ComposerCapsuleLayout")
+        XCTAssertTrue(source.contains("OpaqueComposerActionButtonStyle"), "Send/Stop CTA must use opaque button style without disabled alpha-mul")
         XCTAssertTrue(source.contains(#"Image(systemName: "plus")"#), "Leading attach trigger must use monochrome plus symbol")
         XCTAssertFalse(source.contains(#"Image(systemName: "paperclip")"#), "Legacy paperclip attach icon must not remain")
         XCTAssertFalse(source.contains(".opacity(viewModel.canSendDraft ? 1.0 : 0.45)"), "Murky 0.45 opacity disabled CTA must not remain")

@@ -39,24 +39,34 @@ struct ComposerSpeedGlyph: View {
 }
 
 /// Accessibility summary for `ComposerEffortSlider`, guarding single-step or empty rails so VoiceOver
-/// never advertises an adjustable `0 / (1 - 1)` slider or emits `"nan"`.
+/// never advertises an adjustable `0 / (1 - 1)` slider or emits `"nan"`, while preserving a VoiceOver
+/// activate path when a single-step slider must commit (leaving Persistent or saving a fallback stop).
 struct ComposerEffortSliderAccessibility: Sendable, Equatable {
     let value: String
     let isAdjustable: Bool
+    let isActivatable: Bool
 
     static func resolve(
         steps: [ReasoningEffortLevel],
         index: Int?,
-        isInteractive: Bool
+        isInteractive: Bool,
+        commitsCurrentStep: Bool = false
     ) -> ComposerEffortSliderAccessibility {
         guard !steps.isEmpty, let index, steps.indices.contains(index) else {
-            return ComposerEffortSliderAccessibility(value: "Not available", isAdjustable: false)
+            return ComposerEffortSliderAccessibility(
+                value: "Not available",
+                isAdjustable: false,
+                isActivatable: false
+            )
         }
         let trimmed = steps[index].rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let safeValue = (trimmed.isEmpty || trimmed.lowercased() == "nan") ? "Standard" : trimmed
+        let adjustable = isInteractive && steps.count > 1
+        let activatable = isInteractive && steps.count == 1 && commitsCurrentStep
         return ComposerEffortSliderAccessibility(
             value: safeValue,
-            isAdjustable: isInteractive && steps.count > 1
+            isAdjustable: adjustable,
+            isActivatable: activatable
         )
     }
 }
@@ -98,7 +108,8 @@ struct ComposerEffortSlider: View {
         ComposerEffortSliderAccessibility.resolve(
             steps: steps,
             index: index,
-            isInteractive: isInteractive
+            isInteractive: isInteractive,
+            commitsCurrentStep: commitsCurrentStep
         )
     }
 
@@ -113,6 +124,13 @@ struct ComposerEffortSlider: View {
                 @unknown default: break
                 }
             }
+        } else if accessibilitySummary.isActivatable {
+            content
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction {
+                    guard isInteractive, let index, steps.indices.contains(index) else { return }
+                    onCommit(index)
+                }
         } else {
             content
         }
