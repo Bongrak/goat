@@ -547,16 +547,25 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
     // MARK: - 3. ThreadBoard Post, Resolve, Urgent Filter & Stale-Load Cancellation
 
     func testThreadBoardPostResolveUrgentFilterAndIdempotentRetry() async {
+        final class RequestCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+
+            func nextID() -> String {
+                lock.lock()
+                defer { lock.unlock() }
+                value += 1
+                return "req-\(value)"
+            }
+        }
+
         let snapshot = PreviewThreadBoardService.sampleSnapshot(threadID: "thr_board_1")
         let service = ControlledThreadBoardService(snapshots: [snapshot])
-        var counter = 0
+        let counter = RequestCounter()
         let vm = ThreadBoardViewModel(
             threadID: "thr_board_1",
             service: service,
-            idGenerator: {
-                counter += 1
-                return "req-\(counter)"
-            }
+            idGenerator: { counter.nextID() }
         )
 
         await vm.load()
