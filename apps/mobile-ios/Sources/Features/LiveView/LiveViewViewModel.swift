@@ -451,8 +451,13 @@ public final class LiveViewViewModel {
                 // Keep held count intact until scheduleBestEffortKeyUp dispatches recovery key-up.
                 scheduleBestEffortKeyUp(sessionId: targetSessionId, key: key)
                 return downResult
-            case .completedButStale, .rejected:
+            case .completedButStale:
                 decrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
+                return downResult
+            case .rejected(let terminal):
+                if terminal || isSessionEmergencyStopped(targetSessionId) {
+                    decrementKeyCount(&heldKeyCountsBySession, sessionId: targetSessionId, key: key)
+                }
                 return downResult
             }
         }
@@ -613,7 +618,17 @@ public final class LiveViewViewModel {
         case dispatched(ValidatedLiveViewInput)
         case completedButStale(ValidatedLiveViewInput)
         case cancelledAfterDispatch
-        case rejected
+        case rejected(terminal: Bool)
+    }
+
+    private func isTerminalKeyReleaseError(_ error: LiveViewDomainError?) -> Bool {
+        guard let error else { return false }
+        switch error {
+        case .sessionInactive, .sessionNotFound, .accessModeDenied, .leaseExpired, .controlLeaseRequired:
+            return true
+        default:
+            return false
+        }
     }
 
     private func totalInFlightKeyDowns(for sessionId: String) -> Int {
@@ -784,8 +799,13 @@ public final class LiveViewViewModel {
                     await releaseHeldKeysUncancelled(sessionId: sessionId)
                     return
                 } catch let error as LiveViewDomainError {
-                    decrementKeyCount(&heldKeyCountsBySession, sessionId: sessionId, key: key)
-                    if case .leaseExpired = error { return }
+                    if isTerminalKeyReleaseError(error) {
+                        decrementKeyCount(&heldKeyCountsBySession, sessionId: sessionId, key: key)
+                        if case .leaseExpired = error { return }
+                    } else {
+                        handleDomainError(error, updateLoadState: false)
+                        return
+                    }
                 } catch {
                     feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
                     return
@@ -861,7 +881,7 @@ public final class LiveViewViewModel {
         successLabel: String
     ) async -> DispatchOutcome {
         guard let checked = validateLocalDispatchPreconditions(forSessionId: explicitSessionId) else {
-            return .rejected
+            return .rejected(terminal: isTerminalKeyReleaseError(lastError))
         }
         let sessionId = checked.session.sessionId
         let nowMs = checked.nowMs
@@ -885,18 +905,19 @@ public final class LiveViewViewModel {
         } catch is CancellationError {
             return .cancelledAfterDispatch
         } catch let error as LiveViewDomainError {
-            guard sessionMutationEpoch[sessionId, default: 0] == startEpoch else { return .rejected }
+            let terminal = isTerminalKeyReleaseError(error)
+            guard sessionMutationEpoch[sessionId, default: 0] == startEpoch else { return .rejected(terminal: terminal) }
             if case .leaseExpired = error, var local = sessions.first(where: { $0.sessionId == sessionId }) {
                 local.controlLease = .none
                 replaceLocalSession(local)
                 heldKeyCountsBySession[sessionId]?.removeAll()
             }
             handleDomainError(error, updateLoadState: isOfflineError(error))
-            return .rejected
+            return .rejected(terminal: terminal)
         } catch {
-            guard sessionMutationEpoch[sessionId, default: 0] == startEpoch else { return .rejected }
+            guard sessionMutationEpoch[sessionId, default: 0] == startEpoch else { return .rejected(terminal: false) }
             feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
-            return .rejected
+            return .rejected(terminal: false)
         }
     }
 

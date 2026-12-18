@@ -379,7 +379,16 @@ public extension NotesClientProtocol {
         expectedRemoteVersion: UInt64?,
         nowMs: UInt64
     ) async throws -> NoteConflictOutcome {
-        try await resolveConflict(
+        if let expectedRemoteVersion {
+            // Fail closed: legacy conformers that do not implement atomic expectedRemoteVersion conflict checks
+            // must not silently drop expectedRemoteVersion and overwrite an unseen remote revision.
+            throw NotesDomainError.revisionConflict(
+                noteId: noteId,
+                expectedVersion: expectedRemoteVersion,
+                actualVersion: expectedRemoteVersion
+            )
+        }
+        return try await resolveConflict(
             noteId: noteId,
             strategy: strategy,
             localTitle: localTitle,

@@ -69,6 +69,7 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     private var keyDownGate: AsyncGate?
     private var keyUpGate: AsyncGate?
     private var cancelKeyUpBeforeAcceptRemaining = 0
+    private var offlineNextKeyUp = false
     private var keyUpRetryGate: AsyncGate?
     private var keyUpArrivedGate: AsyncGate?
     private var cancelNextLoad = false
@@ -92,6 +93,7 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     func setKeyUpGate(_ gate: AsyncGate?) { keyUpGate = gate }
     func setCancelNextKeyUpBeforeAccept(_ cancel: Bool) { cancelKeyUpBeforeAcceptRemaining = cancel ? 1 : 0 }
     func setCancelKeyUpBeforeAcceptCount(_ count: Int) { cancelKeyUpBeforeAcceptRemaining = max(0, count) }
+    func setOfflineNextKeyUp(_ offline: Bool) { offlineNextKeyUp = offline }
     func setKeyUpRetryGate(_ gate: AsyncGate?) { keyUpRetryGate = gate }
     func setKeyUpArrivedGate(_ gate: AsyncGate?) { keyUpArrivedGate = gate }
     func setCancelNextLoad(_ cancel: Bool) { cancelNextLoad = cancel }
@@ -159,6 +161,10 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
 
     func dispatchInput(sessionId: String, action: LiveViewInputAction, nowMs: UInt64) async throws -> ValidatedLiveViewInput {
         if case .keyPress(_, let down) = action, !down {
+            if offlineNextKeyUp {
+                offlineNextKeyUp = false
+                throw LiveViewDomainError.offline("Transient disconnect before key-up")
+            }
             if cancelKeyUpBeforeAcceptRemaining > 0 {
                 cancelKeyUpBeforeAcceptRemaining -= 1
                 throw CancellationError()
@@ -1890,9 +1896,29 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
 
         let timeline = await liveClient.acceptedTimeline
         XCTAssertEqual(timeline, ["down:\(sessionId):Alt"], "Lease must NOT be revoked when held keys failed to drain")
-        XCTAssertTrue(liveVM.hasLocalLease, "Control lease must remain active until held keys are released")
+        XCTAssertTrue(liveVM.hasActiveLocalControlLease, "Control lease must remain active until held keys are released")
         XCTAssertEqual(liveVM.activePressedKeys, ["Alt"])
         XCTAssertEqual(liveVM.feedback?.tone, .danger)
+
+        // 1b. LiveView: transient LiveViewDomainError.offline on key-up must ALSO retain held key and refuse lease revocation!
+        await liveClient.setOfflineNextKeyUp(true)
+        await liveVM.releaseControl()
+        let timelineAfterOffline = await liveClient.acceptedTimeline
+        XCTAssertEqual(timelineAfterOffline, ["down:\(sessionId):Alt"], "Transient offline key-up error must NOT clear held key or revoke lease")
+        XCTAssertTrue(liveVM.hasActiveLocalControlLease)
+        XCTAssertEqual(liveVM.activePressedKeys, ["Alt"])
+        XCTAssertEqual(liveVM.feedback?.tone, .danger)
+
+        // Once connectivity recovers, releaseControl() drains key-up and THEN revokes the lease cleanly.
+        await liveVM.releaseControl()
+        let timelineAfterRecovery = await liveClient.acceptedTimeline
+        XCTAssertEqual(timelineAfterRecovery, [
+            "down:\(sessionId):Alt",
+            "up:\(sessionId):Alt",
+            "releaseControl:\(sessionId)",
+        ])
+        XCTAssertFalse(liveVM.hasActiveLocalControlLease)
+        XCTAssertTrue(liveVM.activePressedKeys.isEmpty)
 
         // 2. Notes: showing v2 conflict on dirty v1, server advances to v3, user taps Save while loadCatalog is gated/cancelled/stale:
         //    saveNote must NOT pre-approve v3 behind the UI's back, and Keep Local on the v2 banner must stay rejected!
