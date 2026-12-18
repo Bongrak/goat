@@ -62,12 +62,8 @@ public struct WorkspaceTabHeader<CenterContent: View>: View {
                             width: GoatTokens.Layout.headerActionButtonSize,
                             height: GoatTokens.Layout.headerActionButtonSize
                         )
-                        .background(palette.card.color)
-                        .clipShape(Circle())
-                        .overlay(
-                            Circle()
-                                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
-                        )
+                        // RN `WorkspaceTabHeaderButton` sits on `GlassSurface`.
+                        .workspaceFloatingGlass(palette, in: Circle(), interactive: true, elevated: false)
                 }
                 .frame(
                     width: GoatTokens.Layout.minTouchTarget,
@@ -231,7 +227,8 @@ public struct WorkspaceMachinePill: View {
             RNCompactChip(
                 label: displayLabel,
                 isSelected: isActive,
-                trailingSymbol: "chevron.down"
+                trailingSymbol: "chevron.down",
+                isGlass: true
             ) {
                 HStack(spacing: 6) {
                     Circle()

@@ -55,3 +55,11 @@ public enum LibrarySegment: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 }
+
+/// Load state of the workspace root listed by the Library Files segment.
+public enum LibraryFilesRootState: Sendable, Equatable {
+    case idle
+    case loading
+    case loaded([FileTreeEntryItem])
+    case failed(String)
+}

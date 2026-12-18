@@ -35,6 +35,8 @@ struct RNCompactChip<Leading: View>: View {
     let isSelected: Bool
     let trailingSymbol: String?
     let isDisabled: Bool
+    /// RN `<Chip glass />` (machine pills): floating glass instead of the opaque card fill.
+    let isGlass: Bool
     @ViewBuilder let leading: () -> Leading
 
     init(
@@ -42,16 +44,44 @@ struct RNCompactChip<Leading: View>: View {
         isSelected: Bool = false,
         trailingSymbol: String? = nil,
         isDisabled: Bool = false,
+        isGlass: Bool = false,
         @ViewBuilder leading: @escaping () -> Leading = { EmptyView() }
     ) {
         self.label = label
         self.isSelected = isSelected
         self.trailingSymbol = trailingSymbol
         self.isDisabled = isDisabled
+        self.isGlass = isGlass
         self.leading = leading
     }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let label = chipLabel
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
+        Group {
+            if isGlass && !isSelected {
+                label.workspaceFloatingGlass(palette, in: shape, interactive: true, elevated: false)
+            } else {
+                label
+                    .background(isSelected ? palette.primary.color : palette.card.color)
+                    .clipShape(shape)
+                    .overlay(
+                        shape.strokeBorder(
+                            isSelected ? Color.clear : palette.border.color,
+                            lineWidth: GoatTokens.Layout.borderWidth
+                        )
+                    )
+            }
+        }
+        .opacity(isDisabled ? 0.45 : 1.0)
+        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+        .contentShape(Rectangle())
+    }
+
+    private var chipLabel: some View {
         HStack(spacing: 6) {
             leading()
             Text(label)
@@ -65,21 +95,6 @@ struct RNCompactChip<Leading: View>: View {
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(minHeight: 32)
-        .background(isSelected ? palette.primary.color : palette.card.color)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    isSelected ? Color.clear : palette.border.color,
-                    lineWidth: GoatTokens.Layout.borderWidth
-                )
-        )
-        .opacity(isDisabled ? 0.45 : 1.0)
-        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-        .contentShape(Rectangle())
     }
 }
 

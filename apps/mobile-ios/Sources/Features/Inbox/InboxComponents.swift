@@ -226,9 +226,8 @@ public struct InboxDecisionCard: View {
                             .background(palette.groupedCard.color)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .accessibilityLabel("Answer for \(item.title)")
-                        GoatPrimaryButton(
-                            "Send",
-                            isDisabled: isBusy || answerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        InboxSendPill(
+                            isEnabled: !isBusy && !answerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ) {
                             onAnswer(answerDraft)
                         }
@@ -370,5 +369,53 @@ struct InboxDecisionHistorySheet: View {
                 }
             }
         }
+    }
+}
+
+/// Opaque colors for the Inbox answer `Send` pill. Disabled keeps an opaque recessed fill with a
+/// muted label (>= 4.5:1 in Light and Dark) instead of fading the ink pill to 45% opacity.
+struct InboxSendPillStyle {
+    let background: GoatHexColor
+    let foreground: GoatHexColor
+
+    static func colors(isEnabled: Bool, palette: GoatColorPalette) -> InboxSendPillStyle {
+        isEnabled
+            ? InboxSendPillStyle(background: palette.primary, foreground: palette.primaryForeground)
+            : InboxSendPillStyle(background: palette.groupedCard, foreground: palette.foregroundMuted)
+    }
+}
+
+/// Inbox custom-answer `Send` pill (RN `InboxItemCard` send button) meeting the `44pt` touch floor.
+struct InboxSendPill: View {
+    @Environment(\.goatPalette) private var palette
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("Send")
+        }
+        .buttonStyle(InboxSendPillButtonStyle(palette: palette))
+        .disabled(!isEnabled)
+        .accessibilityLabel("Send answer")
+    }
+}
+
+/// Draws the Send pill's own enabled and disabled colors so the system never fades a disabled label.
+private struct InboxSendPillButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    let palette: GoatColorPalette
+
+    func makeBody(configuration: Configuration) -> some View {
+        let style = InboxSendPillStyle.colors(isEnabled: isEnabled, palette: palette)
+        configuration.label
+            .font(GoatTokens.Typography.pill)
+            .foregroundStyle(style.foreground.color)
+            .padding(.horizontal, 16)
+            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+            .background(style.background.color)
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.8 : 1)
     }
 }

@@ -7,6 +7,7 @@ public struct WorkspaceShellView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: WorkspaceViewModel
     @Namespace private var museDockNamespace
+    @State private var destinationAfterDismiss: AccountMenuDestination?
 
     public init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -25,6 +26,13 @@ public struct WorkspaceShellView: View {
                 }
             }
             .background(palette.screen.color.ignoresSafeArea())
+            .overlay {
+                if viewModel.isAccountMenuPresented && !viewModel.isBlockedByCutover {
+                    AccountMenuPopover(workspace: viewModel)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.16), value: viewModel.isAccountMenuPresented)
         }
         .sheet(
             item: Binding(
@@ -63,9 +71,39 @@ public struct WorkspaceShellView: View {
             )
             .environment(\.goatPalette, palette)
         }
+        .sheet(
+            item: $viewModel.accountMenuDestination,
+            onDismiss: {
+                if let next = destinationAfterDismiss {
+                    destinationAfterDismiss = nil
+                    viewModel.accountMenuDestination = next
+                }
+            }
+        ) { destination in
+            Group {
+                switch destination {
+                case .settings:
+                    WorkspaceSettingsView(workspace: viewModel)
+                case .pullRequests:
+                    WorkspacePullRequestsSheet(client: viewModel.client) { detail in
+                        destinationAfterDismiss = viewModel.resolvePullRequestDiff(detail)
+                    }
+                case .diff(let threadID, let initialFilePath):
+                    WorkspacePullRequestDiffSheet(
+                        threadID: threadID,
+                        initialFilePath: initialFilePath,
+                        client: viewModel.client
+                    )
+                }
+            }
+            .environment(\.goatPalette, palette)
+        }
         .task {
             if case .idle = viewModel.loadState {
                 await viewModel.refresh()
+            }
+            if case .idle = viewModel.deviceSettings.settingsState, !viewModel.isBlockedByCutover {
+                await viewModel.loadDeviceSettings()
             }
         }
     }
@@ -103,11 +141,11 @@ public struct WorkspaceShellView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.screen.color.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
+                // No opaque backing: list content scrolls beneath the floating glass dock.
                 workspaceMuseDock
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
                     .padding(.bottom, 6)
-                    .background(palette.screen.color)
             }
             .navigationDestination(item: $viewModel.selectedThreadID) { threadID in
                 ThreadDetailView(viewModel: viewModel.detailViewModel(for: threadID))
@@ -115,13 +153,15 @@ public struct WorkspaceShellView: View {
         }
     }
 
-    /// Exact 1:1 RN `WorkspaceMuseDock` (`WorkspaceMuseDock.tsx:188-310`).
+    /// Exact 1:1 RN `WorkspaceMuseDock` (`WorkspaceMuseDock.tsx:188-310`) on floating glass
+    /// (native Liquid Glass on iOS 26, frosted fallback elsewhere; see `WorkspaceGlassChrome`).
     private var workspaceMuseDock: some View {
         let showComposer = viewModel.selectedTab.showsMuseComposer
         let cornerRadius = viewModel.selectedTab.museDockCornerRadius
         let isDark = RNWorkspaceSurfaces.isDark(palette)
 
-        return VStack(spacing: showComposer ? 6 : 0) {
+        return WorkspaceGlassGroup(spacing: 6) {
+        VStack(spacing: showComposer ? 6 : 0) {
             if showComposer, let placeholder = viewModel.selectedTab.museComposerPlaceholder {
                 Button {
                     viewModel.triggerMuseComposerAction()
@@ -140,7 +180,7 @@ public struct WorkspaceShellView: View {
                     }
                     .padding(.horizontal, 12)
                     .frame(maxWidth: .infinity, minHeight: GoatTokens.Layout.minTouchTarget)
-                    .background(palette.screen.color)
+                    .background(palette.screen.color.opacity(isDark ? 0.42 : 0.55))
                     .clipShape(Capsule())
                     .overlay(
                         Capsule()
@@ -188,6 +228,11 @@ public struct WorkspaceShellView: View {
                             if isSelected {
                                 Capsule()
                                     .fill(RNWorkspaceSurfaces.threadSelected(for: palette))
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(WorkspaceGlassChrome.highlight(for: palette), lineWidth: 0.75)
+                                    )
+                                    .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.08), radius: 4, x: 0, y: 1)
                                     .matchedGeometryEffect(id: "muse-dock-active-pill", in: museDockNamespace)
                             }
                         }
@@ -200,18 +245,11 @@ public struct WorkspaceShellView: View {
             }
         }
         .padding(7)
-        .background(palette.card.color)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+        .workspaceFloatingGlass(
+            palette,
+            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         )
-        .shadow(
-            color: Color.black.opacity(isDark ? 0.28 : 0.06),
-            radius: 10,
-            x: 0,
-            y: 4
-        )
+        }
     }
 
     // MARK: - iPad Adaptive Split Shell (>= 720pt)
@@ -299,6 +337,12 @@ public struct WorkspaceShellView: View {
 
     @ViewBuilder
     private var statusBanners: some View {
+        if let diffNotice = viewModel.pullRequestDiffNotice {
+            pullRequestDiffNoticeView(diffNotice)
+                .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+                .padding(.top, 8)
+        }
+
         if viewModel.cutoverState.needsAttentionBanner {
             KeychainCutoverMigrationBanner(state: viewModel.cutoverState) {
                 Task { await viewModel.retryCutoverMigration() }
@@ -354,6 +398,44 @@ public struct WorkspaceShellView: View {
         case .library:
             LibraryTabView(workspace: viewModel)
         }
+    }
+
+    /// Shown when a Pull request opened from the account menu has no uniquely linked thread for its diff.
+    private func pullRequestDiffNoticeView(_ diffNotice: (message: String, externalURL: URL?)) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(palette.iconMuted.color)
+                    .accessibilityHidden(true)
+                Text(diffNotice.message)
+                    .font(GoatTokens.Typography.caption)
+                    .foregroundStyle(palette.foreground.color)
+                Spacer(minLength: 4)
+                GoatCardIconButton(
+                    systemImage: "xmark",
+                    accessibilityLabel: "Dismiss pull request diff notice"
+                ) {
+                    viewModel.dismissPullRequestDiffNotice()
+                }
+            }
+            if let externalURL = diffNotice.externalURL {
+                Link(destination: externalURL) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.up.right.square")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("Open PR in browser")
+                            .font(GoatTokens.Typography.pill)
+                    }
+                    .foregroundStyle(palette.foreground.color)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                    .background(palette.groupedCard.color)
+                    .clipShape(Capsule())
+                }
+            }
+        }
+        .padding(GoatTokens.Layout.cardPadding)
+        .goatCardStyle(palette)
     }
 
     @ViewBuilder
