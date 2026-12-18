@@ -22,9 +22,21 @@ const goNative = vi.hoisted(() => ({
   onTransportActivity: vi.fn(() => ({ remove: vi.fn() })),
   // The Rust adapters below spread this object; only they answer the compiled relay list.
   compiledRelays: vi.fn((): readonly string[] | null => ["wss://relay.example"]),
+  closeIdleTunnelSessionsForNode: vi.fn(async (_key: string, _node: string) => undefined),
 }));
 // LAN discovery's live hints come from the Go-free native shell (penShell.ts).
-const shell = vi.hoisted(() => ({ lanCandidates: vi.fn((_node: string): string[] => []) }));
+const shell = vi.hoisted(() => ({
+  lanCandidates: vi.fn((_node: string): string[] => []),
+  goTransportUsed: vi.fn(() => false),
+}));
+// The process's Rust HTTP service as the Expo module table shows it (penPhoneSlots.ts).
+const rustHttp = vi.hoisted(() => ({
+  started: false,
+  native: {
+    started: vi.fn((): boolean => false),
+    closeIdleForNode: vi.fn(async (_json: string) => '{"closed":true}'),
+  },
+}));
 
 const rustAdapterMock = vi.hoisted(() => ({
   current: null as null | typeof goNative,
@@ -40,12 +52,17 @@ vi.mock("./penTransportBridge", () => ({
 }));
 vi.mock("./penShell", () => ({ loadPenShell: async () => shell }));
 
+
 import { PenSocket } from "./penSocket";
+import { setRunningRustHttpForTests } from "./penPhoneSlots";
 
 describe("PenSocket machine transport dispatch", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     rustAdapterMock.current = null;
+    rustHttp.native.started.mockReturnValue(false);
+    setRunningRustHttpForTests(rustHttp.native);
+    shell.goTransportUsed.mockReturnValue(false);
     resetHotShellStoreForTests(createMemoryKvBackend(), { durable: true });
     resetPenTransportSwitchForTests();
   });
@@ -181,5 +198,46 @@ describe("PenSocket machine transport dispatch", () => {
     expect(penTransportLaunch({ kv, isDurable: () => true }).effectiveBackend).toBe("go");
     expect(markPenTransportRustActivated()).toBe(false);
     sock.close();
+  });
+  it("frees the key's idle Go HTTP sessions before a Rust socket only after a Go dial in this process", async () => {
+    const kv = createMemoryKvBackend();
+    penTransportLaunch({ kv, isDurable: () => true });
+    const openSocket = vi.fn(async () => "rs-slots");
+    rustAdapterMock.current = { ...goNative, openSocket };
+    const options = { nodeId: "slots", noisePub: "pub", relays: ["wss://relay.example"], loadNoiseKey: async () => "priv" };
+    const cold = new PenSocket(options);
+    await vi.waitFor(() => expect(openSocket).toHaveBeenCalledTimes(1));
+    expect(goNative.closeIdleTunnelSessionsForNode).not.toHaveBeenCalled();
+    cold.close();
+    shell.goTransportUsed.mockReturnValue(true);
+    const afterGo = new PenSocket(options);
+    await vi.waitFor(() => expect(openSocket).toHaveBeenCalledTimes(2));
+    expect(goNative.closeIdleTunnelSessionsForNode).toHaveBeenCalledExactlyOnceWith("priv", "slots");
+    expect(goNative.closeIdleTunnelSessionsForNode.mock.invocationCallOrder[0]).toBeLessThan(
+      openSocket.mock.invocationCallOrder[1] ?? 0,
+    );
+    afterGo.close();
+  });
+
+  it("frees the key's idle Rust HTTP sessions before a Go socket only while the process's Rust HTTP service runs", async () => {
+    const options = {
+      nodeId: "pair-slots", noisePub: "pub", relays: ["wss://relay.example"], loadNoiseKey: async () => "priv",
+      purpose: "pairing" as const,
+    };
+    const first = new PenSocket(options);
+    await vi.waitFor(() => expect(goNative.openSocket).toHaveBeenCalledTimes(1));
+    expect(rustHttp.native.closeIdleForNode).not.toHaveBeenCalled();
+    first.close();
+    // A service that runs in this process (also one a JS reload left running).
+    rustHttp.native.started.mockReturnValue(true);
+    const second = new PenSocket(options);
+    await vi.waitFor(() => expect(goNative.openSocket).toHaveBeenCalledTimes(2));
+    expect(rustHttp.native.closeIdleForNode).toHaveBeenCalledExactlyOnceWith(
+      JSON.stringify({ noiseKey: "priv", nodeId: "pair-slots" }),
+    );
+    expect(rustHttp.native.closeIdleForNode.mock.invocationCallOrder[0]).toBeLessThan(
+      goNative.openSocket.mock.invocationCallOrder[1] ?? 0,
+    );
+    second.close();
   });
 });

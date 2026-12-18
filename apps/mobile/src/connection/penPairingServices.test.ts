@@ -17,6 +17,7 @@ import { createMobileCloudSessionController, type MobileAccountRoomBridge, type 
 import { encodePairQr } from "../../../../packages/pen-protocol/src/client/pairing";
 import { createPenPairing } from "./penPairing";
 import { createPenPairingServices, ERR_PEN_STALE, type PairingRustNative, type PenPairingServicesDependencies } from "./penPairingServices";
+import { createGoDialGuard, GoDialCancelledError, setRunningRustHttpForTests } from "./penPhoneSlots";
 
 const KEY = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
 const NODE = { nodeId: "node-1", noisePub: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", relays: ["https://relay.example"], noiseKey: KEY, service: "goat2", timeoutMs: 15_000, requestId: "r1" };
@@ -113,7 +114,7 @@ interface World {
   setAppState(state: "active" | "background"): void;
 }
 
-function world(options: { rust?: boolean; version?: number; goForbidden?: boolean } = {}): World {
+function world(options: { rust?: boolean; version?: number; goForbidden?: boolean; freeGoHttpSlots?: PenPairingServicesDependencies["freeGoHttpSlots"] } = {}): World {
   const kv = createMemoryKvBackend();
   if (options.rust !== false) {
     kv.setStringSync(PEN_SERVICES_STORAGE_KEY, JSON.stringify({ v: 1, groups: { pairing: RUST_ENTRY } }));
@@ -149,6 +150,7 @@ function world(options: { rust?: boolean; version?: number; goForbidden?: boolea
       if (w.goForbidden) throw new Error("GoatPen must not load");
       return ["https://relay.example"];
     },
+    ...(options.freeGoHttpSlots ? { freeGoHttpSlots: options.freeGoHttpSlots } : {}),
   };
   w.services = createPenPairingServices(deps);
   return w;
@@ -514,6 +516,111 @@ describe("penPairingServices review regressions (L2-A-wire code review round 1)"
     const opened = await w.services.pairingNative.pair({ ...NODE, inviteSecret: KEY });
     w.rust.native.pairClose.mockRejectedValueOnce(new Error("close failed"));
     await expect(w.services.pairingNative.closePairing(opened.pairingId)).rejects.toThrow("close failed");
+  });
+});
+
+describe("penPairingServices phone slots and cancellation (mobile Pen L2-E)", () => {
+  beforeEach(() => resetPenServicesSwitchForTests());
+  afterEach(() => {
+    resetPenServicesSwitchForTests();
+    setRunningRustHttpForTests(undefined);
+    vi.restoreAllMocks();
+  });
+
+  it("a Go pair cancelled while the key's idle Rust HTTP sessions close never reaches GoatPen", async () => {
+    const w = world({ rust: false });
+    const held = deferred<void>();
+    const asked = deferred<void>();
+    setRunningRustHttpForTests({ started: () => true, closeIdleForNode: async () => { asked.resolve(); await held.promise; } });
+    const guard = createGoDialGuard();
+    const pairing = w.services.pairingNative.pair({ ...NODE, inviteSecret: KEY }, guard);
+    await asked.promise;
+    guard.cancel();
+    await expect(pairing).rejects.toBeInstanceOf(GoDialCancelledError);
+    held.resolve();
+    expect(w.go.calls).toEqual([]);
+    // Uncancelled, the same route frees the slots and then dials Go.
+    await w.services.pairingNative.openSocket({ ...NODE, path: "/ws", purpose: "pairing" }, createGoDialGuard());
+    expect(w.go.calls).toEqual(["openSocket"]);
+  });
+
+  it("a Rust pair, probe and identity read free the key's idle Go HTTP sessions before they dial", async () => {
+    const freeGoHttpSlots = vi.fn(async (_key: string, _node: string) => undefined);
+    const w = world({ goForbidden: true, freeGoHttpSlots });
+    const r = w.rust.native;
+    await w.services.pairingNative.pair({ ...NODE, inviteSecret: KEY }, createGoDialGuard());
+    await w.services.pairingNative.openSocket({ ...NODE, path: "/ws", purpose: "pairing" }, createGoDialGuard());
+    await w.services.readFirstFrame(NODE, async () => "read", async () => "go");
+    expect(freeGoHttpSlots.mock.calls).toEqual([[KEY, NODE.nodeId], [KEY, NODE.nodeId], [KEY, NODE.nodeId]]);
+    const order = freeGoHttpSlots.mock.invocationCallOrder;
+    expect(order[0]).toBeLessThan(r.pairOpen.mock.invocationCallOrder[0]!);
+    expect(order[1]).toBeLessThan(r.pairProbe.mock.invocationCallOrder[0]!);
+    expect(order[2]).toBeLessThan(r.readFirstFrame.mock.invocationCallOrder[0]!);
+  });
+
+  it("a Rust pair cancelled or retired during that wait dispatches nothing and latches nothing", async () => {
+    let held = deferred<void>();
+    let asked = deferred<void>();
+    const freeGoHttpSlots = vi.fn(async () => { asked.resolve(); await held.promise; });
+    const w = world({ goForbidden: true, freeGoHttpSlots });
+    const r = w.rust.native;
+    const guard = createGoDialGuard();
+    const pairing = w.services.pairingNative.pair({ ...NODE, inviteSecret: KEY }, guard);
+    await asked.promise;
+    guard.cancel();
+    await expect(pairing).rejects.toBeInstanceOf(GoDialCancelledError);
+    held.resolve();
+
+    held = deferred<void>();
+    asked = deferred<void>();
+    const probing = w.services.pairingNative.openSocket({ ...NODE, path: "/ws", purpose: "pairing" }, createGoDialGuard());
+    await asked.promise;
+    const retirement = retirePenServicesForReload();
+    held.resolve();
+    await expect(probing).rejects.toMatchObject({ code: ERR_PEN_STALE });
+    retirement.restore();
+
+    expect(r.pairOpen).not.toHaveBeenCalled();
+    expect(r.pairProbe).not.toHaveBeenCalled();
+    expect(storedPairing(w.kv)).toMatchObject({ configured: "rust", latchedAtMs: null });
+  });
+
+  it("a cancel or retirement queued right after the final check never comes before the Rust dial", async () => {
+    // Once the slot wait has settled, every guard read queues a cancel and a retirement for the next microtask: a dial
+    // that awaited between its last check and the native call would see them.
+    let settled = false;
+    const w = world({ goForbidden: true, freeGoHttpSlots: async () => { settled = true; } });
+    const r = w.rust.native;
+    const base = createGoDialGuard();
+    let retirement: ReturnType<typeof retirePenServicesForReload> | null = null;
+    const racing = {
+      cancelled: () => {
+        if (settled) queueMicrotask(() => { base.cancel(); retirement ??= retirePenServicesForReload(); });
+        return base.cancelled();
+      },
+      onCancel: base.onCancel,
+    };
+    const seen: boolean[] = [];
+    const record = () => { seen.push(base.cancelled() || retirement !== null); };
+    r.pairOpen.mockImplementationOnce(async () => { record(); return { pairingId: "pp-9", code: "1", sas: "s", handshakeHash: "h" }; });
+    await w.services.pairingNative.pair({ ...NODE, inviteSecret: KEY }, racing).catch(() => undefined);
+    expect(seen).toEqual([false]);
+    (retirement as ReturnType<typeof retirePenServicesForReload> | null)?.restore();
+  });
+
+  it("a Rust probe and identity read free the key's idle Rust HTTP sessions too; the Rust service pairing frees its own", async () => {
+    const closeIdleForNode = vi.fn(async (_json: string) => '{"closed":true}');
+    setRunningRustHttpForTests({ started: () => true, closeIdleForNode });
+    const w = world({ goForbidden: true });
+    const r = w.rust.native;
+    await w.services.pairingNative.pair({ ...NODE, inviteSecret: KEY }, createGoDialGuard());
+    expect(closeIdleForNode).not.toHaveBeenCalled();
+    await w.services.pairingNative.openSocket({ ...NODE, path: "/ws", purpose: "pairing" }, createGoDialGuard());
+    await w.services.readFirstFrame(NODE, async () => "read", async () => "go");
+    const only = JSON.stringify({ noiseKey: KEY, nodeId: NODE.nodeId });
+    expect(closeIdleForNode.mock.calls).toEqual([[only], [only]]);
+    expect(closeIdleForNode.mock.invocationCallOrder[0]).toBeLessThan(r.pairProbe.mock.invocationCallOrder[0]!);
+    expect(closeIdleForNode.mock.invocationCallOrder[1]).toBeLessThan(r.readFirstFrame.mock.invocationCallOrder[0]!);
   });
 });
 

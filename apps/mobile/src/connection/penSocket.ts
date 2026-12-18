@@ -15,6 +15,7 @@ import { loadPenShell } from "./penShell";
 import { loadPenNative } from "../native/lazyNativeModules";
 import { penFailureOf, penPaths } from "./penPaths";
 import { resolveRustPenAdapter } from "./penTransportBridge";
+import { freeGoHttpSlotsBeforeRustDial, freeRustHttpSlotsBeforeGoDial } from "./penPhoneSlots";
 import {
   freezePenTransportFallbackToGo,
   markPenTransportRustActivated,
@@ -163,6 +164,11 @@ export function getPenSocketReconnectDelayMs(
   const nowMs = Date.now();
   const until = getUngovernedOverCapUntilMs(nodeId, nowMs);
   return until !== null ? Math.max(jitterDelay, until - nowMs) : jitterDelay;
+}
+
+/** A Rust socket and the Go HTTP pool: the caller checked this process made Go dials (mobile Pen L2-E). */
+function freeGoHttpSlots(noiseKey: string, nodeId: string): Promise<void> {
+  return freeGoHttpSlotsBeforeRustDial(noiseKey, nodeId, loadPenNative);
 }
 
 /** Each machine's open machine sockets (Part 8 TS-4: a person's "Try direct connection" redials them). */
@@ -555,9 +561,15 @@ export class PenSocket implements Socket.WebSocketLike {
         compiled = await rustDialRelays(rustAdapter);
         // OS discovery is a live hint. Only Rust decides whether an empty route list
         // has an authenticated, identity-bound cache entry from an earlier session.
-        const lan = await loadPenShell().then((shell) => shell.lanCandidates(this.options.nodeId), () => []);
+        const shell = await loadPenShell().catch(() => null);
+        const lan = shell === null ? [] : shell.lanCandidates(this.options.nodeId);
         if (this.readyState !== 0) return;
         candidates = [...lan, ...direct];
+        // The Rust socket frees this key's idle Rust HTTP sessions natively; Go's, only where this process made Go dials.
+        if (shell?.goTransportUsed() === true) {
+          await freeGoHttpSlots(noiseKey, this.options.nodeId);
+          if (this.readyState !== 0) return;
+        }
       } else {
         compiled = await loadPenRelays();
         Pen = await loadPenNative();
@@ -587,6 +599,12 @@ export class PenSocket implements Socket.WebSocketLike {
         !this.options.racing && !this.options.preferDirect && this.options.isForeground?.() === true
           ? this.options.resolveClientCore
           : undefined;
+      if (!useRust) {
+        // Go frees its own idle HTTP sessions before this dial; the running Rust HTTP service's go here (also after a
+        // fallback from Rust above).
+        await freeRustHttpSlotsBeforeGoDial(noiseKey, this.options.nodeId);
+        if (this.readyState !== 0) return;
+      }
       this.native = Pen;
       this.opening = true;
       const dial = Pen.openSocket({

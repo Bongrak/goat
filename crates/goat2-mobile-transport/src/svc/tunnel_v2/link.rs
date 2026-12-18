@@ -79,6 +79,8 @@ pub(crate) struct InboxRx(Arc<InboxShared>);
 struct InboxShared {
     state: Mutex<InboxState>,
     notify: Notify,
+    /// Woken (every waiter) when the queue ends: for a sender waiting for the session's code, apart from the reader.
+    ended: Notify,
 }
 
 struct InboxState {
@@ -97,6 +99,7 @@ pub(crate) fn inbox() -> (Inbox, InboxRx) {
             end: None,
         }),
         notify: Notify::new(),
+        ended: Notify::new(),
     });
     (Inbox(Arc::clone(&shared)), InboxRx(shared))
 }
@@ -115,6 +118,7 @@ impl Inbox {
             st.end = Some(TunnelError::Closed(close_code::TIMEOUT));
             drop(st);
             self.0.notify.notify_one();
+            self.0.ended.notify_waiters();
             return false;
         }
         st.bytes += cost;
@@ -132,6 +136,7 @@ impl Inbox {
         }
         drop(st);
         self.0.notify.notify_one();
+        self.0.ended.notify_waiters();
     }
 }
 
@@ -158,6 +163,44 @@ impl InboxRx {
     pub(crate) fn set_limit(&self, bytes: usize) {
         lock(&self.0.state).limit = bytes;
     }
+
+    /// A second handle to the same queue (for its limit; only one side may read).
+    pub(crate) fn clone_handle(&self) -> InboxRx {
+        InboxRx(Arc::clone(&self.0))
+    }
+
+    /// How the queue ended, once it has (the session's own close code).
+    pub(crate) fn terminal(&self) -> Option<TunnelError> {
+        lock(&self.0.state).end.clone()
+    }
+
+    /// Ends the queue from the reading side's owner (this side closed the session): a reader waiting on another handle
+    /// sees the end after the messages already queued. The first end wins.
+    pub(crate) fn finish(&self, err: TunnelError) {
+        let mut st = lock(&self.0.state);
+        if st.end.is_none() {
+            st.end = Some(err);
+        }
+        drop(st);
+        self.0.notify.notify_one();
+        self.0.ended.notify_waiters();
+    }
+
+    /// The queue's end once it has one, waiting for it at most `bound` (none: the session has not ended yet).
+    pub(crate) async fn wait_terminal(&self, bound: Duration) -> Option<TunnelError> {
+        let wait = async {
+            loop {
+                let ended = self.0.ended.notified();
+                tokio::pin!(ended);
+                ended.as_mut().enable();
+                if let Some(t) = self.terminal() {
+                    return t;
+                }
+                ended.await;
+            }
+        };
+        tokio::time::timeout(bound, wait).await.ok()
+    }
 }
 
 /// Control messages waiting for the writer, coalesced: one pong, the latest acknowledgement, one ping.
@@ -177,7 +220,14 @@ struct Outgoing {
     msg: Message,
     /// Held until the write finished: a session's data waits while the socket's window is full.
     _permit: Option<OwnedSemaphorePermit>,
+    /// Told whether the write finished (a flushed send waits for it).
+    done: Option<tokio::sync::oneshot::Sender<bool>>,
+    /// Whether the frame should still go out, checked right before the write (the dial that queued it is alive).
+    gate: Option<WriteGate>,
 }
+
+/// Checked by the socket writer right before it writes a flushed frame: false drops the frame.
+pub type WriteGate = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// A running WebSocket: one writer task and one reader task. Every frame (OPEN, DATA, CLOSE, the socket's close) goes
 /// through one FIFO, so a session's CLOSE never overtakes its OPEN or DATA; session data waits for room in a 1 MiB
@@ -244,22 +294,41 @@ impl Link {
                     _ = ctrl_w.notify.notified() => {
                         let st = std::mem::take(&mut *lock(&ctrl_w.state));
                         if st.pong {
-                            batch.push(Outgoing { msg: Message::Text("pong".into()), _permit: None });
+                            batch.push(Outgoing { msg: Message::Text("pong".into()), _permit: None, done: None, gate: None });
                         }
                         if let Some(a) = st.ack {
-                            batch.push(Outgoing { msg: Message::Text(a.into()), _permit: None });
+                            batch.push(Outgoing { msg: Message::Text(a.into()), _permit: None, done: None, gate: None });
                         }
                         if st.ping {
-                            batch.push(Outgoing { msg: Message::Text("ping".into()), _permit: None });
+                            batch.push(Outgoing { msg: Message::Text("ping".into()), _permit: None, done: None, gate: None });
                         }
                     }
-                    _ = ping.tick() => batch.push(Outgoing { msg: Message::Text("ping".into()), _permit: None }),
+                    _ = ping.tick() => batch.push(Outgoing { msg: Message::Text("ping".into()), _permit: None, done: None, gate: None }),
                     o = fifo_rx.recv() => match o { Some(o) => batch.push(o), None => break 'run },
                 }
                 for o in batch {
-                    let closing = matches!(o.msg, Message::Close(_));
-                    match tokio::time::timeout(write_timeout, sink.send(o.msg)).await {
-                        Ok(Ok(())) => {}
+                    let Outgoing {
+                        msg,
+                        _permit,
+                        done,
+                        gate,
+                    } = o;
+                    // A flushed frame whose sender stopped waiting (its dial was abandoned while the frame queued behind
+                    // other sessions' writes) is dropped here, before it reaches the socket. A write already started
+                    // finishes.
+                    if _permit.is_some()
+                        && (done.as_ref().is_some_and(|d| d.is_closed())
+                            || gate.as_ref().is_some_and(|g| !g()))
+                    {
+                        continue;
+                    }
+                    let closing = matches!(msg, Message::Close(_));
+                    match tokio::time::timeout(write_timeout, sink.send(msg)).await {
+                        Ok(Ok(())) => {
+                            if let Some(done) = done {
+                                let _ = done.send(true);
+                            }
+                        }
                         Ok(Err(_)) => {
                             let _ = wf.set(close_code::ABNORMAL);
                             break 'run;
@@ -339,6 +408,33 @@ impl Link {
 
     /// Queues one frame of session data in order, waiting while the socket's write window is full.
     pub(crate) async fn send_data(&self, msg: Message, len: usize) -> Result<(), ()> {
+        self.queue_data(msg, len, None, None).await
+    }
+
+    /// [Self::send_data] that returns once the frame was written to the socket (Go's tunnel `Send` writes before it
+    /// returns, `pen/internal/relay/tunnel.go:592-607`): a handshake confirmation counts only once it left.
+    /// `gate`, when given, is asked right before the write: false drops the frame (the dial that queued it ended).
+    pub(crate) async fn send_data_flushed(
+        &self,
+        msg: Message,
+        len: usize,
+        gate: Option<WriteGate>,
+    ) -> Result<(), ()> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.queue_data(msg, len, Some(tx), gate).await?;
+        match rx.await {
+            Ok(true) => Ok(()),
+            _ => Err(()),
+        }
+    }
+
+    async fn queue_data(
+        &self,
+        msg: Message,
+        len: usize,
+        done: Option<tokio::sync::oneshot::Sender<bool>>,
+        gate: Option<WriteGate>,
+    ) -> Result<(), ()> {
         // Every queued frame costs its overhead too, so many small sends cannot queue without bound.
         let permits = u32::try_from((len + MESSAGE_COST).min(WRITE_WINDOW)).map_err(|_| ())?;
         let permit = tokio::select! {
@@ -350,13 +446,35 @@ impl Link {
             .send(Outgoing {
                 msg,
                 _permit: Some(permit),
+                done,
+                gate,
             })
             .map_err(|_| ())
     }
 
     /// Queues one frame in order without waiting (OPEN and CLOSE frames, which are small and must never be skipped).
     pub(crate) fn send_frame(&self, msg: Message) -> bool {
-        self.fifo.send(Outgoing { msg, _permit: None }).is_ok()
+        self.fifo
+            .send(Outgoing {
+                msg,
+                _permit: None,
+                done: None,
+                gate: None,
+            })
+            .is_ok()
+    }
+
+    /// [Self::send_frame] that also reports when the frame was written (true) or the socket ended first (false or a
+    /// closed receiver). The frame is never skipped, even when nobody waits for the report.
+    pub(crate) fn send_frame_reported(&self, msg: Message) -> tokio::sync::oneshot::Receiver<bool> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = self.fifo.send(Outgoing {
+            msg,
+            _permit: None,
+            done: Some(tx),
+            gate: None,
+        });
+        rx
     }
 
     /// Asks the writer to send one text `ping` (a probe).
@@ -367,7 +485,12 @@ impl Link {
 
     /// Closes the socket with `code` after the frames already queued.
     pub(crate) fn close(&self, code: u16) {
-        self.send_frame(Message::Close(Some(CloseFrame {
+        drop(self.close_reported(code));
+    }
+
+    /// [Self::close] that reports when the close frame was written.
+    pub(crate) fn close_reported(&self, code: u16) -> tokio::sync::oneshot::Receiver<bool> {
+        let written = self.send_frame_reported(Message::Close(Some(CloseFrame {
             code: CloseCode::from(code),
             reason: "".into(),
         })));
@@ -381,12 +504,88 @@ impl Link {
         } else {
             stop.cancel();
         }
+        written
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::FutureExt;
+
+    /// A loopback WebSocket peer that reports every binary message it reads.
+    async fn peer() -> (Ws, mpsc::UnboundedReceiver<Vec<u8>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            while let Some(Ok(m)) = ws.next().await {
+                if let Message::Binary(b) = m {
+                    let _ = tx.send(b.to_vec());
+                }
+            }
+        });
+        let ws = upgrade(&format!("ws://{addr}/t"), MAX_RELAY_MESSAGE)
+            .await
+            .unwrap_or_else(|_| panic!("upgrade"));
+        (ws, rx)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_flushed_frame_whose_sender_gave_up_never_reaches_the_socket() {
+        let (ws, mut seen) = peer().await;
+        let link = Link::start(ws, &TunnelConfig::default(), |_| true);
+        // Queued (the writer has not run on this thread yet), then abandoned: its dial was dropped.
+        let abandoned = link
+            .send_data_flushed(Message::Binary(vec![1].into()), 1, None)
+            .now_or_never();
+        assert!(abandoned.is_none(), "still queued");
+        link.send_data_flushed(Message::Binary(vec![2].into()), 1, None)
+            .await
+            .expect("written");
+        assert_eq!(
+            seen.recv().await.unwrap(),
+            vec![2],
+            "the abandoned frame was skipped"
+        );
+        // A plain send (no waiter) is never skipped.
+        link.send_data(Message::Binary(vec![3].into()), 1)
+            .await
+            .unwrap();
+        assert_eq!(seen.recv().await.unwrap(), vec![3]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_flushed_frame_whose_gate_closed_is_dropped_at_the_writer() {
+        let (ws, mut seen) = peer().await;
+        let link = Link::start(ws, &TunnelConfig::default(), |_| true);
+        let closed: WriteGate = Arc::new(|| false);
+        assert!(
+            link.send_data_flushed(Message::Binary(vec![1].into()), 1, Some(closed))
+                .await
+                .is_err(),
+            "dropped, not written"
+        );
+        let open: WriteGate = Arc::new(|| true);
+        link.send_data_flushed(Message::Binary(vec![2].into()), 1, Some(open))
+            .await
+            .expect("written");
+        assert_eq!(seen.recv().await.unwrap(), vec![2]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_flushed_send_fails_when_the_socket_ends_before_writing() {
+        let (ws, _seen) = peer().await;
+        let link = Link::start(ws, &TunnelConfig::default(), |_| true);
+        link.stop.cancel();
+        assert!(
+            link.send_data_flushed(Message::Binary(vec![1].into()), 1, None)
+                .await
+                .is_err()
+        );
+    }
 
     #[tokio::test]
     async fn empty_messages_cost_room_and_an_overflow_drops_the_backlog() {

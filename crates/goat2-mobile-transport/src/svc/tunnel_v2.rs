@@ -45,7 +45,8 @@ use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 mod conn;
 mod link;
 
-pub use conn::{ClientSocket, RelayConn, RelayIo, relay_io};
+pub use conn::{ClientSocket, RelayConn, RelayIo, RelayQueueLimit, RelayRecv, relay_io};
+pub use link::WriteGate;
 use link::{Inbox, InboxRx, Link, LinkEvent, UpgradeError, Ws, inbox, upgrade};
 
 /// Largest payload of one session message (a Noise record, or one write of [RelayIo]).
@@ -192,7 +193,7 @@ impl Default for Tunnels {
 
 impl Tunnels {
     pub fn new(cfg: TunnelConfig, clock: Arc<dyn SvcClock>) -> Self {
-        Self {
+        let tunnels = Self {
             inner: Arc::new(TunnelsInner {
                 cfg,
                 clock,
@@ -201,7 +202,11 @@ impl Tunnels {
                 socket_upgrades: AtomicU64::new(0),
                 tunnel_sessions: AtomicU64::new(0),
             }),
-        }
+        };
+        let mut all = lock(process_tunnels());
+        all.retain(|w| w.strong_count() > 0);
+        all.push(Arc::downgrade(&tunnels.inner));
+        tunnels
     }
 
     pub fn stats(&self) -> TunnelStats {
@@ -359,6 +364,27 @@ impl Tunnels {
         self.inner.socket_upgrades.fetch_add(1, Ordering::Relaxed);
         Ok(ClientSocket::start(ws, cfg))
     }
+}
+
+/// Every [Tunnels] of the process (weakly): [retire_process_tunnels] reaches them all.
+fn process_tunnels() -> &'static Mutex<Vec<Weak<TunnelsInner>>> {
+    static ALL: OnceLock<Mutex<Vec<Weak<TunnelsInner>>>> = OnceLock::new();
+    ALL.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// [Tunnels::retire] on every set of tunnels in the process (Go `mobile.RetireTunnels`, one process set there): after a
+/// network path change or a long background stay no open tunnel takes a new session; each ends with its last one.
+/// Returns how many sets were reached.
+pub fn retire_process_tunnels() -> usize {
+    let live: Vec<Tunnels> = lock(process_tunnels())
+        .iter()
+        .filter_map(Weak::upgrade)
+        .map(|inner| Tunnels { inner })
+        .collect();
+    for t in &live {
+        t.retire();
+    }
+    live.len()
 }
 
 fn tunnel_url(
@@ -555,18 +581,19 @@ impl TunnelSock {
     }
 
     fn fail(self: &Arc<Self>, code: u16) {
-        let streams = {
+        {
             let mut st = lock(&self.state);
             if !st.ended {
                 st.end_code = code;
             }
             st.ended = true;
             st.idle_gen += 1;
-            std::mem::take(&mut st.streams)
-        };
-        let end_code = lock(&self.state).end_code;
-        for (_, inbox) in streams {
-            inbox.end(TunnelError::Closed(end_code));
+            // Every session's end is published in the same step that marks the tunnel ended: a send that finds the
+            // tunnel ended reads its session's code, and a close by this side cannot overtake it.
+            let end_code = st.end_code;
+            for (_, inbox) in std::mem::take(&mut st.streams) {
+                inbox.end(TunnelError::Closed(end_code));
+            }
         }
         self.forget_in_map();
     }
@@ -595,11 +622,21 @@ impl TunnelSock {
                     }
                 };
                 if frame.frame_type == FRAME_CLOSE {
-                    let inbox = lock(&self.state).streams.remove(&frame.sid);
-                    if let Some(inbox) = inbox {
-                        inbox.end(TunnelError::Closed(
-                            frame.close_code().unwrap_or(close_code::NORMAL),
-                        ));
+                    // The session's end is published before its SID leaves the table: a send that finds the SID gone
+                    // reads this code, never the tunnel's.
+                    let ended = {
+                        let mut st = lock(&self.state);
+                        match st.streams.remove(&frame.sid) {
+                            Some(inbox) => {
+                                inbox.end(TunnelError::Closed(
+                                    frame.close_code().unwrap_or(close_code::NORMAL),
+                                ));
+                                true
+                            }
+                            None => false,
+                        }
+                    };
+                    if ended {
                         self.arm_idle_if_empty();
                     }
                     return true;
@@ -818,6 +855,24 @@ impl TunnelStream {
     }
 
     pub async fn send(&self, payload: Vec<u8>) -> Result<(), TunnelError> {
+        self.send_inner(payload, false, None).await
+    }
+
+    /// [Self::send] that returns once the frame was written to the tunnel's socket; `gate` as [RelayConn::send_flushed].
+    pub async fn send_flushed(
+        &self,
+        payload: Vec<u8>,
+        gate: Option<WriteGate>,
+    ) -> Result<(), TunnelError> {
+        self.send_inner(payload, true, gate).await
+    }
+
+    async fn send_inner(
+        &self,
+        payload: Vec<u8>,
+        flushed: bool,
+        gate: Option<WriteGate>,
+    ) -> Result<(), TunnelError> {
         if payload.len() > MAX_SESSION_MESSAGE {
             return Err(TunnelError::MessageTooLarge);
         }
@@ -825,7 +880,7 @@ impl TunnelStream {
             return Err(TunnelError::Closed(close_code::NORMAL));
         }
         if !self.live() {
-            return Err(TunnelError::Closed(lock(&self.sock.state).end_code));
+            return Err(self.ended_with());
         }
         let link = self
             .sock
@@ -833,12 +888,20 @@ impl TunnelStream {
             .get()
             .ok_or(TunnelError::Closed(close_code::ABNORMAL))?;
         let len = payload.len() + HEADER_LEN;
-        link.send_data(
-            Message::Binary(MuxFrame::data(self.sid, payload).encode().into()),
-            len,
-        )
-        .await
-        .map_err(|_| TunnelError::Closed(lock(&self.sock.state).end_code))
+        let msg = Message::Binary(MuxFrame::data(self.sid, payload).encode().into());
+        let sent = if flushed {
+            link.send_data_flushed(msg, len, gate).await
+        } else {
+            link.send_data(msg, len).await
+        };
+        sent.map_err(|_| self.ended_with())
+    }
+
+    /// The session's own end (the node's or relay's CLOSE for this SID, a queue overflow) before the tunnel's.
+    fn ended_with(&self) -> TunnelError {
+        self.rx
+            .terminal()
+            .unwrap_or_else(|| TunnelError::Closed(lock(&self.sock.state).end_code))
     }
 
     pub async fn recv(&mut self) -> Result<Vec<u8>, TunnelError> {
@@ -856,18 +919,35 @@ impl TunnelStream {
     }
 
     fn close_now(&mut self, code: u16) {
+        drop(self.close_reported(code));
+    }
+
+    /// Ends this session and returns once its CLOSE frame was written to the tunnel's socket, or the tunnel ended, or
+    /// `bound` passed (the frame still goes out after it).
+    pub async fn close_flushed(mut self, code: u16, bound: Duration) {
+        if let Some(written) = self.close_reported(code) {
+            let _ = tokio::time::timeout(bound, written).await;
+        }
+    }
+
+    fn close_reported(&mut self, code: u16) -> Option<tokio::sync::oneshot::Receiver<bool>> {
         if self.closed {
-            return;
+            return None;
         }
         self.closed = true;
-        if self.live()
+        // A split receiver learns that this side closed the session.
+        self.rx.finish(TunnelError::Closed(code));
+        let written = if self.live()
             && let Some(link) = self.sock.link.get()
         {
-            link.send_frame(Message::Binary(
+            Some(link.send_frame_reported(Message::Binary(
                 MuxFrame::close(self.sid, code).encode().into(),
-            ));
-        }
+            )))
+        } else {
+            None
+        };
         self.sock.forget(self.sid);
+        written
     }
 }
 

@@ -27,13 +27,14 @@ use crate::frame::{
     decode as decode_sb, encode as encode_sb,
 };
 use crate::pen::identity::PenIdentity;
+use crate::pen::magicnames::{MAX_NODE_NAMES, magic_names};
 use crate::pen::noise::{
     InitiatorHandshake, NoiseError, NoiseSession, PqMode, SessionPayload, pair_code, pair_sas,
 };
 use crate::pen::pathrace::{
     CandidateKind, DirectAddrCache, RaceCandidate, RelayWinnerCache, direct_head_start,
-    direct_ws_url, fallback_head_start, is_node_refusal_code, plan_candidates, primary_head_start,
-    validate_direct_socket_addr, validate_magicdns_answer,
+    direct_ws_url, fallback_head_start, is_node_refusal_code, path_generation, plan_candidates,
+    primary_head_start, validate_direct_socket_addr, validate_magicdns_answer,
 };
 use crate::pen::session::{PenSession, SessionSpec};
 use crate::pen::stream::{MAX_STREAM_DATA, PenStreamState, StreamRecord};
@@ -41,6 +42,10 @@ use crate::pen::wire::{
     ChannelTag, DIAL_RACE_TIMEOUT, HANDSHAKE_TIMEOUT, INBOUND_SILENCE_WATCHDOG, MAX_RELAY_MESSAGE,
     PING_INTERVAL, POST_CONFIRM_RECV_QUEUE_BYTES, PRE_CONFIRM_RECV_QUEUE_BYTES, RelayAckTracker,
     allowed_relays, close_code, effective_relay_close_code, fallback_relays_for, websocket_url,
+};
+use crate::svc::Cancel;
+use crate::svc::tunnel_v2::{
+    RelayConn, RelayQueueLimit, RelayRecv, TunnelError, Tunnels, WriteGate,
 };
 use futures_util::{SinkExt, StreamExt};
 use std::collections::{HashMap, VecDeque};
@@ -197,6 +202,46 @@ impl PenClientError {
     }
 }
 
+/// Go's words for a 4429 (`pen/mobile/mobile.go` `explain`): the app reads "(4429)" as busy (`penPaths.ts`).
+pub const BUSY_MESSAGE: &str = "the node is busy (4429): a relay or node cap, such as this phone's session slots, is full; try again";
+
+/// The error of a relay session that ended with the (effective) close code `code`. A relay's close reason text is
+/// never kept: an untrusted relay must not spoof an authenticated refusal (Go `pen/internal/relay/socket.go:164-174`).
+fn relay_close_error(code: u16) -> PenClientError {
+    match code {
+        close_code::RELAY_AUTH => PenClientError::RelayAuth("relay auth refused".into()),
+        close_code::OVER_CAP => PenClientError::OverCap,
+        close_code::OFFLINE => PenClientError::Offline,
+        close_code::NOT_ADMITTED | close_code::CRYPTO => PenClientError::Refused {
+            code,
+            reason: format!("closed {code}"),
+            authenticated_reason: None,
+        },
+        close_code::CAPS => PenClientError::Closed {
+            code,
+            reason: BUSY_MESSAGE.into(),
+        },
+        other => PenClientError::Closed {
+            code: other,
+            reason: format!("closed {other}"),
+        },
+    }
+}
+
+/// A relay session's error from `svc::tunnel_v2` as the race reads one from its own socket.
+fn relay_conn_error(e: &TunnelError) -> PenClientError {
+    match e {
+        TunnelError::Closed(code) => relay_close_error(*code),
+        TunnelError::Canceled => PenClientError::Canceled,
+        TunnelError::MessageTooLarge => PenClientError::Closed {
+            code: close_code::MESSAGE_TOO_BIG,
+            reason: "relay message too large".into(),
+        },
+        TunnelError::Unsupported => PenClientError::Transport("relay offers no tunnel".into()),
+        TunnelError::Transport(t) => PenClientError::Transport(t.clone()),
+    }
+}
+
 // Use the platform trust store and hostname validation on Apple. This keeps
 // ring assembly out of the dead-strippable static library linked by the app.
 #[cfg(target_vendor = "apple")]
@@ -263,17 +308,45 @@ fn outer_ping_interval(anchor: tokio::time::Instant) -> tokio::time::Interval {
 pub struct OuterLink {
     // A link is the sole owner of both halves, including during handshake and race cancellation.
     _workers: JoinSet<()>,
-    rx: mpsc::Receiver<Result<Vec<u8>, PenClientError>>,
+    rx: LinkRx,
     tx: mpsc::Sender<OuterWrite>,
     queue_cap: Arc<AtomicUsize>,
     queued_bytes: Arc<AtomicUsize>,
+    /// A relay session's own receive queue (tunnel_v2): its limit is the link's one budget.
+    relay_limit: Option<RelayQueueLimit>,
+    /// While the dial that owns this link runs: whether it still wants its handshake records written (its cancel flag
+    /// and deadline, read by the socket writer right before a flushed write).
+    dial_gate: Option<WriteGate>,
     is_direct: bool,
+}
+
+enum LinkRx {
+    /// Messages a socket of this module's reader queued (bounded by `queue_cap`).
+    Ws(mpsc::Receiver<Result<Vec<u8>, PenClientError>>),
+    /// The receiving side of a relay session from `svc::tunnel_v2` (bounded by its own queue).
+    Relay(RelayRecv),
+}
+
+type FlushAck = oneshot::Sender<Result<(), PenClientError>>;
+
+/// The socket writer's gate for a relay leg's flushed record: true while the dial still waits for its answer.
+fn ack_gate(ack: &Arc<std::sync::Mutex<Option<FlushAck>>>) -> WriteGate {
+    let waiting = Arc::clone(ack);
+    Arc::new(move || {
+        waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|a| !a.is_closed())
+    })
 }
 
 enum OuterWrite {
     Binary {
         data: Vec<u8>,
         ack: Option<oneshot::Sender<Result<(), PenClientError>>>,
+        /// For a flushed record: the dial's gate, asked right before the write (false drops the record).
+        gate: Option<WriteGate>,
     },
     Close(u16),
 }
@@ -286,11 +359,84 @@ impl OuterLink {
     fn raise_queue_cap(&self) {
         self.queue_cap
             .store(POST_CONFIRM_RECV_QUEUE_BYTES, Ordering::Release);
+        if let Some(limit) = &self.relay_limit {
+            limit.set(POST_CONFIRM_RECV_QUEUE_BYTES);
+        }
+    }
+
+    /// A relay session from `svc::tunnel_v2` (a tunnel session or a v1 socket of its own) as the race's link. Reads come
+    /// straight from the session's queue (1 MiB until [Self::raise_queue_cap], then 16 MiB; an overflow ends that session
+    /// 4408); one writer task owns the session for sends and the close, so reading and writing never wait on each other.
+    /// A flushed send returns once the session message was written to the relay socket. Dropping the link closes the
+    /// session (1000).
+    pub(crate) fn from_relay_conn(conn: RelayConn) -> OuterLink {
+        let (conn, recv) = conn.split();
+        let relay_limit = recv.queue_limit();
+        let (tx, mut out_rx) = mpsc::channel::<OuterWrite>(128);
+        let mut workers = JoinSet::new();
+        workers.spawn(async move {
+            while let Some(cmd) = out_rx.recv().await {
+                match cmd {
+                    OuterWrite::Binary { data, ack, gate } => {
+                        if ack.as_ref().is_some_and(|a| a.is_closed())
+                            || gate.as_ref().is_some_and(|g| !g())
+                        {
+                            continue;
+                        }
+                        let (sent, ack) = match ack {
+                            Some(ack) => {
+                                // The socket writer asks right before the write whether the dial still waits for
+                                // it: a dial dropped (cancelled, timed out, its owner retired) while this record
+                                // queued behind other sessions' writes sends nothing.
+                                let ack = Arc::new(std::sync::Mutex::new(Some(ack)));
+                                let waiting = ack_gate(&ack);
+                                let both: WriteGate = match gate {
+                                    Some(dial) => Arc::new(move || waiting() && dial()),
+                                    None => waiting,
+                                };
+                                let sent = conn.send_flushed(data, Some(both)).await;
+                                let ack = ack.lock().unwrap_or_else(|e| e.into_inner()).take();
+                                (sent, ack)
+                            }
+                            None => (conn.send(data).await, None),
+                        };
+                        let sent = sent.map_err(|e| relay_conn_error(&e));
+                        let failed = sent.is_err();
+                        if let Some(ack) = ack {
+                            let _ = ack.send(sent);
+                        }
+                        if failed {
+                            // Dropping the session closes it; its reader sees the end.
+                            return;
+                        }
+                    }
+                    OuterWrite::Close(code) => {
+                        // The link's close is bounded by its caller; the writer stays until the close is written.
+                        conn.close_flushed(code, CLOSE_HANDSHAKE_TIMEOUT).await;
+                        return;
+                    }
+                }
+            }
+        });
+        OuterLink {
+            _workers: workers,
+            rx: LinkRx::Relay(recv),
+            tx,
+            queue_cap: Arc::new(AtomicUsize::new(PRE_CONFIRM_RECV_QUEUE_BYTES)),
+            queued_bytes: Arc::new(AtomicUsize::new(0)),
+            relay_limit: Some(relay_limit),
+            dial_gate: None,
+            is_direct: false,
+        }
     }
 
     async fn send_binary(&self, data: Vec<u8>) -> Result<(), PenClientError> {
         self.tx
-            .send(OuterWrite::Binary { data, ack: None })
+            .send(OuterWrite::Binary {
+                data,
+                ack: None,
+                gate: None,
+            })
             .await
             .map_err(|_| PenClientError::Closed {
                 code: close_code::ABNORMAL,
@@ -307,6 +453,7 @@ impl OuterLink {
             .send(OuterWrite::Binary {
                 data,
                 ack: Some(ack_tx),
+                gate: self.dial_gate.clone(),
             })
             .await
             .map_err(|_| PenClientError::Closed {
@@ -320,7 +467,11 @@ impl OuterLink {
     }
 
     pub(crate) async fn recv_binary(&mut self) -> Result<Vec<u8>, PenClientError> {
-        match self.rx.recv().await {
+        let rx = match &mut self.rx {
+            LinkRx::Ws(rx) => rx,
+            LinkRx::Relay(recv) => return recv.recv().await.map_err(|e| relay_conn_error(&e)),
+        };
+        match rx.recv().await {
             Some(Ok(bytes)) => {
                 self.queued_bytes.fetch_sub(bytes.len(), Ordering::AcqRel);
                 Ok(bytes)
@@ -421,7 +572,14 @@ async fn dial_outer_ws(
                 }
                 cmd = out_rx.recv() => {
                     match cmd {
-                        Some(OuterWrite::Binary { data, ack }) => {
+                        Some(OuterWrite::Binary { data, ack, gate }) => {
+                            // A flushed write whose dial stopped (cancelled, past its deadline, or abandoned while this
+                            // record waited its turn) never leaves.
+                            if ack.as_ref().is_some_and(|a| a.is_closed())
+                                || gate.as_ref().is_some_and(|g| !g())
+                            {
+                                continue;
+                            }
                             let res = sink.send(WsMessage::Binary(data.into())).await;
                             match res {
                                 Ok(()) => {
@@ -531,28 +689,7 @@ async fn dial_outer_ws(
                             reason: "direct closed".into(),
                         }
                     } else {
-                        let eff = effective_relay_close_code(raw_code, &reason);
-                        // Match Go `pen/internal/relay/socket.go:164-174`: discard untrusted relay
-                        // close reason strings so an untrusted relay can never spoof authenticated
-                        // refusal markers (e.g. `ERR_PEN_UNLISTED:`).
-                        match eff {
-                            close_code::RELAY_AUTH => {
-                                PenClientError::RelayAuth("relay auth refused".into())
-                            }
-                            close_code::OVER_CAP => PenClientError::OverCap,
-                            close_code::OFFLINE => PenClientError::Offline,
-                            close_code::NOT_ADMITTED | close_code::CRYPTO => {
-                                PenClientError::Refused {
-                                    code: eff,
-                                    reason: format!("closed {eff}"),
-                                    authenticated_reason: None,
-                                }
-                            }
-                            other => PenClientError::Closed {
-                                code: other,
-                                reason: format!("closed {other}"),
-                            },
-                        }
+                        relay_close_error(effective_relay_close_code(raw_code, &reason))
                     };
                     let _ = in_tx.send(Err(err)).await;
                     break;
@@ -572,10 +709,12 @@ async fn dial_outer_ws(
 
     Ok(OuterLink {
         _workers: workers,
-        rx: in_rx,
+        rx: LinkRx::Ws(in_rx),
         tx: out_tx,
         queue_cap,
         queued_bytes,
+        relay_limit: None,
+        dial_gate: None,
         is_direct,
     })
 }
@@ -787,6 +926,9 @@ pub struct PenDialed {
     /// told the phone first, then the saved ones, allowlist-filtered when enforced). Failback probes it.
     pub primary: Option<String>,
     pub raced: Vec<String>,
+    /// The network path generation ([path_generation]) the dial started under: a caller that learns from the race (the
+    /// hint store) learns nothing when the path changed since.
+    pub generation: u64,
 }
 
 impl PenDialed {
@@ -809,6 +951,49 @@ pub async fn dial_session(
     cancel: &Notify,
     canceled_flag: &AtomicBool,
 ) -> Result<PenDialed, PenClientError> {
+    dial_session_over(
+        opts,
+        session,
+        identity,
+        winners,
+        cached,
+        cancel,
+        canceled_flag,
+        DialLegs::default(),
+    )
+    .await
+}
+
+/// How a dial's relay legs run and what its socket writers check before a handshake record leaves.
+#[derive(Default, Clone)]
+pub struct DialLegs<'a> {
+    /// Relay legs ride these tunnels where a relay offers them (contract "Multiplexed tunnel (v2)").
+    pub tunnels: Option<&'a Tunnels>,
+    /// An owned reading of the dial's cancel flag (true while it runs), asked right before each handshake record is
+    /// written, on every leg's socket writer (Go `pathrace.go:480-501` checks the dial's context before it writes).
+    /// The dial's deadline is checked there too.
+    pub live: Option<WriteGate>,
+}
+
+/// [dial_session] whose relay legs ride `tunnels` when given (contract "Multiplexed tunnel (v2)", Go
+/// `relay.WithTunnels`): a session on the relay's tunnel where it is known to offer one, else a `/v1/client` socket of
+/// its own while a background probe learns (a relay answering 404 gets sockets for an hour). Without `tunnels` every
+/// relay leg opens its own socket: the pairing, the account room, the account admission and the direct-address
+/// refresh dial that way.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "dial_session's inputs plus the tunnels its relay legs may ride"
+)]
+pub async fn dial_session_over(
+    opts: &PenDialOptions,
+    session: &PenSession,
+    identity: &PenIdentity,
+    winners: &RelayWinnerCache,
+    cached: &CachedHints,
+    cancel: &Notify,
+    canceled_flag: &AtomicBool,
+    legs: DialLegs<'_>,
+) -> Result<PenDialed, PenClientError> {
     let spec = session
         .spec(opts.channel, &opts.node_id, &opts.remote_noise_pub)
         .map_err(|e| PenClientError::Refused {
@@ -816,12 +1001,29 @@ pub async fn dial_session(
             reason: e.to_string(),
             authenticated_reason: None,
         })?;
-    bounded_dial(
-        opts.timeout.min(DIAL_RACE_TIMEOUT),
-        cancel,
-        canceled_flag,
-        dial_session_inner(opts, identity, winners, cached, canceled_flag, spec),
-    )
+    // A service pairing holds a phone slot of its own: the node's idle HTTP sessions of this key give theirs back first
+    // (Go `go/pairing.go:43`), within the dial's deadline and cancellation.
+    let pairing = matches!(session, PenSession::ServicePair { .. });
+    // One absolute deadline, taken before the slot wait and discovery: bounded_dial ends the dial there and the socket
+    // writers' gate refuses a handshake record from then on.
+    let deadline = tokio::time::Instant::now() + opts.timeout.min(DIAL_RACE_TIMEOUT);
+    bounded_dial(deadline, cancel, canceled_flag, async {
+        if pairing {
+            crate::svc::http_pool::close_idle_everywhere(&identity.noise_pub_b64(), &opts.node_id)
+                .await;
+        }
+        dial_session_inner(
+            opts,
+            identity,
+            winners,
+            cached,
+            canceled_flag,
+            spec,
+            legs,
+            deadline,
+        )
+        .await
+    })
     .await
 }
 
@@ -849,6 +1051,28 @@ pub async fn dial_pen_session_cached(
     cancel: &Notify,
     canceled_flag: &AtomicBool,
 ) -> Result<PenDialed, PenClientError> {
+    dial_pen_session_cached_over(
+        opts,
+        identity,
+        winners,
+        direct_cache,
+        cancel,
+        canceled_flag,
+        DialLegs::default(),
+    )
+    .await
+}
+
+/// [dial_pen_session_cached] whose relay legs ride `tunnels` when given ([dial_session_over]).
+pub async fn dial_pen_session_cached_over(
+    opts: &PenDialOptions,
+    identity: &PenIdentity,
+    winners: &RelayWinnerCache,
+    direct_cache: Option<&DirectAddrCache>,
+    cancel: &Notify,
+    canceled_flag: &AtomicBool,
+    legs: DialLegs<'_>,
+) -> Result<PenDialed, PenClientError> {
     let started = Instant::now();
     let cached = direct_cache
         .map(|c| {
@@ -856,7 +1080,7 @@ pub async fn dial_pen_session_cached(
             CachedHints { direct, relays }
         })
         .unwrap_or_default();
-    let dialed = dial_session(
+    let dialed = dial_session_over(
         opts,
         &listed_session(opts),
         identity,
@@ -864,8 +1088,11 @@ pub async fn dial_pen_session_cached(
         &cached,
         cancel,
         canceled_flag,
+        legs,
     )
     .await?;
+    // A race from before a path change says nothing about the direct paths of the new one (checked under the cache's
+    // lock).
     if let (WinningPathKind::Relay, Some(cache)) = (dialed.path, direct_cache) {
         let urls: Vec<String> = dialed
             .raced
@@ -873,7 +1100,13 @@ pub async fn dial_pen_session_cached(
             .filter_map(|a| a.parse::<SocketAddr>().ok())
             .map(|a| direct_ws_url(a, &opts.node_id))
             .collect();
-        cache.drop_raced(&opts.node_id, opts.remote_noise_pub, started, &urls);
+        cache.drop_raced(
+            &opts.node_id,
+            opts.remote_noise_pub,
+            started,
+            &urls,
+            dialed.generation,
+        );
     }
     Ok(dialed)
 }
@@ -920,7 +1153,7 @@ pub async fn dial_pen_session_with_hints(
 // One deadline covers discovery, both races and the actual confirmation write.
 // Register before reading the flag so notify_waiters cannot fall between them.
 async fn bounded_dial<T>(
-    timeout: Duration,
+    deadline: tokio::time::Instant,
     cancel: &Notify,
     flag: &AtomicBool,
     work: impl Future<Output = Result<T, PenClientError>>,
@@ -932,11 +1165,15 @@ async fn bounded_dial<T>(
     tokio::select! {
         biased;
         _ = canceled => Err(PenClientError::Canceled),
-        _ = tokio::time::sleep(timeout) => Err(PenClientError::Timeout),
+        _ = tokio::time::sleep_until(deadline) => Err(PenClientError::Timeout),
         result = work => result,
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the dial's inputs plus the deadline its caller's bound shares with the socket writers"
+)]
 async fn dial_session_inner(
     opts: &PenDialOptions,
     identity: &PenIdentity,
@@ -944,11 +1181,15 @@ async fn dial_session_inner(
     cached: &CachedHints,
     canceled_flag: &AtomicBool,
     spec: SessionSpec,
+    legs: DialLegs<'_>,
+    deadline: tokio::time::Instant,
 ) -> Result<PenDialed, PenClientError> {
     const MAX_DIRECT_CANDIDATES: usize = 16;
+    // Taken before the first await: a race that ends after a path change records nothing about it.
+    let generation = path_generation();
     let mut direct_urls = Vec::new();
     let mut raced: Vec<String> = Vec::new();
-    let mut magic_names: Vec<(String, u16)> = Vec::new();
+    let mut names: Vec<(String, u16)> = Vec::new();
     let push_direct = |urls: &mut Vec<String>, raced: &mut Vec<String>, addr: SocketAddr| {
         let url = direct_ws_url(addr, &opts.node_id);
         if urls.len() < MAX_DIRECT_CANDIDATES && !urls.contains(&url) {
@@ -959,28 +1200,20 @@ async fn dial_session_inner(
     for raw in opts.direct.iter().chain(&cached.direct) {
         if let Some(addr) = validate_direct_socket_addr(raw, opts.allow_loopback_direct) {
             push_direct(&mut direct_urls, &mut raced, addr);
-        } else if magic_names.len() < MAX_DIRECT_CANDIDATES
+        } else if names.len() < MAX_NODE_NAMES
             && let Some(hint) = parse_magicdns_hint(raw)
-            && !magic_names.contains(&hint)
+            && !names.contains(&hint)
         {
-            magic_names.push(hint);
+            names.push(hint);
         }
     }
-    // Bound discovery as a group so multiple silent names cannot starve relay fallback.
-    if direct_urls.len() < MAX_DIRECT_CANDIDATES {
-        let queries = magic_names.into_iter().map(|(host, port)| async move {
-            let ips = resolve_magicdns_quad100(
-                &host,
-                crate::pen::pathrace::MAGICDNS_QUAD100_ADDR,
-                MAGICDNS_LOOKUP_TIMEOUT,
-            )
-            .await;
-            (ips, port)
-        });
-        for (ips, port) in futures_util::future::join_all(queries).await {
-            for ip in ips.into_iter().flatten() {
-                push_direct(&mut direct_urls, &mut raced, SocketAddr::new(ip, port));
-            }
+    // MagicDNS names join as the checked literals the process cache holds (Go `dialCandidates`): a dial waits for a
+    // lookup only when its node has no literal and no relay of its own; otherwise a missing name is looked up in the
+    // background for the next dial.
+    if !names.is_empty() && direct_urls.len() < MAX_DIRECT_CANDIDATES {
+        let wait = direct_urls.is_empty() && cached.relays.is_empty() && opts.relays.is_empty();
+        for addr in magic_names().candidates(&names, wait).await {
+            push_direct(&mut direct_urls, &mut raced, addr);
         }
     }
     let is_ctrl = spec.control;
@@ -1039,17 +1272,45 @@ async fn dial_session_inner(
         return Err(PenClientError::Transport("relay: no relays".into()));
     }
 
-    let first_attempt =
-        run_race_once(candidates, opts, identity, winners, &hs, canceled_flag).await;
+    // The dial's gate for its socket writers: its own cancel reading and its deadline (the one bounded_dial ends it at).
+    let live = legs.live.clone();
+    let dial_gate: WriteGate = Arc::new(move || {
+        tokio::time::Instant::now() < deadline && live.as_ref().is_none_or(|g| g())
+    });
+    let legs = RelayLegs {
+        dial_gate,
+        tunnels: legs.tunnels.cloned(),
+        base: Arc::new(relay_of.clone()),
+        control: is_ctrl,
+        generation,
+    };
+    let first_attempt = run_race_once(
+        candidates,
+        opts,
+        identity,
+        winners,
+        &hs,
+        canceled_flag,
+        &legs,
+    )
+    .await;
 
     let result = match first_attempt {
         Ok(res) => Ok(res),
         Err(RaceInternalError::DirectConfirmFailed) if !relay_urls.is_empty() => {
             // Direct winner failed during Confirm(): retry relay-only.
             let relay_only = plan_candidates(&[], &relay_urls, &fallback_urls);
-            run_race_once(relay_only, opts, identity, winners, &hs, canceled_flag)
-                .await
-                .map_err(RaceInternalError::into_client_error)
+            run_race_once(
+                relay_only,
+                opts,
+                identity,
+                winners,
+                &hs,
+                canceled_flag,
+                &legs,
+            )
+            .await
+            .map_err(RaceInternalError::into_client_error)
         }
         Err(other) => Err(other.into_client_error()),
     };
@@ -1063,6 +1324,7 @@ async fn dial_session_inner(
         },
         primary,
         raced,
+        generation,
     })
 }
 
@@ -1076,10 +1338,19 @@ pub async fn refresh_direct_addrs(
     identity: &PenIdentity,
     path: WinningPathKind,
     winners: &RelayWinnerCache,
+    generation: u64,
 ) {
     let node = &opts.node_id;
     let key = opts.remote_noise_pub;
-    if !cache.begin_refresh(node, key, epoch, path == WinningPathKind::Direct) {
+    // `generation` is the one the dial this refresh follows started under: a refresh after a path change asks nothing,
+    // and an answer fetched across one is dropped (both checked under the cache's lock).
+    if !cache.begin_refresh(
+        node,
+        key,
+        epoch,
+        path == WinningPathKind::Direct,
+        generation,
+    ) {
         return;
     }
     let (direct, relays) = cache.hints(node, key);
@@ -1092,6 +1363,7 @@ pub async fn refresh_direct_addrs(
             epoch,
             direct,
             allowed_relays(opts.channel, &offered),
+            generation,
         );
     }
 }
@@ -1121,6 +1393,9 @@ pub async fn fetch_direct_answer(
             cached,
             &AtomicBool::new(false),
             spec,
+            // The direct-address refresh keeps v1 sockets (its own short control session).
+            DialLegs::default(),
+            tokio::time::Instant::now() + opts.timeout.min(DIAL_RACE_TIMEOUT),
         )
         .await
         .ok()?;
@@ -1183,6 +1458,34 @@ enum RaceInternalError {
     DirectConfirmFailed,
 }
 
+/// How one race's relay legs dial: through `tunnels` (with the relay base of each leg's URL) or a socket each.
+struct RelayLegs {
+    /// Asked by every leg's socket writer right before a handshake record is written.
+    dial_gate: WriteGate,
+    tunnels: Option<Tunnels>,
+    /// Relay base URL of each relay leg's `/v1/client` URL.
+    base: Arc<HashMap<String, String>>,
+    control: bool,
+    /// The network path generation the dial started under.
+    generation: u64,
+}
+
+/// One relay leg over `tunnels`: a tunnel session or a socket of its own, as the race's link.
+async fn dial_relay_leg(
+    tunnels: &Tunnels,
+    base: &str,
+    node_id: &str,
+    control: bool,
+) -> Result<OuterLink, PenClientError> {
+    // Dropping this future (the race decided or ended) abandons the dial; a shared tunnel upgrade goes on for others.
+    let cancel = Cancel::new();
+    tunnels
+        .dial(base, node_id, control, &cancel)
+        .await
+        .map(OuterLink::from_relay_conn)
+        .map_err(|e| relay_conn_error(&e))
+}
+
 impl RaceInternalError {
     fn into_client_error(self) -> PenClientError {
         match self {
@@ -1199,6 +1502,7 @@ async fn run_race_once(
     winners: &RelayWinnerCache,
     hs: &HandshakeParams,
     canceled_flag: &AtomicBool,
+    legs: &RelayLegs,
 ) -> Result<(OuterLink, NoiseSession, WinningPathKind, String), RaceInternalError> {
     let tls_config = relay_connector().map_err(RaceInternalError::Client)?;
     let has_direct = candidates.iter().any(|c| c.kind == CandidateKind::Direct);
@@ -1239,6 +1543,8 @@ async fn run_race_once(
         Refusal(PenClientError),
         Failed {
             is_direct: bool,
+            /// The leg failed during the handshake (its link was up), not while connecting.
+            handshake: bool,
             err: PenClientError,
         },
     }
@@ -1261,6 +1567,10 @@ async fn run_race_once(
         let pf_n = Arc::clone(&primary_failed);
         let rf_cnt = Arc::clone(&relays_failed_count);
         let rf_n = Arc::clone(&relays_all_failed);
+        let tunnels = legs.tunnels.clone();
+        let base = legs.base.get(&cand.url).cloned();
+        let control = legs.control;
+        let dial_gate = Arc::clone(&legs.dial_gate);
 
         candidates_in_flight.spawn(async move {
             let is_direct = cand.kind == CandidateKind::Direct;
@@ -1306,6 +1616,7 @@ async fn run_race_once(
                 let _ = tx
                     .send(RaceMsg::Failed {
                         is_direct,
+                        handshake: false,
                         err: PenClientError::Canceled,
                     })
                     .await;
@@ -1332,16 +1643,25 @@ async fn run_race_once(
                 CandidateKind::Fallback => {}
             };
 
-            let link = match tokio::time::timeout(
-                DIAL_RACE_TIMEOUT,
-                dial_outer_ws(&cand.url, is_direct, tls),
-            )
-            .await
-            {
+            let connect = async {
+                match (&tunnels, base.as_deref()) {
+                    (Some(t), Some(base)) if !is_direct => {
+                        dial_relay_leg(t, base, &opts_c.node_id, control).await
+                    }
+                    _ => dial_outer_ws(&cand.url, is_direct, tls).await,
+                }
+            };
+            let mut link = match tokio::time::timeout(DIAL_RACE_TIMEOUT, connect).await {
                 Ok(Ok(l)) => l,
                 Ok(Err(e)) => {
                     mark_failed(cand.kind);
-                    let _ = tx.send(RaceMsg::Failed { is_direct, err: e }).await;
+                    let _ = tx
+                        .send(RaceMsg::Failed {
+                            is_direct,
+                            handshake: false,
+                            err: e,
+                        })
+                        .await;
                     return;
                 }
                 Err(_) => {
@@ -1349,6 +1669,7 @@ async fn run_race_once(
                     let _ = tx
                         .send(RaceMsg::Failed {
                             is_direct,
+                            handshake: false,
                             err: PenClientError::Timeout,
                         })
                         .await;
@@ -1356,11 +1677,13 @@ async fn run_race_once(
                 }
             };
 
+            link.dial_gate = Some(Arc::clone(&dial_gate));
             if decided_c.load(Ordering::Acquire) {
                 link.close(close_code::NORMAL).await;
                 let _ = tx
                     .send(RaceMsg::Failed {
                         is_direct,
+                        handshake: false,
                         err: PenClientError::Canceled,
                     })
                     .await;
@@ -1374,6 +1697,7 @@ async fn run_race_once(
                     let _ = tx
                         .send(RaceMsg::Failed {
                             is_direct,
+                            handshake: false,
                             err: PenClientError::Transport(e.to_string()),
                         })
                         .await;
@@ -1399,6 +1723,7 @@ async fn run_race_once(
                         let _ = tx
                             .send(RaceMsg::Failed {
                                 is_direct,
+                                handshake: false,
                                 err: PenClientError::Canceled,
                             })
                             .await;
@@ -1425,13 +1750,20 @@ async fn run_race_once(
                             let _ = tx
                                 .send(RaceMsg::Failed {
                                     is_direct,
+                                    handshake: false,
                                     err: PenClientError::Canceled,
                                 })
                                 .await;
                         }
                     } else {
                         mark_failed(cand.kind);
-                        let _ = tx.send(RaceMsg::Failed { is_direct, err }).await;
+                        let _ = tx
+                            .send(RaceMsg::Failed {
+                                is_direct,
+                                handshake: true,
+                                err,
+                            })
+                            .await;
                     }
                 }
             }
@@ -1439,6 +1771,9 @@ async fn run_race_once(
     }
     drop(res_tx);
 
+    // Go's precedence when every path failed (`pathrace.go:515-533`): the first relay error from a handshake that is not
+    // the node being offline (a 4429 or a 4430 there is the node's or relay's answer), then 4404, then the last one.
+    let mut handshake_err: Option<PenClientError> = None;
     let mut offline_err: Option<PenClientError> = None;
     let mut last_relay_err: Option<PenClientError> = None;
     let mut seen = 0usize;
@@ -1472,6 +1807,11 @@ async fn run_race_once(
                     })
                 })?;
                 for rec in records {
+                    // A hybrid confirmation is several records: none of them leaves once the dial is cancelled.
+                    if canceled_flag.load(Ordering::Acquire) {
+                        link.close(close_code::NORMAL).await;
+                        return Err(RaceInternalError::Client(PenClientError::Canceled));
+                    }
                     if let Err(e) = link.send_binary_flushed(rec).await {
                         link.close(close_code::NORMAL).await;
                         return Err(if is_direct {
@@ -1487,8 +1827,10 @@ async fn run_race_once(
                     return Err(RaceInternalError::Client(PenClientError::Canceled));
                 }
                 link.raise_queue_cap();
+                // A race that ended after a network path change says nothing about the new path (Go records no path
+                // from the previous network, `pathrace.go:497-505`).
                 if has_direct {
-                    winners.note_winner(&opts.node_id, !is_direct);
+                    winners.note_winner_at(&opts.node_id, !is_direct, legs.generation);
                 }
                 let path_kind = if is_direct {
                     WinningPathKind::Direct
@@ -1500,23 +1842,25 @@ async fn run_race_once(
             RaceMsg::Refusal(err) => {
                 return Err(RaceInternalError::Client(err));
             }
-            RaceMsg::Failed { is_direct, err } => {
+            RaceMsg::Failed {
+                is_direct,
+                handshake,
+                err,
+            } => {
                 if is_direct {
                     continue;
                 }
                 if matches!(err, PenClientError::Offline) {
-                    offline_err = Some(err);
-                } else {
-                    last_relay_err = Some(err);
+                    offline_err = Some(err.clone());
+                } else if handshake && handshake_err.is_none() {
+                    handshake_err = Some(err.clone());
                 }
+                last_relay_err = Some(err);
             }
         }
     }
 
-    if let Some(e) = offline_err {
-        return Err(RaceInternalError::Client(e));
-    }
-    if let Some(e) = last_relay_err {
+    if let Some(e) = handshake_err.or(offline_err).or(last_relay_err) {
         return Err(RaceInternalError::Client(e));
     }
     Err(RaceInternalError::Client(PenClientError::DirectFailed))
@@ -1586,6 +1930,7 @@ pub fn splice_pen_stream(
                     .send(OuterWrite::Binary {
                         data: ct,
                         ack: None,
+                        gate: None,
                     })
                     .await
                     .is_err()
@@ -1745,6 +2090,8 @@ pub struct SocketNegotiationState {
     schema_binary_granted: bool,
     zstd_mode: ZstdGrantMode,
     s2_acks: S2AckTracker,
+    /// The outstanding zstd offer set `offered_caps` (it also offered SchemaBinary).
+    offer_set_caps: bool,
 }
 
 impl SocketNegotiationState {
@@ -1791,6 +2138,7 @@ impl SocketNegotiationState {
             ));
         }
         let mut offer = Vec::new();
+        self.offer_set_caps = include_schema_binary;
         if include_schema_binary {
             offer.push(CODEC_SCHEMA_BINARY_V1);
             offer.push(FLOW_CREDIT_WINDOW_V1);
@@ -1922,6 +2270,18 @@ impl SocketNegotiationState {
 
     pub fn schema_binary_granted(&self) -> bool {
         self.schema_binary_granted
+    }
+
+    /// Takes back the outstanding offer `req_id` whose frame never left (its queue was full), so a later offer can go.
+    pub fn withdraw_offer(&mut self, req_id: &str) {
+        if self.offered_req_id.as_deref() == Some(req_id) {
+            self.offered_req_id = None;
+            self.offered_zstd = false;
+            self.offered_zstd_dict = false;
+            if std::mem::take(&mut self.offer_set_caps) {
+                self.offered_caps = None;
+            }
+        }
     }
 
     pub fn zstd_mode(&self) -> ZstdGrantMode {
@@ -2217,7 +2577,7 @@ pub async fn upgrade_inner_websocket_with_cancel(
     canceled_flag: &AtomicBool,
 ) -> Result<WebSocketStream<PenIo>, PenClientError> {
     bounded_dial(
-        timeout,
+        tokio::time::Instant::now() + timeout,
         cancel,
         canceled_flag,
         upgrade_inner_websocket(io, node_id, ws_path),
@@ -2226,8 +2586,6 @@ pub async fn upgrade_inner_websocket_with_cancel(
 }
 
 // ---- Quad100 MagicDNS resolver (pen/mobile/magicnames.go) ----
-
-const MAGICDNS_LOOKUP_TIMEOUT: Duration = Duration::from_millis(1_500);
 
 /// Parses a `<name>.<tailnet>.ts.net:<port>` MagicDNS hint into `(hostname, port)`.
 pub fn parse_magicdns_hint(raw: &str) -> Option<(String, u16)> {
@@ -2693,25 +3051,115 @@ mod recovery_tests {
         }
     }
 
+    #[test]
+    fn a_relay_4429_reads_as_gos_busy_answer_and_keeps_no_relay_text() {
+        let err = relay_close_error(close_code::CAPS);
+        assert_eq!(err.close_code(), Some(close_code::CAPS));
+        assert!(err.to_string().contains("the node is busy (4429)"), "{err}");
+        let tunnel = relay_conn_error(&TunnelError::Closed(close_code::CAPS));
+        assert_eq!(tunnel.to_string(), err.to_string());
+        assert!(matches!(
+            relay_conn_error(&TunnelError::Closed(close_code::OFFLINE)),
+            PenClientError::Offline
+        ));
+    }
+
+    /// A dial cancelled while its confirmation is still awaited (its receiver alive): the socket writer reads the dial's
+    /// own gate and writes nothing (Go checks the dial's context right before the write).
+    #[tokio::test]
+    async fn a_relay_leg_writes_no_record_of_a_dial_whose_gate_closed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, mut seen) = mpsc::unbounded_channel::<Option<Vec<u8>>>();
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            while let Some(Ok(m)) = ws.next().await {
+                if let WsMessage::Binary(b) = m {
+                    let _ = tx.send(Some(b.to_vec()));
+                }
+            }
+            let _ = tx.send(None);
+        });
+        let conn = Tunnels::default()
+            .socket(&format!("http://{addr}"), "n", false, &Cancel::new())
+            .await
+            .expect("socket");
+        let mut link = OuterLink::from_relay_conn(RelayConn::Socket(conn));
+        let canceled = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&canceled);
+        link.dial_gate = Some(Arc::new(move || !flag.load(Ordering::Acquire)));
+        assert!(
+            link.send_binary_flushed(vec![1]).await.is_err(),
+            "not written"
+        );
+        drop(link);
+        assert_eq!(
+            seen.recv().await.unwrap(),
+            None,
+            "the relay saw no record before the close"
+        );
+    }
+
+    #[test]
+    fn a_relay_legs_write_gate_closes_when_its_dial_stops_waiting() {
+        let (tx, rx) = oneshot::channel::<Result<(), PenClientError>>();
+        let ack = Arc::new(std::sync::Mutex::new(Some(tx)));
+        let gate = ack_gate(&ack);
+        assert!(gate(), "the dial waits");
+        drop(rx);
+        assert!(
+            !gate(),
+            "the dial was dropped: the socket writer must not write"
+        );
+        let (tx, _rx) = oneshot::channel::<Result<(), PenClientError>>();
+        let ack = Arc::new(std::sync::Mutex::new(Some(tx)));
+        let gate = ack_gate(&ack);
+        ack.lock().unwrap().take();
+        assert!(!gate(), "answered already");
+    }
+
+    #[test]
+    fn a_withdrawn_zstd_offer_can_be_made_again() {
+        let mut neg = SocketNegotiationState::default();
+        neg.record_zstd_offer("a".into(), false).unwrap();
+        assert!(
+            neg.record_zstd_offer("b".into(), false).is_err(),
+            "one offer at a time"
+        );
+        neg.withdraw_offer("other");
+        assert!(
+            neg.record_zstd_offer("b".into(), false).is_err(),
+            "only its own id withdraws it"
+        );
+        neg.withdraw_offer("a");
+        neg.record_zstd_offer("b".into(), false).unwrap();
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_stalled_confirmation_is_bounded_and_cancelable() {
         for cancel_now in [false, true] {
             let (tx, mut writes) = mpsc::channel(1);
             let link = OuterLink {
                 _workers: JoinSet::new(),
-                rx: mpsc::channel(1).1,
+                rx: LinkRx::Ws(mpsc::channel(1).1),
                 tx,
                 queue_cap: Arc::new(AtomicUsize::new(0)),
                 queued_bytes: Arc::new(AtomicUsize::new(0)),
+                relay_limit: None,
+                dial_gate: None,
                 is_direct: true,
             };
             let cancel = Notify::new();
             let flag = AtomicBool::new(false);
             let mut write = None;
             let (result, ()) = tokio::join!(
-                bounded_dial(Duration::from_secs(5), &cancel, &flag, async move {
-                    link.send_binary_flushed(vec![1]).await
-                }),
+                bounded_dial(
+                    tokio::time::Instant::now() + Duration::from_secs(5),
+                    &cancel,
+                    &flag,
+                    async move { link.send_binary_flushed(vec![1]).await }
+                ),
                 async {
                     write = writes.recv().await;
                     if cancel_now {

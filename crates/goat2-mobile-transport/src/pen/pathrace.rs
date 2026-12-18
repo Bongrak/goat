@@ -6,6 +6,7 @@
 use crate::pen::wire::{close_code, is_allowed_qr_direct_ip, relay_key};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -188,8 +189,26 @@ pub fn compute_schedule(
     }
 }
 
-/// Process-lifetime bounded cache of nodes whose last race with direct candidates was won by a relay
-/// (`pen/internal/pathrace/pathrace.go:122-176`).
+/// The process's network path generation: [forget_paths] moves it, and every [RelayWinnerCache] forgets its winners the
+/// next time it is read after a move.
+static PATH_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// The current network path generation.
+pub fn path_generation() -> u64 {
+    PATH_GENERATION.load(Ordering::Acquire)
+}
+
+/// After a network path change (a VPN or Tailscale coming up, Wi-Fi to cellular): every relay winner of the process and
+/// every resolved MagicDNS name is forgotten, so the next dial to every node gives its direct candidates their head start
+/// again and resolves names on the new path (Go `pen/mobile/magicnames.go` `ForgetRelayWinners`, which clears
+/// `pathrace`'s process set and `magicNames`). Rust keeps one winner set per service; the generation reaches them all.
+pub fn forget_paths() {
+    PATH_GENERATION.fetch_add(1, Ordering::AcqRel);
+    crate::pen::magicnames::magic_names().clear();
+}
+
+/// Bounded cache of nodes whose last race with direct candidates was won by a relay
+/// (`pen/internal/pathrace/pathrace.go:122-176`). Emptied by [Self::forget_all] and by every [forget_paths].
 #[derive(Debug, Default, Clone)]
 pub struct RelayWinnerCache {
     inner: Arc<Mutex<RelayWinnerInner>>,
@@ -199,52 +218,84 @@ pub struct RelayWinnerCache {
 struct RelayWinnerInner {
     set: HashSet<String>,
     order: VecDeque<String>,
+    /// The path generation these winners belong to.
+    generation: u64,
 }
 
-impl RelayWinnerCache {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn relay_won_last(&self, node_id: &str) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .set
-            .contains(node_id)
-    }
-
-    pub fn note_winner(&self, node_id: &str, relay_won: bool) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+impl RelayWinnerInner {
+    fn note(&mut self, node_id: &str, relay_won: bool) {
         if !relay_won {
-            if guard.set.remove(node_id) {
-                guard.order.retain(|id| id != node_id);
+            if self.set.remove(node_id) {
+                self.order.retain(|id| id != node_id);
             }
             return;
         }
-        if guard.set.contains(node_id) {
+        if self.set.contains(node_id) {
             return;
         }
-        while guard.set.len() >= MAX_RELAY_WINNERS {
-            if let Some(evicted) = guard.order.pop_front() {
-                guard.set.remove(&evicted);
+        while self.set.len() >= MAX_RELAY_WINNERS {
+            if let Some(evicted) = self.order.pop_front() {
+                self.set.remove(&evicted);
             } else {
                 break;
             }
         }
-        guard.set.insert(node_id.to_owned());
-        guard.order.push_back(node_id.to_owned());
+        self.set.insert(node_id.to_owned());
+        self.order.push_back(node_id.to_owned());
+    }
+
+    /// Drops winners of an earlier network path.
+    fn on_current_path(&mut self) -> &mut Self {
+        let now = path_generation();
+        if self.generation != now {
+            self.set.clear();
+            self.order.clear();
+            self.generation = now;
+        }
+        self
+    }
+}
+
+impl RelayWinnerCache {
+    pub fn new() -> Self {
+        let cache = Self::default();
+        cache.lock().generation = path_generation();
+        cache
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, RelayWinnerInner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn relay_won_last(&self, node_id: &str) -> bool {
+        self.lock().on_current_path().set.contains(node_id)
+    }
+
+    pub fn note_winner(&self, node_id: &str, relay_won: bool) {
+        self.lock().on_current_path().note(node_id, relay_won);
+    }
+
+    /// [Self::note_winner] for a race that started under the network path `generation`, checked under the cache's lock: a
+    /// race of an earlier path never records its winner into the new path's set, nor erases a newer winner. A forget that
+    /// moves the generation after this write drops it with the rest at the next read.
+    pub fn note_winner_at(&self, node_id: &str, relay_won: bool, generation: u64) {
+        let mut lock = self.lock();
+        let inner = lock.on_current_path();
+        if inner.generation == generation {
+            inner.note(node_id, relay_won);
+        }
     }
 
     pub fn forget_node(&self, node_id: &str) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lock = self.lock();
+        let guard = lock.on_current_path();
         if guard.set.remove(node_id) {
             guard.order.retain(|id| id != node_id);
         }
     }
 
     pub fn forget_all(&self) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.lock();
         guard.set.clear();
         guard.order.clear();
     }
@@ -252,11 +303,13 @@ impl RelayWinnerCache {
     /// Returns a detached read-only snapshot so background refresh races reuse relay-winner
     /// history without ever mutating the live cache after a concurrent roaming/unpair `forget`.
     pub fn snapshot(&self) -> Self {
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut lock = self.lock();
+        let guard = lock.on_current_path();
         Self {
             inner: Arc::new(Mutex::new(RelayWinnerInner {
                 set: guard.set.clone(),
                 order: guard.order.clone(),
+                generation: guard.generation,
             })),
         }
     }
@@ -315,8 +368,19 @@ impl DirectAddrCache {
 
     // A concurrent lookup may publish a newer answer while this race is running.
     // Only discard candidates that actually participated in the lost race.
-    pub(crate) fn drop_raced(&self, node: &str, key: [u8; 32], started: Instant, urls: &[String]) {
+    pub(crate) fn drop_raced(
+        &self,
+        node: &str,
+        key: [u8; 32],
+        started: Instant,
+        urls: &[String],
+        generation: u64,
+    ) {
         let Ok(mut g) = self.inner.lock() else { return };
+        // A race of an earlier network path drops nothing (checked under the lock every write here takes).
+        if path_generation() != generation {
+            return;
+        }
         if let Some(entry) = g.entries.get_mut(node)
             && entry.key == key
             && entry.at <= started
@@ -339,11 +403,12 @@ impl DirectAddrCache {
         key: [u8; 32],
         epoch: (u64, u64),
         direct: bool,
+        generation: u64,
     ) -> bool {
         let Ok(mut g) = self.inner.lock() else {
             return false;
         };
-        if g.epoch(node) != epoch {
+        if g.epoch(node) != epoch || path_generation() != generation {
             return false;
         }
         if direct
@@ -368,11 +433,12 @@ impl DirectAddrCache {
         epoch: (u64, u64),
         direct: Vec<String>,
         relays: Vec<String>,
+        generation: u64,
     ) -> bool {
         let Ok(mut g) = self.inner.lock() else {
             return false;
         };
-        if g.epoch(node) != epoch {
+        if g.epoch(node) != epoch || path_generation() != generation {
             return false;
         }
         let old = g.entries.remove(node);
@@ -466,7 +532,8 @@ mod cache_tests {
                 key,
                 cache.current_epoch(&id),
                 vec!["10.0.0.2:42".into()],
-                vec![]
+                vec![],
+                path_generation(),
             ));
             if i == 255 {
                 assert_eq!(count(), 256);
@@ -492,14 +559,22 @@ mod cache_tests {
         let key = [7; 32];
         let epoch = cache.current_epoch("n");
         let address = "10.0.0.2:42".to_owned();
-        assert!(cache.begin_refresh("n", key, epoch, false));
-        assert!(cache.store_if_current("n", key, epoch, vec![address.clone()], vec![]));
-        assert!(!cache.begin_refresh("n", key, epoch, false));
+        assert!(cache.begin_refresh("n", key, epoch, false, path_generation()));
+        assert!(cache.store_if_current(
+            "n",
+            key,
+            epoch,
+            vec![address.clone()],
+            vec![],
+            path_generation()
+        ));
+        assert!(!cache.begin_refresh("n", key, epoch, false, path_generation()));
         cache.drop_raced(
             "n",
             key,
             Instant::now(),
             &["ws://10.0.0.1:42/v1/client/n".into()],
+            path_generation(),
         );
         assert_eq!(cache.hints("n", key).0, [address]);
         cache.drop_raced(
@@ -507,6 +582,7 @@ mod cache_tests {
             key,
             Instant::now(),
             &["ws://10.0.0.2:42/v1/client/n".into()],
+            path_generation(),
         );
         assert!(cache.hints("n", key).0.is_empty());
     }
@@ -516,9 +592,24 @@ mod cache_tests {
         let cache = DirectAddrCache::new();
         let epoch = cache.current_epoch("n");
         let relay = "https://relay.example".to_owned();
-        let update =
-            |key| cache.store_if_current("n", key, epoch, vec!["10.0.0.2:42".into()], vec![]);
-        assert!(cache.store_if_current("n", [7; 32], epoch, vec![], vec![relay.clone()]));
+        let update = |key| {
+            cache.store_if_current(
+                "n",
+                key,
+                epoch,
+                vec!["10.0.0.2:42".into()],
+                vec![],
+                path_generation(),
+            )
+        };
+        assert!(cache.store_if_current(
+            "n",
+            [7; 32],
+            epoch,
+            vec![],
+            vec![relay.clone()],
+            path_generation()
+        ));
         let relay_time = || {
             cache
                 .inner
@@ -541,11 +632,19 @@ mod cache_tests {
     fn unpair_and_reset_fence_delayed_answers() {
         let cache = DirectAddrCache::new();
         let key = [7; 32];
-        let put =
-            |epoch| cache.store_if_current("n", key, epoch, vec!["10.0.0.1:42".into()], vec![]);
+        let put = |epoch| {
+            cache.store_if_current(
+                "n",
+                key,
+                epoch,
+                vec!["10.0.0.1:42".into()],
+                vec![],
+                path_generation(),
+            )
+        };
         let first = cache.current_epoch("n");
-        assert!(cache.begin_refresh("n", key, first, false));
-        assert!(!cache.begin_refresh("n", key, first, false));
+        assert!(cache.begin_refresh("n", key, first, false, path_generation()));
+        assert!(!cache.begin_refresh("n", key, first, false, path_generation()));
         cache.forget_node("n");
         assert!(!put(first));
         let second = cache.current_epoch("n");

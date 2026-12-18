@@ -28,6 +28,15 @@ import {
 } from "../lib/penServicesSwitch";
 import { loadExpo, loadPenNative } from "../native/lazyNativeModules";
 import { loadPenRelays } from "./penRelays";
+import { loadPenShell } from "./penShell";
+import {
+  dialGoAfterFreeingSlots,
+  freeGoHttpSlotsBeforeRustDial,
+  freeRustHttpSlotsBeforeGoDial,
+  GoDialCancelledError,
+  untilCancelled,
+  type GoDialGuard,
+} from "./penPhoneSlots";
 
 /**
  * The pairing service group's routing (goat.mobile.pen_services.v1 group "pairing", Phase 2 L2-A-wire): service
@@ -84,6 +93,11 @@ export interface PenPairingServicesDependencies {
   /** GoatPenAppleSignIn's Go exchange (iOS only), or null. */
   readonly goApple: () => { exchange(options: Readonly<Record<string, string>>): Promise<string> } | null;
   readonly goRelays: () => Promise<readonly string[]>;
+  /**
+   * Before a Rust dial with a phone key (pair, probe, identity read): frees the key's idle Go HTTP sessions at the node
+   * where this process made Go dials (contract "Phone slots", mobile Pen L2-E). Absent: nothing to free.
+   */
+  readonly freeGoHttpSlots?: (noiseKey: string, nodeId: string) => Promise<void>;
 }
 
 export const ERR_PEN_STALE = "ERR_PEN_STALE";
@@ -103,8 +117,10 @@ function facilityFault(): Error {
 /** A Rust fault (or a function the binary lacks) must not repeat: the group latches to Go. */
 function outcomeOf(error: unknown): PenServiceOutcome {
   if (error instanceof TypeError) return "fatal";
+  // A cancelled attempt or an activation that retired while a dial waited is no Rust failure.
+  if (error instanceof GoDialCancelledError) return "ok";
   const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
-  return code === ERR_PEN_RS_FAULT ? "fatal" : "error";
+  return code === ERR_PEN_RS_FAULT ? "fatal" : code === ERR_PEN_STALE ? "ok" : "error";
 }
 
 function dialOptions(options: NodeOptions): Record<string, unknown> {
@@ -170,8 +186,11 @@ export function createPenPairingServices(deps: PenPairingServicesDependencies) {
     go: () => Promise<T>,
     rust: (native: PairingRustNative, ticket: PenServiceTicket) => Promise<T>,
     release?: (value: T, native: PairingRustNative) => unknown,
+    guard?: GoDialGuard,
   ): Promise<T> {
     await deps.prepare();
+    // A pairing attempt cancelled while the modules resolved dispatches nothing (its Go branch checks again later).
+    if (guard?.cancelled()) throw new GoDialCancelledError();
     const ticket = beginPenServiceOperation("pairing");
     if (ticket.backend !== "rust") {
       settlePenServiceOperation(ticket, "ok");
@@ -274,19 +293,43 @@ export function createPenPairingServices(deps: PenPairingServicesDependencies) {
     await deps.rust()?.pairClose({ pairingId: stream.nativeId });
   }
 
+  /**
+   * A Rust dial with a phone key takes a phone slot: the key's idle HTTP sessions at the node give theirs back first (Go
+   * `socket.go:293`, `pairing.go:43`): Go's where this process made Go dials, and Rust's for a listed session (the probe,
+   * the identity read; the Rust service pairing frees Rust's natively). The attempt and the activation are checked after
+   * the wait and `dispatch` runs in the same synchronous step, so no cancel or retirement falls between check and dial.
+   */
+  async function dialRustAfterSlots<T>(
+    target: { readonly noiseKey: string; readonly nodeId: string },
+    ticket: PenServiceTicket,
+    guard: GoDialGuard | undefined,
+    session: "listed" | "service-pair",
+    dispatch: () => Promise<T>,
+  ): Promise<T> {
+    const waits: Promise<void>[] = [];
+    if (deps.freeGoHttpSlots !== undefined) waits.push(deps.freeGoHttpSlots(target.noiseKey, target.nodeId));
+    if (session === "listed") waits.push(freeRustHttpSlotsBeforeGoDial(target.noiseKey, target.nodeId));
+    if (waits.length > 0) await untilCancelled(Promise.all(waits), guard);
+    if (guard?.cancelled()) throw new GoDialCancelledError();
+    if (!isPenServiceActivationCurrent("pairing", ticket.activationId)) throw staleError();
+    return dispatch();
+  }
+
   /** The calls createPenPairing makes (penPairing.ts PenPairingNative), routed. */
   const pairingNative = {
-    pair(options: PairOptions): ReturnType<GoNative["pair"]> {
+    pair(options: PairOptions, guard?: GoDialGuard): ReturnType<GoNative["pair"]> {
       installLifecycle();
       return routed(
-        async () => (await deps.go()).pair(options),
+        () => dialGoAfterFreeingSlots(options, guard, deps.go, (go) => go.pair(options)),
         async (native, ticket) => {
-          const opened = await native.pairOpen({ ...dialOptions(options), inviteSecret: options.inviteSecret });
+          const opened = await dialRustAfterSlots(options, ticket, guard, "service-pair",
+            () => native.pairOpen({ ...dialOptions(options), inviteSecret: options.inviteSecret }));
           const id = "rs-pair-" + String(++nextId);
           streams.set(id, { nativeId: opened.pairingId, activation: ticket.activationId });
           return { ...opened, pairingId: id };
         },
         (opened) => releaseStream(opened.pairingId),
+        guard,
       );
     },
     pairRequest(id: string, method: "GET" | "POST", path: string, body: string, timeoutMs: number): Promise<{ status: number; body: string }> {
@@ -304,18 +347,22 @@ export function createPenPairingServices(deps: PenPairingServicesDependencies) {
       // As GoatPen's close, a failure reaches the caller (penPairing reports "could not close Pen pairing").
       await releaseStream(id);
     },
-    openSocket(options: SocketOptions): Promise<string> {
+    openSocket(options: SocketOptions, guard?: GoDialGuard): Promise<string> {
+      const viaGo = () => dialGoAfterFreeingSlots(options, guard, deps.go, (go) => go.openSocket(options));
       // Pairing opens sockets only for its Checking probe; anything else stays with GoatPen.
-      if (options.purpose !== "pairing") return deps.go().then((go) => go.openSocket(options));
+      if (options.purpose !== "pairing") return viaGo();
       return routed(
-        async () => (await deps.go()).openSocket(options),
-        async (native) => {
-          if (!(await native.pairProbe({ ...dialOptions(options), path: options.path }))) {
+        viaGo,
+        async (native, ticket) => {
+          if (!(await dialRustAfterSlots(options, ticket, guard, "listed",
+            () => native.pairProbe({ ...dialOptions(options), path: options.path })))) {
             throw new Error("Pen probe: the key was not issued a session");
           }
           // Rust already closed the probe socket with 1000.
           return "rs-probe-" + String(++nextId);
         },
+        undefined,
+        guard,
       );
     },
     async closeSocket(id: string, code: number, reason: string): Promise<void> {
@@ -333,8 +380,9 @@ export function createPenPairingServices(deps: PenPairingServicesDependencies) {
     read: (socket: { readyState: number; addEventListener: (type: string, fn: (event: { data?: unknown }) => void) => void; removeEventListener: (type: string, fn: (event: { data?: unknown }) => void) => void }) => Promise<T>,
     viaGo: () => Promise<T>,
   ): Promise<T> {
-    return routed(viaGo, async (native) => {
-      const text = await native.readFirstFrame({ ...dialOptions(target), path: "/ws" });
+    return routed(viaGo, async (native, ticket) => {
+      const text = await dialRustAfterSlots(target, ticket, undefined, "listed",
+        () => native.readFirstFrame({ ...dialOptions(target), path: "/ws" }));
       const listeners = new Set<(event: { data?: unknown }) => void>();
       const socket = {
         readyState: 1,
@@ -780,6 +828,12 @@ const productionDeps: PenPairingServicesDependencies = {
   go: () => loadPenNative(),
   goApple: () => natives?.apple ?? null,
   goRelays: () => loadPenRelays(),
+  freeGoHttpSlots: async (noiseKey, nodeId) => {
+    // The shell answers without loading Go; GoatPen loads only where this process already dialed with it.
+    const shell = await loadPenShell().catch(() => null);
+    if (shell?.goTransportUsed() !== true) return;
+    await freeGoHttpSlotsBeforeRustDial(noiseKey, nodeId, loadPenNative);
+  },
 };
 
 const slot = globalThis as typeof globalThis & { __GOAT_PEN_PAIRING_SERVICES__?: PenPairingServices };

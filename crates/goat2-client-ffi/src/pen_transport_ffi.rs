@@ -20,10 +20,11 @@
 
 use futures_util::StreamExt;
 use goat2_mobile_transport::pen::client::{
-    BoundedOutboundQueue, DEFAULT_WRITE_TIMEOUT, InboundBinaryOutcome, InboundBinaryProcessor,
-    MAX_WS_FRAME_BYTES, OutboundWsFrame, PassThroughBinaryProcessor, PenClientError,
-    PenDialOptions, PenDialed, SocketNegotiationState, WinningPathKind, dial_pen_session_cached,
-    dial_session, listed_session, refresh_direct_addrs, send_inner_ws_message, splice_pen_stream,
+    BUSY_MESSAGE, BoundedOutboundQueue, DEFAULT_WRITE_TIMEOUT, DialLegs, InboundBinaryOutcome,
+    InboundBinaryProcessor, MAX_WS_FRAME_BYTES, OutboundWsFrame, PassThroughBinaryProcessor,
+    PenClientError, PenDialOptions, PenDialed, SocketNegotiationState, WinningPathKind,
+    ZstdGrantMode, dial_pen_session_cached_over, dial_session_over, listed_session,
+    refresh_direct_addrs, send_inner_ws_message, splice_pen_stream,
     upgrade_inner_websocket_with_cancel,
 };
 use goat2_mobile_transport::pen::failback::{
@@ -35,8 +36,12 @@ use goat2_mobile_transport::pen::identity::{
     x25519_public_from_private,
 };
 use goat2_mobile_transport::pen::noise::PqMode;
-use goat2_mobile_transport::pen::pathrace::{DirectAddrCache, RelayWinnerCache};
+use goat2_mobile_transport::pen::pathrace::{
+    DirectAddrCache, RelayWinnerCache, forget_paths, path_generation,
+};
 use goat2_mobile_transport::pen::wire::{ChannelTag, close_code};
+use goat2_mobile_transport::svc::http_pool::close_idle_everywhere;
+use goat2_mobile_transport::svc::tunnel_v2::{TunnelStats, Tunnels, retire_process_tunnels};
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -364,6 +369,75 @@ pub fn pen_node_id_from_sign_pub(sign_pub_b64: String) -> Result<String, PenTran
 
 // ---- Manager internals ----
 
+/// After a network path change: every Rust dialer of the process forgets its relay winners and every resolved MagicDNS
+/// name is dropped (Go `mobile.ForgetRelayWinners`). Open sockets and tunnels are untouched. Needs no transport.
+#[uniffi::export]
+pub fn pen_forget_paths() {
+    let _ = std::panic::catch_unwind(forget_paths);
+}
+
+/// After a transport change or a return from the background: no open relay tunnel of the process (WebSocket and HTTP
+/// services alike) takes a new session; each ends with its last one (Go `mobile.RetireTunnels`). Needs no service.
+/// Returns how many tunnel sets were reached.
+#[uniffi::export]
+pub fn pen_retire_tunnels() -> u32 {
+    std::panic::catch_unwind(retire_process_tunnels)
+        .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
+        .unwrap_or(0)
+}
+
+/// Whether `ws_path` is a speech route, read as Go reads it (`socket.go:335-352`: the request path, percent-decoded,
+/// without its query or fragment): only there may the app send raw PCM16, and inbound binary passes to the app.
+pub fn is_speech_route(ws_path: &str) -> bool {
+    let path = ws_path.split(['?', '#']).next().unwrap_or_default();
+    // A malformed escape makes Go's parse fail (no socket at all); here it is simply no speech route.
+    let mut decoded = Vec::with_capacity(path.len());
+    let mut bytes = path.bytes();
+    while let Some(b) = bytes.next() {
+        if b != b'%' {
+            decoded.push(b);
+            continue;
+        }
+        let hex = |c: Option<u8>| c.and_then(|c| (c as char).to_digit(16));
+        match (hex(bytes.next()), hex(bytes.next())) {
+            (Some(h), Some(l)) => decoded.push((h * 16 + l) as u8),
+            _ => return false,
+        }
+    }
+    decoded.starts_with(b"/ws/speech/")
+}
+
+/// The production `client_ws.zstd/1` decoder of Rust Pen sockets ([crate::zstd_bridge::decode_z1]): a granted `Z1`
+/// frame reaches the app as its JSON text; a bad one closes the socket with the host's code (1002, 1003, 1007, 1009).
+/// Without a grant on the socket the transport refuses every `Z1` frame (1003) before this runs.
+pub struct Z1Processor;
+
+impl InboundBinaryProcessor for Z1Processor {
+    fn supports_zstd(&self) -> bool {
+        true
+    }
+
+    fn process(
+        &self,
+        _socket_id: &str,
+        mode: ZstdGrantMode,
+        payload: &[u8],
+    ) -> InboundBinaryOutcome {
+        use crate::zstd_bridge::{BridgeError, ClientWsZstdMode, decode_z1};
+        let mode = match mode {
+            ZstdGrantMode::Off => ClientWsZstdMode::Off,
+            ZstdGrantMode::Raw => ClientWsZstdMode::Raw,
+            ZstdGrantMode::Dict => ClientWsZstdMode::Dict,
+        };
+        match decode_z1(payload, mode) {
+            Ok(text) => InboundBinaryOutcome::DecodedText(text),
+            Err(BridgeError::Refused { close_code, reason }) => {
+                InboundBinaryOutcome::Reject { close_code, reason }
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SlotPhase {
     Pending,
@@ -420,6 +494,8 @@ struct ManagerInner {
     binary_processor: Option<Arc<dyn InboundBinaryProcessor>>,
     /// Moves sockets that landed on a relay other than the node's primary back to it.
     failback: FailbackScheduler,
+    /// The relay tunnels this manager's dials share (one per relay, node and channel); retired process-wide.
+    tunnels: Tunnels,
     total_text_frames_in: AtomicU64,
     total_binary_frames_in: AtomicU64,
     total_frames_out: AtomicU64,
@@ -496,6 +572,7 @@ impl ManagerInner {
             hint_store,
             binary_processor,
             failback,
+            tunnels: Tunnels::default(),
             total_text_frames_in: AtomicU64::new(0),
             total_binary_frames_in: AtomicU64::new(0),
             total_frames_out: AtomicU64::new(0),
@@ -545,18 +622,38 @@ impl PenTransportManager {
         let slot = self.lookup_active_slot(socket_id)?;
         let frame = {
             let mut neg = slot.negotiation.lock().unwrap_or_else(|e| e.into_inner());
-            neg.record_zstd_offer(req_id, include_schema_binary)
+            neg.record_zstd_offer(req_id.clone(), include_schema_binary)
                 .map_err(|e| PenTransportError::InvalidArgument {
                     reason: e.to_string(),
                 })?
         };
-        slot.outbound
-            .try_push(OutboundWsFrame::Text(frame))
-            .map_err(|e| PenTransportError::QueueFull {
+        if let Err(e) = slot.outbound.try_push(OutboundWsFrame::Text(frame)) {
+            // The offer never left: take it back so the socket can offer again.
+            slot.negotiation
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .withdraw_offer(&req_id);
+            return Err(PenTransportError::QueueFull {
                 reason: e.to_string(),
-            })?;
+            });
+        }
         self.inner.total_frames_out.fetch_add(1, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Rust-only: counters of this manager's relay tunnels (tests and diagnostics).
+    pub fn tunnel_stats(&self) -> TunnelStats {
+        self.inner.tunnels.stats()
+    }
+
+    /// Rust-only: whether this manager's probe found that `relay_url` offers tunnels (its pong came back).
+    pub fn relay_tunnel_supported(&self, relay_url: &str) -> bool {
+        self.inner.tunnels.supported(relay_url)
+    }
+
+    /// Rust-only: whether a relay won this manager's last race with direct candidates to `node_id` (tests).
+    pub fn relay_won_last(&self, node_id: &str) -> bool {
+        self.inner.winners.relay_won_last(node_id)
     }
 
     /// Rust-only constructor with an injected failback clock and relay prober (tests drive a manual clock; the
@@ -622,7 +719,11 @@ impl PenTransportManager {
         guard_ffi(None, || {
             config.validate()?;
             Ok(Arc::new(Self {
-                inner: Arc::new(ManagerInner::build(config, None, None)),
+                inner: Arc::new(ManagerInner::build(
+                    config,
+                    Some(Arc::new(Z1Processor)),
+                    None,
+                )),
             }))
         })
     }
@@ -637,7 +738,11 @@ impl PenTransportManager {
         guard_ffi(None, || {
             config.validate()?;
             Ok(Arc::new(Self {
-                inner: Arc::new(ManagerInner::build(config, None, Some(cache))),
+                inner: Arc::new(ManagerInner::build(
+                    config,
+                    Some(Arc::new(Z1Processor)),
+                    Some(cache),
+                )),
             }))
         })
     }
@@ -667,7 +772,7 @@ impl PenTransportManager {
             });
             let handle = self.inner.ensure_runtime_handle()?;
 
-            let is_speech = options.ws_path.starts_with("/ws/speech/");
+            let is_speech = is_speech_route(&options.ws_path);
             let slot = Arc::new(SocketSlot {
                 socket_id: options.socket_id.clone(),
                 generation: options.generation,
@@ -835,6 +940,21 @@ impl PenTransportManager {
     }
 
     /// Offers SchemaBinary (`codec.schema_binary/1` + `flow.credit_window/1`) on an open socket
+    /// Offers `client_ws.zstd/1` with the pinned dictionary (and SchemaBinary + credit window when
+    /// `include_schema_binary`) on an open socket and queues the `transport_negotiate` frame. Once the host grants it,
+    /// `Z1` frames arrive as their JSON text (`on_text_frame`).
+    pub fn offer_client_ws_zstd(
+        &self,
+        socket_id: String,
+        req_id: String,
+        include_schema_binary: bool,
+    ) -> Result<(), PenTransportError> {
+        guard_ffi(Some(&self.inner.panics_caught), || {
+            self.offer_zstd_for_socket(&socket_id, req_id, include_schema_binary)
+        })
+    }
+
+    /// Offers SchemaBinary (`codec.schema_binary/1` + `flow.credit_window/1`) on an open socket
     /// and queues the `transport_negotiate` JSON frame.
     pub fn offer_schema_binary(
         &self,
@@ -953,6 +1073,8 @@ impl PenTransportManager {
 
     pub fn forget_relay_winners(&self) {
         let _ = guard_ffi(Some(&self.inner.panics_caught), || {
+            // This manager's winners only; a network path change also calls `pen_forget_paths` (every Rust dialer and
+            // the MagicDNS names), once, from the native module.
             self.inner.winners.forget_all();
             Ok(())
         });
@@ -1303,9 +1425,22 @@ async fn run_socket_lifecycle(
     if let Some(dial) = &mut shared {
         dial.snapshot(&inner.direct_cache).await;
     }
+    // The socket needs a phone slot of its own: this key's idle HTTP sessions at the node give theirs back first (Go
+    // `tunnelPool.closeIdleForNode`, `socket.go:293`), bounded, and never past a cancellation of the open.
+    {
+        let canceled = slot.cancel.notified();
+        let phone_key = identity.noise_pub_b64();
+        if !slot.canceled_flag.load(Ordering::Acquire) {
+            tokio::select! {
+                biased;
+                _ = canceled => {}
+                _ = close_idle_everywhere(&phone_key, &dial_opts.node_id) => {}
+            }
+        }
+    }
     let dial_res = match &shared {
         Some(dial) => {
-            dial_session(
+            dial_session_over(
                 &dial_opts,
                 &listed_session(&dial_opts),
                 &identity,
@@ -1313,17 +1448,25 @@ async fn run_socket_lifecycle(
                 &dial.hints,
                 &slot.cancel,
                 &slot.canceled_flag,
+                DialLegs {
+                    tunnels: Some(&inner.tunnels),
+                    live: Some(slot_live(&slot)),
+                },
             )
             .await
         }
         // Without a hint store the in-memory cache already dropped the raced endpoints.
-        None => dial_pen_session_cached(
+        None => dial_pen_session_cached_over(
             &dial_opts,
             &identity,
             &inner.winners,
             Some(&inner.direct_cache),
             &slot.cancel,
             &slot.canceled_flag,
+            DialLegs {
+                tunnels: Some(&inner.tunnels),
+                live: Some(slot_live(&slot)),
+            },
         )
         .await
         .map(|dialed| PenDialed {
@@ -1339,6 +1482,7 @@ async fn run_socket_lifecycle(
         relay: winning_relay,
         primary: primary_relay,
         raced,
+        generation: dial_generation,
     } = match dial_res {
         Ok(ok) => ok,
         Err(err) => {
@@ -1386,6 +1530,16 @@ async fn run_socket_lifecycle(
     {
         Ok(ws) => ws,
         Err(err) => {
+            // A confirmed session the node or relay closed (a 4429 when the phone's slots filled meanwhile) fails the
+            // upgrade with a stream error: report the close the splice saw instead.
+            let err = match err {
+                PenClientError::Canceled | PenClientError::Timeout => err,
+                other => match tokio::time::timeout(CLOSE_FLUSH_TIMEOUT, &mut outer_close_rx).await
+                {
+                    Ok(Ok(Some(code))) if is_relay_answer(code) => relay_answer_error(code),
+                    _ => other,
+                },
+            };
             let (code, refusal_reason, reason) = map_client_error(&err);
             finish_socket_once(
                 &inner,
@@ -1408,6 +1562,8 @@ async fn run_socket_lifecycle(
     let cache = Arc::clone(&inner.direct_cache);
     let winners = inner.winners.clone();
     match shared.take() {
+        // A race from before a network path change teaches the hint store nothing about the new path.
+        Some(_) if dial_generation != path_generation() => {}
         Some(dial) => {
             tokio::spawn(dial.report_session(
                 cache,
@@ -1420,8 +1576,16 @@ async fn run_socket_lifecycle(
         }
         None => {
             tokio::spawn(async move {
-                refresh_direct_addrs(&cache, epoch, &dial_opts, &identity, winning_path, &winners)
-                    .await;
+                refresh_direct_addrs(
+                    &cache,
+                    epoch,
+                    &dial_opts,
+                    &identity,
+                    winning_path,
+                    &winners,
+                    dial_generation,
+                )
+                .await;
             });
         }
     }
@@ -1810,6 +1974,36 @@ fn redial_on_move(slot: &Arc<SocketSlot>) -> MoveFn {
     })
 }
 
+/// Close codes a relay session ends with that answer for the node or the relay (never sent on a direct path, whose
+/// closes the transport reads as 1006).
+fn is_relay_answer(code: u16) -> bool {
+    matches!(
+        code,
+        close_code::CAPS | close_code::OFFLINE | close_code::OVER_CAP | close_code::REPLACED
+    )
+}
+
+fn relay_answer_error(code: u16) -> PenClientError {
+    match code {
+        close_code::OFFLINE => PenClientError::Offline,
+        close_code::OVER_CAP => PenClientError::OverCap,
+        close_code::CAPS => PenClientError::Closed {
+            code,
+            reason: BUSY_MESSAGE.into(),
+        },
+        other => PenClientError::Closed {
+            code: other,
+            reason: format!("closed {other}"),
+        },
+    }
+}
+
+/// The open's cancel flag as an owned reading for the dial's socket writers (true while the open runs).
+fn slot_live(slot: &Arc<SocketSlot>) -> goat2_mobile_transport::svc::tunnel_v2::WriteGate {
+    let canceled = Arc::clone(&slot.canceled_flag);
+    Arc::new(move || !canceled.load(Ordering::Acquire))
+}
+
 fn map_client_error(err: &PenClientError) -> (u16, Option<String>, String) {
     match err {
         PenClientError::Refused {
@@ -1824,6 +2018,10 @@ fn map_client_error(err: &PenClientError) -> (u16, Option<String>, String) {
             (*code, authenticated_reason.clone(), msg)
         }
         // Never forward untrusted relay close reason text into `reason`/`error`.
+        PenClientError::Closed {
+            code: close_code::CAPS,
+            ..
+        } => (close_code::CAPS, None, BUSY_MESSAGE.into()),
         PenClientError::Closed { code, .. } => (*code, None, format!("closed ({code})")),
         PenClientError::OverCap => (close_code::OVER_CAP, None, "over cap (4430)".into()),
         PenClientError::Offline => (close_code::OFFLINE, None, "node offline (4404)".into()),
@@ -1845,6 +2043,57 @@ fn map_client_error(err: &PenClientError) -> (u16, Option<String>, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_routes_are_read_as_go_reads_the_request_path() {
+        for (path, speech) in [
+            ("/ws/speech/abc", true),
+            ("/ws/speech/live/v2/s1?ticket=x", true),
+            ("/ws/%73peech/abc", true),
+            ("/ws/speech", false),
+            ("/ws?/ws/speech/x", false),
+            ("/ws#/ws/speech/x", false),
+            ("/ws/speech%2", false),
+            ("/ws/other", false),
+        ] {
+            assert_eq!(is_speech_route(path), speech, "{path}");
+        }
+    }
+
+    #[test]
+    fn z1_frames_decode_only_under_their_grant() {
+        use crate::zstd_bridge::{ClientWsZstdMode, encode_z1_envelope};
+        let text =
+            r#"{"type":"x","payload":"hello hello hello hello hello hello hello hello hello"}"#;
+        let frame = encode_z1_envelope(text, ClientWsZstdMode::Dict).unwrap();
+        assert_eq!(
+            Z1Processor.process("s", ZstdGrantMode::Dict, &frame),
+            InboundBinaryOutcome::DecodedText(text.into())
+        );
+        // A dictionary frame on a socket granted raw only is the host's 1003 (checked before the payload).
+        let mut dict = frame.clone();
+        dict[2] = crate::zstd_bridge::Z1_TAG_ZSTD_DICT;
+        let refused = Z1Processor.process("s", ZstdGrantMode::Raw, &dict);
+        assert!(
+            matches!(
+                refused,
+                InboundBinaryOutcome::Reject {
+                    close_code: 1003,
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+        let mut bad = frame.clone();
+        bad[3] = 0xff;
+        assert!(matches!(
+            Z1Processor.process("s", ZstdGrantMode::Dict, &bad),
+            InboundBinaryOutcome::Reject {
+                close_code: 1002,
+                ..
+            }
+        ));
+    }
 
     #[test]
     fn poisoned_transport_rejects_new_work_but_can_shutdown() {
