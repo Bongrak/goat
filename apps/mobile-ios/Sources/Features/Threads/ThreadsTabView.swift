@@ -20,7 +20,7 @@ public struct ThreadsTabView: View {
                 accountInitials: workspace.accountInitials,
                 trailingSymbol: viewModel.isSearchPresented ? "xmark" : "magnifyingglass",
                 trailingAccessibilityLabel: viewModel.isSearchPresented ? "Close thread search" : "Search threads",
-                onAccountTap: { workspace.isMachinePickerPresented = true },
+                onAccountTap: { workspace.presentAccountMenu() },
                 onTrailingTap: {
                     withAnimation(.snappy(duration: 0.2)) {
                         viewModel.toggleSearch()

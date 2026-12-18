@@ -1,19 +1,53 @@
 import Foundation
 import Observation
 
-/// Presentation ViewModel for the Library & Settings tab managing connected machines,
-/// `safe_generic` lock-screen notification privacy, appearance preference, volatile cache clearing,
-/// and diagnostics / cutover inspection.
+/// Presentation ViewModel for the RN Library tab (`Files | Memory | Artifacts`) and for the device
+/// settings opened from the account menu (`safe_generic` notification privacy, appearance,
+/// volatile cache clearing, diagnostics / cutover inspection).
 @Observable
 @MainActor
 public final class LibraryViewModel {
     public private(set) var settingsState: LibrarySettingsLoadState = .idle
     public private(set) var cacheClearState: VolatileCacheClearState = .idle
     public private(set) var actionErrorMessage: String?
-    public private(set) var pullRequestDiffNotice: (message: String, externalURL: URL?)?
+    public private(set) var filesRootState: LibraryFilesRootState = .idle
     public var isSearchPresented: Bool = false
     public var searchQuery: String = ""
     public var selectedSegment: LibrarySegment = .files
+
+    private var trimmedQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Loads the workspace root through the existing files client (the same tree `FilesBrowserView` opens).
+    public func loadFilesRoot(using client: any GoatCoreClientProtocol, threadID: String?) async {
+        filesRootState = .loading
+        do {
+            let snapshot = try await client.loadFilesSnapshot(threadID: threadID, dirPath: "")
+            filesRootState = .loaded(snapshot.visibleEntries.filter { $0.depth == 0 })
+        } catch is CancellationError {
+            filesRootState = .idle
+        } catch {
+            filesRootState = .failed(error.localizedDescription)
+        }
+    }
+
+    public func filteredFileRows() -> [FileTreeEntryItem] {
+        guard case .loaded(let entries) = filesRootState else { return [] }
+        let query = trimmedQuery
+        guard !query.isEmpty else { return entries }
+        return entries.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    /// RN Files rows: `folder.fill` for folders, `doc.text` for files.
+    public static func fileRowSymbol(for entry: FileTreeEntryItem) -> String {
+        entry.kind == .directory ? "folder.fill" : "doc.text"
+    }
+
+    /// Artifacts segment rows: only the host's artifacts section (never Pull requests, Archive or Notes).
+    public func artifactSections(from sections: [LibrarySectionSummary]) -> [LibrarySectionSummary] {
+        filteredSections(from: sections).filter { $0.id == "artifacts" }
+    }
 
     public func resolvedMachine(from snapshot: WorkspaceSnapshot?) -> MachineSummary? {
         guard let snapshot else { return nil }
@@ -58,16 +92,6 @@ public final class LibraryViewModel {
         return rnActiveSections.filter {
             $0.title.localizedCaseInsensitiveContains(trimmed)
                 || $0.subtitle.localizedCaseInsensitiveContains(trimmed)
-        }
-    }
-
-    public func filteredMachines(from machines: [MachineSummary]) -> [MachineSummary] {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return machines }
-        return machines.filter {
-            $0.name.localizedCaseInsensitiveContains(trimmed)
-                || $0.hostAddress.localizedCaseInsensitiveContains(trimmed)
-                || $0.routeKind.rawValue.localizedCaseInsensitiveContains(trimmed)
         }
     }
 
@@ -260,14 +284,6 @@ public final class LibraryViewModel {
             searchRange = range.upperBound..<text.endIndex
         }
         return false
-    }
-
-    public func reportPullRequestDiffUnavailable(message: String, externalURL: URL?) {
-        pullRequestDiffNotice = (message: message, externalURL: externalURL)
-    }
-
-    public func dismissPullRequestDiffNotice() {
-        pullRequestDiffNotice = nil
     }
 
     public func clearVolatileCache(using client: any GoatCoreClientProtocol) async {

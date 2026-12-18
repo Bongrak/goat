@@ -1,35 +1,22 @@
 import SwiftUI
 
-/// Exact 1:1 RN `LibraryTabScreen` + inset-grouped `ListSection` rebuild:
-/// - `WorkspaceTabHeader` (`AccountAvatar` | `"Library"` | `magnifyingglass`/`xmark` search toggle, NO bottom divider)
-/// - Collapsible `WorkspaceSearchField` when toggled open
-/// - Exact RN 3-way segmented control (`Files | Memory | Artifacts`, `cornerRadius: 12`, `groupedCard`, active `card` `cornerRadius: 8`)
-/// - Exact RN path & machine selector row (`folder` + path label + machine `RNCompactChip` selector)
-/// - Crisp RN iOS inset-grouped `RNInsetListSection` containers (`cornerRadius: 24`, `groupedCard`, `1px` outer border, flat rows inside with `20pt` leading monochrome icons, `16pt` medium title, trailing count + chevron, thin inset dividers — ZERO 9 floating white pill cards!).
+/// RN `LibraryTabScreen` (`apps/mobile/src/features/workspace/LibraryTabScreen.tsx`) 1:1:
+/// - `WorkspaceTabHeader` (account avatar → account menu | `"Library"` | `magnifyingglass`/`xmark` search toggle)
+/// - Inline `WorkspaceSearchField` while search is open
+/// - RN 3-way segmented control (`Files | Memory | Artifacts`, `cornerRadius: 12`, active `card` `cornerRadius: 8`)
+/// - RN path & machine pill row (`folder` + path label + glass machine chip that opens the machine switcher)
+/// - Files: the workspace root (tap opens the files browser) · Memory: RN live managed-on-machine card · Artifacts: saved artifacts.
+/// Settings, paired hosts, Pull requests and Pair a machine live in the account menu, never here.
 public struct LibraryTabView: View {
-    private enum DeviceSettingsSheet: String, Identifiable {
-        case appearance
-        case privacy
-        case storage
-        case diagnostics
-
-        var id: String { rawValue }
-    }
-
-    private struct DeveloperSurfaceRow: Identifiable {
-        let id: String
-        let title: String
-        let subtitle: String
-        let sfSymbol: String
-        let destination: LibrarySectionDestination
+    private struct FilesBrowserSheet: Identifiable {
+        let id = UUID()
+        let viewModel: FilesBrowserViewModel
     }
 
     @Environment(\.goatPalette) private var palette
     @Bindable public var workspace: WorkspaceViewModel
-    @State private var viewModel = LibraryViewModel()
-    @State private var activeDevSheet: ThreadDevSurfaceSheet?
-    @State private var pendingSheetAfterDismiss: ThreadDevSurfaceSheet?
-    @State private var activeSettingsSheet: DeviceSettingsSheet?
+    @State private var viewModel: LibraryViewModel
+    @State private var filesBrowser: FilesBrowserSheet?
     public let onOpenSection: ((LibrarySectionSummary) -> Void)?
 
     public init(
@@ -38,44 +25,12 @@ public struct LibraryTabView: View {
     ) {
         self.workspace = workspace
         self.onOpenSection = onOpenSection
-    }
-
-    private var developerSurfaces: [DeveloperSurfaceRow] {
-        let all = [
-            DeveloperSurfaceRow(
-                id: "files",
-                title: "Files",
-                subtitle: "Browse project tree and read files",
-                sfSymbol: "folder",
-                destination: .files
-            ),
-            DeveloperSurfaceRow(
-                id: "diff",
-                title: "Diff",
-                subtitle: "Working tree and branch changes",
-                sfSymbol: "doc.text.magnifyingglass",
-                destination: .diff
-            ),
-            DeveloperSurfaceRow(
-                id: "terminal",
-                title: "Terminal",
-                subtitle: "Live remote shell sessions",
-                sfSymbol: "terminal",
-                destination: .terminal
-            ),
-        ]
-        let trimmed = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return all }
-        return all.filter {
-            $0.title.localizedCaseInsensitiveContains(trimmed)
-                || $0.subtitle.localizedCaseInsensitiveContains(trimmed)
-        }
+        let model = LibraryViewModel()
+        model.selectedSegment = workspace.librarySegment
+        _viewModel = State(initialValue: model)
     }
 
     public var body: some View {
-        let filteredSections = viewModel.filteredSections(from: workspace.snapshot?.librarySections ?? [])
-        let filteredMachines = viewModel.filteredMachines(from: workspace.snapshot?.machines ?? [])
-        let surfaces = developerSurfaces
         let machines = workspace.snapshot?.machines ?? []
         let activeMachine = viewModel.resolvedMachine(from: workspace.snapshot)
 
@@ -83,8 +38,8 @@ public struct LibraryTabView: View {
             WorkspaceTabHeader(
                 accountInitials: workspace.accountInitials,
                 trailingSymbol: viewModel.isSearchPresented ? "xmark" : "magnifyingglass",
-                trailingAccessibilityLabel: viewModel.isSearchPresented ? "Close library search" : "Search library",
-                onAccountTap: { workspace.isMachinePickerPresented = true },
+                trailingAccessibilityLabel: viewModel.isSearchPresented ? "Close library search" : "Filter library",
+                onAccountTap: { workspace.presentAccountMenu() },
                 onTrailingTap: {
                     withAnimation(.snappy(duration: 0.2)) {
                         viewModel.toggleSearch()
@@ -100,36 +55,19 @@ public struct LibraryTabView: View {
                 WorkspaceSearchField(searchPlaceholder, text: $viewModel.searchQuery)
             }
 
-            // Exact RN 3-way segmented control: Files | Memory | Artifacts (LibraryTabScreen.tsx:376-416)
             librarySegmentedControl
 
-            // Exact RN Path & Machine selector row (LibraryTabScreen.tsx:418-449)
             pathAndMachineRow(activeMachine: activeMachine, machines: machines)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    if let error = viewModel.actionErrorMessage {
-                        Text(error)
-                            .font(GoatTokens.Typography.caption)
-                            .foregroundStyle(palette.danger.color)
-                            .padding(.horizontal, 4)
-                    }
-
-                    if let diffNotice = viewModel.pullRequestDiffNotice {
-                        pullRequestDiffNoticeView(diffNotice)
-                    }
-
+                VStack(alignment: .leading, spacing: 16) {
                     switch viewModel.selectedSegment {
                     case .files:
-                        filesSegmentContent(
-                            filteredSections: filteredSections,
-                            surfaces: surfaces,
-                            filteredMachines: filteredMachines
-                        )
+                        filesSegmentContent(activeMachine: activeMachine, machines: machines)
                     case .memory:
-                        memorySegmentContent(filteredSections: filteredSections)
+                        memorySegmentContent(activeMachine: activeMachine, machines: machines)
                     case .artifacts:
-                        artifactsSegmentContent(filteredSections: filteredSections, surfaces: surfaces)
+                        artifactsSegmentContent(activeMachine: activeMachine, machines: machines)
                     }
                 }
                 .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
@@ -139,80 +77,32 @@ public struct LibraryTabView: View {
             .scrollIndicators(.hidden)
             .refreshable {
                 await workspace.refresh()
-                await viewModel.load(using: workspace.client, identity: workspace.identity)
+                await viewModel.loadFilesRoot(using: workspace.client, threadID: nil)
             }
         }
         .background(palette.screen.color)
-        .sheet(item: $activeSettingsSheet) { sheet in
-            settingsDetailSheet(for: sheet)
+        .sheet(item: $filesBrowser) { sheet in
+            FilesBrowserView(viewModel: sheet.viewModel)
                 .environment(\.goatPalette, palette)
         }
-        .sheet(
-            item: $activeDevSheet,
-            onDismiss: {
-                if let next = pendingSheetAfterDismiss {
-                    pendingSheetAfterDismiss = nil
-                    activeDevSheet = next
-                }
-            }
-        ) { sheet in
-            Group {
-                switch sheet {
-                case .diff(let vm):
-                    DiffViewerView(viewModel: vm)
-                case .files(let vm):
-                    FilesBrowserView(viewModel: vm)
-                case .terminal(let vm):
-                    TerminalView(viewModel: vm)
-                case .pullRequests(let vm):
-                    PullRequestsView(
-                        viewModel: vm,
-                        onJumpToDiff: { prDetail in
-                            switch LibraryViewModel.resolveDiffTarget(for: prDetail, in: workspace.snapshot) {
-                            case .linkedThread(let threadID, let initialFilePath):
-                                viewModel.dismissPullRequestDiffNotice()
-                                pendingSheetAfterDismiss = .diff(
-                                    DiffViewerViewModel(
-                                        threadID: threadID,
-                                        initialScope: .branchBase,
-                                        initialFilePath: initialFilePath,
-                                        client: workspace.client
-                                    )
-                                )
-                            case .unavailable(let message, let externalURL):
-                                viewModel.reportPullRequestDiffUnavailable(
-                                    message: message,
-                                    externalURL: externalURL
-                                )
-                            }
-                        }
-                    )
-                }
-            }
-            .environment(\.goatPalette, palette)
-        }
-        .task {
-            if case .idle = viewModel.settingsState {
-                await viewModel.load(using: workspace.client, identity: workspace.identity)
-                if let savedAppearance = viewModel.settings?.appearance {
-                    workspace.applyAppearance(savedAppearance)
-                }
-            }
+        .task(id: workspace.snapshot?.activeMachine?.id) {
+            guard !machines.isEmpty else { return }
+            await viewModel.loadFilesRoot(using: workspace.client, threadID: nil)
         }
     }
 
     private var searchPlaceholder: String {
         switch viewModel.selectedSegment {
         case .files:
-            return "Filter library, tools, or machines"
+            return "Filter files by name"
         case .memory:
-            return "Filter memory folders"
+            return "Filter memory files"
         case .artifacts:
-            return "Filter artifacts and pull requests"
+            return "Filter artifacts by title"
         }
     }
 
-    /// Exact RN `Files | Memory | Artifacts` segmented control (`LibraryTabScreen.tsx:376-416`).
+    /// RN `Files | Memory | Artifacts` segmented control (`LibraryTabScreen.tsx` tablist).
     private var librarySegmentedControl: some View {
         HStack(spacing: 4) {
             ForEach(LibrarySegment.allCases) { segment in
@@ -220,6 +110,7 @@ public struct LibraryTabView: View {
                 Button {
                     withAnimation(.snappy(duration: 0.18)) {
                         viewModel.selectedSegment = segment
+                        workspace.librarySegment = segment
                     }
                 } label: {
                     Text(segment.rawValue)
@@ -242,7 +133,8 @@ public struct LibraryTabView: View {
         .padding(.bottom, 10)
     }
 
-    /// Exact RN Path & Machine Pill selector row (`LibraryTabScreen.tsx:418-449`).
+    /// RN path & machine pill row: one machine shows a plain glass chip, several open the machine switcher,
+    /// none offers pairing.
     private func pathAndMachineRow(activeMachine: MachineSummary?, machines: [MachineSummary]) -> some View {
         let machineLabel = activeMachine?.name ?? "Pair machine"
         return HStack(spacing: 8) {
@@ -258,7 +150,10 @@ public struct LibraryTabView: View {
 
             Spacer(minLength: 8)
 
-            if machines.count <= 1 {
+            if machines.count == 1, activeMachine != nil {
+                RNCompactChip(label: machineLabel, isGlass: true)
+                    .accessibilityLabel("Library machine, \(machineLabel)")
+            } else {
                 Button {
                     if machines.isEmpty {
                         workspace.presentPairing()
@@ -266,426 +161,192 @@ public struct LibraryTabView: View {
                         workspace.isMachinePickerPresented = true
                     }
                 } label: {
-                    RNCompactChip(
-                        label: machineLabel,
-                        trailingSymbol: machines.isEmpty ? "chevron.down" : nil
-                    )
+                    RNCompactChip(label: machineLabel, trailingSymbol: "chevron.down", isGlass: true)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(machines.isEmpty ? "Pair machine" : "Library machine, \(machineLabel)")
-            } else {
-                Menu {
-                    ForEach(machines) { machine in
-                        Button {
-                            Task { await workspace.selectMachine(id: machine.id) }
-                        } label: {
-                            if activeMachine?.id == machine.id {
-                                Label(machine.name, systemImage: "checkmark")
-                            } else {
-                                Text(machine.name)
-                            }
-                        }
-                    }
-                    Section {
-                        Button("Manage machines…", systemImage: "desktopcomputer") {
-                            workspace.isMachinePickerPresented = true
-                        }
-                    }
-                } label: {
-                    RNCompactChip(
-                        label: machineLabel,
-                        trailingSymbol: "chevron.down"
-                    )
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .accessibilityLabel("Library machine, \(machineLabel)")
+                .accessibilityLabel(
+                    machines.isEmpty ? "Pair machine" : "Library machine, \(machineLabel). Double tap to change."
+                )
             }
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
         .padding(.bottom, 6)
     }
 
+    // MARK: - Files
+
     @ViewBuilder
-    private func filesSegmentContent(
-        filteredSections: [LibrarySectionSummary],
-        surfaces: [DeveloperSurfaceRow],
-        filteredMachines: [MachineSummary]
-    ) -> some View {
-        // Group 1: Workspace library (RN inset-grouped ListSection, cornerRadius: 24; omits Artifacts which lives in its own segment)
-        let filesSections = filteredSections.filter { $0.id != "artifacts" }
-        if !filesSections.isEmpty {
-            RNInsetListSection(title: "Workspace library") {
-                ForEach(Array(filesSections.enumerated()), id: \.element.id) { index, section in
-                    libraryRow(section)
-                    if index < filesSections.count - 1 {
-                        insetDivider(leadingInset: 50)
+    private func filesSegmentContent(activeMachine: MachineSummary?, machines: [MachineSummary]) -> some View {
+        if machines.isEmpty {
+            pairMachineCard(
+                title: "Pair a machine to browse files",
+                body: "Pair your desktop to inspect workspace folders and files from your phone."
+            )
+        } else {
+            switch viewModel.filesRootState {
+            case .idle, .loading:
+                RNInsetListSection {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(palette.primary.color)
+                        Text("Loading workspace files…")
+                            .font(GoatTokens.Typography.caption)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
+                }
+            case .failed(let message):
+                messageCard(title: "Files unavailable", body: message) {
+                    GoatCardActionButton("Retry", systemImage: "arrow.clockwise") {
+                        Task { await viewModel.loadFilesRoot(using: workspace.client, threadID: nil) }
                     }
                 }
-            }
-        }
-
-        // Group 2: Developer surfaces (RN inset-grouped ListSection, cornerRadius: 24)
-        if !surfaces.isEmpty {
-            RNInsetListSection(title: "Developer surfaces") {
-                ForEach(Array(surfaces.enumerated()), id: \.element.id) { index, surface in
-                    Button {
-                        openLibraryDestination(surface.destination)
-                    } label: {
-                        insetRowContent(
-                            sfSymbol: surface.sfSymbol,
-                            title: surface.title,
-                            subtitle: surface.subtitle,
-                            trailingText: nil,
-                            showsDisclosure: true
+            case .loaded(let entries):
+                let rows = viewModel.filteredFileRows()
+                if rows.isEmpty {
+                    if entries.isEmpty {
+                        messageCard(
+                            title: "No workspace folders yet",
+                            body: "Projects opened on \(activeMachine?.name ?? "this machine") will appear here."
+                        )
+                    } else {
+                        messageCard(
+                            title: "No matching folders",
+                            body: "No workspace files match “\(viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines))”."
                         )
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(surface.title)
-                    .accessibilityHint(surface.subtitle)
-
-                    if index < surfaces.count - 1 {
-                        insetDivider(leadingInset: 50)
+                } else {
+                    RNInsetListSection {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, entry in
+                            Button {
+                                openFilesBrowser(at: entry)
+                            } label: {
+                                insetRowContent(
+                                    sfSymbol: LibraryViewModel.fileRowSymbol(for: entry),
+                                    title: entry.name,
+                                    subtitle: fileSubtitle(for: entry),
+                                    trailingText: nil,
+                                    showsDisclosure: true
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Browse \(entry.name)")
+                            if index < rows.count - 1 {
+                                insetDivider(leadingInset: 50)
+                            }
+                        }
                     }
                 }
             }
-        }
-
-        // Group 3: Connected machines (RN inset-grouped ListSection, cornerRadius: 24)
-        RNInsetListSection(
-            title: "Connected machines",
-            trailing: {
-                Button("Pair") {
-                    workspace.presentPairing()
-                }
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(palette.foreground.color)
-                .buttonStyle(.plain)
-                .accessibilityLabel("Pair new machine")
-            }
-        ) {
-            if filteredMachines.isEmpty {
-                Button {
-                    workspace.presentPairing()
-                } label: {
-                    insetRowContent(
-                        sfSymbol: "qrcode.viewfinder",
-                        title: "Pair a machine",
-                        subtitle: "Connect a computer to browse workspaces",
-                        trailingText: nil,
-                        showsDisclosure: true
-                    )
-                }
-                .buttonStyle(.plain)
-            } else {
-                ForEach(Array(filteredMachines.enumerated()), id: \.element.id) { index, machine in
-                    Button {
-                        workspace.isMachinePickerPresented = true
-                    } label: {
-                        machineInsetRow(machine)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(machine.name), \(machine.status.rawValue), \(machine.routeKind.rawValue)")
-
-                    if index < filteredMachines.count - 1 {
-                        insetDivider(leadingInset: 38)
-                    }
-                }
-            }
-        }
-
-        // Group 4: Compact Device & preferences inset group
-        if viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            deviceSettingsInsetSection
         }
     }
 
+    private func fileSubtitle(for entry: FileTreeEntryItem) -> String? {
+        guard entry.kind != .directory, let bytes = entry.sizeBytes else { return nil }
+        return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    }
+
+    private func openFilesBrowser(at entry: FileTreeEntryItem) {
+        let browser = FilesBrowserViewModel(threadID: nil, client: workspace.client)
+        if entry.kind == .directory {
+            browser.currentDirectoryPath = entry.path
+        } else {
+            Task { await browser.openFilePreview(path: entry.path) }
+        }
+        filesBrowser = FilesBrowserSheet(viewModel: browser)
+    }
+
+    // MARK: - Memory
+
+    /// RN live Memory segment when the host's memory cannot be browsed from the phone
+    /// (LibraryTabScreen.tsx "host-memory-unavailable" card): the native app has no memory client yet.
     @ViewBuilder
-    private func memorySegmentContent(filteredSections: [LibrarySectionSummary]) -> some View {
-        let memorySections = filteredSections.filter { $0.id == "archive" }
-        if !memorySections.isEmpty {
-            RNInsetListSection(title: "Workspace library") {
-                ForEach(Array(memorySections.enumerated()), id: \.element.id) { index, section in
+    private func memorySegmentContent(activeMachine: MachineSummary?, machines: [MachineSummary]) -> some View {
+        if machines.isEmpty {
+            pairMachineCard(
+                title: "Memory lives on your machine",
+                body: "Pair a machine to view workspace folders and machine memory."
+            )
+        } else {
+            let machineLabel = activeMachine?.name ?? "this machine"
+            messageCard(
+                title: "Memory is managed on \(machineLabel)",
+                body: "Browsing memory from this app is not available yet. Switch to Files to inspect workspace folders."
+            ) {
+                GoatCardActionButton("Browse files", systemImage: "folder") {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        viewModel.selectedSegment = .files
+                        workspace.librarySegment = .files
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Artifacts
+
+    @ViewBuilder
+    private func artifactsSegmentContent(activeMachine: MachineSummary?, machines: [MachineSummary]) -> some View {
+        let sections = viewModel.artifactSections(from: workspace.snapshot?.librarySections ?? [])
+        if machines.isEmpty {
+            pairMachineCard(
+                title: "Artifacts live on your machine",
+                body: "Pair a machine to read the pages, diagrams and reports your agents saved there."
+            )
+        } else if sections.isEmpty {
+            messageCard(
+                title: "No artifacts yet",
+                body: "Pages, diagrams and reports your agents save on \(activeMachine?.name ?? "this machine") will appear here."
+            )
+        } else {
+            RNInsetListSection {
+                ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
                     libraryRow(section)
-                    if index < memorySections.count - 1 {
+                    if index < sections.count - 1 {
                         insetDivider(leadingInset: 50)
                     }
                 }
             }
         }
+    }
 
-        let machineLabel = viewModel.resolvedMachine(from: workspace.snapshot)?.name ?? "this machine"
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Memory is managed on \(machineLabel)")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(palette.foreground.color)
-            Text("Switch to Files to inspect workspace folders, diffs, and terminals on \(machineLabel).")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(palette.foregroundMuted.color)
-            GoatCardActionButton("Browse files", systemImage: "folder") {
-                withAnimation(.snappy(duration: 0.18)) {
-                    viewModel.selectedSegment = .files
-                }
+    // MARK: - Shared rows and cards
+
+    private func pairMachineCard(title: String, body: String) -> some View {
+        messageCard(title: title, body: body) {
+            GoatPrimaryButton("Pair machine", systemImage: "qrcode.viewfinder", isFullWidth: true) {
+                workspace.presentPairing()
             }
         }
-        .padding(16)
+    }
+
+    private func messageCard(title: String, body: String) -> some View {
+        messageCard(title: title, body: body) { EmptyView() }
+    }
+
+    private func messageCard<Action: View>(
+        title: String,
+        body: String,
+        @ViewBuilder action: () -> Action
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.foreground.color)
+            Text(body)
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(palette.foregroundMuted.color)
+            action()
+        }
+        .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .rnInboxCardStyle(palette, radius: 20)
     }
 
     @ViewBuilder
-    private func artifactsSegmentContent(
-        filteredSections: [LibrarySectionSummary],
-        surfaces: [DeveloperSurfaceRow]
-    ) -> some View {
-        let artifactSections = filteredSections.filter { $0.id == "artifacts" || $0.id == "pull-requests" }
-        if !artifactSections.isEmpty {
-            RNInsetListSection(title: "Saved artifacts & reviews") {
-                ForEach(Array(artifactSections.enumerated()), id: \.element.id) { index, section in
-                    libraryRow(section)
-                    if index < artifactSections.count - 1 {
-                        insetDivider(leadingInset: 50)
-                    }
-                }
-            }
-        }
-
-        if !surfaces.isEmpty {
-            RNInsetListSection(title: "Developer surfaces") {
-                ForEach(Array(surfaces.enumerated()), id: \.element.id) { index, surface in
-                    Button {
-                        openLibraryDestination(surface.destination)
-                    } label: {
-                        insetRowContent(
-                            sfSymbol: surface.sfSymbol,
-                            title: surface.title,
-                            subtitle: surface.subtitle,
-                            trailingText: nil,
-                            showsDisclosure: true
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    if index < surfaces.count - 1 {
-                        insetDivider(leadingInset: 50)
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var deviceSettingsInsetSection: some View {
-        switch viewModel.settingsState {
-        case .idle, .loading:
-            RNInsetListSection(title: "Device") {
-                HStack(spacing: 10) {
-                    ProgressView().tint(palette.primary.color)
-                    Text("Loading device settings…")
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                    Spacer()
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-            }
-        case .failed(let message):
-            RNInsetListSection(title: "Device") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Device settings offline")
-                        .font(GoatTokens.Typography.rowTitle)
-                        .foregroundStyle(palette.foreground.color)
-                    Text(message)
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                    GoatPrimaryButton("Retry") {
-                        Task { await viewModel.load(using: workspace.client, identity: workspace.identity) }
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        case .loaded(let settings):
-            RNInsetListSection(title: "Device") {
-                Button {
-                    activeSettingsSheet = .appearance
-                } label: {
-                    insetRowContent(
-                        sfSymbol: "circle.lefthalf.filled",
-                        title: "Appearance",
-                        subtitle: nil,
-                        trailingText: settings.appearance.rawValue,
-                        showsDisclosure: true
-                    )
-                }
-                .buttonStyle(.plain)
-
-                insetDivider(leadingInset: 50)
-
-                Button {
-                    activeSettingsSheet = .privacy
-                } label: {
-                    insetRowContent(
-                        sfSymbol: "bell.badge",
-                        title: "Notification privacy",
-                        subtitle: nil,
-                        trailingText: settings.notificationPrivacy.displayTitle,
-                        showsDisclosure: true
-                    )
-                }
-                .buttonStyle(.plain)
-
-                insetDivider(leadingInset: 50)
-
-                Button {
-                    activeSettingsSheet = .storage
-                } label: {
-                    insetRowContent(
-                        sfSymbol: "internaldrive",
-                        title: "Storage & cache",
-                        subtitle: nil,
-                        trailingText: settings.storage.formattedTotalVolatile,
-                        showsDisclosure: true
-                    )
-                }
-                .buttonStyle(.plain)
-
-                insetDivider(leadingInset: 50)
-
-                Button {
-                    activeSettingsSheet = .diagnostics
-                } label: {
-                    insetRowContent(
-                        sfSymbol: "wrench.and.screwdriver",
-                        title: "Diagnostics & build",
-                        subtitle: nil,
-                        trailingText: settings.diagnostics.penChannelLabel,
-                        showsDisclosure: true
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func settingsDetailSheet(for sheet: DeviceSettingsSheet) -> some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let settings = viewModel.settings {
-                        switch sheet {
-                        case .appearance:
-                            AppearanceSettingsCard(selectedPreference: settings.appearance) { pref in
-                                Task {
-                                    if let saved = await viewModel.updateAppearance(pref, using: workspace.client) {
-                                        workspace.applyAppearance(saved)
-                                    }
-                                }
-                            }
-                        case .privacy:
-                            NotificationPrivacySettingsCard(selectedMode: settings.notificationPrivacy) { mode in
-                                Task { await viewModel.updateNotificationPrivacy(mode, using: workspace.client) }
-                            }
-                        case .storage:
-                            StorageAndCacheCard(
-                                storage: settings.storage,
-                                clearState: viewModel.cacheClearState
-                            ) {
-                                Task { await viewModel.clearVolatileCache(using: workspace.client) }
-                            }
-                        case .diagnostics:
-                            DiagnosticsAndBuildCard(
-                                diagnostics: settings.diagnostics,
-                                cutoverState: workspace.cutoverState
-                            ) {
-                                Task { await workspace.retryCutoverMigration() }
-                            }
-                        }
-                    }
-                }
-                .padding(GoatTokens.Layout.screenHorizontalPadding)
-            }
-            .background(palette.screen.color.ignoresSafeArea())
-            .navigationTitle(sheetTitle(for: sheet))
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { activeSettingsSheet = nil }
-                        .foregroundStyle(palette.foreground.color)
-                }
-            }
-        }
-    }
-
-    private func sheetTitle(for sheet: DeviceSettingsSheet) -> String {
-        switch sheet {
-        case .appearance: return "Appearance"
-        case .privacy: return "Notification Privacy"
-        case .storage: return "Storage & Cache"
-        case .diagnostics: return "Diagnostics & Build"
-        }
-    }
-
-    private func pullRequestDiffNoticeView(_ diffNotice: (message: String, externalURL: URL?)) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "info.circle")
-                    .foregroundStyle(palette.iconMuted.color)
-                    .accessibilityHidden(true)
-                Text(diffNotice.message)
-                    .font(GoatTokens.Typography.caption)
-                    .foregroundStyle(palette.foreground.color)
-                Spacer(minLength: 4)
-                GoatCardIconButton(
-                    systemImage: "xmark",
-                    accessibilityLabel: "Dismiss pull request diff notice"
-                ) {
-                    viewModel.dismissPullRequestDiffNotice()
-                }
-            }
-            if let externalURL = diffNotice.externalURL {
-                Link(destination: externalURL) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 14, weight: .medium))
-                        Text("Open PR in browser")
-                            .font(GoatTokens.Typography.pill)
-                    }
-                    .foregroundStyle(palette.foreground.color)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                    .background(palette.groupedCard.color)
-                    .clipShape(Capsule())
-                }
-            }
-        }
-        .padding(GoatTokens.Layout.cardPadding)
-        .rnInboxCardStyle(palette, radius: 20)
-    }
-
-    @ViewBuilder
     private func libraryRow(_ section: LibrarySectionSummary) -> some View {
-        let destination = LibrarySectionDestination.resolve(sectionID: section.id)
-        if let destination {
-            Button {
-                openLibraryDestination(destination)
-            } label: {
-                insetRowContent(
-                    sfSymbol: section.sfSymbol,
-                    title: section.title,
-                    subtitle: section.subtitle,
-                    trailingText: "\(section.itemCount)",
-                    showsDisclosure: true
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(section.title), \(section.itemCount) items")
-            .accessibilityHint(section.subtitle)
-        } else if let onOpenSection {
+        if LibrarySectionDestination.resolve(sectionID: section.id) == nil, let onOpenSection {
             Button {
                 onOpenSection(section)
             } label: {
@@ -713,7 +374,8 @@ public struct LibraryTabView: View {
         }
     }
 
-    /// Exact RN flat row inside an inset-grouped `ListSection` (`20pt` leading monochrome icon, `16pt` medium title, trailing count + chevron).
+    /// RN flat row inside an inset-grouped `ListSection` (`20pt` leading monochrome icon, `16pt` medium title,
+    /// trailing count + chevron only when the row opens something).
     private func insetRowContent(
         sfSymbol: String,
         title: String,
@@ -721,17 +383,18 @@ public struct LibraryTabView: View {
         trailingText: String?,
         showsDisclosure: Bool
     ) -> some View {
-        HStack(spacing: 14) {
+        let muted = !showsDisclosure
+        return HStack(spacing: 14) {
             Image(systemName: sfSymbol)
-                .font(.system(size: 19, weight: .regular))
-                .foregroundStyle(showsDisclosure ? palette.icon.color : palette.iconMuted.color)
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(muted ? palette.iconMuted.color : palette.icon.color)
                 .frame(width: 22, height: 22)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(showsDisclosure ? palette.foreground.color : palette.foregroundMuted.color)
+                    .foregroundStyle(muted ? palette.foregroundMuted.color : palette.foreground.color)
                     .lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -759,44 +422,8 @@ public struct LibraryTabView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .frame(minHeight: 54, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    private func machineInsetRow(_ machine: MachineSummary) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Circle()
-                .fill(machineStatusColor(machine.status))
-                .frame(width: 8, height: 8)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: 5) {
-                Text(machine.name)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(palette.foreground.color)
-                    .lineLimit(1)
-
-                HStack(spacing: 8) {
-                    GoatCardRouteBadge(routeKind: machine.routeKind, latencyMillis: machine.latencyMillis)
-                    let hostText = machine.hostAddress.isEmpty ? machine.transportLabel : machine.hostAddress
-                    Text(hostText)
-                        .font(.system(size: 12, weight: .regular, design: .monospaced))
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(palette.iconMuted.color)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 58, alignment: .leading)
         .contentShape(Rectangle())
     }
 
@@ -805,31 +432,5 @@ public struct LibraryTabView: View {
             .fill(RNWorkspaceSurfaces.borderSubtle(for: palette))
             .frame(height: 1)
             .padding(.leading, leadingInset)
-    }
-
-    private func machineStatusColor(_ status: MachineConnectionStatus) -> Color {
-        switch status {
-        case .online:
-            return palette.statusOnline.color
-        case .connecting, .degraded:
-            return palette.attention.color
-        case .offline, .authExpired:
-            return palette.danger.color
-        }
-    }
-
-    private func openLibraryDestination(_ destination: LibrarySectionDestination) {
-        switch destination {
-        case .pullRequests:
-            activeDevSheet = .pullRequests(PullRequestsViewModel(client: workspace.client))
-        case .archivedThreads:
-            workspace.openArchivedThreads()
-        case .files:
-            activeDevSheet = .files(FilesBrowserViewModel(threadID: workspace.selectedThreadID, client: workspace.client))
-        case .diff:
-            activeDevSheet = .diff(DiffViewerViewModel(threadID: workspace.selectedThreadID, initialScope: .workingTree, client: workspace.client))
-        case .terminal:
-            activeDevSheet = .terminal(TerminalViewModel(threadID: workspace.selectedThreadID, client: workspace.client))
-        }
     }
 }

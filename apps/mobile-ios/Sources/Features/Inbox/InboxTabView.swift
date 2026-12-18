@@ -24,7 +24,7 @@ public struct InboxTabView: View {
                 accountInitials: workspace.accountInitials,
                 trailingSymbol: "clock",
                 trailingAccessibilityLabel: "Decision history",
-                onAccountTap: { workspace.isMachinePickerPresented = true },
+                onAccountTap: { workspace.presentAccountMenu() },
                 onTrailingTap: { isHistorySheetPresented = true }
             ) {
                 HStack(spacing: 8) {

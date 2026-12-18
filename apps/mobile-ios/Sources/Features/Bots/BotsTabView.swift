@@ -22,7 +22,7 @@ public struct BotsTabView: View {
                 accountInitials: workspace.accountInitials,
                 trailingSymbol: "plus",
                 trailingAccessibilityLabel: trailingHeaderLabel(for: primaryAction),
-                onAccountTap: { workspace.isMachinePickerPresented = true },
+                onAccountTap: { workspace.presentAccountMenu() },
                 onTrailingTap: {
                     triggerPrimaryAction(primaryAction)
                 }

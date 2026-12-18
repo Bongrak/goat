@@ -119,11 +119,187 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(tabSource.contains("viewModel.isSearchPresented ? \"xmark\" : \"magnifyingglass\""), "Library header trailing button must toggle magnifyingglass / xmark")
         XCTAssertTrue(tabSource.contains("LibrarySegment.allCases"), "Library must render RN 3-way Files | Memory | Artifacts segmented control")
         XCTAssertTrue(tabSource.contains("viewModel.pathLabel(for: workspace.snapshot)"), "Library must render RN path and machine selector row")
-        XCTAssertTrue(tabSource.contains("RNInsetListSection(title: \"Workspace library\")"), "Library must group Workspace library inside RNInsetListSection")
-        XCTAssertTrue(tabSource.contains("RNInsetListSection(title: \"Developer surfaces\")"), "Library must group Developer surfaces inside RNInsetListSection")
-        XCTAssertTrue(tabSource.contains("title: \"Connected machines\""), "Library must group Connected machines inside RNInsetListSection")
+        XCTAssertTrue(tabSource.contains("RNInsetListSection"), "Library rows must sit inside RN inset-grouped list sections")
         XCTAssertFalse(tabSource.contains(".goatCardStyle("), "Library rows must NOT be wrapped in separate floating white pill cards")
         XCTAssertFalse(tabSource.contains("Divider()"), "Library tab must NOT render a full-width header divider")
+    }
+
+    // MARK: - 3a. Founder fix: J avatar opens RN AccountMenuPopover; Settings lives there, never in Library
+
+    @MainActor
+    func testAccountAvatarOnAllFourTabsOpensRNAccountMenuInsteadOfMachineSwitcher() async throws {
+        for tabFile in [
+            "Features/Bots/BotsTabView.swift",
+            "Features/Threads/ThreadsTabView.swift",
+            "Features/Inbox/InboxTabView.swift",
+            "Features/Library/LibraryTabView.swift",
+        ] {
+            let source = try readSource(tabFile)
+            XCTAssertTrue(
+                source.contains("onAccountTap: { workspace.presentAccountMenu() }"),
+                "\(tabFile): J avatar must open the RN AccountMenuPopover"
+            )
+            XCTAssertFalse(
+                source.contains("onAccountTap: { workspace.isMachinePickerPresented = true }"),
+                "\(tabFile): J avatar must NOT open MachineSwitcherSheetView directly"
+            )
+        }
+
+        let shellSource = try readSource("Features/Workspace/WorkspaceShellView.swift")
+        XCTAssertTrue(shellSource.contains("AccountMenuPopover("), "Shell must mount the RN AccountMenuPopover overlay")
+        XCTAssertTrue(shellSource.contains("viewModel.isAccountMenuPresented"), "Shell must drive the popover from isAccountMenuPresented")
+
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        await workspace.refresh()
+        XCTAssertFalse(workspace.isAccountMenuPresented)
+        workspace.presentAccountMenu()
+        XCTAssertTrue(workspace.isAccountMenuPresented)
+        XCTAssertFalse(workspace.isMachinePickerPresented, "Avatar tap must not jump straight to the machine switcher")
+
+        // RN AccountMenuPopover order, limited to rows whose features exist in the native app.
+        XCTAssertEqual(
+            workspace.accountMenuItems.map(\.title),
+            ["Paired hosts", "Pull requests", "Settings", "Pair a machine"]
+        )
+        XCTAssertEqual(
+            workspace.accountMenuItems.map(\.sfSymbol),
+            ["desktopcomputer", "arrow.triangle.pull", "gearshape", "qrcode.viewfinder"]
+        )
+        XCTAssertEqual(workspace.accountMenuItems.map(\.group), [.primary, .primary, .secondary, .secondary])
+        for missingFeature in ["Account", "Media Studio", "Usage"] {
+            XCTAssertFalse(
+                workspace.accountMenuItems.map(\.title).contains(missingFeature),
+                "\(missingFeature) has no wired native feature yet, so the menu must not show a dead row for it"
+            )
+        }
+        XCTAssertEqual(workspace.accountMenuTitle, "GOAT")
+        XCTAssertEqual(workspace.accountMenuSubtitle, "2 of 3 paired hosts online")
+        XCTAssertEqual(workspace.accountMenuBadge(for: .pairedHosts), "3")
+        XCTAssertEqual(workspace.accountMenuBadge(for: .pullRequests), "4")
+        XCTAssertNil(workspace.accountMenuBadge(for: .settings))
+
+        workspace.selectAccountMenuItem(.settings)
+        XCTAssertFalse(workspace.isAccountMenuPresented, "Choosing a row closes the popover first")
+        XCTAssertEqual(workspace.accountMenuDestination, .settings)
+        workspace.accountMenuDestination = nil
+
+        workspace.presentAccountMenu()
+        workspace.selectAccountMenuItem(.pullRequests)
+        XCTAssertEqual(workspace.accountMenuDestination, .pullRequests)
+        workspace.accountMenuDestination = nil
+
+        workspace.presentAccountMenu()
+        workspace.selectAccountMenuItem(.pairedHosts)
+        XCTAssertFalse(workspace.isAccountMenuPresented)
+        XCTAssertTrue(workspace.isMachinePickerPresented, "Paired hosts opens the existing machine switcher")
+        XCTAssertNil(workspace.accountMenuDestination)
+        workspace.isMachinePickerPresented = false
+
+        workspace.presentAccountMenu()
+        workspace.selectAccountMenuItem(.pairMachine)
+        XCTAssertFalse(workspace.isAccountMenuPresented)
+        XCTAssertNotNil(workspace.activePairingViewModel, "Pair a machine calls workspace.presentPairing()")
+
+        workspace.presentAccountMenu()
+        workspace.dismissAccountMenu()
+        XCTAssertFalse(workspace.isAccountMenuPresented)
+
+        let emptyWorkspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        XCTAssertEqual(emptyWorkspace.accountMenuSubtitle, "No hosts paired")
+        XCTAssertNil(emptyWorkspace.accountMenuBadge(for: .pairedHosts))
+    }
+
+    @MainActor
+    func testSettingsOpensFromAccountMenuAndIsAbsentFromLibrary() async throws {
+        let librarySource = try readSource("Features/Library/LibraryTabView.swift")
+        for misplaced in [
+            "\"Appearance\"",
+            "\"Notification privacy\"",
+            "\"Storage & cache\"",
+            "\"Diagnostics & build\"",
+            "AppearanceSettingsCard",
+            "\"Connected machines\"",
+            "\"Developer surfaces\"",
+            "PullRequestsView(",
+            "DiffViewerView(",
+            "TerminalView(",
+            "openArchivedThreads",
+            "\"Notes\"",
+        ] {
+            XCTAssertFalse(librarySource.contains(misplaced), "LibraryTabView must not contain \(misplaced); it is not part of RN LibraryTabScreen")
+        }
+
+        let settingsSource = try readSource("Features/Workspace/WorkspaceSettingsView.swift")
+        for moved in ["AppearanceSettingsCard(", "NotificationPrivacySettingsCard(", "StorageAndCacheCard(", "DiagnosticsAndBuildCard("] {
+            XCTAssertTrue(settingsSource.contains(moved), "Settings opened from the account menu must keep \(moved)")
+        }
+        let shellSource = try readSource("Features/Workspace/WorkspaceShellView.swift")
+        XCTAssertTrue(shellSource.contains("WorkspaceSettingsView("), "Shell presents Settings from the account menu")
+        XCTAssertTrue(shellSource.contains("WorkspacePullRequestsSheet("), "Shell presents Pull requests from the account menu")
+        XCTAssertTrue(settingsSource.contains("PullRequestsView("), "Account menu Pull requests sheet hosts the existing PullRequestsView")
+
+        // Saved device settings load with the shell, so a saved appearance applies without visiting Library.
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        await workspace.refresh()
+        await workspace.loadDeviceSettings()
+        XCTAssertNotNil(workspace.deviceSettings.settings)
+        XCTAssertEqual(workspace.appearancePreference, workspace.deviceSettings.appearance)
+    }
+
+    @MainActor
+    func testLibraryRendersOnlyRNFilesMemoryAndArtifactsRows() async throws {
+        XCTAssertEqual(LibrarySegment.allCases.map(\.rawValue), ["Files", "Memory", "Artifacts"])
+
+        // Memory: RN draws MEMORY_TAXONOMY_ROWS only in demo mode. Live RN lists the host's memory, or shows
+        // "Memory is managed on <machine>" when the phone cannot browse it. Native has no memory client yet,
+        // so it shows that card and never a static folder list with nothing behind it.
+        let librarySourceForMemory = try readSource("Features/Library/LibraryTabView.swift")
+        XCTAssertTrue(librarySourceForMemory.contains("Memory is managed on \\(machineLabel)"))
+        XCTAssertTrue(librarySourceForMemory.contains("GoatCardActionButton(\"Browse files\""))
+        for demoOnlyRow in ["People & Orgs", "Work & Projects", "External Sources", "MEMORY_TAXONOMY_ROWS"] {
+            XCTAssertFalse(librarySourceForMemory.contains(demoOnlyRow), "RN demo-only memory row \(demoOnlyRow) must not ship as a live segment")
+            XCTAssertFalse(try readSource("Features/Library/LibraryViewModel.swift").contains(demoOnlyRow))
+        }
+        let libraryVM = LibraryViewModel()
+
+        // Files: live root of the workspace tree (folders first as the host returns them), never settings or tools.
+        let client = PreviewGoatCoreClient()
+        await libraryVM.loadFilesRoot(using: client, threadID: nil)
+        let fileRows = libraryVM.filteredFileRows()
+        XCTAssertEqual(fileRows.map(\.name), ["apps", "crates", "assets", "fixtures", "README.md"])
+        XCTAssertTrue(fileRows.allSatisfy { $0.depth == 0 }, "Files segment lists the workspace root only")
+        XCTAssertEqual(LibraryViewModel.fileRowSymbol(for: fileRows[0]), "folder.fill")
+        XCTAssertEqual(LibraryViewModel.fileRowSymbol(for: fileRows[4]), "doc.text")
+        libraryVM.searchQuery = "read"
+        XCTAssertEqual(libraryVM.filteredFileRows().map(\.name), ["README.md"])
+        libraryVM.searchQuery = ""
+
+        // Artifacts: only the artifacts section, never Pull Requests / Archive / Notes.
+        let artifactRows = libraryVM.artifactSections(from: PreviewGoatCoreFixtures.sampleLibrarySections)
+        XCTAssertEqual(artifactRows.map(\.id), ["artifacts"])
+
+        let librarySource = try readSource("Features/Library/LibraryTabView.swift")
+        XCTAssertTrue(librarySource.contains("FilesBrowserView("), "Tapping a Files row opens the existing files browser")
+        XCTAssertTrue(librarySource.contains("loadFilesRoot(using: workspace.client, threadID: nil)"), "Library lists the workspace root, independent of whichever thread is open")
+        XCTAssertFalse(librarySource.contains("workspace.selectedThreadID"), "Library Files must not follow the open thread")
+        XCTAssertTrue(librarySource.contains("workspace.isMachinePickerPresented = true"), "Machine pill opens MachineSwitcherSheetView")
+    }
+
+    func testInboxDisabledSendPillKeepsAccessibleOpaqueContrastInLightAndDark() throws {
+        for palette in [GoatColorPalette.light, GoatColorPalette.dark] {
+            let disabled = InboxSendPillStyle.colors(isEnabled: false, palette: palette)
+            XCTAssertGreaterThanOrEqual(
+                disabled.foreground.contrastRatio(against: disabled.background),
+                4.5,
+                "Disabled Send label must keep >= 4.5:1 on its opaque fill"
+            )
+            let enabled = InboxSendPillStyle.colors(isEnabled: true, palette: palette)
+            XCTAssertGreaterThanOrEqual(enabled.foreground.contrastRatio(against: enabled.background), 4.5)
+            XCTAssertNotEqual(disabled.background, enabled.background, "Disabled state must stay visibly distinct")
+        }
+        let compSource = try readSource("Features/Inbox/InboxComponents.swift")
+        XCTAssertTrue(compSource.contains("InboxSendPillStyle.colors("), "Send pill must use the opaque Inbox send style")
+        XCTAssertFalse(compSource.contains("GoatPrimaryButton(\n                            \"Send\""), "Send must not use the 45% opacity primary button")
     }
 
     func testInboxTabMatchesRNHeaderClockBadgeAnd20ptCardSpec() throws {
@@ -468,11 +644,15 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let outputDir = URL(fileURLWithPath: "/tmp/wave10a-ios-shots", isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
-        let tabs: [(WorkspaceTab, String)] = [
-            (.bots, "bots"),
-            (.threads, "threads"),
-            (.inbox, "inbox"),
-            (.library, "library"),
+        // (tab, file slug, open account menu, Library segment)
+        let shots: [(WorkspaceTab, String, Bool, LibrarySegment?)] = [
+            (.bots, "bots", false, nil),
+            (.threads, "threads", false, nil),
+            (.inbox, "inbox", false, nil),
+            (.library, "library", false, .files),
+            (.library, "library_memory", false, .memory),
+            (.library, "library_artifacts", false, .artifacts),
+            (.threads, "account_menu", true, nil),
         ]
         let schemes: [(ColorScheme, String)] = [
             (.light, "light"),
@@ -481,12 +661,16 @@ final class Wave10ARNExactCloneTests: XCTestCase {
 
         let phoneSize = CGSize(width: 393, height: 852)
 
-        for (tab, tabSlug) in tabs {
+        for (tab, tabSlug, opensAccountMenu, librarySegment) in shots {
             for (scheme, schemeSlug) in schemes {
                 let client = PreviewGoatCoreClient()
                 let workspace = WorkspaceViewModel(client: client, identity: .preview)
                 workspace.selectedTab = tab
+                workspace.librarySegment = librarySegment ?? .files
                 await workspace.refresh()
+                if opensAccountMenu {
+                    workspace.presentAccountMenu()
+                }
 
                 let palette = GoatColorPalette.resolved(for: scheme)
                 let rootView = WorkspaceShellView(viewModel: workspace)
@@ -495,7 +679,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
                     .frame(width: phoneSize.width, height: phoneSize.height)
                     .background(palette.screen.color)
 
-                let pngData = try renderSwiftUIViewToPNG(rootView, size: phoneSize, scale: 2.0, scheme: scheme)
+                let pngData = try await renderSwiftUIViewToPNG(rootView, size: phoneSize, scale: 2.0, scheme: scheme)
                 let fileURL = outputDir.appendingPathComponent("\(tabSlug)_\(schemeSlug).png")
                 try pngData.write(to: fileURL)
                 XCTAssertGreaterThan(pngData.count, 4_000, "Rendered snapshot \(fileURL.lastPathComponent) must be non-empty")
@@ -509,7 +693,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         size: CGSize,
         scale: CGFloat,
         scheme: ColorScheme
-    ) throws -> Data {
+    ) async throws -> Data {
         let hosting = NSHostingView(rootView: view)
         hosting.frame = CGRect(origin: .zero, size: size)
         hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
@@ -524,7 +708,12 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         window.contentView = hosting
         window.layoutIfNeeded()
         hosting.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        // Let `.task` loads (Library files root, device settings) settle before capturing.
+        for _ in 0..<6 {
+            // discipline-allow: test-fixed-sleep image-capture settle for SwiftUI .task loads; no child process or deadline
+            try await Task.sleep(for: .milliseconds(100))
+            hosting.layoutSubtreeIfNeeded()
+        }
         hosting.layoutSubtreeIfNeeded()
 
         let pixelWidth = Int(size.width * scale)
