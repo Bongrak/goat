@@ -26,12 +26,18 @@ final class Wave8GChromePixelPolishTests: XCTestCase {
     }
 
     /// Extracts a single `public struct <Name>...` declaration block from `source` for per-component assertions.
+    /// Uses a strict identifier boundary so `GoatSearchField` never matches `GoatSearchFieldStyle`, while still
+    /// supporting generic declarations such as `GoatHorizontalChipStrip<Content: View>`.
     private func extractStructBody(_ structName: String, from source: String) throws -> String {
-        let marker = "public struct \(structName)"
-        guard let start = source.range(of: marker)?.lowerBound else {
-            XCTFail("Missing declaration for \(marker)")
+        let escaped = NSRegularExpression.escapedPattern(for: structName)
+        let regex = try NSRegularExpression(pattern: #"public\s+struct\s+\#(escaped)(?=\s*(?:<|:|\{))"#)
+        let fullRange = NSRange(source.startIndex..., in: source)
+        guard let match = regex.firstMatch(in: source, range: fullRange),
+              let matchRange = Range(match.range, in: source) else {
+            XCTFail("Missing declaration for public struct \(structName)")
             return ""
         }
+        let start = matchRange.lowerBound
         var depth = 0
         var opened = false
         var index = start
@@ -48,7 +54,7 @@ final class Wave8GChromePixelPolishTests: XCTestCase {
             }
             index = source.index(after: index)
         }
-        XCTFail("Unclosed struct declaration for \(marker)")
+        XCTFail("Unclosed struct declaration for public struct \(structName)")
         return String(source[start...])
     }
 
@@ -176,18 +182,23 @@ final class Wave8GChromePixelPolishTests: XCTestCase {
         let height = cgImage.height
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
         let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let context = try XCTUnwrap(
-            CGContext(
-                data: &rgba,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: width * 4,
-                space: colorSpace,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )
-        )
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let drew = rgba.withUnsafeMutableBytes { rawBuffer -> Bool in
+            guard let baseAddress = rawBuffer.baseAddress,
+                  let context = CGContext(
+                    data: baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return false
+            }
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(drew, "Failed to create sRGB CGContext for ImageRenderer output")
         return (width, height, rgba)
     }
 
