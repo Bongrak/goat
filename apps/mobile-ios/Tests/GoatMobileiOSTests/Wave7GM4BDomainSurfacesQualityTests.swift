@@ -61,11 +61,15 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     private let inner: PreviewLiveViewClient
     private(set) var dispatchedActions: [LiveViewInputAction] = []
     private(set) var dispatchedEvents: [(sessionId: String, action: LiveViewInputAction)] = []
+    private(set) var acceptedTimeline: [String] = []
+    private(set) var controlLeaseRequiredErrors: Int = 0
     private var takeControlGate: AsyncGate?
     private var telemetryGate: AsyncGate?
     private var emergencyStopGates: [AsyncGate] = []
     private var keyDownGate: AsyncGate?
     private var keyUpGate: AsyncGate?
+    private var cancelNextKeyUpBeforeAccept = false
+    private var keyUpRetryGate: AsyncGate?
     private var keyUpArrivedGate: AsyncGate?
     private var cancelNextLoad = false
     private var cancelNextTakeControl = false
@@ -86,6 +90,8 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     }
     func setKeyDownGate(_ gate: AsyncGate?) { keyDownGate = gate }
     func setKeyUpGate(_ gate: AsyncGate?) { keyUpGate = gate }
+    func setCancelNextKeyUpBeforeAccept(_ cancel: Bool) { cancelNextKeyUpBeforeAccept = cancel }
+    func setKeyUpRetryGate(_ gate: AsyncGate?) { keyUpRetryGate = gate }
     func setKeyUpArrivedGate(_ gate: AsyncGate?) { keyUpArrivedGate = gate }
     func setCancelNextLoad(_ cancel: Bool) { cancelNextLoad = cancel }
     func setCancelNextTakeControl(_ cancel: Bool) { cancelNextTakeControl = cancel }
@@ -145,13 +151,39 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     }
 
     func releaseControl(sessionId: String) async throws -> LiveViewSession {
-        try await inner.releaseControl(sessionId: sessionId)
+        let updated = try await inner.releaseControl(sessionId: sessionId)
+        acceptedTimeline.append("releaseControl:\(sessionId)")
+        return updated
     }
 
     func dispatchInput(sessionId: String, action: LiveViewInputAction, nowMs: UInt64) async throws -> ValidatedLiveViewInput {
+        if case .keyPress(_, let down) = action, !down {
+            if cancelNextKeyUpBeforeAccept {
+                cancelNextKeyUpBeforeAccept = false
+                throw CancellationError()
+            }
+            if let retryGate = keyUpRetryGate {
+                keyUpRetryGate = nil
+                await retryGate.arriveAndWait()
+            }
+        }
+        let validated: ValidatedLiveViewInput
+        do {
+            validated = try await inner.dispatchInput(sessionId: sessionId, action: action, nowMs: nowMs)
+        } catch let error as LiveViewDomainError {
+            if case .controlLeaseRequired = error {
+                controlLeaseRequiredErrors += 1
+            }
+            throw error
+        }
         dispatchedActions.append(action)
         dispatchedEvents.append((sessionId: sessionId, action: action))
-        let validated = try await inner.dispatchInput(sessionId: sessionId, action: action, nowMs: nowMs)
+        switch action {
+        case .keyPress(let key, let down):
+            acceptedTimeline.append("\(down ? "down" : "up"):\(sessionId):\(key)")
+        default:
+            break
+        }
         if case .keyPress(_, let down) = action {
             if down, let gate = keyDownGate {
                 keyDownGate = nil
@@ -261,7 +293,9 @@ private actor SpyNotesClient: NotesClientProtocol {
     private var saveGate: AsyncGate?
     private var createGate: AsyncGate?
     private var deleteGate: AsyncGate?
+    private var resolveConflictGate: AsyncGate?
     private var gatedLoadResult: [NoteRecord]?
+    private var nextImmediateLoadOverride: [NoteRecord]?
 
     init(records: [NoteRecord]) {
         self.inner = PreviewNotesClient(records: records)
@@ -271,6 +305,8 @@ private actor SpyNotesClient: NotesClientProtocol {
     func setSaveGate(_ gate: AsyncGate?) { saveGate = gate }
     func setCreateGate(_ gate: AsyncGate?) { createGate = gate }
     func setDeleteGate(_ gate: AsyncGate?) { deleteGate = gate }
+    func setResolveConflictGate(_ gate: AsyncGate?) { resolveConflictGate = gate }
+    func setNextImmediateLoadOverride(_ records: [NoteRecord]?) { nextImmediateLoadOverride = records }
     func setNextLoadGate(_ gate: AsyncGate?, overrideRecords: [NoteRecord]?) {
         self.loadGate = gate
         self.gatedLoadResult = overrideRecords
@@ -280,6 +316,10 @@ private actor SpyNotesClient: NotesClientProtocol {
         if cancelNextLoad {
             cancelNextLoad = false
             throw CancellationError()
+        }
+        if let override = nextImmediateLoadOverride {
+            nextImmediateLoadOverride = nil
+            return override
         }
         if let gate = loadGate {
             let result = gatedLoadResult
@@ -325,7 +365,11 @@ private actor SpyNotesClient: NotesClientProtocol {
         noteId: String, strategy: NoteConflictResolution, localTitle: String,
         localBody: String, localTags: [String], nowMs: UInt64
     ) async throws -> NoteConflictOutcome {
-        try await inner.resolveConflict(
+        if let gate = resolveConflictGate {
+            resolveConflictGate = nil
+            await gate.arriveAndWait()
+        }
+        return try await inner.resolveConflict(
             noteId: noteId, strategy: strategy, localTitle: localTitle, localBody: localBody, localTags: localTags, nowMs: nowMs
         )
     }
@@ -1568,20 +1612,28 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
             )
         )
         await liveVM2.takeControl(ttlMs: 60_000)
+        let sessionId2 = try XCTUnwrap(liveVM2.selectedSession?.sessionId)
         let downGate = AsyncGate()
         await liveClient2.setKeyDownGate(downGate)
         let tapTask = Task { @MainActor in _ = await liveVM2.sendRedactedKeyTap(key: "Shift") }
         await downGate.waitUntilArrived()
         let releaseTask = Task { @MainActor in await liveVM2.releaseControl() }
-        await Task.yield()
+        while !liveVM2.isReleasingControl {
+            await Task.yield()
+        }
+        let rejectedWhileReleasing = await liveVM2.dispatchTap(x: 100, y: 100)
+        XCTAssertNil(rejectedWhileReleasing, "releaseControl must block new input while draining in-flight key-downs")
         await downGate.release()
         await tapTask.value
         await releaseTask.value
-        let events2 = await liveClient2.dispatchedEvents
-        XCTAssertEqual(events2.map(\.action), [
-            .keyPress(key: "Shift", down: true),
-            .keyPress(key: "Shift", down: false),
-        ], "releaseControl must await in-flight key-down and dispatch matching key-up while lease is still active")
+        let timeline2 = await liveClient2.acceptedTimeline
+        XCTAssertEqual(timeline2, [
+            "down:\(sessionId2):Shift",
+            "up:\(sessionId2):Shift",
+            "releaseControl:\(sessionId2)",
+        ], "Accepted timeline must strictly order key-down -> key-up -> lease revocation")
+        let leaseErrors2 = await liveClient2.controlLeaseRequiredErrors
+        XCTAssertEqual(leaseErrors2, 0)
 
         // 2. Notes: truly overlapping create A -> discard -> open new draft B -> complete A -> B never adopts A's ID.
         let notesClient = SpyNotesClient(records: [])
@@ -1645,5 +1697,151 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         XCTAssertNil(deletedWithStaleEpoch, "Stale approval epoch must be rejected even when a newer confirmation is pending")
         let deletedIds = await mediaClient.deletedAssetIds
         XCTAssertTrue(deletedIds.isEmpty)
+    }
+
+    @MainActor
+    func testCancelledReleaseKeyUpStaleConflictRefreshAndConflictTypingPreservation() async throws {
+        // 1. LiveView: cancelling releaseControl()'s first key-up before acceptance must await uncancelled retry BEFORE lease revocation.
+        let clock = Wave7GClock()
+        let liveClient = SpyLiveViewClient()
+        let liveVM = LiveViewViewModel(client: liveClient, nowProvider: { clock.now() })
+        await liveVM.load()
+        await liveVM.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 2, frameWidth: 1440, frameHeight: 900, viewportWidth: 1440, viewportHeight: 900,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        await liveVM.takeControl(ttlMs: 60_000)
+        let sessionId = try XCTUnwrap(liveVM.selectedSession?.sessionId)
+
+        let downGate = AsyncGate()
+        let retryGate = AsyncGate()
+        await liveClient.setKeyDownGate(downGate)
+        await liveClient.setCancelNextKeyUpBeforeAccept(true)
+        await liveClient.setKeyUpRetryGate(retryGate)
+
+        let tapTask = Task { @MainActor in _ = await liveVM.sendRedactedKeyTap(key: "Meta") }
+        await downGate.waitUntilArrived()
+        let releaseTask = Task { @MainActor in await liveVM.releaseControl() }
+        while !liveVM.isReleasingControl {
+            await Task.yield()
+        }
+        let blocked = await liveVM.dispatchTap(x: 50, y: 50)
+        XCTAssertNil(blocked)
+        await downGate.release()
+        await tapTask.value
+
+        // Retry key-up is now gated; lease MUST NOT be revoked yet!
+        await retryGate.waitUntilArrived()
+        let timelineBeforeRetry = await liveClient.acceptedTimeline
+        XCTAssertEqual(timelineBeforeRetry, ["down:\(sessionId):Meta"], "Lease must not be revoked while key-up recovery is in flight")
+        await retryGate.release()
+        await releaseTask.value
+
+        let finalTimeline = await liveClient.acceptedTimeline
+        XCTAssertEqual(finalTimeline, [
+            "down:\(sessionId):Meta",
+            "up:\(sessionId):Meta",
+            "releaseControl:\(sessionId)",
+        ], "Uncancelled key-up retry must complete BEFORE releaseControl revokes the lease")
+        let leaseErrors = await liveClient.controlLeaseRequiredErrors
+        XCTAssertEqual(leaseErrors, 0, "Key-up retry must never fail with controlLeaseRequired")
+        XCTAssertTrue(liveVM.activePressedKeys.isEmpty)
+
+        // 2. Notes: when remote advances v2 -> v3 and conflict refresh returns stale v2 OR CancellationError,
+        //    ViewModel must NEVER register a fabricated v3 conflict with v2 body, and a second Keep Local must stay rejected.
+        let v1 = NoteRecord(
+            noteId: "note-conflict-v3",
+            kind: .note,
+            title: "Original",
+            body: "v1 body",
+            tags: ["ops"],
+            version: 1,
+            updatedAtMs: 1_700_000_000_000
+        )
+        let v2 = NoteRecord(
+            noteId: "note-conflict-v3",
+            kind: .note,
+            title: "Remote v2",
+            body: "v2 body",
+            tags: ["ops"],
+            version: 2,
+            updatedAtMs: 1_700_000_001_000
+        )
+        let v3 = NoteRecord(
+            noteId: "note-conflict-v3",
+            kind: .note,
+            title: "Remote v3 unseen",
+            body: "CRITICAL v3 body",
+            tags: ["ops"],
+            version: 3,
+            updatedAtMs: 1_700_000_002_000
+        )
+        let notesClient = SpyNotesClient(records: [v1])
+        let notesVM = NotesViewModel(client: notesClient)
+        await notesVM.load()
+        notesVM.openNote(v1)
+        notesVM.updateDraft(body: "Local v1 edit")
+        await notesVM.receiveRemoteNote(v2)
+        XCTAssertEqual(notesVM.activeConflict?.remoteVersion, 2)
+
+        // Advance server to v3 behind the UI's back, and make loadCatalog return stale v2!
+        _ = try await notesClient.upsertRemoteNote(v3)
+        await notesClient.setNextImmediateLoadOverride([v2])
+        let staleKeepResult = await notesVM.resolveConflict(.keepLocal)
+        XCTAssertNil(staleKeepResult)
+        XCTAssertEqual(notesVM.activeConflict?.remoteVersion, 2, "Stale v2 reload must NEVER upgrade UI conflict to fabricated v3")
+        XCTAssertEqual(notesVM.activeConflict?.remoteBody, "v2 body")
+
+        // Second Keep Local with CancellationError on refresh must ALSO stay rejected and NEVER overwrite unseen v3!
+        await notesClient.setCancelNextLoad(true)
+        let secondKeepResult = await notesVM.resolveConflict(.keepLocal)
+        XCTAssertNil(secondKeepResult, "Second Keep Local must remain rejected while unseen v3 has not been displayed")
+        let catalogAfterReject = try await notesClient.loadCatalog()
+        let latestServerNote = try XCTUnwrap(catalogAfterReject.first(where: { $0.noteId == "note-conflict-v3" }))
+        XCTAssertEqual(latestServerNote.version, 3)
+        XCTAssertEqual(latestServerNote.body, "CRITICAL v3 body")
+
+        // 3. Notes: typing during in-flight .saveAsCopy or .keepRemote must preserve post-submit edits (never replace & mark clean).
+        // First refresh properly so v3 is displayed and recorded:
+        let refreshAttempt = await notesVM.resolveConflict(.keepLocal)
+        XCTAssertNil(refreshAttempt)
+        XCTAssertEqual(notesVM.activeConflict?.remoteVersion, 3)
+        XCTAssertEqual(notesVM.activeConflict?.remoteBody, "CRITICAL v3 body")
+
+        let copyGate = AsyncGate()
+        await notesClient.setResolveConflictGate(copyGate)
+        let copyTask = Task { @MainActor in await notesVM.resolveConflict(.saveAsCopy) }
+        await copyGate.waitUntilArrived()
+        notesVM.updateDraft(body: "Typed while Save As Copy in flight")
+        await copyGate.release()
+        let copyOutcome = await copyTask.value
+        XCTAssertNotNil(copyOutcome)
+        XCTAssertEqual(notesVM.editorState?.draft.body, "Typed while Save As Copy in flight")
+        XCTAssertEqual(notesVM.editorState?.draft.dirty, true, "Post-submit typing during Save As Copy must remain dirty and preserved")
+
+        // Trigger another conflict and test typing during .keepRemote
+        let v4 = NoteRecord(
+            noteId: "note-conflict-v3",
+            kind: .note,
+            title: "Remote v4",
+            body: "v4 remote body",
+            tags: ["ops"],
+            version: 4,
+            updatedAtMs: 1_700_000_003_000
+        )
+        await notesVM.receiveRemoteNote(v4)
+        XCTAssertEqual(notesVM.activeConflict?.remoteVersion, 4)
+        let keepRemoteGate = AsyncGate()
+        await notesClient.setResolveConflictGate(keepRemoteGate)
+        let keepRemoteTask = Task { @MainActor in await notesVM.resolveConflict(.keepRemote) }
+        await keepRemoteGate.waitUntilArrived()
+        notesVM.updateDraft(body: "Typed while Keep Remote in flight")
+        await keepRemoteGate.release()
+        let keepRemoteOutcome = await keepRemoteTask.value
+        XCTAssertNotNil(keepRemoteOutcome)
+        XCTAssertEqual(notesVM.editorState?.draft.body, "Typed while Keep Remote in flight")
+        XCTAssertEqual(notesVM.editorState?.draft.dirty, true, "Post-submit typing during Keep Remote must remain dirty and preserved")
     }
 }

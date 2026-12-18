@@ -18,6 +18,7 @@ public final class NotesViewModel {
     public private(set) var lastConflictOutcome: NoteConflictOutcome?
     public private(set) var bannerMessage: String?
     public private(set) var isResolvingConflict: Bool = false
+    public private(set) var isResolvingConflictNoteId: String?
     public private(set) var isDeletingNoteId: String?
     public private(set) var pendingDeleteConfirmation: PendingNoteDeleteConfirmation?
     public private(set) var isDiscardDraftPromptPresented: Bool = false
@@ -493,21 +494,28 @@ public final class NotesViewModel {
                     // Fall back to already loaded records if refresh fails.
                 }
                 guard editorState?.editorSessionId == submittedSessionId else { return false }
-                let remote = records.first(where: { $0.noteId == noteId })
-                let resolvedRemoteVersion = max(remote?.version ?? actualVersion, actualVersion)
+                guard let remote = records.first(where: { $0.noteId == noteId }),
+                      remote.version >= actualVersion
+                else {
+                    let message = "Remote note advanced to v\(actualVersion), but the latest remote revision could not be loaded. Refresh before resolving."
+                    editorState?.validationError = message
+                    bannerMessage = message
+                    return false
+                }
                 let liveDraft = editorState?.draft
                 let conflict = NoteConflict(
                     noteId: noteId,
                     baseVersion: expectedVersion,
-                    remoteVersion: resolvedRemoteVersion,
+                    remoteVersion: remote.version,
                     localTitle: liveDraft?.title ?? submittedTitle,
                     localBody: liveDraft?.body ?? submittedBody,
                     localTags: NotesValidation.normalizeTagsLossy(liveDraft?.tags ?? submittedTags),
-                    remoteTitle: remote?.title ?? submittedTitle,
-                    remoteBody: remote?.body ?? "",
-                    remoteTags: remote?.tags ?? []
+                    remoteTitle: remote.title,
+                    remoteBody: remote.body,
+                    remoteTags: remote.tags
                 )
                 await client.recordRemoteConflict(conflict)
+                guard !Task.isCancelled, editorState?.editorSessionId == submittedSessionId else { return false }
                 activeConflict = conflict
                 editorState?.validationError = nil
             case .offline:
@@ -534,9 +542,15 @@ public final class NotesViewModel {
     public func resolveConflict(_ strategy: NoteConflictResolution) async -> NoteConflictOutcome? {
         guard let conflict = activeConflict, !isResolvingConflict else { return nil }
         isResolvingConflict = true
-        defer { isResolvingConflict = false }
+        isResolvingConflictNoteId = conflict.noteId
+        defer {
+            isResolvingConflict = false
+            if isResolvingConflictNoteId == conflict.noteId {
+                isResolvingConflictNoteId = nil
+            }
+        }
 
-        let submittedSessionId = editorState?.editorSessionId
+        let submittedSessionId = editorState?.draft.noteId == conflict.noteId ? editorState?.editorSessionId : nil
         let localTitle: String
         let localBody: String
         let localTags: [String]
@@ -607,6 +621,11 @@ public final class NotesViewModel {
 
             case .keepRemote:
                 if editorStillMatches, let remote = outcome.updatedRecord, let live = editorState {
+                    let liveTags = NotesValidation.normalizeTagsLossy(live.draft.tags)
+                    let sentTags = NotesValidation.normalizeTagsLossy(localTags)
+                    let editedInFlight = live.draft.title != localTitle
+                        || live.draft.body != localBody
+                        || liveTags != sentTags
                     editorState = NotesEditorSheetState(
                         editorSessionId: live.editorSessionId,
                         isNewNote: false,
@@ -614,45 +633,80 @@ public final class NotesViewModel {
                         draft: NoteDraft(
                             noteId: remote.noteId,
                             baseVersion: remote.version,
-                            title: remote.title,
-                            body: remote.body,
-                            tags: remote.tags,
-                            updatedAtMs: remote.updatedAtMs,
-                            dirty: false
+                            title: editedInFlight ? live.draft.title : remote.title,
+                            body: editedInFlight ? live.draft.body : remote.body,
+                            tags: editedInFlight ? live.draft.tags : remote.tags,
+                            updatedAtMs: editedInFlight ? live.draft.updatedAtMs : remote.updatedAtMs,
+                            dirty: editedInFlight
                         ),
-                        mode: live.mode
+                        mode: live.mode,
+                        tagInput: editedInFlight ? live.tagInput : ""
                     )
+                    bannerMessage = editedInFlight
+                        ? "Loaded remote v\(remote.version); your unsaved edits were preserved in the editor."
+                        : "Loaded remote v\(remote.version)."
+                } else {
+                    bannerMessage = "Loaded remote v\(outcome.updatedRecord?.version ?? conflict.remoteVersion)."
                 }
-                bannerMessage = "Loaded remote v\(outcome.updatedRecord?.version ?? conflict.remoteVersion)."
 
             case .saveAsCopy:
                 if editorStillMatches, let copy = outcome.createdCopy, let live = editorState {
-                    editorState = NotesEditorSheetState(
-                        editorSessionId: live.editorSessionId,
-                        isNewNote: false,
-                        kind: copy.kind,
-                        draft: NoteDraft(
-                            noteId: copy.noteId,
-                            baseVersion: copy.version,
-                            title: copy.title,
-                            body: copy.body,
-                            tags: copy.tags,
-                            updatedAtMs: copy.updatedAtMs,
-                            dirty: false
-                        ),
-                        mode: live.mode
-                    )
+                    let liveTags = NotesValidation.normalizeTagsLossy(live.draft.tags)
+                    let sentTags = NotesValidation.normalizeTagsLossy(localTags)
+                    let editedInFlight = live.draft.title != localTitle
+                        || live.draft.body != localBody
+                        || liveTags != sentTags
+                    if editedInFlight {
+                        editorState = NotesEditorSheetState(
+                            editorSessionId: live.editorSessionId,
+                            isNewNote: false,
+                            kind: live.kind,
+                            draft: NoteDraft(
+                                noteId: live.draft.noteId,
+                                baseVersion: live.draft.baseVersion,
+                                title: live.draft.title,
+                                body: live.draft.body,
+                                tags: live.draft.tags,
+                                updatedAtMs: live.draft.updatedAtMs,
+                                dirty: true
+                            ),
+                            mode: live.mode,
+                            tagInput: live.tagInput
+                        )
+                        bannerMessage = "Saved copy \"\(outcome.copyTitle ?? "Copy")\"; your newer unsaved edits remain in the editor."
+                    } else {
+                        editorState = NotesEditorSheetState(
+                            editorSessionId: live.editorSessionId,
+                            isNewNote: false,
+                            kind: copy.kind,
+                            draft: NoteDraft(
+                                noteId: copy.noteId,
+                                baseVersion: copy.version,
+                                title: copy.title,
+                                body: copy.body,
+                                tags: copy.tags,
+                                updatedAtMs: copy.updatedAtMs,
+                                dirty: false
+                            ),
+                            mode: live.mode
+                        )
+                        bannerMessage = "Saved local draft as \"\(outcome.copyTitle ?? "Copy")\"."
+                    }
+                } else {
+                    bannerMessage = "Saved local draft as \"\(outcome.copyTitle ?? "Copy")\"."
                 }
-                bannerMessage = "Saved local draft as \"\(outcome.copyTitle ?? "Copy")\"."
             }
             return outcome
         } catch is CancellationError {
             return nil
         } catch let error as NotesDomainError {
+            var displayError = error.localizedDescription
             if case .revisionConflict(let noteId, _, let actualVersion) = error {
-                // Refresh latest remote revision into the UI and require explicit re-confirmation before overwriting unseen v3+.
+                // Refresh latest remote revision into the UI and require actual v3+ content before registering conflict.
                 let preRefreshEpoch = catalogEpoch
-                if let latestCatalog = try? await client.loadCatalog(), !Task.isCancelled {
+                do {
+                    let latestCatalog = try await client.loadCatalog()
+                    guard !Task.isCancelled else { return nil }
                     if preRefreshEpoch == catalogEpoch {
                         records = latestCatalog
                     } else {
@@ -665,15 +719,22 @@ public final class NotesViewModel {
                             upsertLocalRecord(candidate)
                         }
                     }
+                } catch is CancellationError {
+                    return nil
+                } catch {
+                    // Do not fabricate a conflict claiming actualVersion using stale local records.
                 }
                 let stillSameConflictContext = submittedSessionId == nil
                     ? activeConflict?.noteId == noteId
                     : (editorState?.editorSessionId == submittedSessionId && editorState?.draft.noteId == noteId)
-                if let remote = records.first(where: { $0.noteId == noteId }), stillSameConflictContext {
+                if let remote = records.first(where: { $0.noteId == noteId }),
+                   remote.version >= actualVersion,
+                   stillSameConflictContext
+                {
                     let refreshedConflict = NoteConflict(
                         noteId: noteId,
                         baseVersion: conflict.baseVersion,
-                        remoteVersion: max(remote.version, actualVersion),
+                        remoteVersion: remote.version,
                         localTitle: localTitle,
                         localBody: localBody,
                         localTags: NotesValidation.normalizeTagsLossy(localTags),
@@ -688,14 +749,16 @@ public final class NotesViewModel {
                     if stillMatchesAfterRecord {
                         activeConflict = refreshedConflict
                     }
+                } else {
+                    displayError = "Remote note advanced to v\(actualVersion), but the latest remote revision could not be loaded. Refresh before resolving."
                 }
             } else if case .offline = error {
                 loadState = .offline(error.localizedDescription)
             }
             if submittedSessionId == nil || editorState?.editorSessionId == submittedSessionId {
-                editorState?.validationError = error.localizedDescription
+                editorState?.validationError = displayError
             }
-            bannerMessage = error.localizedDescription
+            bannerMessage = displayError
             return nil
         } catch {
             if submittedSessionId == nil || editorState?.editorSessionId == submittedSessionId {

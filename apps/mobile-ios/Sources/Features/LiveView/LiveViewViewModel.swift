@@ -27,8 +27,15 @@ public final class LiveViewViewModel {
     private var inFlightKeyDownCountsBySession: [String: [String: Int]] = [:]
     /// Continuations awaiting in-flight key-downs to settle before revoking a session's control lease.
     private var inFlightKeyDownWaitersBySession: [String: [CheckedContinuation<Void, Never>]] = [:]
-    /// Sessions currently draining in-flight key-downs and releasing their control lease (blocks new input during handoff).
-    private var releasingControlSessionIds: Set<String> = []
+    /// Reference-counted `releaseControl()` operations per session (blocks new input during handoff).
+    private var releasingControlCountBySession: [String: Int] = [:]
+    /// Active uncancelled key-up recovery task per session so lease revocation always awaits key-up completion.
+    private var keyUpRecoveryTaskBySession: [String: Task<Void, Never>] = [:]
+    /// True while the currently selected session is draining in-flight keys and releasing its control lease.
+    public var isReleasingControl: Bool {
+        guard let sessionId = selectedSession?.sessionId else { return false }
+        return (releasingControlCountBySession[sessionId] ?? 0) > 0
+    }
     /// Per-session switch epoch incremented when switching away so in-flight key-downs send key-up after completing.
     private var sessionSwitchEpochBySession: [String: UInt64] = [:]
     public var activePressedKeys: Set<String> {
@@ -225,8 +232,15 @@ public final class LiveViewViewModel {
         let startEpoch = sessionMutationEpoch[sessionId, default: 0]
         lastError = nil
 
-        releasingControlSessionIds.insert(sessionId)
-        defer { releasingControlSessionIds.remove(sessionId) }
+        releasingControlCountBySession[sessionId, default: 0] += 1
+        defer {
+            let next = (releasingControlCountBySession[sessionId] ?? 1) - 1
+            if next <= 0 {
+                releasingControlCountBySession.removeValue(forKey: sessionId)
+            } else {
+                releasingControlCountBySession[sessionId] = next
+            }
+        }
 
         // Wait for any accepted/in-flight key-downs on this session to settle BEFORE sending key-ups and revoking the lease.
         sessionSwitchEpochBySession[sessionId, default: 0] &+= 1
@@ -235,9 +249,13 @@ public final class LiveViewViewModel {
               !isSessionEmergencyStopped(sessionId)
         else { return }
 
-        // Release any locally tracked held keys before releasing the control lease so remote keys never stick.
+        // Release any locally tracked held keys (awaiting uncancelled recovery if cancelled) BEFORE revoking the control lease.
         await releaseHeldKeysIfNeeded(sessionId: sessionId)
-        guard sessionMutationEpoch[sessionId, default: 0] == startEpoch,
+        if let pendingRecovery = keyUpRecoveryTaskBySession[sessionId] {
+            await pendingRecovery.value
+        }
+        guard !Task.isCancelled,
+              sessionMutationEpoch[sessionId, default: 0] == startEpoch,
               !isSessionEmergencyStopped(sessionId)
         else { return }
 
@@ -683,6 +701,59 @@ public final class LiveViewViewModel {
         }
     }
 
+    private func releaseHeldKeysUncancelled(sessionId: String) async {
+        if let existing = keyUpRecoveryTaskBySession[sessionId] {
+            await existing.value
+            return
+        }
+        let recoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.keyUpRecoveryTaskBySession.removeValue(forKey: sessionId) }
+            while let counts = self.heldKeyCountsBySession[sessionId],
+                  !counts.isEmpty,
+                  !self.isSessionEmergencyStopped(sessionId)
+            {
+                var progressed = false
+                for (key, count) in counts.sorted(by: { $0.key < $1.key }) where count > 0 {
+                    for _ in 0..<count {
+                        if self.isSessionEmergencyStopped(sessionId) {
+                            self.heldKeyCountsBySession[sessionId]?.removeAll()
+                            return
+                        }
+                        do {
+                            _ = try await self.client.dispatchInput(
+                                sessionId: sessionId,
+                                action: .keyPress(key: key, down: false),
+                                nowMs: self.nowProvider()
+                            )
+                            self.decrementKeyCount(&self.heldKeyCountsBySession, sessionId: sessionId, key: key)
+                            progressed = true
+                        } catch is CancellationError {
+                            // Uncancelled recovery task should not fail with CancellationError; stop looping if client forces it.
+                            return
+                        } catch let error as LiveViewDomainError {
+                            switch error {
+                            case .sessionInactive, .sessionNotFound, .accessModeDenied, .leaseExpired, .controlLeaseRequired:
+                                self.decrementKeyCount(&self.heldKeyCountsBySession, sessionId: sessionId, key: key)
+                                progressed = true
+                                if case .leaseExpired = error { return }
+                            default:
+                                self.handleDomainError(error, updateLoadState: false)
+                                return
+                            }
+                        } catch {
+                            self.feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
+                            return
+                        }
+                    }
+                }
+                if !progressed { return }
+            }
+        }
+        keyUpRecoveryTaskBySession[sessionId] = recoveryTask
+        await recoveryTask.value
+    }
+
     private func releaseHeldKeysIfNeeded(sessionId: String) async {
         // Bump switch epoch so any in-flight key-down sends its own key-up after finishing.
         sessionSwitchEpochBySession[sessionId, default: 0] &+= 1
@@ -701,7 +772,8 @@ public final class LiveViewViewModel {
                     )
                     decrementKeyCount(&heldKeyCountsBySession, sessionId: sessionId, key: key)
                 } catch is CancellationError {
-                    releaseHeldSessionKeysBestEffort(sessionId: sessionId)
+                    // Await uncancelled key-up recovery BEFORE returning so lease revocation can never outrun key-up.
+                    await releaseHeldKeysUncancelled(sessionId: sessionId)
                     return
                 } catch let error as LiveViewDomainError {
                     decrementKeyCount(&heldKeyCountsBySession, sessionId: sessionId, key: key)
@@ -722,7 +794,7 @@ public final class LiveViewViewModel {
             handleDomainError(.accessModeDenied(sessionId: sessionId, mode: .off), updateLoadState: false)
             return nil
         }
-        if releasingControlSessionIds.contains(sessionId) {
+        if (releasingControlCountBySession[sessionId] ?? 0) > 0 {
             handleDomainError(.controlLeaseRequired(sessionId: sessionId, holder: .none), updateLoadState: false)
             return nil
         }

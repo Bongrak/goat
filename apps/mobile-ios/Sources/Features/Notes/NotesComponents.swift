@@ -282,7 +282,10 @@ public struct NoteEditorPaneView: View {
 
                         if state.mode == .write {
                             writeEditorSection(state: state)
-                                .disabled(viewModel.isDeletingNoteId == state.draft.noteId)
+                                .disabled(
+                                    viewModel.isDeletingNoteId == state.draft.noteId
+                                    || viewModel.isResolvingConflictNoteId == state.draft.noteId
+                                )
                         } else {
                             previewSection(state: state)
                         }
