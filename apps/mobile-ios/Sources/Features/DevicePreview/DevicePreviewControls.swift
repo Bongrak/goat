@@ -51,20 +51,20 @@ struct DevicePreviewOptionsMenu: View {
     var body: some View {
         Menu {
             if viewModel.previews.count > 1 {
-                Section("Devices") {
+                // System inline picker: the chosen device gets the menu checkmark, name over subtitle.
+                Picker("Devices", selection: Binding(
+                    get: { viewModel.selectedPreview?.key ?? "" },
+                    set: { viewModel.select($0) }
+                )) {
                     ForEach(viewModel.previews) { device in
-                        Button {
-                            viewModel.select(device.key)
-                        } label: {
-                            if device.key == viewModel.selectedPreview?.key {
-                                Label(device.name, systemImage: "checkmark")
-                            } else {
-                                Text(device.name)
-                            }
+                        VStack(alignment: .leading) {
+                            Text(device.name)
                             if !device.description.isEmpty { Text(device.description) }
                         }
+                        .tag(device.key)
                     }
                 }
+                .pickerStyle(.inline)
             }
             ForEach(viewModel.snapshot?.retryableHosts ?? []) { host in
                 Button("Retry \(host.label)", systemImage: "arrow.clockwise") {
@@ -119,7 +119,7 @@ struct DevicePreviewFloatingBarStyle: ViewModifier {
     @Environment(\.devicePreviewPrefersFrostedBar) private var prefersFrosted
 
     /// Card tint over the frosted material. Tested: token ink keeps 4.5:1 and icons 3:1 over black and white pictures.
-    static let frostedTintOpacity: Double = 0.62
+    static let frostedTintOpacity: Double = 0.75
 
     init() {}
 
