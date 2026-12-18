@@ -164,6 +164,7 @@ private fun ReviewBlock(
     val hostReady = mesh || (web != null && state.selectedHostId != null && web.computers.any { it.environmentId == state.selectedHostId })
     val approveEnabled = state.phase == QrApprovalPhase.REVIEW && detailsReady && !expired && codeReady && hostReady
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+        // QrApprovalSheet.tsx:751-777
         TextButton(
             onClick = onClose,
             enabled = state.phase != QrApprovalPhase.SIGNING,
@@ -315,6 +316,7 @@ private fun CodeField(mesh: Boolean, code: String, onCodeChange: (String) -> Uni
     val colors = GoatTheme.colors
     val label = if (mesh) "6-digit verification code" else "2-digit number match"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // QrApprovalSheet.tsx:661-662 and 692
         Text(
             if (mesh) "Enter 6-digit code from the new computer" else "Enter 2-digit number shown in the browser",
             color = colors.foreground,
@@ -410,6 +412,7 @@ private fun ShareRow(
             Text(attachment.name, color = colors.foregroundMuted, style = MaterialTheme.typography.bodySmall)
         }
         if (share.warnings.isNotEmpty()) {
+            // NewTaskDraftScreen.tsx:612
             Text("Some shared content was skipped", color = colors.foreground, style = MaterialTheme.typography.bodySmall)
             share.warnings.forEach { warning ->
                 Text(warning, color = colors.foregroundMuted, style = MaterialTheme.typography.bodySmall)
@@ -420,12 +423,14 @@ private fun ShareRow(
                 onClick = { onAddToDraft(share) },
                 modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "New thread" },
             ) {
+                // NewTaskDraftScreen.tsx:1173
                 Text("New thread", color = colors.foreground, style = MaterialTheme.typography.labelMedium)
             }
             TextButton(
                 onClick = { onDismiss(share.id) },
                 modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Dismiss" },
             ) {
+                // IncomingShareProvider.tsx:110
                 Text("Dismiss", color = colors.foregroundMuted, style = MaterialTheme.typography.labelMedium)
             }
         }

@@ -40,6 +40,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -55,6 +57,8 @@ import si.goat.mobile.ui.theme.GoatTokens
  * Inline review. ReviewCommentComposerSheet.tsx:148-388 and useReviewCommentSelectionController.ts:69-132.
  * Line numbers follow getReviewUnifiedLineNumber (reviewCommentSelection.ts:181-183):
  * newLineNumber ?: oldLineNumber. Add Comment is a Material 3 sheet; system back dismisses it.
+ * Add and delete rows use the diff surfaces (reviewDiffRendering.tsx:22-26). Word-diff ranges stay
+ * on top of that tint (reviewDiffRendering.tsx:35-40, highlightReviewSelectedLines.ts:68-80).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -173,10 +177,15 @@ private fun ReviewLineRow(
         ReviewChange.DELETE -> colors.diffRemoveForeground
         ReviewChange.CONTEXT -> colors.foreground
     }
-    val highlight = when (line.change) {
+    val rowSurface = when (line.change) {
         ReviewChange.ADD -> colors.diffAddSurface
         ReviewChange.DELETE -> colors.diffRemoveSurface
         ReviewChange.CONTEXT -> colors.screen
+    }
+    val wordHighlight = when (line.change) {
+        ReviewChange.ADD -> colors.diffAddForeground.copy(alpha = 0.28f)
+        ReviewChange.DELETE -> colors.diffRemoveForeground.copy(alpha = 0.28f)
+        ReviewChange.CONTEXT -> colors.foreground.copy(alpha = 0.28f)
     }
     val ranges = wordRanges(file, line)
     val content = buildAnnotatedString {
@@ -189,7 +198,7 @@ private fun ReviewLineRow(
                 val end = (range.last + 1).coerceIn(start, line.content.length)
                 if (start > cursor) append(line.content.substring(cursor, start))
                 if (end > start) {
-                    withStyle(SpanStyle(color = ink, background = highlight, textDecoration = TextDecoration.None)) {
+                    withStyle(SpanStyle(color = ink, background = wordHighlight, textDecoration = TextDecoration.None)) {
                         append(line.content.substring(start, end))
                     }
                 }
@@ -204,7 +213,15 @@ private fun ReviewLineRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .background(if (selected) colors.secondarySurface else colors.screen)
+            .background(rowSurface)
+            .drawBehind {
+                if (!selected) return@drawBehind
+                // Marker sits on the tint. A full gray fill was hiding the add and delete surfaces.
+                drawRect(
+                    color = colors.foreground,
+                    size = Size(4.dp.toPx(), size.height),
+                )
+            }
             .combinedClickable(
                 interactionSource = interaction,
                 indication = ripple(),

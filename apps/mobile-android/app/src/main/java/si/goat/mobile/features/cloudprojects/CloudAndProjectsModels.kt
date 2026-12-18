@@ -162,7 +162,7 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
 
     override suspend fun requestMachineApproval(nodeId: String): Result<CloudAccountSnapshot> {
         val machine = account.account?.machines?.firstOrNull { it.nodeId == nodeId }
-            ?: return Result.failure(IllegalStateException("That machine is not on this account."))
+            ?: return Result.failure(IllegalStateException())
         account = account.copy(
             status = CloudAccountStatus.AWAITING_APPROVAL,
             pendingApproval = PendingMachineApproval(machine.nodeId, machine.name, "123456"),
@@ -194,7 +194,8 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
     }
 
     override suspend fun deleteProject(projectId: String, force: Boolean): Result<Unit> {
-        if (!force) return Result.failure(IllegalStateException("Project removal requires force."))
+        // RN shows the server error, or "An error occurred." (SettingsProjectOverviewRouteScreen.tsx:278).
+        if (!force) return Result.failure(IllegalStateException())
         var removed = false
         val next = mutableListOf<ProjectGroup>()
         for (group in groups) {
@@ -202,7 +203,7 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
             if (members.size != group.members.size) removed = true
             if (members.isNotEmpty()) next += group.copy(members = members)
         }
-        if (!removed) return Result.failure(IllegalStateException("Project was not found."))
+        if (!removed) return Result.failure(IllegalStateException())
         groups.clear()
         groups += next
         return Result.success(Unit)

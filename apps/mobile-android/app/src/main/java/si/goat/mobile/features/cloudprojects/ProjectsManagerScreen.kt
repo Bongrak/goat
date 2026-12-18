@@ -126,16 +126,19 @@ private fun ProjectGroupCard(
     ) {
         Column {
             Text(group.name, color = colors.foreground, style = MaterialTheme.typography.titleMedium)
+            // SettingsProjectOverviewRouteScreen.tsx:342-344
             Text(
                 if (group.members.size == 1) "1 checkout" else group.members.size.toString() + " checkouts",
                 color = colors.foregroundMuted,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        // SettingsProjectOverviewRouteScreen.tsx:400
         Text("Checkouts", color = colors.foreground, style = MaterialTheme.typography.bodyMedium)
         group.members.forEach { member ->
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
+                    // SettingsProjectOverviewRouteScreen.tsx:416
                     member.environmentLabel ?: "Environment",
                     color = colors.foreground,
                     style = MaterialTheme.typography.bodyMedium,
@@ -157,6 +160,7 @@ private fun ProjectGroupCard(
                 }
             }
         }
+        // SettingsProjectOverviewRouteScreen.tsx:454
         Text("Danger", color = colors.foreground, style = MaterialTheme.typography.bodyMedium)
         Column {
             TextButton(

@@ -67,6 +67,7 @@ fun DecisionHistoryScreen(
                 label = DecisionHistoryFormat.toggleLabel(history.includeClosed),
                 onClick = { viewModel.setIncludeClosed(!history.includeClosed) },
             )
+            // SettingsDecisionInboxRouteScreen.tsx:140
             HistoryButton(label = "Refresh", onClick = viewModel::refreshHistory, enabled = !history.loading)
             if (history.loading && history.items.isEmpty()) {
                 Text("Loading decisions\u2026", fontSize = 14.sp, color = colors.foregroundMuted)

@@ -143,6 +143,7 @@ object ComposerTriggerMenuLogic {
                 .map { it.seed }
         }
         if (shown.isEmpty()) return emptyList()
+        // ComposerCommandPopover.tsx:195
         return listOf(TriggerMenuSection("Commands", shown.map { it.toRow() }))
     }
 

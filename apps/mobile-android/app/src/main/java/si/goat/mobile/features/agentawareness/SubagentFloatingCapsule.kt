@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -111,8 +112,8 @@ fun SubagentFloatingCapsule(
             }
             if (stopAction != null) {
                 val enabled = stopAction.enabled
-                Text(
-                    text = stopAction.label,
+                // Min size lives on the box. Text alone top-aligns inside a 48dp target.
+                Box(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -135,11 +136,16 @@ fun SubagentFloatingCapsule(
                             contentDescription = stopAction.accessibilityLabel
                         }
                         .padding(horizontal = 16.dp),
-                    color = colors.foreground,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stopAction.label,
+                        color = colors.foreground,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

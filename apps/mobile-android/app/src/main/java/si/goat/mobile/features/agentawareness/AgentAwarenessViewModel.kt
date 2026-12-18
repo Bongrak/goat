@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+// ComposerCommandPopover.tsx:194
 private const val PULL_REQUEST_SECTION = "Pull requests"
 
 /**
