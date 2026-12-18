@@ -1,5 +1,6 @@
 package si.goat.mobile.ui.features.inbox
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -9,9 +10,12 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import si.goat.mobile.core.CoreActionResult
+import si.goat.mobile.core.CoreConnectionState
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.InboxBucket
 import si.goat.mobile.core.InboxItem
+import si.goat.mobile.core.InboxItemKind
+import si.goat.mobile.core.WorkspaceSnapshot
 
 class InboxViewModel(
     private val coreClient: GoatCoreClient,
@@ -24,6 +28,11 @@ class InboxViewModel(
         val isMarkingAllRead: Boolean = false,
         val draftAnswers: Map<String, String> = emptyMap(),
         val feedbackMessage: String? = null,
+    )
+
+    private data class ApprovalScopeKey(
+        val environmentId: String,
+        val activeEnvironmentName: String?,
     )
 
     private val local = MutableStateFlow(LocalInboxState())
@@ -71,91 +80,132 @@ class InboxViewModel(
     }
 
     /**
-     * Resolves an approval decision using full [InboxItem] metadata.
+     * Resolves an approval/decision item using full [InboxItem] metadata.
      *
-     * Security invariants (Audit-N1 P0-5, mirroring iOS `InboxViewModel.swift:50-82`):
+     * Security invariants (Audit-N1 P0-5 + C-Gate R1 P0/P1, mirroring iOS `InboxViewModel.swift:50-82`
+     * and GOAT 1 `useDecisionInbox.ts`):
      * - Enforces an atomic `inFlightItemIds` double-tap guard per item.
-     * - Protected approvals (`approve == true && item.requiresBiometricProtection()`) require
-     *   verified biometric authorization via [biometricAuthorizer] (fail-closed by default).
-     * - After biometric verification, refreshes and revalidates live `workspace.inboxItems` so a
-     *   concurrent denial, mutation, or removal cannot be overwritten with Approved.
+     * - NEVER trusts caller-supplied metadata alone: verifies the live item in `workspace.inboxItems`
+     *   matches [item], is actionable, and has a valid approval/decision kind BEFORE deciding auth.
+     * - For `approve == true`, requires a settled, non-offline `Connected` scope both before and
+     *   after biometric authorization (rejecting `AuthExpired`, `Error`, `Disconnected`, offline,
+     *   loading, or active environment switches).
+     * - Protected approvals (`livePre.requiresBiometricProtection()`) require verified biometric
+     *   authorization via [biometricAuthorizer] (fail-closed by default) and live `refreshWorkspace()`
+     *   + `inboxItems` equality revalidation before dispatch.
      */
     fun respondApproval(item: InboxItem, approve: Boolean) {
         performItemAction(item.id) {
-            if (!item.requiresAction) {
-                local.update { it.copy(feedbackMessage = "Inbox item already resolved.") }
+            val preSnapshot = coreClient.workspace.value
+            val livePre = preSnapshot.inboxItems.find { it.id == item.id }
+            if (livePre == null || livePre != item || !livePre.requiresAction) {
+                local.update {
+                    it.copy(
+                        feedbackMessage = "Decision ${item.id} changed or was already resolved before action started.",
+                    )
+                }
+                return@performItemAction
+            }
+            if (livePre.kind != InboxItemKind.APPROVAL && livePre.kind != InboxItemKind.DECISION) {
+                local.update {
+                    it.copy(feedbackMessage = "Inbox item ${item.id} is not an approval or decision.")
+                }
                 return@performItemAction
             }
 
-            if (approve && item.requiresBiometricProtection()) {
-                val authOutcome = biometricAuthorizer.authorizeApproval(
-                    reason = "Authenticate to approve: ${item.title}",
-                )
-                when (authOutcome) {
-                    InboxBiometricOutcome.Authorized -> Unit
-                    InboxBiometricOutcome.Cancelled -> {
-                        local.update { it.copy(feedbackMessage = "Biometric approval cancelled.") }
-                        return@performItemAction
-                    }
-                    is InboxBiometricOutcome.Denied -> {
-                        local.update { it.copy(feedbackMessage = authOutcome.detail) }
-                        return@performItemAction
-                    }
-                    is InboxBiometricOutcome.Unavailable -> {
-                        local.update { it.copy(feedbackMessage = authOutcome.detail) }
-                        return@performItemAction
-                    }
-                }
-
-                // Revalidate against live workspace snapshot after biometric prompt so a
-                // concurrent denial, edit, or resolution cannot be overwritten with Approved.
-                when (val refreshResult = coreClient.refreshWorkspace()) {
-                    CoreActionResult.Accepted -> Unit
-                    is CoreActionResult.QueuedOffline -> {
-                        local.update {
-                            it.copy(
-                                feedbackMessage = "Unable to verify live decision state before approval: ${refreshResult.message}",
-                            )
-                        }
-                        return@performItemAction
-                    }
-                    is CoreActionResult.Unavailable -> {
-                        local.update {
-                            it.copy(
-                                feedbackMessage = "Unable to verify live decision state before approval: ${refreshResult.reason}",
-                            )
-                        }
-                        return@performItemAction
-                    }
-                    is CoreActionResult.Rejected -> {
-                        local.update {
-                            it.copy(
-                                feedbackMessage = "Unable to verify live decision state before approval: ${refreshResult.message}",
-                            )
-                        }
-                        return@performItemAction
-                    }
-                }
-
-                val latest = coreClient.workspace.value.inboxItems.find { it.id == item.id }
-                if (latest == null || latest != item || !latest.requiresAction) {
+            if (approve) {
+                val preScope = preSnapshot.settledConnectedApprovalScope()
+                if (preScope == null) {
                     local.update {
                         it.copy(
-                            feedbackMessage = "Decision ${item.id} changed or was already resolved before approval completed.",
+                            feedbackMessage = "Cannot approve while disconnected, syncing, or session expired.",
                         )
                     }
                     return@performItemAction
                 }
+
+                if (livePre.requiresBiometricProtection()) {
+                    val authOutcome = biometricAuthorizer.authorizeApproval(
+                        reason = "Authenticate to approve: ${livePre.title}",
+                    )
+                    when (authOutcome) {
+                        InboxBiometricOutcome.Authorized -> Unit
+                        InboxBiometricOutcome.Cancelled -> {
+                            local.update { it.copy(feedbackMessage = "Biometric approval cancelled.") }
+                            return@performItemAction
+                        }
+                        is InboxBiometricOutcome.Denied -> {
+                            local.update { it.copy(feedbackMessage = authOutcome.detail) }
+                            return@performItemAction
+                        }
+                        is InboxBiometricOutcome.Unavailable -> {
+                            local.update { it.copy(feedbackMessage = authOutcome.detail) }
+                            return@performItemAction
+                        }
+                    }
+
+                    // Revalidate live workspace snapshot, connected host scope, and item identity
+                    // after biometric prompt so concurrent denial, mutation, AuthExpired, or host
+                    // switch cannot be overwritten with Approved.
+                    when (val refreshResult = coreClient.refreshWorkspace()) {
+                        CoreActionResult.Accepted -> Unit
+                        is CoreActionResult.QueuedOffline -> {
+                            local.update {
+                                it.copy(
+                                    feedbackMessage = "Unable to verify live decision state before approval: ${refreshResult.message}",
+                                )
+                            }
+                            return@performItemAction
+                        }
+                        is CoreActionResult.Unavailable -> {
+                            local.update {
+                                it.copy(
+                                    feedbackMessage = "Unable to verify live decision state before approval: ${refreshResult.reason}",
+                                )
+                            }
+                            return@performItemAction
+                        }
+                        is CoreActionResult.Rejected -> {
+                            local.update {
+                                it.copy(
+                                    feedbackMessage = "Unable to verify live decision state before approval: ${refreshResult.message}",
+                                )
+                            }
+                            return@performItemAction
+                        }
+                    }
+
+                    val postSnapshot = coreClient.workspace.value
+                    val postScope = postSnapshot.settledConnectedApprovalScope()
+                    if (postScope == null || postScope != preScope) {
+                        local.update {
+                            it.copy(
+                                feedbackMessage = "Connection or active environment changed before approval completed. Reconnect and retry.",
+                            )
+                        }
+                        return@performItemAction
+                    }
+
+                    val latest = postSnapshot.inboxItems.find { it.id == livePre.id }
+                    if (latest == null || latest != livePre || !latest.requiresAction) {
+                        local.update {
+                            it.copy(
+                                feedbackMessage = "Decision ${livePre.id} changed or was already resolved before approval completed.",
+                            )
+                        }
+                        return@performItemAction
+                    }
+                }
             }
 
-            handleResult(coreClient.respondToInboxItem(item.id, approve))
+            handleResult(coreClient.respondToInboxItem(livePre.id, approve))
         }
     }
 
     /**
      * Convenience overload that resolves the live [InboxItem] from [coreClient.workspace] and
-     * delegates to [respondApproval] so bare-ID callers still enforce full biometric + live
-     * revalidation invariants.
+     * delegates to [respondApproval] so bare-ID callers enforce the exact same live-metadata,
+     * biometric, connected-scope, and snapshot revalidation invariants.
      */
     fun respondApproval(itemId: String, approve: Boolean) {
         val snapshotItem = coreClient.workspace.value.inboxItems.find { it.id == itemId }
@@ -218,6 +268,10 @@ class InboxViewModel(
         scope.launch {
             try {
                 handleResult(coreClient.markAllInboxRead())
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                local.update { it.copy(feedbackMessage = safeErrorMessage(t, "Unable to mark all items read.")) }
             } finally {
                 synchronized(inFlightLock) {
                     local.update { it.copy(isMarkingAllRead = false) }
@@ -228,7 +282,13 @@ class InboxViewModel(
 
     fun refresh() {
         scope.launch {
-            handleResult(coreClient.refreshWorkspace())
+            try {
+                handleResult(coreClient.refreshWorkspace())
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                local.update { it.copy(feedbackMessage = safeErrorMessage(t, "Unable to refresh inbox.")) }
+            }
         }
     }
 
@@ -255,6 +315,12 @@ class InboxViewModel(
         scope.launch {
             try {
                 operation()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                local.update {
+                    it.copy(feedbackMessage = safeErrorMessage(t, "Action failed unexpectedly. Please retry."))
+                }
             } finally {
                 synchronized(inFlightLock) {
                     local.update { current ->
@@ -264,6 +330,18 @@ class InboxViewModel(
             }
         }
     }
+
+    private fun WorkspaceSnapshot.settledConnectedApprovalScope(): ApprovalScopeKey? {
+        if (isOffline || isLoading) return null
+        val connected = connectionState as? CoreConnectionState.Connected ?: return null
+        return ApprovalScopeKey(
+            environmentId = connected.environmentId,
+            activeEnvironmentName = activeEnvironmentName,
+        )
+    }
+
+    private fun safeErrorMessage(error: Throwable, fallback: String): String =
+        error.message?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
 
     private fun handleResult(result: CoreActionResult) {
         when (result) {

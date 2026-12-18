@@ -23,15 +23,19 @@ import si.goat.mobile.core.LibrarySectionId
 import si.goat.mobile.core.PreviewGoatCoreClient
 import si.goat.mobile.ui.features.bots.botScheduleOutcomePresentation
 import si.goat.mobile.ui.features.bots.botStatusPresentation
+import si.goat.mobile.ui.features.bots.formatBotStatusSubtitle
 import si.goat.mobile.ui.features.inbox.InboxBiometricAuthorizer
 import si.goat.mobile.ui.features.inbox.InboxBiometricOutcome
 import si.goat.mobile.ui.features.inbox.InboxViewModel
 import si.goat.mobile.ui.features.inbox.inboxKindBadgeSpec
 import si.goat.mobile.ui.features.inbox.requiresBiometricProtection
+import si.goat.mobile.ui.features.inbox.resolveInboxConnectionBanner
 import si.goat.mobile.ui.features.inbox.resolveInboxEmptyPresentation
 import si.goat.mobile.ui.features.library.LibraryViewModel
 import si.goat.mobile.ui.features.threads.ThreadGroupingMode
+import si.goat.mobile.ui.features.threads.ThreadStatusFilter
 import si.goat.mobile.ui.features.threads.ThreadsViewModel
+import si.goat.mobile.ui.features.threads.resolveThreadsConnectionBanner
 import si.goat.mobile.ui.features.threads.resolveThreadsEmptyPresentation
 import si.goat.mobile.ui.theme.GoatTokens
 import si.goat.mobile.ui.workspace.WorkspaceHeaderActionKind
@@ -230,6 +234,94 @@ class Wave7CCoreTabsQualityTest {
             assertTrue("P0-5: InboxItemCard must disable controls while in flight", componentsSrc.contains("isInFlight") && componentsSrc.contains("enabled = !isInFlight"))
         }
 
+    @Test
+    fun p0_5_cgate_staleUnprotectedMetadataCannotBypassBiometricAuth() =
+        runTest(UnconfinedTestDispatcher()) {
+            val client = PreviewGoatCoreClient()
+            val liveProtected = client.workspace.value.inboxItems.first { it.id == "appr-release-1" }
+            val spoofedUnprotected = liveProtected.copy(
+                kind = InboxItemKind.DECISION,
+                commandPreview = null,
+            )
+            assertFalse("spoofed metadata looks unprotected", spoofedUnprotected.requiresBiometricProtection())
+
+            // Default fail-closed authorizer MUST reject stale/spoofed metadata for a live protected approval.
+            val vm = InboxViewModel(coreClient = client, scope = backgroundScope)
+            vm.respondApproval(spoofedUnprotected, approve = true)
+
+            assertEquals(2, client.workspace.value.needsYouCount)
+            assertNull(client.workspace.value.inboxItems.first { it.id == "appr-release-1" }.resolvedLabel)
+            assertNotNull(vm.uiState.value.feedbackMessage)
+
+            // Non-approval/decision item kind (e.g., QUESTION) is rejected cleanly.
+            val question = client.workspace.value.inboxItems.first { it.id == "ask-privacy-1" }
+            vm.respondApproval(question, approve = true)
+            assertEquals(2, client.workspace.value.needsYouCount)
+            assertTrue(vm.uiState.value.feedbackMessage.orEmpty().contains("not an approval"))
+        }
+
+    @Test
+    fun p0_5_cgate_authExpiredHostSwitchAndAuthorizerExceptionFailClosedSafely() =
+        runTest(UnconfinedTestDispatcher()) {
+            // 1. AuthExpired during biometric prompt blocks approval.
+            val authExpiredClient = PreviewGoatCoreClient()
+            val item1 = authExpiredClient.workspace.value.inboxItems.first { it.id == "appr-release-1" }
+            val gate1 = CompletableDeferred<InboxBiometricOutcome>()
+            val vm1 = InboxViewModel(
+                coreClient = authExpiredClient,
+                scope = backgroundScope,
+                biometricAuthorizer = InboxBiometricAuthorizer { gate1.await() },
+            )
+            vm1.respondApproval(item1, approve = true)
+            authExpiredClient.simulateConnectionState(
+                CoreConnectionState.AuthExpired("Mac Studio (Office)", "Session expired"),
+            )
+            gate1.complete(InboxBiometricOutcome.Authorized)
+            assertFalse("appr-release-1" in vm1.uiState.value.inFlightItemIds)
+            assertNull(authExpiredClient.workspace.value.inboxItems.first { it.id == "appr-release-1" }.resolvedLabel)
+            assertTrue(vm1.uiState.value.feedbackMessage.orEmpty().contains("Connection or active environment changed"))
+
+            // 2. Active environment/host switch during biometric prompt blocks approval.
+            val hostSwitchClient = PreviewGoatCoreClient()
+            val item2 = hostSwitchClient.workspace.value.inboxItems.first { it.id == "appr-release-1" }
+            val gate2 = CompletableDeferred<InboxBiometricOutcome>()
+            val vm2 = InboxViewModel(
+                coreClient = hostSwitchClient,
+                scope = backgroundScope,
+                biometricAuthorizer = InboxBiometricAuthorizer { gate2.await() },
+            )
+            vm2.respondApproval(item2, approve = true)
+            hostSwitchClient.switchActiveHost("host-cc03-ts")
+            gate2.complete(InboxBiometricOutcome.Authorized)
+            assertFalse("appr-release-1" in vm2.uiState.value.inFlightItemIds)
+            assertNull(hostSwitchClient.workspace.value.inboxItems.first { it.id == "appr-release-1" }.resolvedLabel)
+            assertTrue(vm2.uiState.value.feedbackMessage.orEmpty().contains("Connection or active environment changed"))
+
+            // 3. Uncaught authorizer exception is caught cleanly, sets safe feedback, and clears inFlightItemIds.
+            val throwingClient = PreviewGoatCoreClient()
+            val item3 = throwingClient.workspace.value.inboxItems.first { it.id == "appr-release-1" }
+            val vm3 = InboxViewModel(
+                coreClient = throwingClient,
+                scope = backgroundScope,
+                biometricAuthorizer = InboxBiometricAuthorizer {
+                    throw IllegalStateException("Biometric hardware error")
+                },
+            )
+            vm3.respondApproval(item3, approve = true)
+            assertFalse("appr-release-1" in vm3.uiState.value.inFlightItemIds)
+            assertNull(throwingClient.workspace.value.inboxItems.first { it.id == "appr-release-1" }.resolvedLabel)
+            assertEquals("Biometric hardware error", vm3.uiState.value.feedbackMessage)
+
+            // 4. Refresh exception is also caught safely with feedback.
+            val throwingRefreshClient = ThrowingRefreshCoreClient(PreviewGoatCoreClient())
+            val vm4 = InboxViewModel(coreClient = throwingRefreshClient, scope = backgroundScope)
+            vm4.refresh()
+            assertEquals("Network transport reset", vm4.uiState.value.feedbackMessage)
+            val threadsVm = ThreadsViewModel(coreClient = throwingRefreshClient, scope = backgroundScope)
+            threadsVm.refresh()
+            assertEquals("Network transport reset", threadsVm.uiState.value.feedbackMessage)
+        }
+
     // ---- P0-6: Inbox & Threads explicit error states + Retry ----
 
     @Test
@@ -306,6 +398,26 @@ class Wave7CCoreTabsQualityTest {
             val threadsScreen = source("ui/features/threads/ThreadsScreen.kt")
             assertTrue("P0-6: InboxScreen must wire Retry", inboxScreen.contains("onRetry") && inboxScreen.contains("\"Retry\""))
             assertTrue("P0-6: ThreadsScreen must wire Retry", threadsScreen.contains("onRetry") && threadsScreen.contains("\"Retry\""))
+            assertTrue("P0-6/C-Gate: InboxScreen must surface cached-data connection banner", inboxScreen.contains("resolveInboxConnectionBanner"))
+            assertTrue("P0-6/C-Gate: ThreadsScreen must surface cached-data connection banner", threadsScreen.contains("resolveThreadsConnectionBanner"))
+
+            // C-Gate P1: Error/AuthExpired keep Retry visible even while isLoading == true, and
+            // cached non-empty lists show connection warning banner + Retry independently.
+            assertTrue(
+                resolveInboxEmptyPresentation(CoreConnectionState.Error("Timeout"), isLoading = true).showRetry,
+            )
+            assertTrue(
+                resolveThreadsEmptyPresentation(CoreConnectionState.AuthExpired("Mac", "Expired"), isLoading = true).showRetry,
+            )
+            assertNotNull(resolveInboxConnectionBanner(CoreConnectionState.Error("Relay down")))
+            assertNotNull(resolveInboxConnectionBanner(CoreConnectionState.AuthExpired("Mac", "Revoked")))
+            assertNotNull(resolveInboxConnectionBanner(CoreConnectionState.Disconnected))
+            assertNull(resolveInboxConnectionBanner(CoreConnectionState.Connected("h1", "Mac", "LAN")))
+
+            assertNotNull(resolveThreadsConnectionBanner(CoreConnectionState.Error("Relay down")))
+            assertNotNull(resolveThreadsConnectionBanner(CoreConnectionState.AuthExpired("Mac", "Revoked")))
+            assertNotNull(resolveThreadsConnectionBanner(CoreConnectionState.Disconnected))
+            assertNull(resolveThreadsConnectionBanner(CoreConnectionState.Connected("h1", "Mac", "LAN")))
         }
 
     // ---- P0-7: Hoisted tab ViewModels & no dead Library disclosure rows ----
@@ -329,6 +441,17 @@ class Wave7CCoreTabsQualityTest {
             assertEquals(ThreadGroupingMode.FLAT, threadsVm.uiState.value.groupingMode)
             threadsVm.toggleGroupingMode()
             assertEquals(ThreadGroupingMode.BY_PROJECT, threadsVm.uiState.value.groupingMode)
+
+            // C-Gate P2: openArchivedView clears conflicting search/machine/owned filters.
+            threadsVm.updateSearchQuery("nonexistent")
+            threadsVm.selectMachine("cc-03 (Linux Builder)")
+            threadsVm.toggleOwnedAgentsOnly()
+            threadsVm.openArchivedView()
+            assertEquals(ThreadStatusFilter.ARCHIVED, threadsVm.uiState.value.statusFilter)
+            assertEquals("", threadsVm.uiState.value.searchQuery)
+            assertNull(threadsVm.uiState.value.selectedMachine)
+            assertFalse(threadsVm.uiState.value.ownedAgentsOnly)
+            assertEquals(1, threadsVm.uiState.value.flatThreads.size)
 
             val cutoverFlow = MutableStateFlow<CutoverMigrationState>(CutoverMigrationState.NoLegacyData)
             val libraryVm = LibraryViewModel(
@@ -417,7 +540,19 @@ class Wave7CCoreTabsQualityTest {
             // Live signals & genuine failures still surface clearly.
             assertEquals(palette.attention, botStatusPresentation(BotRunStatus.NEEDS_ATTENTION, palette)!!.contentColor)
             assertEquals(palette.danger, botScheduleOutcomePresentation(BotScheduleOutcome.FAILED, palette)!!.contentColor)
+
+            // C-Gate P2: Resolved approvals/decisions mute to neutral monochrome (no stale attention tint).
+            assertEquals(
+                palette.foregroundMuted,
+                inboxKindBadgeSpec(InboxItemKind.APPROVAL, palette, isResolved = true)!!.contentColor,
+            )
         }
+
+        // C-Gate P2: Idle bot subtitle strips redundant "Idle · " prefix.
+        val idleBot = PreviewGoatCoreClient().workspace.value.bots.first { it.status == BotRunStatus.IDLE }
+        val subtitle = formatBotStatusSubtitle(idleBot)
+        assertFalse("idle bot subtitle must not repeat Idle prefix: $subtitle", subtitle.contains("Idle", ignoreCase = true))
+        assertTrue("idle bot subtitle preserves environment & sync time: $subtitle", subtitle.contains("synced 12m ago"))
 
         val botsComponents = source("ui/features/bots/BotsComponents.kt")
         val threadsComponents = source("ui/features/threads/ThreadsComponents.kt")
@@ -477,6 +612,19 @@ class Wave7CCoreTabsQualityTest {
         assertFalse("DESIGN.md §3.4 NO 5: WorkspaceTabHeader icons stay borderless", header.contains(".border("))
         assertTrue("WorkspaceTabHeader keeps 48dp touch targets", header.contains("GoatTokens.MinTouchTarget"))
         assertTrue("WorkspaceTabHeader merges semantics with contentDescription", header.contains("mergeDescendants = true"))
+
+        // C-Gate P2: PairingEntryCard renders inline borderless status strip (no nested bordered GoatFeedbackBanner).
+        val pairingScreen = source("ui/features/pairing/PairingScreen.kt")
+        val entryCard = functionBody(pairingScreen, "private fun PairingEntryCard(")
+        assertFalse("P1/PHIL-01: PairingEntryCard must not nest bordered GoatFeedbackBanner", entryCard.contains("GoatFeedbackBanner("))
+    }
+
+    private class ThrowingRefreshCoreClient(
+        val delegate: PreviewGoatCoreClient,
+    ) : GoatCoreClient by delegate {
+        override suspend fun refreshWorkspace(): CoreActionResult {
+            throw RuntimeException("Network transport reset")
+        }
     }
 
     private class RefreshCountingCoreClient(

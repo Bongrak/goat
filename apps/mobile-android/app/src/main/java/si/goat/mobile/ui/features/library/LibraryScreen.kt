@@ -127,19 +127,13 @@ fun LibraryScreen(
             key = { section -> "library:${section.id.name}" },
             contentType = { "library-section" },
         ) { section ->
-            val isNavigable = section.id in navigableSections
+            val isNavigable = onSelectSectionCallback != null && section.id in navigableSections
             LibrarySectionCard(
                 section = section,
                 selected = isNavigable && section.id == effectiveSelectedSection,
                 navigable = isNavigable,
                 onClick = if (isNavigable) {
-                    {
-                        if (onSelectSectionCallback != null) {
-                            onSelectSectionCallback(section.id)
-                        } else {
-                            activeViewModel.selectSection(section.id)
-                        }
-                    }
+                    { onSelectSectionCallback?.invoke(section.id) }
                 } else {
                     null
                 },

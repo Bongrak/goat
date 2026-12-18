@@ -71,6 +71,19 @@ fun InboxScreen(
             )
         }
 
+        val connectionBanner = resolveInboxConnectionBanner(state.connectionState)
+        if (connectionBanner != null) {
+            item(key = "inbox-connection-banner", contentType = "connection-banner") {
+                GoatFeedbackBanner(
+                    message = connectionBanner.message,
+                    isWarning = connectionBanner.isWarning,
+                    isDanger = connectionBanner.isDanger,
+                    actionLabel = connectionBanner.actionLabel,
+                    onAction = activeViewModel::refresh,
+                )
+            }
+        }
+
         if (state.feedbackMessage != null) {
             item(key = "inbox-feedback", contentType = "feedback-banner") {
                 GoatFeedbackBanner(

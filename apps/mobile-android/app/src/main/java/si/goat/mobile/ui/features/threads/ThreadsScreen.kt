@@ -75,6 +75,19 @@ fun ThreadsScreen(
             )
         }
 
+        val connectionBanner = resolveThreadsConnectionBanner(state.connectionState)
+        if (connectionBanner != null) {
+            item(key = "threads-connection-banner", contentType = "connection-banner") {
+                GoatFeedbackBanner(
+                    message = connectionBanner.message,
+                    isWarning = connectionBanner.isWarning,
+                    isDanger = connectionBanner.isDanger,
+                    actionLabel = connectionBanner.actionLabel,
+                    onAction = activeViewModel::refresh,
+                )
+            }
+        }
+
         val undo = state.undoArchive
         if (undo != null) {
             item(key = "threads-undo-archive", contentType = "undo-banner") {

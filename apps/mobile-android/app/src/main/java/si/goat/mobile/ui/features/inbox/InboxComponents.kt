@@ -4,12 +4,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,11 +60,28 @@ internal data class InboxKindBadgeSpec(
 internal fun inboxKindBadgeSpec(
     kind: InboxItemKind,
     colors: GoatColorTokens,
+    isResolved: Boolean = false,
 ): InboxKindBadgeSpec? = when (kind) {
-    InboxItemKind.APPROVAL -> InboxKindBadgeSpec("Approval", colors.attentionSurface, colors.attention)
-    InboxItemKind.DECISION -> InboxKindBadgeSpec("Decision", colors.attentionSurface, colors.attention)
-    InboxItemKind.QUESTION -> InboxKindBadgeSpec("Question", colors.attentionSurface, colors.attention)
-    InboxItemKind.FAILURE -> InboxKindBadgeSpec("Failed", colors.dangerSurface, colors.danger)
+    InboxItemKind.APPROVAL -> if (isResolved) {
+        InboxKindBadgeSpec("Approval", colors.groupedCard, colors.foregroundMuted)
+    } else {
+        InboxKindBadgeSpec("Approval", colors.attentionSurface, colors.attention)
+    }
+    InboxItemKind.DECISION -> if (isResolved) {
+        InboxKindBadgeSpec("Decision", colors.groupedCard, colors.foregroundMuted)
+    } else {
+        InboxKindBadgeSpec("Decision", colors.attentionSurface, colors.attention)
+    }
+    InboxItemKind.QUESTION -> if (isResolved) {
+        InboxKindBadgeSpec("Question", colors.groupedCard, colors.foregroundMuted)
+    } else {
+        InboxKindBadgeSpec("Question", colors.attentionSurface, colors.attention)
+    }
+    InboxItemKind.FAILURE -> if (isResolved) {
+        InboxKindBadgeSpec("Failed", colors.groupedCard, colors.foregroundMuted)
+    } else {
+        InboxKindBadgeSpec("Failed", colors.dangerSurface, colors.danger)
+    }
     InboxItemKind.RUN_ACTIVE -> InboxKindBadgeSpec("Running", colors.groupedCard, colors.foregroundMuted)
     InboxItemKind.RUN_DONE -> null
     InboxItemKind.MENTION -> InboxKindBadgeSpec("Update", colors.groupedCard, colors.foregroundMuted)
@@ -144,7 +163,11 @@ internal fun InboxItemCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
-    val badgeSpec = inboxKindBadgeSpec(item.kind, colors)
+    val badgeSpec = inboxKindBadgeSpec(
+        kind = item.kind,
+        colors = colors,
+        isResolved = item.resolvedLabel != null,
+    )
     val isUnreadFinished = item.bucket == InboxBucket.UNREAD_DONE && !item.isRead
     val titleWeight = when {
         item.requiresAction || isUnreadFinished -> FontWeight.SemiBold
@@ -322,15 +345,17 @@ internal fun InboxItemCard(
                             contentColor = colors.foregroundMuted,
                         ),
                         elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                        contentPadding = PaddingValues(0.dp),
                         modifier = Modifier
-                            .height(GoatTokens.MinTouchTarget)
+                            .size(GoatTokens.MinTouchTarget)
+                            .widthIn(min = GoatTokens.MinTouchTarget)
                             .semantics { contentDescription = "Snooze item" },
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Snooze,
                             contentDescription = null,
                             tint = colors.foregroundMuted,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }
@@ -452,15 +477,17 @@ private fun InboxQuestionActionBlock(
                     contentColor = colors.foregroundMuted,
                 ),
                 elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
-                    .height(GoatTokens.MinTouchTarget)
+                    .size(GoatTokens.MinTouchTarget)
+                    .widthIn(min = GoatTokens.MinTouchTarget)
                     .semantics { contentDescription = "Snooze question" },
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Snooze,
                     contentDescription = null,
                     tint = colors.foregroundMuted,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }

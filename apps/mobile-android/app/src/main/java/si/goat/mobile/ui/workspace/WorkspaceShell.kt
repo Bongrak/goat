@@ -64,7 +64,6 @@ import si.goat.mobile.ui.features.pairing.PairingScreen
 import si.goat.mobile.ui.features.thread.ThreadDetailScreen
 import si.goat.mobile.ui.features.thread.ThreadDraftStore
 import si.goat.mobile.ui.features.threads.ThreadGroupingMode
-import si.goat.mobile.ui.features.threads.ThreadStatusFilter
 import si.goat.mobile.ui.features.threads.ThreadsScreen
 import si.goat.mobile.ui.features.threads.ThreadsViewModel
 import si.goat.mobile.ui.theme.GoatTheme
@@ -254,7 +253,7 @@ fun GoatWorkspaceApp(
             when (section) {
                 LibrarySectionId.PULL_REQUESTS -> activeOverlay = ActiveOverlay.PULL_REQUESTS
                 LibrarySectionId.ARCHIVE -> {
-                    tabViewModels.threads.setStatusFilter(ThreadStatusFilter.ARCHIVED)
+                    tabViewModels.threads.openArchivedView()
                     selectedTab = WorkspaceTab.THREADS
                 }
                 else -> Unit

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -61,7 +62,6 @@ import si.goat.mobile.R
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.core.PairingInputMode
 import si.goat.mobile.core.PairingState
-import si.goat.mobile.ui.components.GoatFeedbackBanner
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
@@ -304,13 +304,43 @@ private fun PairingEntryCard(
                 PairingState.Ready -> null
             }
             if (statusText != null) {
-                GoatFeedbackBanner(
-                    message = statusText,
-                    isDanger = state.feedbackIsError ||
-                        state.pairingState is PairingState.Failed ||
-                        state.pairingState is PairingState.AuthExpired,
-                    onDismiss = if (state.feedbackMessage != null) onDismissFeedback else null,
-                )
+                val isErrorStatus = state.feedbackIsError ||
+                    state.pairingState is PairingState.Failed ||
+                    state.pairingState is PairingState.AuthExpired
+                val statusContainer = if (isErrorStatus) colors.dangerSurface else colors.groupedCard
+                val statusContent = if (isErrorStatus) colors.danger else colors.foreground
+                // Borderless recessed inline status strip inside PairingEntryCard (PHIL-01).
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = statusContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = statusContent,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (state.feedbackMessage != null) {
+                            IconButton(
+                                onClick = onDismissFeedback,
+                                modifier = Modifier.size(GoatTokens.MinTouchTarget),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss",
+                                    tint = statusContent,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

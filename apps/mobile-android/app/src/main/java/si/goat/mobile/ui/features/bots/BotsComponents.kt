@@ -114,6 +114,26 @@ internal fun botScheduleOutcomePresentation(
     )
 }
 
+/**
+ * Formats the secondary bot metadata line without repeating redundant default-state prefixes
+ * (e.g., strips a leading idle prefix from `statusDetail` per `PHIL-02` Default Is Silent).
+ */
+internal fun formatBotStatusSubtitle(bot: BotSummary): String {
+    val cleanedDetail = if (bot.status == BotRunStatus.IDLE) {
+        bot.statusDetail
+            .trim()
+            .replace(Regex("""^idle\s*[·:\-]?\s*""", RegexOption.IGNORE_CASE), "")
+            .trim()
+    } else {
+        bot.statusDetail.trim()
+    }
+    return if (cleanedDetail.isNotEmpty()) {
+        "${bot.environmentName} · $cleanedDetail"
+    } else {
+        bot.environmentName
+    }
+}
+
 @Composable
 internal fun BotRosterCard(
     bot: BotSummary,
@@ -196,7 +216,7 @@ internal fun BotRosterCard(
                             )
                         }
                         Text(
-                            text = "${bot.environmentName} · ${bot.statusDetail}",
+                            text = formatBotStatusSubtitle(bot),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.foregroundMuted,
                             maxLines = 1,
