@@ -25,14 +25,18 @@ public struct WorkspaceShellView: View {
             }
             .background(palette.screen.color.ignoresSafeArea())
         }
-        .sheet(isPresented: $viewModel.isPairingSheetPresented) {
+        .sheet(
+            item: Binding(
+                get: { viewModel.activePairingViewModel },
+                set: { next in
+                    if next == nil {
+                        viewModel.dismissPairing()
+                    }
+                }
+            )
+        ) { pairingViewModel in
             PairingSheetView(
-                viewModel: PairingViewModel(
-                    client: viewModel.client,
-                    identity: viewModel.identity,
-                    cutoverGate: viewModel.cutoverGate,
-                    initialCutoverState: viewModel.cutoverState
-                ),
+                viewModel: pairingViewModel,
                 onPaired: {
                     Task { await viewModel.refresh() }
                 }
@@ -91,26 +95,25 @@ public struct WorkspaceShellView: View {
 
     private var iPhoneCompactShell: some View {
         NavigationStack {
-            ZStack(alignment: .bottom) {
-                VStack(spacing: 0) {
-                    statusBanners
-                    tabContent
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.bottom, 74)
-
-                floatingGlassDock
+            VStack(spacing: 0) {
+                statusBanners
+                tabContent
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.screen.color.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                floatingDock
                     .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+                    .padding(.top, 6)
                     .padding(.bottom, 10)
             }
-            .background(palette.screen.color.ignoresSafeArea())
             .navigationDestination(item: $viewModel.selectedThreadID) { threadID in
                 ThreadDetailView(viewModel: viewModel.detailViewModel(for: threadID))
             }
         }
     }
 
-    private var floatingGlassDock: some View {
+    private var floatingDock: some View {
         HStack(spacing: 4) {
             ForEach(WorkspaceTab.allCases) { tab in
                 let isSelected = viewModel.selectedTab == tab
@@ -124,7 +127,7 @@ public struct WorkspaceShellView: View {
 
                             if tab.showsAttentionDot(needsYouCount: viewModel.needsYouCount) {
                                 Text("\(viewModel.needsYouCount)")
-                                    .font(.system(size: 10, weight: .bold))
+                                    .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(palette.primaryForeground.color)
                                     .goatTabularDigits()
                                     .padding(.horizontal, 4)
@@ -159,8 +162,7 @@ public struct WorkspaceShellView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial)
-        .background(palette.card.color.opacity(0.86))
+        .background(palette.card.color)
         .clipShape(RoundedRectangle(cornerRadius: GoatTokens.Radius.floatingDock, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: GoatTokens.Radius.floatingDock, style: .continuous)
@@ -199,6 +201,8 @@ public struct WorkspaceShellView: View {
                     }
                 }
                 .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(tabAccessibilityLabel(tab))
                 .tag(tab)
             }
             .navigationTitle(viewModel.identity.displayName)
@@ -235,16 +239,31 @@ public struct WorkspaceShellView: View {
         }
 
         if let bannerMessage = viewModel.connectionBannerMessage {
-            HStack(spacing: 10) {
-                Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(palette.danger.color)
-                Text(bannerMessage)
-                    .font(GoatTokens.Typography.caption)
-                    .foregroundStyle(palette.foreground.color)
-                    .lineLimit(2)
-                Spacer()
-                GoatSecondaryButton("Pair") {
-                    viewModel.presentPairing()
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(palette.danger.color)
+                        .accessibilityHidden(true)
+                    Text(bannerMessage)
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foreground.color)
+                        .lineLimit(3)
+                    Spacer(minLength: 4)
+                    GoatCardIconButton(
+                        systemImage: "xmark",
+                        accessibilityLabel: "Dismiss connection notice"
+                    ) {
+                        viewModel.dismissConnectionBanner()
+                    }
+                }
+                HStack(spacing: 8) {
+                    GoatCardActionButton("Retry", systemImage: "arrow.clockwise") {
+                        Task { await viewModel.refresh() }
+                    }
+                    GoatCardActionButton("Pair") {
+                        viewModel.presentPairing()
+                    }
+                    Spacer()
                 }
             }
             .padding(GoatTokens.Layout.cardPadding)

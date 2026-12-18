@@ -13,3 +13,36 @@ public enum VolatileCacheClearState: Sendable, Equatable {
     case cleared(preservedDurableCount: Int)
     case failed(String)
 }
+
+/// Supported built-in destinations for Library workspace section rows (`P0-7`).
+/// Sections without a wired destination omit interactive disclosure chevrons unless an external handler is attached.
+public enum LibrarySectionDestination: Sendable, Equatable {
+    case pullRequests
+    case archivedThreads
+    case files
+    case diff
+    case terminal
+
+    public static func resolve(sectionID: String) -> LibrarySectionDestination? {
+        switch sectionID {
+        case "pull-requests":
+            return .pullRequests
+        case "archive":
+            return .archivedThreads
+        case "files":
+            return .files
+        case "diff":
+            return .diff
+        case "terminal":
+            return .terminal
+        default:
+            return nil
+        }
+    }
+}
+
+/// Resolution outcome when jumping from a Pull Request detail sheet to its diff in Library.
+public enum LibraryPullRequestDiffResolution: Sendable, Equatable {
+    case linkedThread(threadID: String, initialFilePath: String?)
+    case unavailable(message: String, externalURL: URL?)
+}

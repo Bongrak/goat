@@ -10,13 +10,21 @@ public struct ThreadsTabView: View {
     }
 
     public var body: some View {
+        let primaryAction = viewModel.resolvePrimaryHeaderAction(snapshot: workspace.snapshot)
         VStack(spacing: 0) {
             WorkspaceTabHeader(
                 accountInitials: workspace.accountInitials,
                 trailingSymbol: "square.and.pencil",
-                trailingAccessibilityLabel: "New thread or pair machine",
+                trailingAccessibilityLabel: trailingHeaderLabel(for: primaryAction),
                 onAccountTap: { workspace.isMachinePickerPresented = true },
-                onTrailingTap: { workspace.presentPairing() }
+                onTrailingTap: {
+                    switch primaryAction {
+                    case .composeNewThread(let defaultBot, _):
+                        viewModel.beginNewThreadCompose(defaultBot: defaultBot)
+                    case .pairMachine:
+                        workspace.presentPairing()
+                    }
+                }
             ) {
                 WorkspaceMachinePill(machine: workspace.snapshot?.activeMachine) {
                     workspace.isMachinePickerPresented = true
@@ -36,6 +44,7 @@ public struct ThreadsTabView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.circle")
                         .foregroundStyle(palette.danger.color)
+                        .accessibilityHidden(true)
                     Text(actionError)
                         .font(GoatTokens.Typography.caption)
                         .foregroundStyle(palette.danger.color)
@@ -48,8 +57,41 @@ public struct ThreadsTabView: View {
             content
         }
         .background(palette.screen.color)
+        .sheet(
+            isPresented: $viewModel.isNewThreadSheetPresented,
+            onDismiss: { viewModel.cancelNewThreadCompose() }
+        ) {
+            NewThreadComposeSheetView(
+                availableBots: workspace.snapshot?.bots ?? [],
+                viewModel: viewModel
+            ) {
+                Task {
+                    let expectedTab = workspace.selectedTab
+                    let expectedMachineID = workspace.snapshot?.activeMachine?.id
+                    let expectedThreadID = workspace.selectedThreadID
+                    let expectedThreadMachineID = workspace.selectedThreadMachineID
+                    if let created = await viewModel.submitNewThread(using: workspace.client) {
+                        await workspace.refresh()
+                        await viewModel.executeSearch(using: workspace.client)
+                        workspace.openLaunchedThreadIfContextUnchanged(
+                            created,
+                            expectedTab: expectedTab,
+                            expectedActiveMachineID: expectedMachineID,
+                            expectedSelectedThreadID: expectedThreadID,
+                            expectedSelectedThreadMachineID: expectedThreadMachineID
+                        )
+                    }
+                }
+            }
+            .environment(\.goatPalette, palette)
+        }
         .onChange(of: viewModel.searchQuery) { _, _ in
             Task { await viewModel.executeSearch(using: workspace.client) }
+        }
+        .onChange(of: workspace.pendingThreadsFilterScope) { _, pendingScope in
+            if let pendingScope {
+                applyPendingScope(pendingScope)
+            }
         }
         .onChange(of: workspace.snapshot?.machines.map(\.id) ?? []) { _, machineIDs in
             viewModel.invalidateForMachineChange(validMachineIDs: Set(machineIDs))
@@ -61,9 +103,26 @@ public struct ThreadsTabView: View {
             Task { await viewModel.executeSearch(using: workspace.client) }
         }
         .task {
-            if case .loaded = workspace.loadState, !viewModel.hasSyncedRemoteSearch {
+            if let pendingScope = workspace.pendingThreadsFilterScope {
+                applyPendingScope(pendingScope)
+            } else if case .loaded = workspace.loadState, !viewModel.hasSyncedRemoteSearch {
                 await viewModel.executeSearch(using: workspace.client)
             }
+        }
+    }
+
+    private func applyPendingScope(_ scope: ThreadsFilterScope) {
+        viewModel.filterScope = scope
+        workspace.pendingThreadsFilterScope = nil
+        Task { await viewModel.executeSearch(using: workspace.client) }
+    }
+
+    private func trailingHeaderLabel(for action: ThreadsPrimaryHeaderAction) -> String {
+        switch action {
+        case .composeNewThread:
+            return "New thread"
+        case .pairMachine:
+            return "Pair a machine"
         }
     }
 
@@ -96,62 +155,70 @@ public struct ThreadsTabView: View {
                     }
                 )
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 16) {
-                        if resolved.isEmpty {
-                            Text("No matches on the first page. Load older threads to search further back.")
-                                .font(GoatTokens.Typography.caption)
-                                .foregroundStyle(palette.foregroundMuted.color)
-                                .padding(.vertical, 8)
-                        } else if viewModel.layoutMode == .grouped {
-                            let groups = viewModel.groupedByProject(from: resolved)
-                            ForEach(groups, id: \.project) { group in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
-                                        Text(group.project)
-                                            .font(GoatTokens.Typography.sectionTitle)
-                                            .foregroundStyle(palette.foregroundMuted.color)
-                                        Spacer()
-                                        Text("\(group.items.count)")
-                                            .font(GoatTokens.Typography.caption)
-                                            .foregroundStyle(palette.foregroundMuted.color)
-                                            .goatTabularDigits()
-                                    }
-                                    .padding(.horizontal, 4)
-
-                                    ForEach(group.items) { thread in
-                                        rowView(for: thread)
-                                    }
+                List {
+                    if resolved.isEmpty {
+                        Text("No matches on the first page. Load older threads to search further back.")
+                            .font(GoatTokens.Typography.caption)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .padding(.vertical, 8)
+                            .listRowInsets(rowInsets)
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    } else if viewModel.layoutMode == .grouped {
+                        let groups = viewModel.groupedByProject(from: resolved)
+                        ForEach(groups, id: \.project) { group in
+                            Section {
+                                ForEach(group.items) { thread in
+                                    rowView(for: thread)
                                 }
+                            } header: {
+                                HStack {
+                                    Text(group.project)
+                                        .font(GoatTokens.Typography.sectionTitle)
+                                        .foregroundStyle(palette.foregroundMuted.color)
+                                    Spacer()
+                                    Text("\(group.items.count)")
+                                        .font(GoatTokens.Typography.caption)
+                                        .foregroundStyle(palette.foregroundMuted.color)
+                                        .goatTabularDigits()
+                                }
+                                .padding(.horizontal, 4)
+                                .textCase(nil)
                             }
-                        } else {
-                            ForEach(resolved) { thread in
-                                rowView(for: thread)
-                            }
+                            .listSectionSeparator(.hidden)
                         }
-
-                        if viewModel.hasMore || (!viewModel.hasSyncedRemoteSearch && snapshot.hasMoreThreads) {
-                            HStack {
-                                Spacer()
-                                GoatSecondaryButton(
-                                    viewModel.isLoadingMore ? "Loading..." : "Load older threads",
-                                    systemImage: "arrow.down.circle",
-                                    isDisabled: viewModel.isLoadingMore
-                                ) {
-                                    Task {
-                                        if !viewModel.hasSyncedRemoteSearch {
-                                            await viewModel.executeSearch(using: workspace.client)
-                                        }
-                                        await viewModel.loadMore(using: workspace.client)
-                                    }
-                                }
-                                Spacer()
-                            }
-                            .padding(.top, 4)
+                    } else {
+                        ForEach(resolved) { thread in
+                            rowView(for: thread)
                         }
                     }
-                    .padding(GoatTokens.Layout.screenHorizontalPadding)
+
+                    if canLoadMore {
+                        HStack {
+                            Spacer()
+                            GoatSecondaryButton(
+                                viewModel.isLoadingMore ? "Loading..." : "Load older threads",
+                                systemImage: "arrow.down.circle",
+                                isDisabled: viewModel.isLoadingMore
+                            ) {
+                                Task {
+                                    if !viewModel.hasSyncedRemoteSearch {
+                                        await viewModel.executeSearch(using: workspace.client)
+                                    }
+                                    await viewModel.loadMore(using: workspace.client)
+                                }
+                            }
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                        .listRowInsets(rowInsets)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                    }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .background(palette.screen.color)
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable {
                     await workspace.refresh()
@@ -159,6 +226,15 @@ public struct ThreadsTabView: View {
                 }
             }
         }
+    }
+
+    private var rowInsets: EdgeInsets {
+        EdgeInsets(
+            top: 6,
+            leading: GoatTokens.Layout.screenHorizontalPadding,
+            bottom: 6,
+            trailing: GoatTokens.Layout.screenHorizontalPadding
+        )
     }
 
     private func rowView(for thread: ThreadSummary) -> some View {
@@ -178,5 +254,8 @@ public struct ThreadsTabView: View {
                 }
             }
         )
+        .listRowInsets(rowInsets)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
     }
 }

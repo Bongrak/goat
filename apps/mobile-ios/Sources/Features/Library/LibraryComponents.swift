@@ -47,21 +47,24 @@ public struct ConnectedMachinesSettingsCard: View {
                             Text(machine.name)
                                 .font(GoatTokens.Typography.pill)
                                 .foregroundStyle(palette.foreground.color)
+                                .lineLimit(1)
                             Text(machine.hostAddress.isEmpty ? machine.transportLabel : machine.hostAddress)
                                 .font(GoatTokens.Typography.mono)
                                 .foregroundStyle(palette.foregroundMuted.color)
                                 .lineLimit(1)
                         }
-                        Spacer()
-                        GoatRouteBadge(routeKind: machine.routeKind, latencyMillis: machine.latencyMillis)
+                        Spacer(minLength: 8)
+                        GoatCardRouteBadge(routeKind: machine.routeKind, latencyMillis: machine.latencyMillis)
                     }
                     .padding(.vertical, 4)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(machine.name), \(machine.status.rawValue), \(machine.routeKind.rawValue)")
                 }
             }
 
             HStack(spacing: 8) {
                 GoatPrimaryButton("Pair machine", systemImage: "plus", action: onPairNew)
-                GoatSecondaryButton("Switch / Manage", systemImage: "desktopcomputer", action: onManageHosts)
+                GoatCardActionButton("Switch / Manage", systemImage: "desktopcomputer", action: onManageHosts)
             }
         }
         .padding(GoatTokens.Layout.cardPadding)
@@ -105,33 +108,16 @@ public struct NotificationPrivacySettingsCard: View {
                     .foregroundStyle(palette.foreground.color)
             }
 
-            ForEach(NotificationPrivacyMode.allCases) { mode in
-                let isSelected = selectedMode == mode
-                Button {
-                    onSelectMode(mode)
-                } label: {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(isSelected ? palette.primary.color : palette.iconMuted.color)
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(mode.displayTitle)
-                                .font(GoatTokens.Typography.pill)
-                                .foregroundStyle(palette.foreground.color)
-                            Text(mode.explanation)
-                                .font(GoatTokens.Typography.caption)
-                                .foregroundStyle(palette.foregroundMuted.color)
-                                .multilineTextAlignment(.leading)
-                        }
-                        Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(NotificationPrivacyMode.allCases) { mode in
+                    GoatFlatChoiceRow(
+                        title: mode.displayTitle,
+                        subtitle: mode.explanation,
+                        isSelected: selectedMode == mode
+                    ) {
+                        onSelectMode(mode)
                     }
-                    .padding(10)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                    .background(palette.groupedCard.color)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(GoatTokens.Layout.cardPadding)
@@ -159,13 +145,15 @@ public struct AppearanceSettingsCard: View {
                 .font(GoatTokens.Typography.sectionTitle)
                 .foregroundStyle(palette.foreground.color)
 
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
                 ForEach(AppearancePreference.allCases) { preference in
-                    GoatFilterChip(preference.rawValue, isSelected: selectedPreference == preference) {
+                    GoatFlatChoiceRow(
+                        title: preference.rawValue,
+                        isSelected: selectedPreference == preference
+                    ) {
                         onSelect(preference)
                     }
                 }
-                Spacer()
             }
         }
         .padding(GoatTokens.Layout.cardPadding)
@@ -217,7 +205,7 @@ public struct StorageAndCacheCard: View {
             if case .cleared(let preserved) = clearState {
                 Text("Volatile cache cleared. \(preserved) durable metadata record(s) stayed intact.")
                     .font(GoatTokens.Typography.caption)
-                    .foregroundStyle(palette.statusOnline.color)
+                    .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
             } else if let lastCleared = storage.lastClearedLabel {
                 Text(lastCleared)
@@ -225,7 +213,7 @@ public struct StorageAndCacheCard: View {
                     .foregroundStyle(palette.foregroundMuted.color)
             }
 
-            GoatSecondaryButton(
+            GoatCardActionButton(
                 clearState == .clearing ? "Clearing..." : "Clear volatile cache",
                 systemImage: "trash",
                 isDestructive: true,
@@ -292,7 +280,7 @@ public struct DiagnosticsAndBuildCard: View {
             infoRow("SQLite quiesce", diagnostics.sqliteSuspensionSummary)
 
             if cutoverState.needsAttentionBanner {
-                GoatSecondaryButton("Retry Keychain cutover", systemImage: "arrow.clockwise", action: onRetryCutover)
+                GoatCardActionButton("Retry Keychain cutover", systemImage: "arrow.clockwise", action: onRetryCutover)
                     .padding(.top, 4)
             }
         }

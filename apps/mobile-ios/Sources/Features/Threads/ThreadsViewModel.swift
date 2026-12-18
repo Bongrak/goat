@@ -18,7 +18,13 @@ public final class ThreadsViewModel {
     public private(set) var isLoadingMore: Bool = false
     public private(set) var hasSyncedRemoteSearch: Bool = false
     public private(set) var actionErrorMessage: String?
+
+    public var isNewThreadSheetPresented: Bool = false
+    public var composeBotID: String?
+    public var composePromptText: String = ""
+    public private(set) var composeState: BotQuickLaunchState = .idle
     private var searchGeneration: UInt64 = 0
+    private var composeGeneration: UInt64 = 0
 
     public init() {}
 
@@ -171,6 +177,64 @@ public final class ThreadsViewModel {
             return updated
         } catch {
             actionErrorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func resolvePrimaryHeaderAction(snapshot: WorkspaceSnapshot?) -> ThreadsPrimaryHeaderAction {
+        guard let snapshot, let activeMachine = snapshot.activeMachine, !snapshot.bots.isEmpty else {
+            return .pairMachine
+        }
+        let defaultBot = snapshot.bots.first(where: {
+            $0.isOwnedAgent && ($0.machineName == activeMachine.name || $0.machineName == activeMachine.id)
+        })
+            ?? snapshot.bots.first(where: {
+                $0.machineName == activeMachine.name || $0.machineName == activeMachine.id
+            })
+            ?? snapshot.bots.first(where: \.isOwnedAgent)
+            ?? snapshot.bots[0]
+        return .composeNewThread(defaultBot: defaultBot, availableBots: snapshot.bots)
+    }
+
+    public func beginNewThreadCompose(defaultBot: BotRosterItem) {
+        composeGeneration &+= 1
+        composeBotID = defaultBot.id
+        composePromptText = ""
+        composeState = .idle
+        isNewThreadSheetPresented = true
+    }
+
+    public func cancelNewThreadCompose() {
+        if composeState == .launching {
+            composeGeneration &+= 1
+            composeState = .idle
+        }
+    }
+
+    public func submitNewThread(using client: any GoatCoreClientProtocol) async -> ThreadSummary? {
+        guard composeState != .launching else { return nil }
+        guard let botID = composeBotID, !botID.isEmpty else {
+            composeState = .failed("Select a bot before starting a new thread.")
+            return nil
+        }
+        let trimmed = composePromptText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            composeState = .failed("Enter a prompt to start a new thread.")
+            return nil
+        }
+        composeGeneration &+= 1
+        let gen = composeGeneration
+        composeState = .launching
+        do {
+            let created = try await client.launchBotPrompt(botID: botID, prompt: trimmed, modelID: nil)
+            guard gen == composeGeneration else { return nil }
+            composeState = .launched(created)
+            composePromptText = ""
+            isNewThreadSheetPresented = false
+            return created
+        } catch {
+            guard gen == composeGeneration else { return nil }
+            composeState = .failed(error.localizedDescription)
             return nil
         }
     }

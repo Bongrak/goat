@@ -25,3 +25,86 @@ public enum InboxFilterSelection: Hashable, Sendable {
         }
     }
 }
+
+/// Pure presentation contract for Inbox bucket section headers (`PHIL-02`, `PHIL-03`).
+public struct InboxBucketHeaderPresentation: Sendable, Equatable {
+    public enum Tone: Sendable, Equatable {
+        case attention
+        case neutral
+    }
+
+    public let showsDot: Bool
+    public let tone: Tone
+
+    public init(showsDot: Bool, tone: Tone) {
+        self.showsDot = showsDot
+        self.tone = tone
+    }
+
+    public static func presentation(for bucket: InboxPriorityBucket) -> InboxBucketHeaderPresentation {
+        switch bucket {
+        case .needsYou:
+            return InboxBucketHeaderPresentation(showsDot: true, tone: .attention)
+        case .running:
+            return InboxBucketHeaderPresentation(showsDot: true, tone: .neutral)
+        case .unreadDone:
+            return InboxBucketHeaderPresentation(showsDot: false, tone: .neutral)
+        case .snoozed:
+            return InboxBucketHeaderPresentation(showsDot: false, tone: .neutral)
+        }
+    }
+}
+
+/// Pure presentation contract for Inbox cards (`PHIL-02` Default Is Silent, `PHIL-03` Tactile Monochrome).
+public struct InboxItemPresentation: Sendable, Equatable {
+    public enum Tone: Sendable, Equatable {
+        case attention
+        case neutral
+    }
+
+    public let symbolName: String?
+    public let tone: Tone
+    public let showsUnreadDot: Bool
+    public let usesSemiboldTitle: Bool
+
+    public init(symbolName: String?, tone: Tone, showsUnreadDot: Bool, usesSemiboldTitle: Bool) {
+        self.symbolName = symbolName
+        self.tone = tone
+        self.showsUnreadDot = showsUnreadDot
+        self.usesSemiboldTitle = usesSemiboldTitle
+    }
+
+    public static func presentation(for item: InboxDecisionItem) -> InboxItemPresentation {
+        let symbolName: String?
+        switch item.kind {
+        case .approval:
+            symbolName = "checkmark.shield"
+        case .question:
+            symbolName = "questionmark.bubble"
+        case .pullRequestReview:
+            symbolName = "arrow.triangle.pull"
+        case .runFailure:
+            symbolName = "exclamationmark.triangle"
+        case .runningUpdate:
+            symbolName = "bolt.fill"
+        case .completedResult:
+            symbolName = nil
+        }
+
+        let tone: Tone
+        switch item.kind {
+        case .approval, .question, .pullRequestReview:
+            tone = item.bucket == .needsYou ? .attention : .neutral
+        case .runFailure, .runningUpdate, .completedResult:
+            tone = .neutral
+        }
+
+        let showsUnreadDot = item.isUnread && item.kind != .completedResult && item.bucket != .unreadDone
+        return InboxItemPresentation(
+            symbolName: symbolName,
+            tone: tone,
+            showsUnreadDot: showsUnreadDot,
+            usesSemiboldTitle: item.isUnread
+        )
+    }
+}
