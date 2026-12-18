@@ -3,6 +3,7 @@ package si.goat.mobile.features.diffviewer
 import si.goat.mobile.core.DiffFileDetail
 import si.goat.mobile.core.DiffFileSummaryItem
 import si.goat.mobile.core.DiffHunkItem
+import si.goat.mobile.core.DiffLineItem
 import si.goat.mobile.core.DiffLineKind
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.DiffSnapshot
@@ -26,6 +27,96 @@ enum class DiffReviewFilter(val label: String) {
     ALL("All"),
     UNREVIEWED("Unreviewed"),
     REVIEWED("Reviewed"),
+}
+
+/**
+ * Flattened virtual items for [LazyColumn] rendering so large expanded diff hunks virtualize
+ * line-by-line instead of eagerly composing every line in a single nested [Column].
+ */
+sealed interface DiffVirtualItem {
+    val stableKey: String
+
+    data class HunkHeader(
+        val hunk: DiffHunkItem,
+        val collapsed: Boolean,
+        val hasBody: Boolean,
+    ) : DiffVirtualItem {
+        override val stableKey: String = "hunk-header:${hunk.id}"
+    }
+
+    data class CodeLine(
+        val hunkId: String,
+        val line: DiffLineItem,
+        val isLastInHunk: Boolean,
+    ) : DiffVirtualItem {
+        override val stableKey: String = "hunk-line:$hunkId:${line.id}"
+    }
+
+    data class ReviewComment(
+        val hunkId: String,
+        val comment: PrReviewCommentItem,
+        val isFirstInGroup: Boolean,
+        val isLastInHunk: Boolean,
+    ) : DiffVirtualItem {
+        override val stableKey: String = "hunk-comment:$hunkId:${comment.commentId}"
+    }
+}
+
+fun buildDiffVirtualItems(
+    detail: DiffFileDetail,
+    collapsedHunkIds: Set<String>,
+    commentsForHunk: (DiffHunkItem) -> List<PrReviewCommentItem>,
+): List<DiffVirtualItem> {
+    if (detail.summary.isBinary || detail.hunks.isEmpty()) return emptyList()
+    val items = mutableListOf<DiffVirtualItem>()
+    for (hunk in detail.hunks) {
+        val collapsed = hunk.id in collapsedHunkIds
+        val comments = if (collapsed) emptyList() else commentsForHunk(hunk)
+        val hasBody = !collapsed && (hunk.lines.isNotEmpty() || comments.isNotEmpty())
+        items.add(DiffVirtualItem.HunkHeader(hunk = hunk, collapsed = collapsed, hasBody = hasBody))
+        if (!collapsed) {
+            hunk.lines.forEachIndexed { index, line ->
+                val isLastLine = index == hunk.lines.lastIndex && comments.isEmpty()
+                items.add(
+                    DiffVirtualItem.CodeLine(
+                        hunkId = hunk.id,
+                        line = line,
+                        isLastInHunk = isLastLine,
+                    ),
+                )
+            }
+            comments.forEachIndexed { index, comment ->
+                items.add(
+                    DiffVirtualItem.ReviewComment(
+                        hunkId = hunk.id,
+                        comment = comment,
+                        isFirstInGroup = index == 0,
+                        isLastInHunk = index == comments.lastIndex,
+                    ),
+                )
+            }
+        }
+    }
+    return items
+}
+
+/**
+ * Computes a shared full-width row width for every line in a hunk so `+`/`-` background tints span
+ * edge-to-edge without stair-step ragged bars and horizontal scrolling stays in lockstep.
+ */
+fun computeDiffHunkRowWidthDp(
+    viewportWidthDp: Float,
+    maxCodeWidthDp: Float,
+    gutterAndPaddingDp: Float,
+): Float = maxOf(viewportWidthDp, maxCodeWidthDp + gutterAndPaddingDp)
+
+/** Estimates visual column count for selecting the widest monospace line in a hunk. */
+fun estimateDiffLineColumns(content: String): Int {
+    var cols = 0
+    for (ch in content) {
+        cols += if (ch.code > 0x7F) 2 else 1
+    }
+    return cols
 }
 
 data class DiffViewerUiState(

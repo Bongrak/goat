@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -33,19 +36,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import si.goat.mobile.core.FileEntryKind
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.ui.components.GoatFeedbackBanner
@@ -62,13 +60,10 @@ fun FilesBrowserScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
-    val vmScope = remember(coreClient, threadId) {
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    }
-    DisposableEffect(vmScope) { onDispose { vmScope.cancel() } }
-    val viewModel = remember(coreClient, threadId, vmScope) {
-        FilesBrowserViewModel(threadId = threadId, coreClient = coreClient, scope = vmScope)
-    }
+    val viewModel: FilesBrowserViewModel = viewModel(
+        key = "files:${System.identityHashCode(coreClient)}:${threadId.orEmpty()}",
+        factory = FilesBrowserViewModel.factory(threadId = threadId, coreClient = coreClient),
+    )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {
@@ -82,7 +77,8 @@ fun FilesBrowserScreen(
             .fillMaxSize()
             .background(colors.screen)
             .windowInsetsPadding(WindowInsets.statusBars)
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         Row(
             modifier = Modifier
@@ -120,7 +116,11 @@ fun FilesBrowserScreen(
                 onSelect = { crumb -> viewModel.navigateToDirectory(crumb.path) },
             )
             if (state.actionErrorMessage != null) {
-                GoatFeedbackBanner(message = state.actionErrorMessage.orEmpty(), isDanger = true)
+                GoatFeedbackBanner(
+                    message = state.actionErrorMessage.orEmpty(),
+                    isDanger = true,
+                    onDismiss = viewModel::dismissError,
+                )
             }
         }
         HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
@@ -150,10 +150,11 @@ fun FilesBrowserScreen(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     items(state.searchResults, key = { "match:${it.path}" }) { match ->
+                        val isDir = match.kind == FileEntryKind.DIRECTORY
                         Surface(
                             onClick = {
                                 viewModel.updateSearchQuery("")
-                                if (match.kind == FileEntryKind.DIRECTORY) {
+                                if (isDir) {
                                     viewModel.navigateToDirectory(match.path)
                                 } else {
                                     viewModel.openFilePreview(match.path)
@@ -173,9 +174,9 @@ fun FilesBrowserScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Icon(
-                                    imageVector = if (match.kind == FileEntryKind.DIRECTORY) Icons.Rounded.Folder else Icons.Rounded.Description,
+                                    imageVector = if (isDir) Icons.Rounded.Folder else Icons.Rounded.Description,
                                     contentDescription = null,
-                                    tint = if (match.kind == FileEntryKind.DIRECTORY) colors.focus else colors.foreground,
+                                    tint = if (isDir) colors.foreground else colors.foregroundMuted,
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(match.name, style = MaterialTheme.typography.titleMedium, color = colors.foreground)
@@ -220,7 +221,6 @@ fun FilesBrowserScreen(
                     }
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         when (val pState = state.previewState) {
@@ -231,6 +231,7 @@ fun FilesBrowserScreen(
                                     headline = "Loading file preview",
                                     detail = state.selectedFilePath.orEmpty(),
                                     isLoading = true,
+                                    modifier = Modifier.padding(bottom = 12.dp),
                                 )
                             }
                             is FilePreviewLoadState.Failed -> item(key = "preview-error") {
@@ -240,6 +241,7 @@ fun FilesBrowserScreen(
                                     detail = pState.message,
                                     primaryLabel = "Retry",
                                     onPrimaryClick = { state.selectedFilePath?.let(viewModel::openFilePreview) },
+                                    modifier = Modifier.padding(bottom = 12.dp),
                                 )
                             }
                             is FilePreviewLoadState.Loaded -> item(key = "preview-panel") {
@@ -247,19 +249,17 @@ fun FilesBrowserScreen(
                                 FilePreviewPanelCard(
                                     preview = result,
                                     onClose = viewModel::closePreview,
-                                    onLoadMore = if (result.slice?.hasMore == true) {
-                                        {
-                                            val nextStart = result.slice.endLine + 1
-                                            val nextEnd = nextStart + FilesBrowserViewModel.MAX_PREVIEW_WINDOW_LINES - 1
-                                            viewModel.openFilePreview(
-                                                result.meta.path,
-                                                startLine = nextStart,
-                                                endLine = nextEnd,
-                                            )
-                                        }
+                                    onLoadPrevious = if ((result.slice?.startLine ?: 1) > 1) {
+                                        viewModel::loadPreviousPreviewPage
                                     } else {
                                         null
                                     },
+                                    onLoadMore = if (result.slice?.hasMore == true) {
+                                        viewModel::loadNextPreviewPage
+                                    } else {
+                                        null
+                                    },
+                                    modifier = Modifier.padding(bottom = 12.dp),
                                 )
                             }
                         }
@@ -275,11 +275,13 @@ fun FilesBrowserScreen(
                                 )
                             }
                         } else {
-                            items(entries, key = { "entry:${it.path}" }) { entry ->
+                            itemsIndexed(entries, key = { _, entry -> "entry:${entry.path}" }) { index, entry ->
                                 FileTreeRowCard(
                                     entry = entry,
                                     baseDepth = baseDepth,
                                     selected = state.selectedFilePath == entry.path,
+                                    isFirst = index == 0,
+                                    isLast = index == entries.lastIndex,
                                     onTap = {
                                         if (entry.kind == FileEntryKind.DIRECTORY) {
                                             viewModel.toggleDirectory(entry)
@@ -294,6 +296,9 @@ fun FilesBrowserScreen(
                                     },
                                 )
                             }
+                        }
+                        item(key = "files-bottom-spacer") {
+                            Spacer(modifier = Modifier.height(8.dp))
                         }
                     }
                 }

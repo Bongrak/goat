@@ -1,5 +1,8 @@
 package si.goat.mobile.features.pullrequests
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +20,12 @@ import si.goat.mobile.core.PrState
 
 class PullRequestsViewModel(
     private val coreClient: GoatCoreClient,
-    private val scope: CoroutineScope,
-) {
+    private val scope: CoroutineScope? = null,
+) : ViewModel() {
+
+    private val activeScope: CoroutineScope
+        get() = scope ?: viewModelScope
+
     private val _uiState = MutableStateFlow(PullRequestsUiState())
     val uiState: StateFlow<PullRequestsUiState> = _uiState.asStateFlow()
 
@@ -46,9 +53,10 @@ class PullRequestsViewModel(
             it.copy(
                 listState = PullRequestsLoadState.Loading,
                 actionMessage = if (preserveActionMessage) it.actionMessage else null,
+                actionMessageTone = if (preserveActionMessage) it.actionMessageTone else PrFeedbackTone.INFO,
             )
         }
-        scope.launch {
+        activeScope.launch {
             when (val res = coreClient.loadPullRequests(filter)) {
                 is CoreValueResult.Failure -> {
                     if (gen != listGeneration) return@launch
@@ -88,6 +96,10 @@ class PullRequestsViewModel(
         load()
     }
 
+    fun dismissActionMessage() {
+        _uiState.update { it.copy(actionMessage = null, actionMessageTone = PrFeedbackTone.INFO) }
+    }
+
     fun openDetail(prId: String) {
         val gen = ++detailGeneration
         _uiState.update {
@@ -95,9 +107,10 @@ class PullRequestsViewModel(
                 selectedPrId = prId,
                 detailState = PullRequestDetailLoadState.Loading,
                 actionMessage = null,
+                actionMessageTone = PrFeedbackTone.INFO,
             )
         }
-        scope.launch {
+        activeScope.launch {
             when (val res = coreClient.loadPullRequestDetail(prId)) {
                 is CoreValueResult.Failure -> {
                     if (gen != detailGeneration) return@launch
@@ -112,6 +125,7 @@ class PullRequestsViewModel(
     }
 
     fun closeDetail() {
+        ++detailGeneration
         _uiState.update {
             it.copy(
                 selectedPrId = null,
@@ -131,21 +145,25 @@ class PullRequestsViewModel(
     }
 
     fun toggleWatch(prId: String, currentlyWatched: Boolean) {
-        _uiState.update { it.copy(actionMessage = null) }
-        scope.launch {
+        val observedDetailGen = detailGeneration
+        _uiState.update { it.copy(actionMessage = null, actionMessageTone = PrFeedbackTone.INFO) }
+        activeScope.launch {
             when (val res = coreClient.setPullRequestWatched(prId, !currentlyWatched)) {
-                is CoreValueResult.Failure -> _uiState.update { it.copy(actionMessage = res.message) }
+                is CoreValueResult.Failure -> _uiState.update {
+                    it.copy(actionMessage = res.message, actionMessageTone = PrFeedbackTone.DANGER)
+                }
                 is CoreValueResult.Success -> {
                     val updated = res.value
                     _uiState.update {
                         it.copy(
                             actionMessage = if (updated.watched) "Watching PR #${updated.number}." else "Unwatched PR #${updated.number}.",
+                            actionMessageTone = PrFeedbackTone.INFO,
                         )
                     }
                     load(preserveActionMessage = true)
                     if (_uiState.value.selectedPrId == prId) {
                         val detailRes = coreClient.loadPullRequestDetail(prId)
-                        if (detailRes is CoreValueResult.Success) {
+                        if (observedDetailGen == detailGeneration && detailRes is CoreValueResult.Success) {
                             _uiState.update { it.copy(detailState = PullRequestDetailLoadState.Loaded(detailRes.value)) }
                         }
                     }
@@ -157,7 +175,7 @@ class PullRequestsViewModel(
     fun requestMergeConfirmation() {
         val detail = _uiState.value.activeDetail ?: return
         mergeGuardFailureReason(detail)?.let { reason ->
-            _uiState.update { it.copy(actionMessage = reason) }
+            _uiState.update { it.copy(actionMessage = reason, actionMessageTone = PrFeedbackTone.WARNING) }
             return
         }
         _uiState.update {
@@ -190,7 +208,12 @@ class PullRequestsViewModel(
         val detail = state.activeDetail ?: return
         val trimmed = state.reviewFeedbackDraft.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(actionMessage = "Enter review feedback before requesting changes.") }
+            _uiState.update {
+                it.copy(
+                    actionMessage = "Enter review feedback before requesting changes.",
+                    actionMessageTone = PrFeedbackTone.WARNING,
+                )
+            }
             return
         }
         _uiState.update {
@@ -231,7 +254,15 @@ class PullRequestsViewModel(
         val state = _uiState.value
         val pending = state.pendingConfirmation ?: return
         if (state.isPerformingAction) return
-        _uiState.update { it.copy(pendingConfirmation = null, isPerformingAction = true, actionMessage = null) }
+        val observedDetailGen = detailGeneration
+        _uiState.update {
+            it.copy(
+                pendingConfirmation = null,
+                isPerformingAction = true,
+                actionMessage = null,
+                actionMessageTone = PrFeedbackTone.INFO,
+            )
+        }
 
         val action: PrActionKind = when (pending) {
             is PendingPrConfirmation.Merge -> PrActionKind.Merge(pending.method, pending.headSha)
@@ -241,22 +272,46 @@ class PullRequestsViewModel(
             is PendingPrConfirmation.Reopen -> PrActionKind.Reopen(pending.headSha)
         }
 
-        scope.launch {
+        activeScope.launch {
             when (val res = coreClient.performPullRequestAction(pending.prId, action)) {
                 is CoreValueResult.Failure -> _uiState.update {
-                    it.copy(isPerformingAction = false, actionMessage = res.message)
+                    it.copy(
+                        isPerformingAction = false,
+                        actionMessage = res.message,
+                        actionMessageTone = PrFeedbackTone.DANGER,
+                    )
                 }
                 is CoreValueResult.Success -> {
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { current ->
+                        val nextDetailState = if (observedDetailGen == detailGeneration && current.selectedPrId == pending.prId) {
+                            PullRequestDetailLoadState.Loaded(res.value)
+                        } else {
+                            current.detailState
+                        }
+                        current.copy(
                             isPerformingAction = false,
-                            detailState = PullRequestDetailLoadState.Loaded(res.value),
+                            detailState = nextDetailState,
                             reviewFeedbackDraft = "",
                             actionMessage = "Updated PR #${res.value.summary.number} (${res.value.summary.state.label}).",
+                            actionMessageTone = PrFeedbackTone.INFO,
                         )
                     }
                     load(preserveActionMessage = true)
                 }
+            }
+        }
+    }
+
+    companion object {
+        fun factory(
+            coreClient: GoatCoreClient,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(PullRequestsViewModel::class.java)) {
+                    "Unsupported ViewModel class: ${modelClass.name}"
+                }
+                return PullRequestsViewModel(coreClient = coreClient) as T
             }
         }
     }

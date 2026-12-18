@@ -1,17 +1,20 @@
 package si.goat.mobile.features.diffviewer
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +22,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -34,29 +37,28 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.ui.components.GoatFeedbackBanner
-import si.goat.mobile.ui.components.GoatFilterPill
 import si.goat.mobile.ui.components.GoatSearchField
 import si.goat.mobile.ui.components.GoatStateCard
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
+
+private const val DIFF_GUTTER_AND_PADDING_DP = 108f
 
 @Composable
 fun DiffViewerScreen(
@@ -68,18 +70,14 @@ fun DiffViewerScreen(
 ) {
     val colors = GoatTheme.colors
     val clipboard = LocalClipboardManager.current
-    val vmScope = remember(coreClient, threadId, initialScope) {
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    }
-    DisposableEffect(vmScope) { onDispose { vmScope.cancel() } }
-    val viewModel = remember(coreClient, threadId, initialScope, vmScope) {
-        DiffViewerViewModel(
+    val viewModel: DiffViewerViewModel = viewModel(
+        key = "diff:${System.identityHashCode(coreClient)}:${threadId.orEmpty()}:${initialScope.name}",
+        factory = DiffViewerViewModel.factory(
             threadId = threadId,
             initialScope = initialScope,
             coreClient = coreClient,
-            scope = vmScope,
-        )
-    }
+        ),
+    )
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {
@@ -93,7 +91,8 @@ fun DiffViewerScreen(
             .fillMaxSize()
             .background(colors.screen)
             .windowInsetsPadding(WindowInsets.statusBars)
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         Row(
             modifier = Modifier
@@ -117,56 +116,35 @@ fun DiffViewerScreen(
         }
         HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
 
+        // PHIL-05 + PHIL-06: one primary segmented control + optical spacing + search & single secondary dropdown.
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                for (scopeOption in DiffScope.entries) {
-                    GoatFilterPill(
-                        label = scopeOption.label,
-                        selected = state.selectedScope == scopeOption,
-                        onClick = { viewModel.selectScope(scopeOption) },
-                    )
-                }
-            }
-            GoatSearchField(
-                query = state.searchQuery,
-                placeholder = "Filter changed files",
-                onQueryChange = viewModel::updateSearchQuery,
+            DiffScopeSegmentedBar(
+                selectedScope = state.selectedScope,
+                onSelectScope = viewModel::selectScope,
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (filter in DiffReviewFilter.entries) {
-                        GoatFilterPill(
-                            label = filter.label,
-                            selected = state.reviewFilter == filter,
-                            onClick = { viewModel.selectReviewFilter(filter) },
-                        )
-                    }
-                }
-                state.snapshot?.let { snap ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("+${snap.totalAdditions}", style = GoatTokens.TabularNumericStyle, color = colors.diffAddForeground)
-                        Text("-${snap.totalDeletions}", style = GoatTokens.TabularNumericStyle, color = colors.diffRemoveForeground)
-                    }
-                }
+                GoatSearchField(
+                    query = state.searchQuery,
+                    placeholder = "Filter changed files",
+                    onQueryChange = viewModel::updateSearchQuery,
+                    modifier = Modifier.weight(1f),
+                )
+                DiffReviewFilterDropdown(
+                    selectedFilter = state.reviewFilter,
+                    onSelectFilter = viewModel::selectReviewFilter,
+                )
             }
             if (state.actionBannerMessage != null) {
-                Text(
-                    text = state.actionBannerMessage.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.foregroundMuted,
+                GoatFeedbackBanner(
+                    message = state.actionBannerMessage.orEmpty(),
+                    onDismiss = viewModel::dismissActionBanner,
                 )
             }
         }
@@ -208,88 +186,157 @@ fun DiffViewerScreen(
                         )
                     }
                 } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        item(key = "diff-files-header") {
-                            Text(
-                                text = "Changed files (${snap.reviewedFiles}/${snap.totalFiles} reviewed)",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFeatureSettings = GoatTokens.TabularFontFeature,
-                                ),
-                                color = colors.foregroundMuted,
-                            )
-                        }
-                        if (state.filteredFiles.isEmpty()) {
-                            item(key = "diff-empty-filter") {
-                                GoatStateCard(
-                                    icon = Icons.Rounded.Code,
-                                    headline = "No files match filter",
-                                    detail = "Reset search or review filters to show all ${snap.totalFiles} files.",
-                                    primaryLabel = "Reset filters",
-                                    onPrimaryClick = viewModel::resetFilters,
-                                )
-                            }
-                        } else {
-                            items(state.filteredFiles, key = { "file:${it.path}" }) { file ->
-                                DiffFileRowCard(
-                                    file = file,
-                                    selected = state.selectedFilePath == file.path,
-                                    onSelect = { viewModel.loadFile(file.path) },
-                                    onToggleReviewed = { viewModel.toggleReviewed(file.path) },
+                    val density = LocalDensity.current
+                    val textMeasurer = rememberTextMeasurer()
+
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val viewportWidthDp = (maxWidth.value - 32f).coerceAtLeast(200f)
+                        val loadedDetail = (state.fileState as? DiffFileLoadState.Loaded)?.detail
+                        val virtualItems = remember(loadedDetail, state.collapsedHunkIds, state.reviewComments) {
+                            if (loadedDetail == null) {
+                                emptyList()
+                            } else {
+                                buildDiffVirtualItems(
+                                    detail = loadedDetail,
+                                    collapsedHunkIds = state.collapsedHunkIds,
+                                    commentsForHunk = viewModel::commentsFor,
                                 )
                             }
                         }
 
-                        when (val fState = state.fileState) {
-                            is DiffFileLoadState.Idle -> Unit
-                            is DiffFileLoadState.Loading -> {
-                                item(key = "hunks-loading") {
+                        // Precompute per-hunk shared ScrollState and uniform row width for edge-to-edge tints.
+                        val hunkScrollStates = remember(loadedDetail?.summary?.path, loadedDetail?.hunks) {
+                            loadedDetail?.hunks?.associate { it.id to ScrollState(0) }.orEmpty()
+                        }
+                        val hunkRowWidthsDp = remember(loadedDetail?.summary?.path, loadedDetail?.hunks, viewportWidthDp, density) {
+                            loadedDetail?.hunks?.associate { hunk ->
+                                val widest = hunk.lines.maxByOrNull { estimateDiffLineColumns(it.content) }
+                                val measuredCodeDp = if (widest == null) {
+                                    0f
+                                } else {
+                                    val px = textMeasurer.measure(
+                                        text = "+${widest.content}",
+                                        style = GoatTokens.MonoStyle,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    ).size.width
+                                    with(density) { px.toDp().value }
+                                }
+                                hunk.id to computeDiffHunkRowWidthDp(
+                                    viewportWidthDp = viewportWidthDp,
+                                    maxCodeWidthDp = measuredCodeDp,
+                                    gutterAndPaddingDp = DIFF_GUTTER_AND_PADDING_DP,
+                                )
+                            }.orEmpty()
+                        }
+
+                        LazyColumn(
+                            contentPadding = PaddingValues(16.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            item(key = "diff-files-header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "Changed files (${snap.reviewedFiles}/${snap.totalFiles} reviewed)",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFeatureSettings = GoatTokens.TabularFontFeature,
+                                        ),
+                                        color = colors.foregroundMuted,
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text("+${snap.totalAdditions}", style = GoatTokens.TabularNumericStyle, color = colors.diffAddForeground)
+                                        Text("-${snap.totalDeletions}", style = GoatTokens.TabularNumericStyle, color = colors.diffRemoveForeground)
+                                    }
+                                }
+                            }
+                            if (state.filteredFiles.isEmpty()) {
+                                item(key = "diff-empty-filter") {
                                     GoatStateCard(
                                         icon = Icons.Rounded.Code,
-                                        headline = "Loading file hunks",
-                                        detail = state.selectedFilePath.orEmpty(),
-                                        isLoading = true,
+                                        headline = "No files match filter",
+                                        detail = "Reset search or review filters to show all ${snap.totalFiles} files.",
+                                        primaryLabel = "Reset filters",
+                                        onPrimaryClick = viewModel::resetFilters,
+                                    )
+                                }
+                            } else {
+                                val filtered = state.filteredFiles
+                                itemsIndexed(filtered, key = { _, file -> "file:${file.path}" }) { index, file ->
+                                    DiffFileRowCard(
+                                        file = file,
+                                        selected = state.selectedFilePath == file.path,
+                                        isFirst = index == 0,
+                                        isLast = index == filtered.lastIndex,
+                                        onSelect = { viewModel.loadFile(file.path) },
+                                        onToggleReviewed = { viewModel.toggleReviewed(file.path) },
                                     )
                                 }
                             }
-                            is DiffFileLoadState.Failed -> {
-                                item(key = "hunks-error") {
-                                    GoatStateCard(
-                                        icon = Icons.Rounded.Warning,
-                                        headline = "Could not load file diff",
-                                        detail = fState.message,
-                                        primaryLabel = "Retry",
-                                        onPrimaryClick = { state.selectedFilePath?.let(viewModel::loadFile) },
-                                    )
-                                }
+
+                            item(key = "diff-section-spacer") {
+                                Spacer(modifier = Modifier.height(14.dp))
                             }
-                            is DiffFileLoadState.Loaded -> {
-                                val detail = fState.detail
-                                item(key = "hunks-toolbar") {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            text = detail.summary.path,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = colors.foreground,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
+
+                            when (val fState = state.fileState) {
+                                is DiffFileLoadState.Idle -> Unit
+                                is DiffFileLoadState.Loading -> {
+                                    item(key = "hunks-loading") {
+                                        GoatStateCard(
+                                            icon = Icons.Rounded.Code,
+                                            headline = "Loading file hunks",
+                                            detail = state.selectedFilePath.orEmpty(),
+                                            isLoading = true,
                                         )
-                                        if (!detail.summary.isBinary && detail.hunks.isNotEmpty()) {
+                                    }
+                                }
+                                is DiffFileLoadState.Failed -> {
+                                    item(key = "hunks-error") {
+                                        GoatStateCard(
+                                            icon = Icons.Rounded.Warning,
+                                            headline = "Could not load file diff",
+                                            detail = fState.message,
+                                            primaryLabel = "Retry",
+                                            onPrimaryClick = { state.selectedFilePath?.let(viewModel::loadFile) },
+                                        )
+                                    }
+                                }
+                                is DiffFileLoadState.Loaded -> {
+                                    val detail = fState.detail
+                                    val hasInteractiveHunks = !detail.summary.isBinary && detail.hunks.isNotEmpty()
+                                    // PHIL-04 invariant toolbar silhouette: controls stay in place and dim when unavailable.
+                                    item(key = "hunks-toolbar") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Text(
+                                                text = detail.summary.path,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = colors.foreground,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
                                             OutlinedButton(
                                                 onClick = { viewModel.setAllHunksExpanded(state.areAllHunksCollapsed) },
+                                                enabled = hasInteractiveHunks,
                                                 shape = RoundedCornerShape(12.dp),
                                                 border = BorderStroke(GoatTokens.BorderWidth, colors.border),
                                                 modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
                                             ) {
-                                                Text(if (state.areAllHunksCollapsed) "Expand" else "Collapse", color = colors.foreground)
+                                                Text(
+                                                    text = if (state.areAllHunksCollapsed) "Expand" else "Collapse",
+                                                    color = if (hasInteractiveHunks) colors.foreground else colors.foregroundTertiary,
+                                                )
                                             }
                                             OutlinedButton(
                                                 onClick = {
@@ -297,44 +344,72 @@ fun DiffViewerScreen(
                                                         clipboard.setText(AnnotatedString(text))
                                                     }
                                                 },
+                                                enabled = hasInteractiveHunks,
                                                 shape = RoundedCornerShape(12.dp),
                                                 border = BorderStroke(GoatTokens.BorderWidth, colors.border),
                                                 modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
                                             ) {
-                                                Text("Copy", color = colors.foreground)
+                                                Text(
+                                                    text = "Copy",
+                                                    color = if (hasInteractiveHunks) colors.foreground else colors.foregroundTertiary,
+                                                )
                                             }
                                         }
                                     }
-                                }
-                                if (detail.summary.isBinary) {
-                                    item(key = "binary-notice") {
-                                        GoatStateCard(
-                                            icon = Icons.Rounded.Warning,
-                                            headline = "Binary file diff unavailable",
-                                            detail = "Binary files cannot be rendered safely as unified text hunks.",
-                                        )
-                                    }
-                                } else {
-                                    if (detail.summary.isTruncated || detail.truncationReason != null) {
-                                        item(key = "truncation-banner") {
-                                            GoatFeedbackBanner(
-                                                message = detail.truncationReason
-                                                    ?: "Diff output was truncated to protect mobile responsiveness.",
-                                                isWarning = true,
+                                    if (detail.summary.isBinary) {
+                                        item(key = "binary-notice") {
+                                            GoatStateCard(
+                                                icon = Icons.Rounded.Warning,
+                                                headline = "Binary file diff unavailable",
+                                                detail = "Binary files cannot be rendered safely as unified text hunks.",
                                             )
                                         }
-                                    }
-                                    items(detail.hunks, key = { "hunk:${it.id}" }) { hunk ->
-                                        DiffHunkCard(
-                                            hunk = hunk,
-                                            collapsed = hunk.id in state.collapsedHunkIds,
-                                            comments = viewModel.commentsFor(hunk),
-                                            onToggleCollapse = { viewModel.toggleHunkExpanded(hunk.id) },
-                                            onCopyHunk = {
-                                                val copied = viewModel.copyHunk(hunk)
-                                                clipboard.setText(AnnotatedString(copied))
+                                    } else {
+                                        if (detail.summary.isTruncated || detail.truncationReason != null) {
+                                            item(key = "truncation-banner") {
+                                                GoatFeedbackBanner(
+                                                    message = detail.truncationReason
+                                                        ?: "Diff output was truncated to protect mobile responsiveness.",
+                                                    isWarning = true,
+                                                    modifier = Modifier.padding(top = 6.dp),
+                                                )
+                                            }
+                                        }
+                                        items(
+                                            items = virtualItems,
+                                            key = { it.stableKey },
+                                            contentType = { item ->
+                                                when (item) {
+                                                    is DiffVirtualItem.HunkHeader -> "diff-hunk-header"
+                                                    is DiffVirtualItem.CodeLine -> "diff-code-line"
+                                                    is DiffVirtualItem.ReviewComment -> "diff-review-comment"
+                                                }
                                             },
-                                        )
+                                        ) { item ->
+                                            when (item) {
+                                                is DiffVirtualItem.HunkHeader -> DiffHunkHeaderRow(
+                                                    hunk = item.hunk,
+                                                    collapsed = item.collapsed,
+                                                    hasBody = item.hasBody,
+                                                    onToggleCollapse = { viewModel.toggleHunkExpanded(item.hunk.id) },
+                                                    onCopyHunk = {
+                                                        val copied = viewModel.copyHunk(item.hunk)
+                                                        clipboard.setText(AnnotatedString(copied))
+                                                    },
+                                                )
+                                                is DiffVirtualItem.CodeLine -> DiffCodeLineRow(
+                                                    line = item.line,
+                                                    sharedRowWidth = (hunkRowWidthsDp[item.hunkId] ?: viewportWidthDp).dp,
+                                                    horizontalScrollState = hunkScrollStates[item.hunkId] ?: remember(item.hunkId) { ScrollState(0) },
+                                                    isLastInHunk = item.isLastInHunk,
+                                                )
+                                                is DiffVirtualItem.ReviewComment -> DiffHunkCommentRow(
+                                                    comment = item.comment,
+                                                    isFirstInGroup = item.isFirstInGroup,
+                                                    isLastInHunk = item.isLastInHunk,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

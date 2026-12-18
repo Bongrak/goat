@@ -1,5 +1,8 @@
 package si.goat.mobile.features.diffviewer
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +20,12 @@ class DiffViewerViewModel(
     initialScope: DiffScope = DiffScope.WORKING_TREE,
     initialFilePath: String? = null,
     private val coreClient: GoatCoreClient,
-    private val scope: CoroutineScope,
-) {
+    private val scope: CoroutineScope? = null,
+) : ViewModel() {
+
+    private val activeScope: CoroutineScope
+        get() = scope ?: viewModelScope
+
     private val _uiState = MutableStateFlow(
         DiffViewerUiState(
             selectedScope = initialScope,
@@ -34,7 +41,7 @@ class DiffViewerViewModel(
         val gen = ++snapshotGeneration
         val currentScope = _uiState.value.selectedScope
         _uiState.update { it.copy(snapshotState = DiffViewerLoadState.Loading, actionBannerMessage = null) }
-        scope.launch {
+        activeScope.launch {
             when (val result = coreClient.loadDiffSnapshot(threadId, currentScope)) {
                 is CoreValueResult.Failure -> {
                     if (gen != snapshotGeneration) return@launch
@@ -58,6 +65,7 @@ class DiffViewerViewModel(
                     if (targetPath != null) {
                         loadFile(targetPath)
                     } else {
+                        ++fileGeneration
                         _uiState.update {
                             it.copy(
                                 selectedFilePath = null,
@@ -73,6 +81,7 @@ class DiffViewerViewModel(
 
     fun selectScope(nextScope: DiffScope) {
         if (_uiState.value.selectedScope == nextScope && _uiState.value.snapshot != null) return
+        ++fileGeneration
         _uiState.update {
             it.copy(
                 selectedScope = nextScope,
@@ -93,7 +102,7 @@ class DiffViewerViewModel(
                 fileState = DiffFileLoadState.Loading,
             )
         }
-        scope.launch {
+        activeScope.launch {
             val fileResult = coreClient.loadDiffFile(threadId, currentScope, path)
             val commentsResult = coreClient.loadDiffReviewComments(threadId, path)
             if (gen != fileGeneration) return@launch
@@ -122,7 +131,7 @@ class DiffViewerViewModel(
     fun toggleReviewed(path: String) {
         val currentScope = _uiState.value.selectedScope
         val gen = snapshotGeneration
-        scope.launch {
+        activeScope.launch {
             when (val toggled = coreClient.toggleDiffFileReviewed(threadId, currentScope, path)) {
                 is CoreValueResult.Failure -> {
                     if (gen != snapshotGeneration || _uiState.value.selectedScope != currentScope) return@launch
@@ -170,6 +179,10 @@ class DiffViewerViewModel(
 
     fun resetFilters() {
         _uiState.update { it.copy(searchQuery = "", reviewFilter = DiffReviewFilter.ALL) }
+    }
+
+    fun dismissActionBanner() {
+        _uiState.update { it.copy(actionBannerMessage = null) }
     }
 
     fun toggleHunkExpanded(hunkId: String) {
@@ -223,4 +236,24 @@ class DiffViewerViewModel(
     }
 
     private fun shortFileName(path: String): String = path.substringAfterLast('/')
+
+    companion object {
+        fun factory(
+            threadId: String?,
+            initialScope: DiffScope = DiffScope.WORKING_TREE,
+            coreClient: GoatCoreClient,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(DiffViewerViewModel::class.java)) {
+                    "Unsupported ViewModel class: ${modelClass.name}"
+                }
+                return DiffViewerViewModel(
+                    threadId = threadId,
+                    initialScope = initialScope,
+                    coreClient = coreClient,
+                ) as T
+            }
+        }
+    }
 }
