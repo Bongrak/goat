@@ -33,6 +33,21 @@ public final class FilesBrowserViewModel {
         return nil
     }
 
+    public var loadedPreview: FilePreviewResult? {
+        if case .loaded(let preview) = previewState { return preview }
+        return nil
+    }
+
+    public var canLoadPreviousPreviewPage: Bool {
+        guard let slice = loadedPreview?.slice else { return false }
+        return slice.startLine > 1
+    }
+
+    public var canLoadNextPreviewPage: Bool {
+        guard let slice = loadedPreview?.slice else { return false }
+        return slice.hasMore
+    }
+
     public var breadcrumbs: [FileBreadcrumbItem] {
         FileBreadcrumbItem.breadcrumbs(for: currentDirectoryPath)
     }
@@ -52,10 +67,11 @@ public final class FilesBrowserViewModel {
     public func load() async {
         treeGeneration &+= 1
         let gen = treeGeneration
+        let targetDir = currentDirectoryPath
         treeState = .loading
         actionErrorMessage = nil
         do {
-            let next = try await client.loadFilesSnapshot(threadID: threadID, dirPath: currentDirectoryPath)
+            let next = try await client.loadFilesSnapshot(threadID: threadID, dirPath: targetDir)
             guard gen == treeGeneration else { return }
             treeState = .loaded(next)
         } catch {
@@ -67,13 +83,18 @@ public final class FilesBrowserViewModel {
     public func refresh() async {
         treeGeneration &+= 1
         let gen = treeGeneration
+        let targetDir = currentDirectoryPath
         actionErrorMessage = nil
         do {
-            let next = try await client.invalidateFilePath(threadID: threadID, path: currentDirectoryPath)
+            let next = try await client.invalidateFilePath(threadID: threadID, path: targetDir)
             guard gen == treeGeneration else { return }
             treeState = .loaded(next)
             if let filePath = selectedFilePath {
-                await openFilePreview(path: filePath)
+                if let slice = loadedPreview?.slice {
+                    await openFilePreview(path: filePath, startLine: slice.startLine, endLine: slice.endLine)
+                } else {
+                    await openFilePreview(path: filePath)
+                }
             }
         } catch {
             guard gen == treeGeneration else { return }
@@ -89,19 +110,25 @@ public final class FilesBrowserViewModel {
         let targetDir = dirPath
         actionErrorMessage = nil
         if targetDir.isEmpty {
+            previewGeneration &+= 1
             currentDirectoryPath = ""
             selectedFilePath = nil
             previewState = .idle
             await load()
             return
         }
+        treeGeneration &+= 1
+        let gen = treeGeneration
         do {
             let updated = try await client.setDirectoryExpanded(threadID: threadID, dirPath: targetDir, expanded: true)
+            guard gen == treeGeneration else { return }
+            previewGeneration &+= 1
             currentDirectoryPath = targetDir
             selectedFilePath = nil
             previewState = .idle
             treeState = .loaded(updated)
         } catch {
+            guard gen == treeGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
@@ -112,6 +139,8 @@ public final class FilesBrowserViewModel {
             actionErrorMessage = validationError
             return
         }
+        treeGeneration &+= 1
+        let gen = treeGeneration
         actionErrorMessage = nil
         do {
             let updated = try await client.setDirectoryExpanded(
@@ -119,8 +148,10 @@ public final class FilesBrowserViewModel {
                 dirPath: entry.path,
                 expanded: !entry.expanded
             )
+            guard gen == treeGeneration else { return }
             treeState = .loaded(updated)
         } catch {
+            guard gen == treeGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
@@ -131,6 +162,7 @@ public final class FilesBrowserViewModel {
         endLine: Int = FilesBrowserViewModel.defaultPageLines
     ) async {
         if let validationError = WorkspacePathValidator.validateRelativePath(path, allowEmpty: false) {
+            previewGeneration &+= 1
             previewState = .failed(validationError)
             actionErrorMessage = validationError
             return
@@ -157,17 +189,38 @@ public final class FilesBrowserViewModel {
         }
     }
 
+    public func loadPreviousPreviewPage() async {
+        guard let preview = loadedPreview, let slice = preview.slice, slice.startLine > 1 else { return }
+        let prevStart = max(1, slice.startLine - Self.maxPreviewWindowLines)
+        let prevEnd = prevStart + Self.maxPreviewWindowLines - 1
+        await openFilePreview(path: preview.meta.path, startLine: prevStart, endLine: prevEnd)
+    }
+
+    public func loadNextPreviewPage() async {
+        guard let preview = loadedPreview, let slice = preview.slice, slice.hasMore else { return }
+        let nextStart = slice.endLine + 1
+        let nextEnd = nextStart + Self.maxPreviewWindowLines - 1
+        await openFilePreview(path: preview.meta.path, startLine: nextStart, endLine: nextEnd)
+    }
+
     public func closePreview() {
+        previewGeneration &+= 1
         selectedFilePath = nil
         previewState = .idle
     }
 
-    public func updateSearchQuery(_ query: String) async {
-        searchQuery = query
+    /// Invalidates any in-flight search request and resets search results cleanly.
+    public func clearSearchResults() {
+        searchGeneration &+= 1
+        searchResults = []
+        isSearching = false
+    }
+
+    /// Executes search for `query` without mutating `searchQuery` (safe for SwiftUI `.task(id: searchQuery)`).
+    public func executeSearch(for query: String) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            searchResults = []
-            isSearching = false
+            clearSearchResults()
             return
         }
         searchGeneration &+= 1
@@ -176,13 +229,18 @@ public final class FilesBrowserViewModel {
         actionErrorMessage = nil
         do {
             let matches = try await client.searchFiles(threadID: threadID, query: trimmed, limit: 40)
-            guard gen == searchGeneration else { return }
+            guard gen == searchGeneration, !Task.isCancelled else { return }
             searchResults = matches
             isSearching = false
         } catch {
-            guard gen == searchGeneration else { return }
+            guard gen == searchGeneration, !Task.isCancelled else { return }
             isSearching = false
             actionErrorMessage = error.localizedDescription
         }
+    }
+
+    public func updateSearchQuery(_ query: String) async {
+        searchQuery = query
+        await executeSearch(for: query)
     }
 }

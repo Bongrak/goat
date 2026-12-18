@@ -15,6 +15,7 @@ public final class DiffViewerViewModel {
     public private(set) var snapshotState: DiffViewerLoadState = .idle
     public private(set) var fileState: DiffFileLoadState = .idle
     public private(set) var reviewComments: [PrReviewCommentItem] = []
+    public private(set) var commentsWarningMessage: String?
     public private(set) var actionBannerMessage: String?
     public private(set) var lastCopiedText: String?
 
@@ -67,58 +68,85 @@ public final class DiffViewerViewModel {
     public func load() async {
         snapshotGeneration &+= 1
         let gen = snapshotGeneration
+        let targetScope = selectedScope
         snapshotState = .loading
         actionBannerMessage = nil
+        commentsWarningMessage = nil
         do {
-            let next = try await client.loadDiffSnapshot(threadID: threadID, scope: selectedScope)
-            guard gen == snapshotGeneration else { return }
+            let next = try await client.loadDiffSnapshot(threadID: threadID, scope: targetScope)
+            guard gen == snapshotGeneration, selectedScope == targetScope else { return }
             snapshotState = .loaded(next)
             if let existing = selectedFilePath, next.files.contains(where: { $0.path == existing }) {
                 await loadFile(path: existing)
             } else if let first = next.files.first {
                 await loadFile(path: first.path)
             } else {
+                fileGeneration &+= 1
                 selectedFilePath = nil
                 fileState = .idle
                 reviewComments = []
+                commentsWarningMessage = nil
             }
         } catch {
-            guard gen == snapshotGeneration else { return }
+            guard gen == snapshotGeneration, selectedScope == targetScope else { return }
+            fileGeneration &+= 1
             snapshotState = .failed(error.localizedDescription)
             fileState = .idle
+            reviewComments = []
+            commentsWarningMessage = nil
         }
     }
 
     public func selectScope(_ scope: DiffScope) async {
         guard selectedScope != scope || snapshot == nil else { return }
         selectedScope = scope
+        fileGeneration &+= 1
         selectedFilePath = nil
         collapsedHunkIDs = []
+        reviewComments = []
+        commentsWarningMessage = nil
         await load()
     }
 
     public func loadFile(path: String) async {
         fileGeneration &+= 1
         let gen = fileGeneration
+        let targetScope = selectedScope
         selectedFilePath = path
         collapsedHunkIDs = []
         fileState = .loading
+        reviewComments = []
+        commentsWarningMessage = nil
+
+        let detail: DiffFileDetail
         do {
-            let detail = try await client.loadDiffFile(threadID: threadID, scope: selectedScope, path: path)
-            let comments = try await client.loadDiffReviewComments(threadID: threadID, path: path)
-            guard gen == fileGeneration else { return }
+            detail = try await client.loadDiffFile(threadID: threadID, scope: targetScope, path: path)
+            guard gen == fileGeneration, selectedScope == targetScope else { return }
             fileState = .loaded(detail)
-            reviewComments = comments
         } catch {
-            guard gen == fileGeneration else { return }
+            guard gen == fileGeneration, selectedScope == targetScope else { return }
             fileState = .failed(error.localizedDescription)
             reviewComments = []
+            return
+        }
+
+        // Isolate review-comment fetches so a comment service error never breaks the loaded file diff.
+        do {
+            let comments = try await client.loadDiffReviewComments(threadID: threadID, path: path)
+            guard gen == fileGeneration, selectedScope == targetScope else { return }
+            reviewComments = comments
+            commentsWarningMessage = nil
+        } catch {
+            guard gen == fileGeneration, selectedScope == targetScope else { return }
+            reviewComments = []
+            commentsWarningMessage = "Review comments unavailable: \(error.localizedDescription)"
         }
     }
 
     public func toggleReviewed(path: String) async {
         let targetScope = selectedScope
         let gen = snapshotGeneration
+        let fileGen = fileGeneration
         actionBannerMessage = nil
         do {
             let reviewed = try await client.toggleDiffFileReviewed(threadID: threadID, scope: targetScope, path: path)
@@ -127,7 +155,10 @@ public final class DiffViewerViewModel {
             snapshotState = .loaded(updatedSnapshot)
             if selectedFilePath == path {
                 let updatedFile = try await client.loadDiffFile(threadID: threadID, scope: targetScope, path: path)
-                guard gen == snapshotGeneration, selectedScope == targetScope, selectedFilePath == path else { return }
+                guard gen == snapshotGeneration,
+                      fileGen == fileGeneration,
+                      selectedScope == targetScope,
+                      selectedFilePath == path else { return }
                 fileState = .loaded(updatedFile)
             }
             actionBannerMessage = reviewed ? "Marked \(shortFileName(path)) reviewed." : "Marked \(shortFileName(path)) unreviewed."
