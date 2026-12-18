@@ -474,6 +474,7 @@ public protocol VoiceAudioRecording: Sendable {
     func startRecording(sessionID: UUID, maxDurationSeconds: Int) async throws
     func stopRecording() async throws -> URL?
     func cancelRecording() async
+    func releaseAudioSession() async
     func sampleDecibels() async -> Double?
     func setEventHandler(_ handler: (@Sendable (VoiceRecordingEvent) -> Void)?) async
 }
@@ -483,6 +484,8 @@ public extension VoiceAudioRecording {
         _ = sessionID
         try await startRecording(maxDurationSeconds: maxDurationSeconds)
     }
+
+    func releaseAudioSession() async {}
 
     func setEventHandler(_ handler: (@Sendable (VoiceRecordingEvent) -> Void)?) async {
         _ = handler
@@ -541,56 +544,56 @@ public struct SystemVoicePermissionAuthorizer: VoicePermissionAuthorizing {
 }
 
 #if canImport(AVFoundation)
+/// Per-capture delegate bound strictly to one `AVAudioRecorder` instance and its immutable
+/// `sessionID` + `recordingURL` so a late callback from an earlier recorder can never carry
+/// a replacement session's identity or audio file.
 private final class AVAudioRecorderDelegateBridge: NSObject, AVAudioRecorderDelegate, @unchecked Sendable {
     private let lock = NSLock()
-    private var sessionID: UUID?
-    private var recordingURL: URL?
+    private weak var expectedRecorder: AVAudioRecorder?
+    private let sessionID: UUID
+    private let recordingURL: URL
     private var handler: (@Sendable (VoiceRecordingEvent) -> Void)?
+    private var isActive: Bool = true
 
-    func configure(
-        sessionID: UUID?,
-        recordingURL: URL?,
+    init(
+        expectedRecorder: AVAudioRecorder,
+        sessionID: UUID,
+        recordingURL: URL,
         handler: (@Sendable (VoiceRecordingEvent) -> Void)?
     ) {
-        lock.lock()
+        self.expectedRecorder = expectedRecorder
         self.sessionID = sessionID
         self.recordingURL = recordingURL
         self.handler = handler
-        lock.unlock()
     }
 
-    func updateHandler(_ handler: (@Sendable (VoiceRecordingEvent) -> Void)?) {
+    func invalidate() {
         lock.lock()
-        self.handler = handler
-        lock.unlock()
-    }
-
-    func clearSession() {
-        lock.lock()
-        self.sessionID = nil
-        self.recordingURL = nil
+        isActive = false
+        handler = nil
         lock.unlock()
     }
 
     func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        _ = recorder
         lock.lock()
-        let currentSessionID = sessionID
-        let url = recordingURL
+        let active = isActive
+        let expected = expectedRecorder
         let callback = handler
+        isActive = false
         lock.unlock()
-        guard let currentSessionID, let callback else { return }
-        callback(.didFinish(sessionID: currentSessionID, audioURL: url, successfully: flag))
+        guard active, let expected, recorder === expected, let callback else { return }
+        callback(.didFinish(sessionID: sessionID, audioURL: recordingURL, successfully: flag))
     }
 
     func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: (any Error)?) {
-        _ = recorder
         lock.lock()
-        let currentSessionID = sessionID
+        let active = isActive
+        let expected = expectedRecorder
         let callback = handler
+        isActive = false
         lock.unlock()
-        guard let currentSessionID, let callback else { return }
-        callback(.encodeError(sessionID: currentSessionID, message: error?.localizedDescription ?? "Voice recording was interrupted."))
+        guard active, let expected, recorder === expected, let callback else { return }
+        callback(.encodeError(sessionID: sessionID, message: error?.localizedDescription ?? "Voice recording was interrupted."))
     }
 }
 #endif
@@ -600,7 +603,7 @@ private final class AVAudioRecorderDelegateBridge: NSObject, AVAudioRecorderDele
 public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
     #if canImport(AVFoundation)
     private var recorder: AVAudioRecorder?
-    private let delegateBridge = AVAudioRecorderDelegateBridge()
+    private var activeDelegate: AVAudioRecorderDelegateBridge?
     #endif
     private var recordingURL: URL?
     private var eventHandler: (@Sendable (VoiceRecordingEvent) -> Void)?
@@ -609,13 +612,12 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
 
     public func setEventHandler(_ handler: (@Sendable (VoiceRecordingEvent) -> Void)?) async {
         eventHandler = handler
-        #if canImport(AVFoundation)
-        delegateBridge.updateHandler(handler)
-        #endif
     }
 
     public func prepareToRecord() async throws {
         #if canImport(AVFoundation)
+        activeDelegate?.invalidate()
+        activeDelegate = nil
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
@@ -632,7 +634,6 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
             AVLinearPCMIsBigEndianKey: false,
         ]
         let audioRecorder = try AVAudioRecorder(url: fileURL, settings: settings)
-        audioRecorder.delegate = delegateBridge
         audioRecorder.isMeteringEnabled = true
         guard audioRecorder.prepareToRecord() else {
             throw VoiceInputError.recorderUnavailable
@@ -650,13 +651,22 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
 
     public func startRecording(sessionID: UUID, maxDurationSeconds: Int) async throws {
         #if canImport(AVFoundation)
-        guard let recorder else {
+        guard let recorder, let recordingURL else {
             throw VoiceInputError.recorderUnavailable
         }
-        delegateBridge.configure(sessionID: sessionID, recordingURL: recordingURL, handler: eventHandler)
+        activeDelegate?.invalidate()
+        let bridge = AVAudioRecorderDelegateBridge(
+            expectedRecorder: recorder,
+            sessionID: sessionID,
+            recordingURL: recordingURL,
+            handler: eventHandler
+        )
+        activeDelegate = bridge
+        recorder.delegate = bridge
         let duration = TimeInterval(max(1, maxDurationSeconds))
         guard recorder.record(forDuration: duration) else {
-            delegateBridge.clearSession()
+            bridge.invalidate()
+            activeDelegate = nil
             throw VoiceInputError.recorderUnavailable
         }
         #else
@@ -668,7 +678,9 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
 
     public func stopRecording() async throws -> URL? {
         #if canImport(AVFoundation)
-        delegateBridge.clearSession()
+        activeDelegate?.invalidate()
+        activeDelegate = nil
+        recorder?.delegate = nil
         recorder?.stop()
         recorder = nil
         #if os(iOS)
@@ -684,7 +696,9 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
 
     public func cancelRecording() async {
         #if canImport(AVFoundation)
-        delegateBridge.clearSession()
+        activeDelegate?.invalidate()
+        activeDelegate = nil
+        recorder?.delegate = nil
         recorder?.stop()
         recorder?.deleteRecording()
         recorder = nil
@@ -696,6 +710,19 @@ public actor AVFoundationVoiceRecorder: VoiceAudioRecording {
             try? FileManager.default.removeItem(at: url)
             recordingURL = nil
         }
+    }
+
+    public func releaseAudioSession() async {
+        #if canImport(AVFoundation)
+        activeDelegate?.invalidate()
+        activeDelegate = nil
+        recorder?.delegate = nil
+        recorder = nil
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+        #endif
+        recordingURL = nil
     }
 
     public func sampleDecibels() async -> Double? {

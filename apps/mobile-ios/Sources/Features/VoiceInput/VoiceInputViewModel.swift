@@ -17,8 +17,8 @@ public final class VoiceInputViewModel {
     private let permissionAuthorizer: any VoicePermissionAuthorizing
     private let recorder: any VoiceAudioRecording
     private let transcriber: (any VoiceAudioTranscribing)?
-    private var boundDraftReader: (@MainActor () -> VoiceDraftSnapshot?)?
-    private var boundCommitHandler: (@MainActor (String, Int) -> Void)?
+    private let defaultDraftReader: (@MainActor () -> VoiceDraftSnapshot?)?
+    private let defaultCommitHandler: (@MainActor (String, Int) -> Void)?
     private let maxDurationSeconds: Int
     private let meterIntervalNanoseconds: UInt64
     private let availabilityOverride: Bool
@@ -33,6 +33,8 @@ public final class VoiceInputViewModel {
     private var pendingTeardownTask: Task<Void, Never>?
     private var recordingSessionTask: Task<Void, Never>?
     private var activeTranscriptionTask: Task<String, any Error>?
+    private var activeDraftReader: (@MainActor () -> VoiceDraftSnapshot?)?
+    private var activeCommitHandler: (@MainActor (String, Int) -> Void)?
     private var capturedDraft: VoiceDraftSnapshot?
     private var isFinishing: Bool = false
 
@@ -52,8 +54,8 @@ public final class VoiceInputViewModel {
         self.permissionAuthorizer = permissionAuthorizer
         self.recorder = recorder
         self.transcriber = transcriber
-        self.boundDraftReader = draftReader
-        self.boundCommitHandler = onCommitTranscript
+        self.defaultDraftReader = draftReader
+        self.defaultCommitHandler = onCommitTranscript
         self.maxDurationSeconds = max(1, maxDurationSeconds)
         self.meterIntervalNanoseconds = meterIntervalNanoseconds
         self.availabilityOverride = isAvailable
@@ -94,14 +96,9 @@ public final class VoiceInputViewModel {
         onCommit: (@MainActor (String, Int) -> Void)? = nil
     ) async {
         guard canStartFromCurrentPhase else { return }
-        if let readDraft {
-            boundDraftReader = readDraft
-        }
-        if let onCommit {
-            boundCommitHandler = onCommit
-        }
 
         guard isAvailable, let transcriber else {
+            clearSessionCallbacks()
             state = VoiceInputState(
                 phase: .error,
                 errorMessage: VoiceInputError.transcriberUnavailable.localizedDescription,
@@ -110,12 +107,17 @@ public final class VoiceInputViewModel {
             return
         }
 
-        let effectiveDraftReader = readDraft ?? boundDraftReader
+        // Scope draft reader and commit callback strictly to this start session so a cancelled
+        // session's callbacks can never bleed into a subsequent session.
+        let sessionDraftReader = readDraft ?? defaultDraftReader
+        let sessionCommitHandler = onCommit ?? defaultCommitHandler
+
         let initialDraft: VoiceDraftSnapshot?
         if let draftSnapshot {
             initialDraft = draftSnapshot
-        } else if let effectiveDraftReader {
-            guard let liveDraft = effectiveDraftReader() else {
+        } else if let sessionDraftReader {
+            guard let liveDraft = sessionDraftReader() else {
+                clearSessionCallbacks()
                 state = VoiceInputState(
                     phase: .error,
                     errorMessage: "This draft is no longer available.",
@@ -132,6 +134,8 @@ public final class VoiceInputViewModel {
         let token = operationToken
         let sessionID = UUID()
         isFinishing = false
+        activeDraftReader = sessionDraftReader
+        activeCommitHandler = sessionCommitHandler
         capturedDraft = initialDraft
         activeRecordingSessionID = nil
         elapsedSeconds = 0
@@ -147,6 +151,7 @@ public final class VoiceInputViewModel {
         let permission = await permissionAuthorizer.requestMicrophonePermission()
         guard isCurrent(token) else { return }
         guard permission.granted else {
+            clearSessionCallbacks()
             capturedDraft = nil
             state = VoiceInputState(
                 phase: .permissionDenied,
@@ -174,12 +179,13 @@ public final class VoiceInputViewModel {
             }
 
             // Re-validate live draft immediately before opening the mic.
-            if let effectiveDraftReader {
-                guard let latestDraft = effectiveDraftReader(),
+            if let sessionDraftReader {
+                guard let latestDraft = sessionDraftReader(),
                       initialDraft == nil || latestDraft.ownerKey == initialDraft?.ownerKey
                 else {
                     await releaseOwnedRecorderIfStillOwner(token)
                     guard isCurrent(token) else { return }
+                    clearSessionCallbacks()
                     capturedDraft = nil
                     state = VoiceInputState(
                         phase: .error,
@@ -216,6 +222,7 @@ public final class VoiceInputViewModel {
         } catch let voiceError as VoiceInputError {
             await releaseOwnedRecorderIfStillOwner(token)
             guard isCurrent(token) else { return }
+            clearSessionCallbacks()
             capturedDraft = nil
             activeRecordingSessionID = nil
             state = VoiceInputState(
@@ -226,6 +233,7 @@ public final class VoiceInputViewModel {
         } catch {
             await releaseOwnedRecorderIfStillOwner(token)
             guard isCurrent(token) else { return }
+            clearSessionCallbacks()
             capturedDraft = nil
             activeRecordingSessionID = nil
             state = VoiceInputState(
@@ -307,6 +315,7 @@ public final class VoiceInputViewModel {
         operationToken &+= 1
         activeRecordingSessionID = nil
         stopRecordingSessionLoop()
+        clearSessionCallbacks()
         capturedDraft = nil
         resetMetering()
         state = VoiceInputState(
@@ -353,6 +362,7 @@ public final class VoiceInputViewModel {
             stopRecordingSessionLoop()
             activeTranscriptionTask?.cancel()
             activeTranscriptionTask = nil
+            clearSessionCallbacks()
             capturedDraft = nil
             resetMetering()
             state = VoiceInputState(phase: .cancelled)
@@ -384,6 +394,7 @@ public final class VoiceInputViewModel {
             let previousToken = operationToken
             operationToken &+= 1
             stopRecordingSessionLoop()
+            clearSessionCallbacks()
             capturedDraft = nil
             resetMetering()
             state = VoiceInputState(
@@ -455,6 +466,8 @@ public final class VoiceInputViewModel {
         defer { isFinishing = false }
 
         let token = operationToken
+        let sessionDraftReader = activeDraftReader
+        let sessionCommitHandler = activeCommitHandler
         activeRecordingSessionID = nil
         stopRecordingSessionLoop()
         state = VoiceInputState(
@@ -469,6 +482,7 @@ public final class VoiceInputViewModel {
                 if recorderOwnerToken == token {
                     recorderOwnerToken = nil
                 }
+                await recorder.releaseAudioSession()
             } else {
                 audioURL = try await recorder.stopRecording()
                 if recorderOwnerToken == token {
@@ -477,6 +491,7 @@ public final class VoiceInputViewModel {
             }
             guard let audioURL else {
                 guard isCurrent(token) else { return nil }
+                clearSessionCallbacks()
                 capturedDraft = nil
                 state = VoiceInputState(
                     phase: .error,
@@ -501,17 +516,18 @@ public final class VoiceInputViewModel {
             guard isCurrent(token) else { return nil }
 
             let trimmedTranscript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-            let commitHandler = onCommit ?? boundCommitHandler
+            let commitHandler = onCommit ?? sessionCommitHandler
 
             if let captured = capturedDraft {
                 // Read the live draft AFTER transcription finishes; a missing draft is stale.
-                let liveDraft = readCurrentDraft != nil ? readCurrentDraft?() : boundDraftReader?()
+                let liveDraft = readCurrentDraft != nil ? readCurrentDraft?() : sessionDraftReader?()
                 let commitResult = VoiceTranscriptInserter.resolveCommit(
                     captured: captured,
                     current: liveDraft,
                     transcript: rawTranscript,
                     locale: transcriber.locale
                 )
+                clearSessionCallbacks()
                 capturedDraft = nil
                 switch commitResult {
                 case .stale:
@@ -539,6 +555,7 @@ public final class VoiceInputViewModel {
                 }
             }
 
+            clearSessionCallbacks()
             guard !trimmedTranscript.isEmpty else {
                 state = VoiceInputState(
                     phase: .error,
@@ -561,6 +578,7 @@ public final class VoiceInputViewModel {
         } catch let voiceError as VoiceInputError {
             activeTranscriptionTask = nil
             guard isCurrent(token) else { return nil }
+            clearSessionCallbacks()
             capturedDraft = nil
             state = VoiceInputState(
                 phase: .error,
@@ -571,6 +589,7 @@ public final class VoiceInputViewModel {
         } catch {
             activeTranscriptionTask = nil
             guard isCurrent(token) else { return nil }
+            clearSessionCallbacks()
             capturedDraft = nil
             state = VoiceInputState(
                 phase: .error,
@@ -636,6 +655,11 @@ public final class VoiceInputViewModel {
 
     private func isCurrent(_ token: UInt64) -> Bool {
         token == operationToken
+    }
+
+    private func clearSessionCallbacks() {
+        activeDraftReader = nil
+        activeCommitHandler = nil
     }
 
     private func resetMetering() {

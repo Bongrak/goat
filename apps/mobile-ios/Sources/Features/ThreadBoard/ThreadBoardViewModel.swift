@@ -132,6 +132,9 @@ public final class ThreadBoardViewModel {
                       self.scopeGeneration == targetScope,
                       self.threadID == targetThreadID
                 else {
+                    if self.loadGeneration == generation && self.scopeGeneration == targetScope {
+                        self.loadState = previousSnapshot.map { .loaded($0) } ?? .idle
+                    }
                     return
                 }
                 self.activeBoardID = loaded.boardID
@@ -152,6 +155,9 @@ public final class ThreadBoardViewModel {
                       self.scopeGeneration == targetScope,
                       self.threadID == targetThreadID
                 else {
+                    if self.loadGeneration == generation && self.scopeGeneration == targetScope {
+                        self.loadState = previousSnapshot.map { .loaded($0) } ?? .idle
+                    }
                     return
                 }
                 self.loadState = .failed(error.localizedDescription)
@@ -162,6 +168,11 @@ public final class ThreadBoardViewModel {
             await task.value
         } onCancel: {
             task.cancel()
+        }
+        if Task.isCancelled && self.loadGeneration == generation && self.scopeGeneration == targetScope {
+            if case .loading = self.loadState {
+                self.loadState = previousSnapshot.map { .loaded($0) } ?? .idle
+            }
         }
     }
 

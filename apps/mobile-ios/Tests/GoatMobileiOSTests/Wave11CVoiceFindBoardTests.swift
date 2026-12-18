@@ -633,6 +633,41 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(committedBox.value, "Note: auto stopped")
     }
 
+    func testVoiceInputCancelledSessionCommitCallbackDoesNotBleedIntoNextSession() async {
+        @MainActor
+        final class DeliveryBox {
+            var deliveredToA: String?
+        }
+
+        let recorder = StubVoiceRecorder()
+        let transcriber = ControlledVoiceTranscriber(result: .success("Hello"))
+        let vm = VoiceInputViewModel(
+            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
+            recorder: recorder,
+            transcriber: transcriber,
+            maxDurationSeconds: 1,
+            meterIntervalNanoseconds: 0
+        )
+
+        let draftA = VoiceDraftSnapshot(ownerKey: "alpha", text: "Alpha", selectionStart: 5, selectionEnd: 5, revision: 1)
+        let draftB = VoiceDraftSnapshot(ownerKey: "beta", text: "Beta", selectionStart: 4, selectionEnd: 4, revision: 1)
+        let box = DeliveryBox()
+
+        // Session A binds an onCommit handler, then is cancelled.
+        await vm.start(
+            readDraft: { draftA },
+            onCommit: { text, _ in box.deliveredToA = text }
+        )
+        await vm.cancel()
+        XCTAssertEqual(vm.state.phase, .cancelled)
+
+        // Session B supplies only readDraft (no onCommit): auto-stop MUST NOT deliver to A's callback!
+        await vm.start(readDraft: { draftB })
+        await vm.advanceElapsedSeconds(by: 1)
+        XCTAssertEqual(vm.state.phase, .idle)
+        XCTAssertNil(box.deliveredToA)
+    }
+
     func testVoiceInputCancellationDuringTranscribingDiscardsLateTranscript() async {
         let recorder = StubVoiceRecorder()
         let transcriber = ControlledVoiceTranscriber(result: .success("Should not commit"))
