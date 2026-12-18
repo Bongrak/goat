@@ -1,0 +1,350 @@
+package si.goat.mobile.features.agentawareness
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private const val PULL_REQUEST_SECTION = "Pull requests"
+
+/**
+ * Drives the composer trigger menu, the subagent roster, and capsule Stop.
+ * Menu selection follows use-composer-command-menu.ts:320-394.
+ * Background stop follows floating-working-status.ts:333-396.
+ * Force stop follows ThreadDetailScreen.tsx:828-847.
+ * '#' pull requests follow use-composer-command-menu.ts:640-658 and 1075-1098.
+ */
+data class AgentAwarenessUiState(
+    val draft: String = "",
+    val cursor: Int = 0,
+    val trigger: ComposerTrigger? = null,
+    val sections: List<TriggerMenuSection> = emptyList(),
+    val emptyMessage: String? = null,
+    val pendingAction: ComposerTriggerAction? = null,
+    val turn: ThreadTurnSubagents? = null,
+    val pill: SubagentPillSegment? = null,
+    val statusLabel: String? = null,
+    val stopAction: CapsuleStopAction? = null,
+    val stopping: Boolean = false,
+    val stopMessage: String? = null,
+    val confirmForceStop: Boolean = false,
+)
+
+class AgentAwarenessViewModel(
+    private val repository: AgentAwarenessRepository,
+    private val parentThreadId: String,
+    private val slashContext: SlashCommandContext = SlashCommandContext(atMessageStart = true),
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+    private val _uiState = MutableStateFlow(AgentAwarenessUiState())
+    val uiState: StateFlow<AgentAwarenessUiState> = _uiState.asStateFlow()
+
+    private var background: List<BackgroundTask> = emptyList()
+    private var parentBusy: Boolean = false
+    private var canOperate: Boolean = true
+    private var runStop: RunStopState? = null
+    private var working: Boolean = false
+
+    fun onDraftChanged(text: String, cursor: Int) {
+        viewModelScope.launch { applyDraft(text, cursor) }
+    }
+
+    fun selectRow(row: TriggerMenuRow) {
+        viewModelScope.launch {
+            val state = _uiState.value
+            val trigger = state.trigger ?: return@launch
+            if (row.pullRequest) {
+                insertVisiblePullRequest(state, trigger, row)
+                return@launch
+            }
+            when {
+                row.keepsMenuOpen -> {
+                    val (next, caret) = ComposerTriggerMenuLogic.replaceTrigger(
+                        state.draft,
+                        trigger,
+                        row.insertText,
+                        trailingSpace = false,
+                    )
+                    applyDraft(next, caret)
+                }
+                row.action != null -> {
+                    val (next, caret) = deleteTrigger(state.draft, trigger)
+                    _uiState.update {
+                        it.copy(
+                            draft = next,
+                            cursor = caret,
+                            trigger = null,
+                            sections = emptyList(),
+                            emptyMessage = null,
+                            pendingAction = row.action,
+                        )
+                    }
+                }
+                else -> {
+                    val (next, caret) = ComposerTriggerMenuLogic.replaceTrigger(
+                        state.draft,
+                        trigger,
+                        row.insertText,
+                        trailingSpace = !row.insertText.endsWith(' '),
+                    )
+                    _uiState.update {
+                        it.copy(
+                            draft = next,
+                            cursor = caret,
+                            trigger = null,
+                            sections = emptyList(),
+                            emptyMessage = null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun consumePendingAction() {
+        _uiState.update { it.copy(pendingAction = null) }
+    }
+
+    fun updateRoster(
+        runs: List<TurnRun>,
+        subagents: List<SubagentEntry>,
+        background: List<BackgroundTask>,
+        runStop: RunStopState?,
+        parentBusy: Boolean,
+        canOperate: Boolean = true,
+    ) {
+        this.background = background
+        this.parentBusy = parentBusy
+        this.canOperate = canOperate
+        this.runStop = runStop
+        working = runs.any { it.active }
+        val turn = SubagentRoster.derive(runs, subagents)
+        val active = runs.lastOrNull { it.active }
+        val now = nowMs()
+        val started = if (active != null) active.startedAtMs ?: now else null
+        _uiState.update { state ->
+            state.copy(
+                turn = turn,
+                pill = SubagentRoster.pillSegment(turn),
+                statusLabel = CapsuleStopPolicy.statusLabel(
+                    runStop,
+                    background,
+                    started,
+                    now,
+                    backgroundWaits(background),
+                ),
+                stopAction = CapsuleStopPolicy.resolve(
+                    runStop,
+                    background,
+                    state.stopping,
+                    canOperate,
+                    working,
+                ),
+                stopMessage = null,
+            )
+        }
+    }
+
+    /** Interrupts backgroundStopThreadIds in order. floating-working-status.ts:333-396. */
+    fun stopBackgroundWork() {
+        viewModelScope.launch {
+            val tasks = background
+            _uiState.update { state ->
+                state.copy(
+                    stopping = true,
+                    stopAction = CapsuleStopPolicy.resolve(runStop, tasks, true, canOperate, working),
+                )
+            }
+            val ids = CapsuleStopPolicy.backgroundStopThreadIds(parentThreadId, parentBusy, tasks)
+            val labels = stopLabels(tasks)
+            val outcomes = ArrayList<StopOutcome>(ids.size)
+            for (threadId in ids) {
+                val result = repository.interruptThread(threadId)
+                outcomes += StopOutcome(
+                    threadId = threadId,
+                    label = labels[threadId] ?: threadId,
+                    success = result.isSuccess,
+                    detail = result.exceptionOrNull()?.message,
+                )
+            }
+            _uiState.update { state ->
+                state.copy(
+                    stopping = false,
+                    stopMessage = CapsuleStopPolicy.stopFailureSummary(outcomes),
+                    stopAction = CapsuleStopPolicy.resolve(runStop, background, false, canOperate, working),
+                )
+            }
+        }
+    }
+
+    fun requestForceStop() {
+        _uiState.update { it.copy(confirmForceStop = true) }
+    }
+
+    fun cancelForceStop() {
+        _uiState.update { it.copy(confirmForceStop = false) }
+    }
+
+    /** No-op when the stuck run has no id. ThreadDetailScreen.tsx:609-619. */
+    fun confirmForceStop() {
+        val runId = runStop?.runId ?: return
+        viewModelScope.launch {
+            repository.forceStop(runId)
+            _uiState.update { it.copy(confirmForceStop = false) }
+        }
+    }
+
+    private suspend fun applyDraft(text: String, cursor: Int) {
+        val trigger = ComposerTriggerDetector.detect(text, cursor)
+        val (sections, empty) = menuFor(text, trigger)
+        _uiState.update {
+            it.copy(
+                draft = text,
+                cursor = cursor,
+                trigger = trigger,
+                sections = sections,
+                emptyMessage = empty,
+            )
+        }
+    }
+
+    private suspend fun menuFor(
+        text: String,
+        trigger: ComposerTrigger?,
+    ): Pair<List<TriggerMenuSection>, String?> {
+        if (trigger == null) return emptyList<TriggerMenuSection>() to null
+        return when (trigger.kind) {
+            ComposerTriggerKind.PATH -> {
+                val parsed = ComposerTriggerMenuLogic.parseMentionQuery(trigger.query)
+                if (parsed.kind == null && parsed.text.isBlank()) {
+                    listOf(ComposerTriggerMenuLogic.bareAtCategories()) to null
+                } else {
+                    val sections = ComposerTriggerMenuLogic.rankMentions(
+                        parsed,
+                        repository.mentionCandidates(parsed),
+                        nowMs(),
+                    )
+                    sections to blankMessage(ComposerTriggerKind.PATH, trigger.query, sections)
+                }
+            }
+            ComposerTriggerKind.SKILL -> {
+                val sections = rankSkills(trigger.query, repository.skillCandidates(trigger.query))
+                sections to blankMessage(ComposerTriggerKind.SKILL, trigger.query, sections)
+            }
+            ComposerTriggerKind.SLASH_COMMAND -> {
+                val atStart = trigger.rangeStart <= 0 || text.substring(0, trigger.rangeStart).isBlank()
+                val sections = ComposerTriggerMenuLogic.slashCommands(
+                    trigger.query,
+                    slashContext.copy(atMessageStart = atStart),
+                    repository.skillCandidates(trigger.query),
+                )
+                sections to blankMessage(ComposerTriggerKind.SLASH_COMMAND, trigger.query, sections)
+            }
+            ComposerTriggerKind.PULL_REQUEST -> pullRequestMenu(trigger.query)
+        }
+    }
+
+    private fun rankSkills(query: String, skills: List<TriggerCandidate>): List<TriggerMenuSection> {
+        val trimmed = query.trim()
+        val matched = if (trimmed.isEmpty()) {
+            skills
+        } else {
+            skills.mapNotNull { skill ->
+                val score = ComposerTriggerMenuLogic.scoreText(trimmed, skill.title, skill.aliases)
+                    ?: return@mapNotNull null
+                skill to score
+            }.sortedWith(
+                compareByDescending<Pair<TriggerCandidate, Double>> { it.second }.thenBy { it.first.sortKey },
+            ).map { it.first }
+        }
+        if (matched.isEmpty()) return emptyList()
+        return listOf(
+            TriggerMenuSection(
+                "Skills",
+                matched.map { skill ->
+                    TriggerMenuRow(skill.id, skill.title, skill.description, skill.insertText)
+                },
+            ),
+        )
+    }
+
+    private fun blankMessage(
+        kind: ComposerTriggerKind,
+        query: String,
+        sections: List<TriggerMenuSection>,
+    ): String? {
+        if (sections.any { it.rows.isNotEmpty() }) return null
+        return ComposerTriggerMenuLogic.emptyMessage(kind, query, loading = false)
+    }
+
+    private fun backgroundWaits(tasks: List<BackgroundTask>): Boolean =
+        tasks.any { task ->
+            task.waiting || task.kind == "subagent" || task.kind == "background_task"
+        }
+
+    private fun stopLabels(tasks: List<BackgroundTask>): Map<String, String> {
+        val labels = linkedMapOf(parentThreadId to "this thread")
+        for (task in tasks) {
+            val childId = task.childThreadId ?: continue
+            if (task.kind != "subagent") continue
+            val trimmed = task.label.trim()
+            labels[childId] = if (trimmed.isEmpty()) childId else trimmed
+        }
+        return labels
+    }
+
+    /**
+     * '#' rows only, repository order, no frecency re-rank. use-composer-command-menu.ts:640-658.
+     * The menu builds the context reference itself with a fresh context id, as RN does with
+     * pullRequestComposerContext(pullRequest, uuidv4()) (apps/mobile/src/lib/composerContext.ts:123-151).
+     */
+    private suspend fun pullRequestMenu(query: String): Pair<List<TriggerMenuSection>, String?> {
+        val rows = repository.pullRequestCandidates(query).map { candidate ->
+            TriggerMenuRow(
+                id = candidate.id,
+                title = "#" + candidate.number,
+                description = candidate.description.takeIf { it.isNotBlank() },
+                insertText = pullRequestContextReference(candidate.number, java.util.UUID.randomUUID().toString()),
+                pullRequest = true,
+            )
+        }
+        val sections = if (rows.isEmpty()) emptyList() else listOf(TriggerMenuSection(PULL_REQUEST_SECTION, rows))
+        return sections to blankMessage(ComposerTriggerKind.PULL_REQUEST, query, sections)
+    }
+
+    /** Inserts the context reference only for a current '#' row that is still visible. No frecency pick. use-composer-command-menu.ts:1075-1098. */
+    private fun insertVisiblePullRequest(
+        state: AgentAwarenessUiState,
+        trigger: ComposerTrigger,
+        row: TriggerMenuRow,
+    ) {
+        if (trigger.kind != ComposerTriggerKind.PULL_REQUEST) return
+        val stillVisible = state.sections.any { section -> section.rows.any { it.id == row.id && it.pullRequest } }
+        if (!stillVisible) return
+        val (next, caret) = ComposerTriggerMenuLogic.replaceTrigger(
+            state.draft,
+            trigger,
+            row.insertText,
+            trailingSpace = !row.insertText.endsWith(' '),
+        )
+        _uiState.update {
+            it.copy(
+                draft = next,
+                cursor = caret,
+                trigger = null,
+                sections = emptyList(),
+                emptyMessage = null,
+            )
+        }
+    }
+
+    private fun deleteTrigger(text: String, trigger: ComposerTrigger): Pair<String, Int> {
+        val start = trigger.rangeStart.coerceIn(0, text.length)
+        var end = trigger.rangeEnd.coerceIn(start, text.length)
+        if (end < text.length && text[end] == ' ') end += 1
+        return text.removeRange(start, end) to start
+    }
+}
