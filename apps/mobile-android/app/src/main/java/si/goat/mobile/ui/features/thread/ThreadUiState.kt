@@ -11,6 +11,7 @@ import si.goat.mobile.core.InlineApprovalPayload
 import si.goat.mobile.core.OutboxMessageItem
 import si.goat.mobile.core.SuggestionTrigger
 import si.goat.mobile.core.ThreadFeedItem
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface MarkdownBlock {
     data class Heading(val text: String, val level: Int = 2) : MarkdownBlock
@@ -64,6 +65,37 @@ internal fun approvalRequiresBiometric(approval: InlineApprovalPayload): Boolean
     return PROTECTED_APPROVAL_RISK_KEYWORDS.any { keyword -> keyword in normalized }
 }
 
+/**
+ * Lifecycle-scoped bridge exposing live per-action submitting/error/retry state from an active
+ * [ThreadViewModel] to [ThreadFeedRow] when callers such as the M3-INT-owned `ThreadDetailScreen`
+ * do not yet pass explicit action-state arguments. Entries are bound to the ViewModel's scope and
+ * removed automatically upon cancellation/disposal.
+ */
+internal data class ThreadActionLiveState(
+    val isSubmitting: Boolean = false,
+    val errorMessage: String? = null,
+    val onRetry: (() -> Unit)? = null,
+)
+
+internal class ThreadActionBridgeHandle(
+    val ownerToken: Any,
+    val stateFlow: StateFlow<ThreadActionLiveState>,
+)
+
+internal object ThreadActionBridge {
+    private val active = ConcurrentHashMap<String, ThreadActionBridgeHandle>()
+
+    fun register(actionId: String, ownerToken: Any, stateFlow: StateFlow<ThreadActionLiveState>) {
+        active[actionId] = ThreadActionBridgeHandle(ownerToken = ownerToken, stateFlow = stateFlow)
+    }
+
+    fun observe(actionId: String): StateFlow<ThreadActionLiveState>? = active[actionId]?.stateFlow
+
+    fun unregisterAll(ownerToken: Any) {
+        active.entries.removeIf { it.value.ownerToken === ownerToken }
+    }
+}
+
 data class ActiveTriggerQuery(
     val trigger: SuggestionTrigger,
     val startIndex: Int,
@@ -78,6 +110,7 @@ data class ThreadDraftEntry(
     val nextAttachmentSeq: Int = 1,
     val expandedToolCallIds: Set<String> = emptySet(),
     val draftAskAnswers: Map<String, String> = emptyMap(),
+    val draftAskRevisions: Map<String, Long> = emptyMap(),
     val inFlightActionIds: Set<String> = emptySet(),
     val actionErrors: Map<String, String> = emptyMap(),
     val lastApprovalDecisions: Map<String, Boolean> = emptyMap(),
@@ -101,11 +134,18 @@ data class ThreadSendReservation(
     val attachments: List<ComposerAttachment>,
 )
 
+internal data class ThreadAskSubmissionReservation(
+    val answer: String,
+    val fromDraft: Boolean,
+    val draftRevision: Long,
+)
+
 /**
  * Shared per-thread draft & in-flight action/send coordinator backed by a bounded LRU map.
  *
  * Keeping [ThreadDraftEntry.draftRevision], [ThreadDraftEntry.isSending],
- * [ThreadDraftEntry.inFlightActionIds], and [ThreadDraftEntry.nextAttachmentSeq] here ensures:
+ * [ThreadDraftEntry.inFlightActionIds], [ThreadDraftEntry.draftAskRevisions], and
+ * [ThreadDraftEntry.nextAttachmentSeq] here ensures:
  * - A suspended send or inline approval/ask cannot be duplicated across A -> B -> A switches.
  * - Late acknowledgements only clear the exact revision they submitted.
  * - Restored attachments never suffer ID collisions.
@@ -184,6 +224,57 @@ class ThreadDraftStore(
         true
     }
 
+    internal fun tryReserveAskSubmission(
+        threadId: String,
+        askId: String,
+        explicitAnswer: String?,
+    ): ThreadAskSubmissionReservation? = synchronized(lock) {
+        val flow = getOrCreateLocked(threadId)
+        val current = flow.value
+        if (askId in current.inFlightActionIds) return null
+        val fromDraft = explicitAnswer == null
+        val answer = (explicitAnswer ?: current.draftAskAnswers[askId].orEmpty()).trim()
+        if (answer.isEmpty()) return null
+        val revision = current.draftAskRevisions[askId] ?: 0L
+        flow.value = current.copy(
+            inFlightActionIds = current.inFlightActionIds + askId,
+            actionErrors = current.actionErrors - askId,
+            lastAskSubmissions = current.lastAskSubmissions + (askId to answer),
+        )
+        ThreadAskSubmissionReservation(
+            answer = answer,
+            fromDraft = fromDraft,
+            draftRevision = revision,
+        )
+    }
+
+    internal fun finishAskSubmission(
+        threadId: String,
+        askId: String,
+        reservation: ThreadAskSubmissionReservation,
+        accepted: Boolean,
+        errorMessage: String? = null,
+    ) = synchronized(lock) {
+        val flow = getOrCreateLocked(threadId)
+        val current = flow.value
+        val currentRevision = current.draftAskRevisions[askId] ?: 0L
+        val shouldClearDraft = accepted && reservation.fromDraft && currentRevision == reservation.draftRevision
+        val nextDrafts = if (shouldClearDraft) current.draftAskAnswers - askId else current.draftAskAnswers
+        val nextLastSubmissions = if (accepted) current.lastAskSubmissions - askId else current.lastAskSubmissions
+        val nextErrors = if (errorMessage != null) {
+            current.actionErrors + (askId to errorMessage)
+        } else {
+            current.actionErrors - askId
+        }
+        flow.value = current.copy(
+            inFlightActionIds = current.inFlightActionIds - askId,
+            draftAskAnswers = nextDrafts,
+            lastAskSubmissions = nextLastSubmissions,
+            actionErrors = nextErrors,
+        )
+        pruneLocked(keepThreadId = threadId)
+    }
+
     fun finishAction(
         threadId: String,
         actionId: String,
@@ -201,6 +292,16 @@ class ThreadDraftStore(
             actionErrors = nextErrors,
         )
         pruneLocked(keepThreadId = threadId)
+    }
+
+    /** Releases an in-flight action slot without altering recorded [actionErrors] (e.g., on cancellation). */
+    fun releaseInFlightAction(threadId: String, actionId: String) = synchronized(lock) {
+        val flow = getOrCreateLocked(threadId)
+        val current = flow.value
+        if (actionId in current.inFlightActionIds) {
+            flow.value = current.copy(inFlightActionIds = current.inFlightActionIds - actionId)
+            pruneLocked(keepThreadId = threadId)
+        }
     }
 
     fun setActionError(

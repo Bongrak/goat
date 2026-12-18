@@ -2,6 +2,7 @@ package si.goat.mobile.ui.features.thread
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,7 +32,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -51,9 +54,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import si.goat.mobile.core.ComposerAttachment
 import si.goat.mobile.core.InlineApprovalPayload
 import si.goat.mobile.core.ThreadFeedItem
@@ -61,27 +67,69 @@ import si.goat.mobile.core.ThreadMessageKind
 import si.goat.mobile.ui.theme.GoatColorTokens
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
+import kotlin.math.min
 
-private const val THREAD_REF_ICON_INLINE_ID = "goat_thread_ref_icon"
 private val USER_BUBBLE_RADIUS = 14.dp
 private val FEED_CARD_RADIUS = 12.dp
+private val CODE_WELL_RADIUS = 10.dp
+private val THREAD_REF_CHIP_RADIUS = 6.dp
 private const val USER_BUBBLE_MAX_WIDTH_FRACTION = 0.85f
+private const val MAX_INLINE_NESTING_DEPTH = 4
+private const val THREAD_REF_CHIP_KEY_PREFIX = "goat_thread_ref_"
+private const val THREAD_REF_MAX_LABEL_CHARS = 28
+
+/**
+ * Optional composition-local handler for navigating to `goat-thread://v1/<id>` references.
+ * When absent (and no explicit `onOpenThreadLink` callback is provided), tapping a thread
+ * reference chip copies the reference safely instead of delegating an unregistered custom URI
+ * scheme to Android's `LocalUriHandler` (which would throw `ActivityNotFoundException`).
+ */
+internal val LocalThreadLinkNavigator = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 // Hoisted compiled inline Markdown regexes (P0-3: never recompiled during recomposition).
-private val BARE_URL_OR_THREAD_REGEX = Regex("""(?:https?://|goat-thread://v1/|t3-thread://v1/)\S+""")
+private val BARE_URL_OR_THREAD_REGEX = Regex("""(?:https?://|goat-thread://v1/|t3-thread://v1/)[^\s<>'"`]+""")
 private val THREAD_LINK_HREF_REGEX = Regex("""^(?:goat-thread|t3-thread)://v1/([A-Za-z0-9._:@-]+)$""")
-private val SAFE_EXTERNAL_URL_REGEX = Regex("""^(?:https?://\S+|mailto:\S+)$""", RegexOption.IGNORE_CASE)
+private val SAFE_EXTERNAL_URL_REGEX = Regex("""^(?:https?://[^\s<>'"`]+|mailto:[^\s<>'"`]+)$""", RegexOption.IGNORE_CASE)
 private val ALWAYS_STRIP_TRAILING_URL_PUNCT = setOf('.', ',', ';', ':', '!', '?')
 
 internal sealed interface InlineMarkdownToken {
     data class Text(val text: String) : InlineMarkdownToken
     data class Code(val code: String) : InlineMarkdownToken
-    data class Bold(val text: String) : InlineMarkdownToken
-    data class Italic(val text: String) : InlineMarkdownToken
-    data class Strikethrough(val text: String) : InlineMarkdownToken
-    data class Link(val label: String, val url: String) : InlineMarkdownToken
+    data class Bold(
+        val text: String,
+        val children: List<InlineMarkdownToken> = listOf(Text(text)),
+    ) : InlineMarkdownToken
+
+    data class Italic(
+        val text: String,
+        val children: List<InlineMarkdownToken> = listOf(Text(text)),
+    ) : InlineMarkdownToken
+
+    data class Strikethrough(
+        val text: String,
+        val children: List<InlineMarkdownToken> = listOf(Text(text)),
+    ) : InlineMarkdownToken
+
+    data class Link(
+        val label: String,
+        val url: String,
+        val children: List<InlineMarkdownToken> = listOf(Text(label)),
+    ) : InlineMarkdownToken
+
     data class ThreadRef(val label: String, val href: String, val threadId: String) : InlineMarkdownToken
 }
+
+internal data class ThreadRefChipSpec(
+    val id: String,
+    val label: String,
+    val href: String,
+    val threadId: String,
+)
+
+internal data class InlineMarkdownPresentation(
+    val annotated: AnnotatedString,
+    val threadChips: List<ThreadRefChipSpec>,
+)
 
 internal data class ThreadFeedRowPlan(
     val isUserBubble: Boolean,
@@ -120,12 +168,21 @@ internal fun ThreadFeedRow(
     onAskDraftChange: (String, String) -> Unit,
     onSubmitAskAnswer: (String, String?) -> Unit,
     onCopyCode: (String) -> Unit,
-    inFlightActionIds: Set<String> = emptySet(),
-    actionErrors: Map<String, String> = emptyMap(),
+    inFlightActionIds: Set<String>? = null,
+    actionErrors: Map<String, String>? = null,
+    onRetryApproval: ((String) -> Unit)? = null,
+    onRetryAsk: ((String) -> Unit)? = null,
     onOpenThreadLink: ((String) -> Unit)? = null,
     biometricPolicy: (InlineApprovalPayload) -> Boolean = ::approvalRequiresBiometric,
 ) {
     val plan = resolveThreadFeedRowPlan(item = item, hasStreamingDelta = streamingState != null)
+    val localNavigator = LocalThreadLinkNavigator.current
+    val clipboard = LocalClipboardManager.current
+    val resolvedThreadLinkHandler: (String) -> Unit = remember(onOpenThreadLink, localNavigator, clipboard) {
+        onOpenThreadLink ?: localNavigator ?: { threadId ->
+            clipboard.setText(AnnotatedString("goat-thread://v1/$threadId"))
+        }
+    }
 
     if (!plan.hasStructuredPayloads) {
         if (plan.isUserBubble) {
@@ -133,14 +190,14 @@ internal fun ThreadFeedRow(
                 item = item,
                 streamingState = streamingState,
                 onCopyCode = onCopyCode,
-                onOpenThreadLink = onOpenThreadLink,
+                onOpenThreadLink = resolvedThreadLinkHandler,
             )
         } else {
             OpenCanvasMessage(
                 item = item,
                 streamingState = streamingState,
                 onCopyCode = onCopyCode,
-                onOpenThreadLink = onOpenThreadLink,
+                onOpenThreadLink = resolvedThreadLinkHandler,
             )
         }
         return
@@ -156,14 +213,14 @@ internal fun ThreadFeedRow(
                     item = item,
                     streamingState = streamingState,
                     onCopyCode = onCopyCode,
-                    onOpenThreadLink = onOpenThreadLink,
+                    onOpenThreadLink = resolvedThreadLinkHandler,
                 )
             } else {
                 OpenCanvasMessage(
                     item = item,
                     streamingState = streamingState,
                     onCopyCode = onCopyCode,
-                    onOpenThreadLink = onOpenThreadLink,
+                    onOpenThreadLink = resolvedThreadLinkHandler,
                 )
             }
         }
@@ -180,25 +237,51 @@ internal fun ThreadFeedRow(
         }
         item.approval?.let { approval ->
             val approvalId = approval.approvalId
+            val bridgedFlow = remember(approvalId) { ThreadActionBridge.observe(approvalId) }
+            val bridgedState = bridgedFlow?.collectAsStateWithLifecycle()?.value
+            val isSubmitting = inFlightActionIds?.contains(approvalId)
+                ?: bridgedState?.isSubmitting
+                ?: false
+            val errorMessage = actionErrors?.get(approvalId) ?: bridgedState?.errorMessage
+            val retryCallback: (() -> Unit)? = when {
+                onRetryApproval != null -> {
+                    { onRetryApproval(approvalId) }
+                }
+                else -> bridgedState?.onRetry
+            }
             InlineApprovalCard(
                 item = item,
                 approval = approval,
                 onRespond = { approve -> onRespondApproval(approvalId, approve) },
-                isSubmitting = approvalId in inFlightActionIds,
-                errorMessage = actionErrors[approvalId],
+                isSubmitting = isSubmitting,
+                errorMessage = errorMessage,
                 requiresBiometric = biometricPolicy(approval),
+                onRetry = retryCallback,
             )
         }
         item.ask?.let { ask ->
             val askId = ask.askId
+            val bridgedFlow = remember(askId) { ThreadActionBridge.observe(askId) }
+            val bridgedState = bridgedFlow?.collectAsStateWithLifecycle()?.value
+            val isSubmitting = inFlightActionIds?.contains(askId)
+                ?: bridgedState?.isSubmitting
+                ?: false
+            val errorMessage = actionErrors?.get(askId) ?: bridgedState?.errorMessage
+            val retryCallback: (() -> Unit)? = when {
+                onRetryAsk != null -> {
+                    { onRetryAsk(askId) }
+                }
+                else -> bridgedState?.onRetry
+            }
             InlineAskCard(
                 item = item,
                 ask = ask,
                 draftAnswer = draftAskAnswer,
                 onDraftChange = { value -> onAskDraftChange(askId, value) },
                 onSubmit = { explicit -> onSubmitAskAnswer(askId, explicit) },
-                isSubmitting = askId in inFlightActionIds,
-                errorMessage = actionErrors[askId],
+                isSubmitting = isSubmitting,
+                errorMessage = errorMessage,
+                onRetry = retryCallback,
             )
         }
     }
@@ -479,7 +562,6 @@ private fun MarkdownMessageBody(
     val colors = GoatTheme.colors
     val clipboard = LocalClipboardManager.current
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
-    val inlineContent = remember(colors) { threadRefInlineContent(colors) }
     val proseColor = if (mutedProse) colors.foregroundMuted else colors.foreground
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -491,36 +573,43 @@ private fun MarkdownMessageBody(
                         2 -> MaterialTheme.typography.titleLarge
                         else -> MaterialTheme.typography.titleMedium
                     }
+                    val presentation = styleInlineMarkdownPresentation(block.text, onOpenThreadLink)
                     Text(
-                        text = styleInlineMarkdown(block.text, onOpenThreadLink),
-                        inlineContent = inlineContent,
+                        text = presentation.annotated,
+                        inlineContent = threadRefInlineContent(presentation.threadChips, colors),
                         style = headingStyle,
                         color = proseColor,
                     )
                 }
-                is MarkdownBlock.Bullet -> Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+                is MarkdownBlock.Bullet -> {
+                    val presentation = styleInlineMarkdownPresentation(block.text, onOpenThreadLink)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.foregroundMuted,
+                        )
+                        Text(
+                            text = presentation.annotated,
+                            inlineContent = threadRefInlineContent(presentation.threadChips, colors),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = proseColor,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                is MarkdownBlock.Paragraph -> {
+                    val presentation = styleInlineMarkdownPresentation(block.text, onOpenThreadLink)
                     Text(
-                        text = "•",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.foregroundMuted,
-                    )
-                    Text(
-                        text = styleInlineMarkdown(block.text, onOpenThreadLink),
-                        inlineContent = inlineContent,
+                        text = presentation.annotated,
+                        inlineContent = threadRefInlineContent(presentation.threadChips, colors),
                         style = MaterialTheme.typography.bodyLarge,
                         color = proseColor,
-                        modifier = Modifier.weight(1f),
                     )
                 }
-                is MarkdownBlock.Paragraph -> Text(
-                    text = styleInlineMarkdown(block.text, onOpenThreadLink),
-                    inlineContent = inlineContent,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = proseColor,
-                )
                 is MarkdownBlock.CodeBlock -> CodeBlockCard(
                     language = block.language,
                     code = block.code,
@@ -588,13 +677,13 @@ private fun CodeBlockCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(colors.card, RoundedCornerShape(10.dp)),
+                .background(colors.card, RoundedCornerShape(CODE_WELL_RADIUS)),
         ) {
             innerContent()
         }
     } else {
         Surface(
-            shape = RoundedCornerShape(FEED_CARD_RADIUS),
+            shape = RoundedCornerShape(CODE_WELL_RADIUS),
             color = colors.card,
             border = BorderStroke(GoatTokens.BorderWidth, colors.border),
             modifier = Modifier.fillMaxWidth(),
@@ -605,13 +694,13 @@ private fun CodeBlockCard(
 }
 
 @Composable
-private fun styleInlineMarkdown(
+private fun styleInlineMarkdownPresentation(
     raw: String,
     onOpenThreadLink: ((String) -> Unit)? = null,
-): AnnotatedString {
+): InlineMarkdownPresentation {
     val colors = GoatTheme.colors
     return remember(raw, colors, onOpenThreadLink) {
-        buildInlineMarkdownAnnotatedString(
+        buildInlineMarkdownPresentation(
             raw = raw,
             colors = colors,
             onOpenThreadLink = onOpenThreadLink,
@@ -619,44 +708,104 @@ private fun styleInlineMarkdown(
     }
 }
 
-private fun threadRefInlineContent(colors: GoatColorTokens): Map<String, InlineTextContent> = mapOf(
-    THREAD_REF_ICON_INLINE_ID to InlineTextContent(
-        placeholder = Placeholder(
-            width = 14.sp,
-            height = 14.sp,
-            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
-        ),
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.ChatBubbleOutline,
-            contentDescription = "Thread reference",
-            tint = colors.foregroundMuted,
-            modifier = Modifier.size(13.dp),
-        )
-    },
-)
+@Composable
+private fun styleInlineMarkdown(
+    raw: String,
+    onOpenThreadLink: ((String) -> Unit)? = null,
+): AnnotatedString = styleInlineMarkdownPresentation(raw, onOpenThreadLink).annotated
 
 /**
- * Strips trailing unbalanced punctuation (`.,;:!?)]`) from a bare URL while preserving balanced
- * parentheses and brackets inside URL paths such as Wikipedia links.
+ * Renders `INLINE-THREAD-REF-01` chips: rounded `6dp` monochrome pill with `groupedCard` fill,
+ * `1dp` hairline rim, `Icons.Outlined.Forum` monochrome icon, and bounded ellipsized label.
+ */
+private fun threadRefInlineContent(
+    chips: List<ThreadRefChipSpec>,
+    colors: GoatColorTokens,
+): Map<String, InlineTextContent> {
+    if (chips.isEmpty()) return emptyMap()
+    return chips.associate { chip ->
+        val displayLabel = if (chip.label.length > THREAD_REF_MAX_LABEL_CHARS) {
+            chip.label.take(THREAD_REF_MAX_LABEL_CHARS - 1) + "…"
+        } else {
+            chip.label
+        }
+        val estimatedWidthEm = estimateChipWidthEm(displayLabel)
+        chip.id to InlineTextContent(
+            placeholder = Placeholder(
+                width = estimatedWidthEm.em,
+                height = 1.45.em,
+                placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
+            ),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .background(colors.groupedCard, RoundedCornerShape(THREAD_REF_CHIP_RADIUS))
+                    .border(GoatTokens.BorderWidth, colors.border, RoundedCornerShape(THREAD_REF_CHIP_RADIUS))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Forum,
+                    contentDescription = "Thread reference",
+                    tint = colors.foregroundMuted,
+                    modifier = Modifier.size(12.dp),
+                )
+                Text(
+                    text = displayLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private fun estimateChipWidthEm(label: String): Float {
+    var textEm = 0f
+    for (ch in label) {
+        textEm += when {
+            ch.code >= 0x1100 -> 0.95f
+            ch in "ilI1.,|:;!'` " -> 0.38f
+            ch in "mwMW@#" -> 0.80f
+            else -> 0.56f
+        }
+    }
+    return min(16.5f, 2.4f + textEm)
+}
+
+/**
+ * Strips trailing unbalanced punctuation (`.,;:!?)]`) from a bare URL in O(n) linear time while
+ * preserving balanced parentheses and brackets inside URL paths such as Wikipedia links.
  */
 internal fun trimTrailingUnbalancedUrlPunctuation(rawUrl: String): Pair<String, String> {
+    var openParens = 0
+    var closeParens = 0
+    var openBrackets = 0
+    var closeBrackets = 0
+    for (idx in 0 until rawUrl.length) {
+        when (rawUrl[idx]) {
+            '(' -> openParens++
+            ')' -> closeParens++
+            '[' -> openBrackets++
+            ']' -> closeBrackets++
+        }
+    }
+
     var end = rawUrl.length
     while (end > 0) {
         val last = rawUrl[end - 1]
         when {
             last in ALWAYS_STRIP_TRAILING_URL_PUNCT -> end--
-            last == ')' -> {
-                val sub = rawUrl.substring(0, end)
-                val opens = sub.count { it == '(' }
-                val closes = sub.count { it == ')' }
-                if (closes > opens) end-- else break
+            last == ')' && closeParens > openParens -> {
+                closeParens--
+                end--
             }
-            last == ']' -> {
-                val sub = rawUrl.substring(0, end)
-                val opens = sub.count { it == '[' }
-                val closes = sub.count { it == ']' }
-                if (closes > opens) end-- else break
+            last == ']' && closeBrackets > openBrackets -> {
+                closeBrackets--
+                end--
             }
             else -> break
         }
@@ -668,12 +817,17 @@ internal fun parseThreadRefId(href: String): String? =
     THREAD_LINK_HREF_REGEX.matchEntire(href)?.groupValues?.getOrNull(1)
 
 /**
- * Pure single-pass inline Markdown tokenizer supporting inline code, Markdown links (with balanced
- * destination parens), bare HTTP/HTTPS URLs (with unbalanced trailing punctuation stripped),
- * `goat-thread://` / `t3-thread://` references, `**bold**`, `*italic*`, and `~~strikethrough~~`
- * (single-tilde disabled per DESIGN.md §9).
+ * Pure single-pass linear inline Markdown tokenizer supporting inline code (highest precedence),
+ * Markdown links (with balanced destination parens and nested inline spans in labels),
+ * angle-bracket autolinks (`<https://...>`), bare HTTP/HTTPS URLs (with O(n) unbalanced trailing
+ * punctuation stripping), `goat-thread://` / `t3-thread://` references, and nested `**bold**`,
+ * `*italic*`, and `~~strikethrough~~` (single-tilde disabled per DESIGN.md §9).
  */
-internal fun parseInlineMarkdownTokens(raw: String): List<InlineMarkdownToken> {
+internal fun parseInlineMarkdownTokens(
+    raw: String,
+    depth: Int = 0,
+    allowLinks: Boolean = true,
+): List<InlineMarkdownToken> {
     if (raw.isEmpty()) return emptyList()
     val tokens = mutableListOf<InlineMarkdownToken>()
     val textBuffer = StringBuilder()
@@ -687,13 +841,21 @@ internal fun parseInlineMarkdownTokens(raw: String): List<InlineMarkdownToken> {
 
     var i = 0
     val len = raw.length
+    var lineEnd = raw.indexOf('\n').let { if (it == -1) len else it }
+
     while (i < len) {
         val ch = raw[i]
+        if (ch == '\n') {
+            textBuffer.append(ch)
+            i++
+            lineEnd = raw.indexOf('\n', startIndex = i).let { if (it == -1) len else it }
+            continue
+        }
 
-        // 1. Inline code: `code`
+        // 1. Inline code: `code` (always highest precedence; no nested formatting)
         if (ch == '`') {
-            val close = raw.indexOf('`', startIndex = i + 1)
-            if (close > i + 1 && !raw.substring(i + 1, close).contains('\n')) {
+            val close = indexOfCharBefore(raw, '`', start = i + 1, endExclusive = lineEnd)
+            if (close > i + 1) {
                 flushText()
                 tokens += InlineMarkdownToken.Code(raw.substring(i + 1, close))
                 i = close + 1
@@ -701,9 +863,38 @@ internal fun parseInlineMarkdownTokens(raw: String): List<InlineMarkdownToken> {
             }
         }
 
-        // 2. Markdown link: [label](url) or [label](<url>)
-        if (ch == '[') {
-            val parsedLink = tryParseMarkdownLink(raw, i)
+        // 2. Angle-bracket autolink: <https://...> or <goat-thread://v1/...>
+        if (allowLinks && ch == '<') {
+            val closeAngle = indexOfCharBefore(raw, '>', start = i + 1, endExclusive = lineEnd)
+            if (closeAngle > i + 1) {
+                val candidate = raw.substring(i + 1, closeAngle)
+                if (candidate.none { it.isWhitespace() }) {
+                    val threadId = parseThreadRefId(candidate)
+                    if (threadId != null) {
+                        flushText()
+                        tokens += InlineMarkdownToken.ThreadRef(
+                            label = threadId,
+                            href = candidate,
+                            threadId = threadId,
+                        )
+                        i = closeAngle + 1
+                        continue
+                    } else if (SAFE_EXTERNAL_URL_REGEX.matches(candidate)) {
+                        flushText()
+                        tokens += InlineMarkdownToken.Link(
+                            label = candidate,
+                            url = candidate,
+                        )
+                        i = closeAngle + 1
+                        continue
+                    }
+                }
+            }
+        }
+
+        // 3. Markdown link: [label](url) or [label](<url>)
+        if (allowLinks && ch == '[') {
+            val parsedLink = tryParseMarkdownLink(raw, openBracket = i, lineEnd = lineEnd)
             if (parsedLink != null) {
                 flushText()
                 val (label, dest, nextIndex) = parsedLink
@@ -714,10 +905,18 @@ internal fun parseInlineMarkdownTokens(raw: String): List<InlineMarkdownToken> {
                         href = dest,
                         threadId = threadId,
                     )
-                    SAFE_EXTERNAL_URL_REGEX.matches(dest) -> tokens += InlineMarkdownToken.Link(
-                        label = label,
-                        url = dest,
-                    )
+                    SAFE_EXTERNAL_URL_REGEX.matches(dest) -> {
+                        val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
+                            parseInlineMarkdownTokens(label, depth = depth + 1, allowLinks = false)
+                        } else {
+                            listOf(InlineMarkdownToken.Text(label))
+                        }
+                        tokens += InlineMarkdownToken.Link(
+                            label = label,
+                            url = dest,
+                            children = children,
+                        )
+                    }
                     else -> textBuffer.append(label)
                 }
                 i = nextIndex
@@ -725,45 +924,68 @@ internal fun parseInlineMarkdownTokens(raw: String): List<InlineMarkdownToken> {
             }
         }
 
-        // 3. Bold: **text**
-        if (ch == '*' && i + 1 < len && raw[i + 1] == '*') {
-            val close = findClosingDelimiter(raw, startContent = i + 2, delimiter = "**")
+        // 4. Bold: **text** (supports nested links/code/italic/strike)
+        if (ch == '*' && i + 1 < lineEnd && raw[i + 1] == '*') {
+            val close = findClosingDelimiter(raw, startContent = i + 2, lineEnd = lineEnd, delimiter = "**")
             if (close != -1) {
                 flushText()
-                tokens += InlineMarkdownToken.Bold(raw.substring(i + 2, close))
+                val inner = raw.substring(i + 2, close)
+                val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
+                    parseInlineMarkdownTokens(inner, depth = depth + 1, allowLinks = allowLinks)
+                } else {
+                    listOf(InlineMarkdownToken.Text(inner))
+                }
+                tokens += InlineMarkdownToken.Bold(text = inner, children = children)
                 i = close + 2
                 continue
             }
         }
 
-        // 4. Double-tilde strikethrough: ~~text~~ (single tilde intentionally stays literal)
-        if (ch == '~' && i + 1 < len && raw[i + 1] == '~') {
-            val close = findClosingDelimiter(raw, startContent = i + 2, delimiter = "~~")
+        // 5. Double-tilde strikethrough: ~~text~~ (single tilde stays literal per DESIGN.md §9)
+        if (ch == '~' && i + 1 < lineEnd && raw[i + 1] == '~') {
+            val close = findClosingDelimiter(raw, startContent = i + 2, lineEnd = lineEnd, delimiter = "~~")
             if (close != -1) {
                 flushText()
-                tokens += InlineMarkdownToken.Strikethrough(raw.substring(i + 2, close))
+                val inner = raw.substring(i + 2, close)
+                val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
+                    parseInlineMarkdownTokens(inner, depth = depth + 1, allowLinks = allowLinks)
+                } else {
+                    listOf(InlineMarkdownToken.Text(inner))
+                }
+                tokens += InlineMarkdownToken.Strikethrough(text = inner, children = children)
                 i = close + 2
                 continue
             }
         }
 
-        // 5. Italic: *text* (non-whitespace flanking, not starting with **)
-        if (ch == '*' && (i + 1 >= len || raw[i + 1] != '*')) {
-            val close = findClosingSingleStar(raw, startContent = i + 1)
+        // 6. Italic: *text* (non-whitespace flanking, not starting with **)
+        if (ch == '*' && (i + 1 >= lineEnd || raw[i + 1] != '*')) {
+            val close = findClosingSingleStar(raw, startContent = i + 1, lineEnd = lineEnd)
             if (close != -1) {
                 flushText()
-                tokens += InlineMarkdownToken.Italic(raw.substring(i + 1, close))
+                val inner = raw.substring(i + 1, close)
+                val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
+                    parseInlineMarkdownTokens(inner, depth = depth + 1, allowLinks = allowLinks)
+                } else {
+                    listOf(InlineMarkdownToken.Text(inner))
+                }
+                tokens += InlineMarkdownToken.Italic(text = inner, children = children)
                 i = close + 1
                 continue
             }
         }
 
-        // 6. Bare URL or bare goat-thread:// / t3-thread:// reference
+        // 7. Bare URL or bare goat-thread:// / t3-thread:// reference
         val precededByWord = i > 0 && raw[i - 1].isLetterOrDigit()
-        if (!precededByWord && (ch == 'h' || ch == 'g' || ch == 't')) {
+        if (allowLinks && !precededByWord && (ch == 'h' || ch == 'g' || ch == 't')) {
             val match = BARE_URL_OR_THREAD_REGEX.matchAt(raw, i)
             if (match != null) {
-                val (cleanUrl, _) = trimTrailingUnbalancedUrlPunctuation(match.value)
+                val boundedRaw = if (match.range.last >= lineEnd) {
+                    raw.substring(i, lineEnd)
+                } else {
+                    match.value
+                }
+                val (cleanUrl, _) = trimTrailingUnbalancedUrlPunctuation(boundedRaw)
                 if (cleanUrl.isNotEmpty()) {
                     val threadId = parseThreadRefId(cleanUrl)
                     if (threadId != null) {
@@ -802,22 +1024,27 @@ private data class ParsedMarkdownLink(
     val nextIndex: Int,
 )
 
-private fun tryParseMarkdownLink(raw: String, openBracket: Int): ParsedMarkdownLink? {
-    val len = raw.length
-    val closeBracket = raw.indexOf(']', startIndex = openBracket + 1)
-    if (closeBracket <= openBracket + 1 || closeBracket + 1 >= len || raw[closeBracket + 1] != '(') {
+private fun indexOfCharBefore(raw: String, target: Char, start: Int, endExclusive: Int): Int {
+    for (idx in start until endExclusive) {
+        if (raw[idx] == target) return idx
+    }
+    return -1
+}
+
+private fun tryParseMarkdownLink(raw: String, openBracket: Int, lineEnd: Int): ParsedMarkdownLink? {
+    val closeBracket = indexOfCharBefore(raw, ']', start = openBracket + 1, endExclusive = lineEnd)
+    if (closeBracket <= openBracket + 1 || closeBracket + 1 >= lineEnd || raw[closeBracket + 1] != '(') {
         return null
     }
     val label = raw.substring(openBracket + 1, closeBracket)
-    if (label.contains('\n')) return null
 
     var pos = closeBracket + 2
-    if (pos >= len) return null
+    if (pos >= lineEnd) return null
 
     // Angle-bracket destination: [label](<url>)
     if (raw[pos] == '<') {
-        val closeAngle = raw.indexOf('>', startIndex = pos + 1)
-        if (closeAngle <= pos + 1 || closeAngle + 1 >= len || raw[closeAngle + 1] != ')') return null
+        val closeAngle = indexOfCharBefore(raw, '>', start = pos + 1, endExclusive = lineEnd)
+        if (closeAngle <= pos + 1 || closeAngle + 1 >= lineEnd || raw[closeAngle + 1] != ')') return null
         val dest = raw.substring(pos + 1, closeAngle).trim()
         if (dest.isEmpty() || dest.any { it.isWhitespace() }) return null
         return ParsedMarkdownLink(label = label, destination = dest, nextIndex = closeAngle + 2)
@@ -826,7 +1053,7 @@ private fun tryParseMarkdownLink(raw: String, openBracket: Int): ParsedMarkdownL
     // Standard destination supporting balanced nested parentheses like Wikipedia links.
     val destStart = pos
     var parenDepth = 0
-    while (pos < len) {
+    while (pos < lineEnd) {
         val c = raw[pos]
         if (c.isWhitespace()) return null
         when (c) {
@@ -845,13 +1072,17 @@ private fun tryParseMarkdownLink(raw: String, openBracket: Int): ParsedMarkdownL
     return null
 }
 
-private fun findClosingDelimiter(raw: String, startContent: Int, delimiter: String): Int {
-    if (startContent >= raw.length || raw[startContent].isWhitespace()) return -1
+private fun findClosingDelimiter(
+    raw: String,
+    startContent: Int,
+    lineEnd: Int,
+    delimiter: String,
+): Int {
+    if (startContent >= lineEnd || raw[startContent].isWhitespace()) return -1
     var search = startContent
-    while (search < raw.length) {
+    while (search + delimiter.length <= lineEnd) {
         val idx = raw.indexOf(delimiter, startIndex = search)
-        if (idx == -1) return -1
-        if (raw.substring(startContent, idx).contains('\n')) return -1
+        if (idx == -1 || idx + delimiter.length > lineEnd) return -1
         if (idx > startContent && !raw[idx - 1].isWhitespace()) {
             return idx
         }
@@ -860,14 +1091,12 @@ private fun findClosingDelimiter(raw: String, startContent: Int, delimiter: Stri
     return -1
 }
 
-private fun findClosingSingleStar(raw: String, startContent: Int): Int {
-    if (startContent >= raw.length || raw[startContent].isWhitespace()) return -1
+private fun findClosingSingleStar(raw: String, startContent: Int, lineEnd: Int): Int {
+    if (startContent >= lineEnd || raw[startContent].isWhitespace()) return -1
     var i = startContent
-    while (i < raw.length) {
-        val c = raw[i]
-        if (c == '\n') return -1
-        if (c == '*') {
-            val isDouble = (i + 1 < raw.length && raw[i + 1] == '*') ||
+    while (i < lineEnd) {
+        if (raw[i] == '*') {
+            val isDouble = (i + 1 < lineEnd && raw[i + 1] == '*') ||
                 (i > startContent && raw[i - 1] == '*')
             if (!isDouble && i > startContent && !raw[i - 1].isWhitespace()) {
                 return i
@@ -878,11 +1107,11 @@ private fun findClosingSingleStar(raw: String, startContent: Int): Int {
     return -1
 }
 
-internal fun buildInlineMarkdownAnnotatedString(
+internal fun buildInlineMarkdownPresentation(
     raw: String,
     colors: GoatColorTokens,
     onOpenThreadLink: ((String) -> Unit)? = null,
-): AnnotatedString = buildAnnotatedString {
+): InlineMarkdownPresentation {
     val tokens = parseInlineMarkdownTokens(raw)
     val externalLinkStyles = TextLinkStyles(
         style = SpanStyle(
@@ -899,7 +1128,29 @@ internal fun buildInlineMarkdownAnnotatedString(
             textDecoration = TextDecoration.None,
         ),
     )
+    val chips = mutableListOf<ThreadRefChipSpec>()
 
+    val annotated = buildAnnotatedString {
+        appendInlineTokens(
+            tokens = tokens,
+            colors = colors,
+            externalLinkStyles = externalLinkStyles,
+            threadRefLinkStyles = threadRefLinkStyles,
+            onOpenThreadLink = onOpenThreadLink,
+            chips = chips,
+        )
+    }
+    return InlineMarkdownPresentation(annotated = annotated, threadChips = chips)
+}
+
+private fun AnnotatedString.Builder.appendInlineTokens(
+    tokens: List<InlineMarkdownToken>,
+    colors: GoatColorTokens,
+    externalLinkStyles: TextLinkStyles,
+    threadRefLinkStyles: TextLinkStyles,
+    onOpenThreadLink: ((String) -> Unit)?,
+    chips: MutableList<ThreadRefChipSpec>,
+) {
     tokens.forEach { token ->
         when (token) {
             is InlineMarkdownToken.Text -> append(token.text)
@@ -916,12 +1167,26 @@ internal fun buildInlineMarkdownAnnotatedString(
             }
             is InlineMarkdownToken.Bold -> {
                 pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold))
-                append(token.text)
+                appendInlineTokens(
+                    tokens = token.children,
+                    colors = colors,
+                    externalLinkStyles = externalLinkStyles,
+                    threadRefLinkStyles = threadRefLinkStyles,
+                    onOpenThreadLink = onOpenThreadLink,
+                    chips = chips,
+                )
                 pop()
             }
             is InlineMarkdownToken.Italic -> {
                 pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                append(token.text)
+                appendInlineTokens(
+                    tokens = token.children,
+                    colors = colors,
+                    externalLinkStyles = externalLinkStyles,
+                    threadRefLinkStyles = threadRefLinkStyles,
+                    onOpenThreadLink = onOpenThreadLink,
+                    chips = chips,
+                )
                 pop()
             }
             is InlineMarkdownToken.Strikethrough -> {
@@ -931,7 +1196,14 @@ internal fun buildInlineMarkdownAnnotatedString(
                         color = colors.foregroundMuted,
                     ),
                 )
-                append(token.text)
+                appendInlineTokens(
+                    tokens = token.children,
+                    colors = colors,
+                    externalLinkStyles = externalLinkStyles,
+                    threadRefLinkStyles = threadRefLinkStyles,
+                    onOpenThreadLink = onOpenThreadLink,
+                    chips = chips,
+                )
                 pop()
             }
             is InlineMarkdownToken.Link -> {
@@ -941,24 +1213,49 @@ internal fun buildInlineMarkdownAnnotatedString(
                         styles = externalLinkStyles,
                     ),
                 ) {
-                    append(token.label)
+                    appendInlineTokens(
+                        tokens = token.children,
+                        colors = colors,
+                        externalLinkStyles = externalLinkStyles,
+                        threadRefLinkStyles = threadRefLinkStyles,
+                        onOpenThreadLink = onOpenThreadLink,
+                        chips = chips,
+                    )
                 }
             }
             is InlineMarkdownToken.ThreadRef -> {
-                val listener = onOpenThreadLink?.let { handler ->
-                    LinkInteractionListener { handler(token.threadId) }
+                val chipId = "$THREAD_REF_CHIP_KEY_PREFIX${chips.size}"
+                chips += ThreadRefChipSpec(
+                    id = chipId,
+                    label = token.label,
+                    href = token.href,
+                    threadId = token.threadId,
+                )
+                // Always attach a LinkInteractionListener so tapping a custom `goat-thread://`
+                // URI never delegates to Android's unregistered LocalUriHandler.
+                val safeListener = LinkInteractionListener {
+                    onOpenThreadLink?.invoke(token.threadId)
                 }
                 withLink(
                     LinkAnnotation.Url(
                         url = token.href,
                         styles = threadRefLinkStyles,
-                        linkInteractionListener = listener,
+                        linkInteractionListener = safeListener,
                     ),
                 ) {
-                    appendInlineContent(THREAD_REF_ICON_INLINE_ID, "\u200B")
-                    append(" ${token.label} ")
+                    appendInlineContent(chipId, token.label)
                 }
             }
         }
     }
 }
+
+internal fun buildInlineMarkdownAnnotatedString(
+    raw: String,
+    colors: GoatColorTokens,
+    onOpenThreadLink: ((String) -> Unit)? = null,
+): AnnotatedString = buildInlineMarkdownPresentation(
+    raw = raw,
+    colors = colors,
+    onOpenThreadLink = onOpenThreadLink,
+).annotated

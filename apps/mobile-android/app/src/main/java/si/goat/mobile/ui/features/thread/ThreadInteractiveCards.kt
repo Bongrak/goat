@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -38,10 +39,6 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,13 +65,22 @@ import si.goat.mobile.ui.theme.GoatTokens
 
 private val INTERACTIVE_CARD_RADIUS = 12.dp
 
-// DESIGN.md §9 AA Diff Washes:
-// Added: Light rgba(22, 163, 74, 0.11) / Dark rgba(34, 197, 94, 0.12)
-// Deleted: Light rgba(220, 38, 38, 0.10) / Dark rgba(239, 68, 68, 0.13)
-private val LIGHT_DIFF_ADD_WASH = Color(0x1C16A34A)
-private val DARK_DIFF_ADD_WASH = Color(0x1F22C55E)
-private val LIGHT_DIFF_REMOVE_WASH = Color(0x1ADC2626)
-private val DARK_DIFF_REMOVE_WASH = Color(0x21EF4444)
+/**
+ * Semantic diff line washes derived directly from DESIGN.md §9 AA Diff Washes
+ * (`rgba(22, 163, 74, 0.11)` / `rgba(34, 197, 94, 0.12)` added;
+ * `rgba(220, 38, 38, 0.10)` / `rgba(239, 68, 68, 0.13)` removed) scoped here while
+ * `ui/theme/GoatTokens.kt` is owned by Wave 7B.
+ */
+private object ThreadDiffWashTokens {
+    val lightAdd = Color(0x1C16A34A)
+    val darkAdd = Color(0x1F22C55E)
+    val lightRemove = Color(0x1ADC2626)
+    val darkRemove = Color(0x21EF4444)
+
+    fun addWash(isDark: Boolean): Color = if (isDark) darkAdd else lightAdd
+    fun removeWash(isDark: Boolean): Color = if (isDark) darkRemove else lightRemove
+    fun hunkWash(colors: GoatColorTokens): Color = colors.focus.copy(alpha = if (colors.isDark) 0.12f else 0.08f)
+}
 
 internal enum class DiffLineKind {
     FILE_HEADER,
@@ -95,15 +101,23 @@ internal data class DecisionVisualStyle(
     val foreground: Color,
 )
 
+private fun isUnifiedDiffFileHeader(line: String): Boolean =
+    line == "+++" ||
+        line == "---" ||
+        line.startsWith("+++ ") ||
+        line.startsWith("+++\t") ||
+        line.startsWith("--- ") ||
+        line.startsWith("---\t") ||
+        line.startsWith("diff --git ") ||
+        line.startsWith("index ")
+
 /**
  * Classifies unified diff lines so `+++`/`---` file headers are never misclassified as content
- * addition or deletion lines (Audit-N2 P0-6).
+ * addition or deletion lines, while added `++counter;` (`+++counter;`) and removed `--counter;`
+ * (`---counter;`) content lines stay classified accurately (Audit-N2 P0-6).
  */
 internal fun classifyDiffLine(line: String): DiffLineKind = when {
-    line.startsWith("+++") ||
-        line.startsWith("---") ||
-        line.startsWith("diff --git ") ||
-        line.startsWith("index ") -> DiffLineKind.FILE_HEADER
+    isUnifiedDiffFileHeader(line) -> DiffLineKind.FILE_HEADER
     line.startsWith("@@") -> DiffLineKind.HUNK_HEADER
     line.startsWith("+") -> DiffLineKind.ADDED
     line.startsWith("-") -> DiffLineKind.REMOVED
@@ -121,15 +135,15 @@ internal fun diffLineVisualStyle(
     )
     DiffLineKind.HUNK_HEADER -> DiffLineVisualStyle(
         foreground = colors.focus,
-        background = colors.focus.copy(alpha = if (colors.isDark) 0.12f else 0.08f),
+        background = ThreadDiffWashTokens.hunkWash(colors),
     )
     DiffLineKind.ADDED -> DiffLineVisualStyle(
         foreground = if (colors.isDark) colors.diffAddForeground else colors.statusOnline,
-        background = if (colors.isDark) DARK_DIFF_ADD_WASH else LIGHT_DIFF_ADD_WASH,
+        background = ThreadDiffWashTokens.addWash(colors.isDark),
     )
     DiffLineKind.REMOVED -> DiffLineVisualStyle(
         foreground = if (colors.isDark) colors.diffRemoveForeground else colors.danger,
-        background = if (colors.isDark) DARK_DIFF_REMOVE_WASH else LIGHT_DIFF_REMOVE_WASH,
+        background = ThreadDiffWashTokens.removeWash(colors.isDark),
     )
     DiffLineKind.CONTEXT -> DiffLineVisualStyle(
         foreground = colors.foregroundMuted,
@@ -137,6 +151,10 @@ internal fun diffLineVisualStyle(
     )
 }
 
+/**
+ * Resolved approval states stay neutral monochrome per DESIGN.md §1.2 & PHIL-02/03 (never green
+ * for Denied, and reserving chromatic danger strictly for actionable error states).
+ */
 internal fun approvalDecisionVisualStyle(
     state: InlineDecisionState,
     colors: GoatColorTokens,
@@ -151,10 +169,14 @@ internal fun approvalDecisionVisualStyle(
     )
     InlineDecisionState.DENIED -> DecisionVisualStyle(
         label = "Denied",
-        foreground = colors.danger,
+        foreground = colors.foreground,
     )
 }
 
+/**
+ * Tool call status metadata stays monochrome ink/grey per DESIGN.md §1.2 ("Failed and done thread
+ * states remain neutral ink/grey, never red/green") and PHIL-02/03.
+ */
 internal fun toolCallStatusVisualStyle(
     status: ToolCallStatus,
     colors: GoatColorTokens,
@@ -169,7 +191,7 @@ internal fun toolCallStatusVisualStyle(
     )
     ToolCallStatus.FAILED -> DecisionVisualStyle(
         label = "Failed",
-        foreground = colors.danger,
+        foreground = colors.foreground,
     )
 }
 
@@ -189,23 +211,25 @@ internal fun ToolCallCard(
     }
 
     Surface(
-        onClick = onToggleExpanded,
         shape = RoundedCornerShape(INTERACTIVE_CARD_RADIUS),
         color = colors.card,
         border = BorderStroke(GoatTokens.BorderWidth, colors.border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                stateDescription = if (expanded) "Expanded" else "Collapsed"
-                contentDescription = "${tool.toolName}, ${statusStyle.label}, ${tool.durationLabel}. ${tool.summary}"
-            },
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // Keep merged toggle semantics strictly on the header so expanded command/output
+            // remains independently readable and navigable for TalkBack users.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = GoatTokens.MinTouchTarget)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .clickable(role = Role.Button, onClick = onToggleExpanded)
+                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .semantics(mergeDescendants = true) {
+                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        contentDescription =
+                            "${tool.toolName}, ${statusStyle.label}, ${tool.durationLabel}. ${tool.summary}"
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -239,7 +263,7 @@ internal fun ToolCallCard(
                 )
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Collapse tool output" else "Expand tool output",
+                    contentDescription = null,
                     tint = colors.foregroundMuted,
                     modifier = Modifier.size(20.dp),
                 )
@@ -374,7 +398,6 @@ internal fun InlineApprovalCard(
 ) {
     val colors = GoatTheme.colors
     val decisionStyle = approvalDecisionVisualStyle(approval.decisionState, colors)
-    var lastAttemptedApprove by remember(approval.approvalId) { mutableStateOf<Boolean?>(null) }
     val headerLabel = approval.riskLabel.ifBlank { decisionStyle.label }
     val headerColor = if (approval.decisionState == InlineDecisionState.PENDING) {
         colors.attention
@@ -473,10 +496,7 @@ internal fun InlineApprovalCard(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = {
-                                    lastAttemptedApprove = true
-                                    onRespond(true)
-                                },
+                                onClick = { onRespond(true) },
                                 enabled = !isSubmitting,
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -484,7 +504,7 @@ internal fun InlineApprovalCard(
                                     contentColor = colors.onPrimary,
                                 ),
                                 modifier = Modifier
-                                    .heightIn(min = GoatTokens.MinTouchTarget)
+                                    .sizeIn(minWidth = GoatTokens.MinTouchTarget, minHeight = GoatTokens.MinTouchTarget)
                                     .semantics {
                                         contentDescription = "Approve ${approval.title}"
                                     },
@@ -495,15 +515,12 @@ internal fun InlineApprovalCard(
                                 )
                             }
                             OutlinedButton(
-                                onClick = {
-                                    lastAttemptedApprove = false
-                                    onRespond(false)
-                                },
+                                onClick = { onRespond(false) },
                                 enabled = !isSubmitting,
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(GoatTokens.BorderWidth, colors.border),
                                 modifier = Modifier
-                                    .heightIn(min = GoatTokens.MinTouchTarget)
+                                    .sizeIn(minWidth = GoatTokens.MinTouchTarget, minHeight = GoatTokens.MinTouchTarget)
                                     .semantics {
                                         contentDescription = "Deny ${approval.title}"
                                     },
@@ -545,14 +562,13 @@ internal fun InlineApprovalCard(
                 }
 
                 if (errorMessage != null) {
-                    val safeRetry: (() -> Unit)? = onRetry ?: lastAttemptedApprove?.let { prev ->
-                        { onRespond(prev) }
-                    }
+                    // Retry exclusively uses the ViewModel's reservation-backed callback so an
+                    // in-flight tap race can never reverse Deny into Approve.
                     InlineActionErrorRow(
                         errorMessage = errorMessage,
                         retryDescription = "Retry approval decision",
                         enabled = !isSubmitting,
-                        onRetry = safeRetry,
+                        onRetry = onRetry,
                     )
                 }
             }
@@ -573,7 +589,6 @@ internal fun InlineAskCard(
 ) {
     val colors = GoatTheme.colors
     val answered = ask.selectedAnswer
-    var lastSubmittedAnswer by remember(ask.askId) { mutableStateOf<String?>(null) }
 
     Surface(
         shape = RoundedCornerShape(INTERACTIVE_CARD_RADIUS),
@@ -639,20 +654,21 @@ internal fun InlineAskCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             ask.options.forEach { option ->
-                                // Borderless tonal option inside the single bordered card (PHIL-01).
+                                // Borderless tonal option inside the single bordered card (PHIL-01)
+                                // with full 48x48dp touch target bounds.
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .heightIn(min = GoatTokens.MinTouchTarget)
+                                        .sizeIn(
+                                            minWidth = GoatTokens.MinTouchTarget,
+                                            minHeight = GoatTokens.MinTouchTarget,
+                                        )
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(colors.groupedCard)
                                         .clickable(
                                             enabled = !isSubmitting,
                                             role = Role.Button,
-                                            onClick = {
-                                                lastSubmittedAnswer = option
-                                                onSubmit(option)
-                                            },
+                                            onClick = { onSubmit(option) },
                                         )
                                         .padding(horizontal = 12.dp, vertical = 10.dp)
                                         .semantics {
@@ -716,10 +732,7 @@ internal fun InlineAskCard(
                                 .heightIn(min = GoatTokens.MinTouchTarget),
                         )
                         Button(
-                            onClick = {
-                                lastSubmittedAnswer = null
-                                onSubmit(null)
-                            },
+                            onClick = { onSubmit(null) },
                             enabled = !isSubmitting,
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -727,7 +740,7 @@ internal fun InlineAskCard(
                                 contentColor = colors.onPrimary,
                             ),
                             modifier = Modifier
-                                .heightIn(min = GoatTokens.MinTouchTarget)
+                                .sizeIn(minWidth = GoatTokens.MinTouchTarget, minHeight = GoatTokens.MinTouchTarget)
                                 .semantics {
                                     contentDescription = "Submit answer for ${ask.question}"
                                 },
@@ -742,7 +755,7 @@ internal fun InlineAskCard(
                         errorMessage = errorMessage,
                         retryDescription = "Retry submitting answer",
                         enabled = !isSubmitting,
-                        onRetry = onRetry ?: { onSubmit(lastSubmittedAnswer) },
+                        onRetry = onRetry,
                     )
                 }
             }
@@ -775,7 +788,7 @@ private fun InlineActionErrorRow(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .heightIn(min = GoatTokens.MinTouchTarget)
+                    .sizeIn(minWidth = GoatTokens.MinTouchTarget, minHeight = GoatTokens.MinTouchTarget)
                     .clip(RoundedCornerShape(8.dp))
                     .background(colors.groupedCard)
                     .clickable(
