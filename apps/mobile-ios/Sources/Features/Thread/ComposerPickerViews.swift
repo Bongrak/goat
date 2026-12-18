@@ -3,25 +3,19 @@ import SwiftUI
 // Views of the one-sheet, two-stage composer picker (owner Option A, RN `#6356`).
 // State lives in `ComposerPickerState`; these views only render it and forward gestures.
 
-/// Monochrome provider mark: an ink disc with the provider's initial.
-/// `apps/mobile-ios` has no provider SVG set yet; this keeps the slot and its size stable until it does.
+/// Monochrome provider vector glyph backed by `GoatProviderGlyph` (`PHIL-03`, `ICON-PROVIDER-01`).
 struct ComposerProviderMark: View {
     @Environment(\.goatPalette) private var palette
     let providerLabel: String?
     var size: CGFloat = 16
 
-    private var initial: String {
-        guard let first = providerLabel?.trimmingCharacters(in: .whitespaces).first else { return "·" }
-        return String(first).uppercased()
+    var resolvedProvider: GoatProviderKind {
+        GoatProviderKind.resolve(providerLabel)
     }
 
     var body: some View {
-        Text(initial)
-            .font(.system(size: size * 0.6, weight: .bold, design: .rounded))
-            .foregroundStyle(palette.primaryForeground.color)
-            .frame(width: size, height: size)
-            .background(Circle().fill(palette.primary.color))
-            .accessibilityHidden(true)
+        GoatProviderGlyph(kind: resolvedProvider, size: size, renderingMode: .monochrome, decorative: true)
+            .foregroundStyle(palette.icon.color)
     }
 }
 
