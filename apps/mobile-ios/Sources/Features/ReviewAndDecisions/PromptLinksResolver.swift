@@ -1,6 +1,6 @@
 import Foundation
 
-// Wave 12E-iOS prompt links. RED-FIRST SKELETON: API only; the implementation lands in the next commit.
+// Wave 12E-iOS prompt links. Ports the React Native prompt-link rules.
 
 public struct LinkedPrompt: Sendable, Equatable, Hashable {
     public let text: String
@@ -33,7 +33,9 @@ public struct PromptLinkPullRequest: Sendable, Equatable, Hashable {
         self.number = number
     }
 
-    public var url: String { "" }
+    public var url: String {
+        "https://github.com/\(repository.owner)/\(repository.name)/pull/\(number)"
+    }
 }
 
 public enum NewThreadLink: Sendable, Equatable {
@@ -75,21 +77,326 @@ public enum PromptLinksResolver {
     public static let promptLinkParamKeys = ["prompt", "repo", "pr", "provider", "model"]
     public static let noticeTitle = "Prompt from a link"
 
-    public static func sanitize(_ raw: String) -> LinkedPrompt { LinkedPrompt(text: raw, hiddenCharacters: 0) }
-    public static func parseRepository(_ value: String) -> PromptLinkRepository? { nil }
-    public static func parsePullRequest(_ value: String) -> PromptLinkPullRequest? { nil }
-    public static func parseNewThreadLink(query: String) -> Result<NewThreadLink, PromptLinkError> { .failure(PromptLinkError("")) }
-    public static func parseThreadLinkPrompt(query: String) -> Result<LinkedPrompt?, PromptLinkError> { .success(nil) }
-    public static func withoutPromptLinkParams(query: String) -> String { query }
-    public static func searchFromParams(_ params: [String: [String]], keys: [String] = promptLinkParamKeys) -> String? { nil }
-    public static func buildNewThreadLink(prompt: String, repository: PromptLinkRepository? = nil, provider: String? = nil, model: String? = nil, origin: String? = nil) -> String { "" }
-    public static func appPath(_ value: String, hostedAppURL: String? = nil) -> String? { nil }
-    public static func deepLink(appPath: String, scheme: String = productionScheme) -> String { "" }
-    public static func parseThreadLinkHref(_ href: String) -> String? { nil }
-    public static func formatThreadLink(threadID: String, label: String, href: String? = nil) -> String { "" }
-    public static func trimBareURL(_ candidate: String) -> String { candidate }
-    public static func safeExternalURL(_ raw: String) -> String? { nil }
-    public static func resolve(_ link: String, hostedAppURL: String? = nil) -> PromptLinkResolution { .notHandled }
-    public static func notice(hiddenCharacters: Int, modelUnavailable: Bool = false, pullRequestUnavailable: Int? = nil) -> String { "" }
-    public static func draftAction(currentText: String, prompt: String) -> PromptLinkDraftAction { .fill }
+    public static func sanitize(_ raw: String) -> LinkedPrompt {
+        let normalized = normalizePromptNewlines(raw)
+        var hiddenCharacters = 0
+        var visible: [Unicode.Scalar] = []
+        visible.reserveCapacity(normalized.count)
+        for scalar in normalized {
+            if isHiddenScalar(scalar.value) {
+                hiddenCharacters += 1
+            } else {
+                visible.append(scalar)
+            }
+        }
+        var kept: [Unicode.Scalar] = []
+        kept.reserveCapacity(visible.count)
+        for index in visible.indices {
+            let scalar = visible[index]
+            if scalar.value != 0x200D {
+                kept.append(scalar)
+                continue
+            }
+            let previous = index > visible.startIndex ? visible[index - 1].value : nil
+            let next = index + 1 < visible.endIndex ? visible[index + 1].value : nil
+            if let previous, let next, isEmojiPart(previous), isEmojiPart(next) {
+                kept.append(scalar)
+            } else {
+                hiddenCharacters += 1
+            }
+        }
+        let text = jsTrim(String(String.UnicodeScalarView(kept)))
+        return LinkedPrompt(text: text, hiddenCharacters: hiddenCharacters)
+    }
+
+    public static func parseRepository(_ value: String) -> PromptLinkRepository? {
+        let trimmed = jsTrim(value)
+        if let parts = gitHubRepoParts(trimmed) ?? shortRepoParts(trimmed) {
+            return repositoryOf(owner: parts.owner, name: parts.name)
+        }
+        return nil
+    }
+
+    public static func parsePullRequest(_ value: String) -> PromptLinkPullRequest? {
+        let trimmed = jsTrim(value)
+        return gitHubPullRequest(trimmed) ?? shortPullRequest(trimmed)
+    }
+
+    public static func parseNewThreadLink(query: String) -> Result<NewThreadLink, PromptLinkError> {
+        let params = SearchParams(query)
+        let prompt: LinkedPrompt?
+        switch readPrompt(params) {
+        case .success(let value):
+            prompt = value
+        case .failure(let error):
+            return .failure(error)
+        }
+        if params.contains("pr") {
+            guard let raw = params.first("pr"), let pullRequest = parsePullRequest(raw) else {
+                return .failure(PromptLinkError("This link names a pull request GOAT cannot read."))
+            }
+            return .success(.pullRequest(pullRequest, prompt: prompt))
+        }
+        guard let prompt else {
+            return .failure(PromptLinkError("This link has no prompt."))
+        }
+        let repository: PromptLinkRepository?
+        if params.contains("repo") {
+            guard let raw = params.first("repo"), let parsed = parseRepository(raw) else {
+                return .failure(PromptLinkError("This link names a repository GOAT cannot read."))
+            }
+            repository = parsed
+        } else {
+            repository = nil
+        }
+        return .success(
+            .new(
+                prompt: prompt,
+                repository: repository,
+                provider: optionalParam(params, "provider")?.lowercased(),
+                model: optionalParam(params, "model")
+            )
+        )
+    }
+
+    public static func parseThreadLinkPrompt(query: String) -> Result<LinkedPrompt?, PromptLinkError> {
+        readPrompt(SearchParams(query))
+    }
+
+    public static func withoutPromptLinkParams(query: String) -> String {
+        var params = SearchParams(query)
+        for key in promptLinkParamKeys {
+            params.removeAll(named: key)
+        }
+        let rest = params.serialized()
+        return rest.isEmpty ? "" : "?" + rest
+    }
+
+    public static func searchFromParams(
+        _ params: [String: [String]],
+        keys: [String] = promptLinkParamKeys
+    ) -> String? {
+        var search = SearchParams()
+        for key in keys {
+            guard let values = params[key], let first = values.first else { continue }
+            search.set(key, first)
+        }
+        let serialized = search.serialized()
+        return serialized.isEmpty ? nil : serialized
+    }
+
+    public static func buildNewThreadLink(
+        prompt: String,
+        repository: PromptLinkRepository? = nil,
+        provider: String? = nil,
+        model: String? = nil,
+        origin: String? = nil
+    ) -> String {
+        var params = SearchParams()
+        params.set("prompt", prompt)
+        if let repository {
+            params.set("repo", repository.fullName)
+        }
+        if let provider, !provider.isEmpty {
+            params.set("provider", provider)
+            if let model, !model.isEmpty {
+                params.set("model", model)
+            }
+        }
+        let query = params.serialized()
+        let suffix = query.isEmpty ? "" : "?" + query
+        guard let origin else {
+            return deepLink(appPath: "/new" + suffix)
+        }
+        if let base = ParsedLink(origin), !base.hostname.isEmpty {
+            return base.originWithCredentials + "/new" + suffix
+        }
+        var trimmedOrigin = origin
+        while trimmedOrigin.hasSuffix("/") {
+            trimmedOrigin.removeLast()
+        }
+        return trimmedOrigin + "/new" + suffix
+    }
+
+    public static func appPath(_ value: String, hostedAppURL: String? = nil) -> String? {
+        guard let url = ParsedLink(value) else { return nil }
+        if isAppScheme(url.scheme) {
+            if url.host == "new", url.pathname.isEmpty || url.pathname == "/" {
+                return "/new" + url.search
+            }
+            if url.host == "threads", let thread = threadSegments(url.pathname) {
+                return "/" + thread.environment + "/" + thread.thread + url.search
+            }
+            return nil
+        }
+        let hostedOrigin = hostedAppURL.flatMap { ParsedLink($0)?.origin }
+        guard url.origin == legacyHostedOrigin || (hostedOrigin != nil && url.origin == hostedOrigin) else {
+            return nil
+        }
+        if url.pathname == "/new" {
+            return "/new" + url.search
+        }
+        if SearchParams(url.search).contains("prompt"), let thread = threadSegments(url.pathname) {
+            return "/" + thread.environment + "/" + thread.thread + url.search
+        }
+        return nil
+    }
+
+    public static func deepLink(appPath: String, scheme: String = productionScheme) -> String {
+        let withoutHash: String
+        if let hash = appPath.firstIndex(of: "#") {
+            withoutHash = String(appPath[..<hash])
+        } else {
+            withoutHash = appPath
+        }
+        let path: String
+        let search: String
+        if let query = withoutHash.firstIndex(of: "?") {
+            path = String(withoutHash[..<query])
+            let rawQuery = withoutHash[withoutHash.index(after: query)...]
+            search = rawQuery.isEmpty ? "" : "?" + rawQuery
+        } else {
+            path = withoutHash
+            search = ""
+        }
+        let host = path == "/new" ? "new" : "threads" + path
+        return scheme + "://" + host + search
+    }
+
+    public static func parseThreadLinkHref(_ href: String) -> String? {
+        for protocolName in threadLinkProtocols {
+            let prefix = protocolName + "://v1/"
+            if href.hasPrefix(prefix) {
+                let identifier = jsTrim(String(href.dropFirst(prefix.count)))
+                return identifier.isEmpty ? nil : identifier
+            }
+        }
+        return nil
+    }
+
+    public static func formatThreadLink(threadID: String, label: String, href: String? = nil) -> String {
+        let destinationHref = href ?? "goat-thread://v1/" + threadID
+        var cleaned = ""
+        for scalar in label.unicodeScalars {
+            if scalar == "[" || scalar == "]" || scalar == "\\" || scalar == "\r" || scalar == "\n" {
+                cleaned.append(" ")
+            } else {
+                cleaned.append(Character(scalar))
+            }
+        }
+        var collapsed = ""
+        var pendingSpace = false
+        for scalar in cleaned.unicodeScalars {
+            if isJSWhitespace(scalar) {
+                pendingSpace = true
+            } else {
+                if pendingSpace, !collapsed.isEmpty {
+                    collapsed.append(" ")
+                }
+                pendingSpace = false
+                collapsed.append(Character(scalar))
+            }
+        }
+        let text = collapsed.isEmpty ? threadID : collapsed
+        let wrapped = destinationHref.contains("(") || destinationHref.contains(")")
+        let destination = wrapped ? "<" + destinationHref + ">" : destinationHref
+        return "[" + text + "](" + destination + ")"
+    }
+
+    public static func trimBareURL(_ candidate: String) -> String {
+        var scalars = Array(candidate.unicodeScalars)
+        let trailing: Set<UInt32> = [
+            Unicode.Scalar(".").value,
+            Unicode.Scalar(",").value,
+            Unicode.Scalar("!").value,
+            Unicode.Scalar("?").value,
+            Unicode.Scalar(":").value,
+            Unicode.Scalar(";").value,
+            Unicode.Scalar("\"").value,
+            Unicode.Scalar("]").value,
+        ]
+        while let last = scalars.last {
+            if trailing.contains(last.value) {
+                scalars.removeLast()
+                continue
+            }
+            if last == ")" {
+                var open = 0
+                var close = 0
+                for scalar in scalars {
+                    if scalar == "(" { open += 1 }
+                    if scalar == ")" { close += 1 }
+                }
+                if close > open {
+                    scalars.removeLast()
+                    continue
+                }
+            }
+            break
+        }
+        return String(String.UnicodeScalarView(scalars))
+    }
+
+    public static func safeExternalURL(_ raw: String) -> String? {
+        if raw.isEmpty || raw.unicodeScalars.contains(where: isForbiddenURLScalar) { return nil }
+        guard let url = ParsedLink(raw), url.isHTTP, !url.hostname.isEmpty else { return nil }
+        if !url.username.isEmpty || !url.password.isEmpty { return nil }
+        return url.href
+    }
+
+    public static func resolve(_ link: String, hostedAppURL: String? = nil) -> PromptLinkResolution {
+        let trimmed = jsTrim(link)
+        if let threadID = parseThreadLinkHref(trimmed) {
+            return .resolved(.threadReference(threadID: threadID))
+        }
+        guard let path = appPath(trimmed, hostedAppURL: hostedAppURL) else {
+            return .notHandled
+        }
+        let route = splitRoute(path)
+        if route.path == "/new" {
+            switch parseNewThreadLink(query: route.query) {
+            case .success(let parsed):
+                return .resolved(.newThread(parsed))
+            case .failure(let error):
+                return .failed(message: error.message)
+            }
+        }
+        if let thread = threadSegments(route.path) {
+            switch parseThreadLinkPrompt(query: route.query) {
+            case .success(let prompt):
+                return .resolved(
+                    .threadPrompt(environmentID: thread.environment, threadID: thread.thread, prompt: prompt)
+                )
+            case .failure(let error):
+                return .failed(message: error.message)
+            }
+        }
+        return .notHandled
+    }
+
+    public static func notice(
+        hiddenCharacters: Int,
+        modelUnavailable: Bool = false,
+        pullRequestUnavailable: Int? = nil
+    ) -> String {
+        var lines = [
+            hiddenCharacters > 0
+                ? "This prompt had hidden characters, it may be malicious. They were removed. Read it before you send."
+                : "This prompt came from a link. Read it before you send.",
+        ]
+        if modelUnavailable {
+            lines.append("The requested model is not available, so your default is used.")
+        }
+        if let pullRequestUnavailable {
+            lines.append(
+                "Pull request #\(pullRequestUnavailable) could not be loaded, so this task starts from your default branch."
+            )
+        }
+        return lines.joined(separator: "\n\n")
+    }
+
+    public static func draftAction(currentText: String, prompt: String) -> PromptLinkDraftAction {
+        if jsTrim(currentText).isEmpty { return .fill }
+        return currentText == prompt ? .keep : .ask
+    }
 }
