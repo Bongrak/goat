@@ -121,10 +121,11 @@ public struct GoatColorPalette: Sendable, Equatable {
         focus: GoatHexColor(hex: 0x115EA6),
         // Canon --signal-warning: the legacy #B45309 falls to 4.49:1 on the porcelain floor.
         attention: GoatHexColor(hex: 0x9A4708),
-        statusOnline: GoatHexColor(hex: 0x059669),
+        // Canon --signal-success: the legacy #059669 falls to 3.36:1 on the porcelain floor and is used as text.
+        statusOnline: GoatHexColor(hex: 0x0F6D43),
         warning: GoatHexColor(hex: 0x9A4708),
         danger: GoatHexColor(hex: 0xC10007),
-        prOpen: GoatHexColor(hex: 0x059669),
+        prOpen: GoatHexColor(hex: 0x0F6D43),
         prMerged: GoatHexColor(hex: 0x7C3AED),
         prClosed: GoatHexColor(hex: 0xC10007),
         prDraft: GoatHexColor(hex: 0x5D5D5D),

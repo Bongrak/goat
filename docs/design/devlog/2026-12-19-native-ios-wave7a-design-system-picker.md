@@ -30,16 +30,23 @@ following `PHIL-01..07`. No `sparkles` glyph or loud system hue ships in native 
   - New `sheet`, `recessedTray` and `rowSelected` tokens, a `hairlineColor` helper and `Layout.hairlineWidth = 0.5`.
   - Two semantic tokens moved to canon values because the new surfaces broke AA. Light `attention`/`warning`
     `#B45309` measured 4.49:1 on `#F1F2F4` and became `#9A4708` (`--signal-warning`). Light `focus` `#0169CC`
-    measured 4.23:1 on `recessedTray`/`rowSelected` and became `#115EA6` (`--signal-needs`). Other semantic hues
-    (status, PR, diff, terminal) are unchanged.
+    measured 4.23:1 on `recessedTray`/`rowSelected` and became `#115EA6` (`--signal-needs`). Light `statusOnline`/`prOpen`
+    `#059669` measured 3.36:1 on the new floor while used as text and became `#0F6D43` (`--signal-success`, found by the
+    C-Gate). Dark semantic hues, diff and terminal tokens are unchanged.
 - **Picker state.** The two-stage state machine is the pure, tested `ComposerPickerState` in
   `Sources/Features/Thread/ComposerPickerState.swift`, with slider snap geometry and the closed-rail phrase.
   Views are in `ComposerPickerViews.swift`.
 - **Initializer compatibility.** `ComposerModelPickerSheet` keeps the `init(models:currentConfig:onSave:)` call
   shape (the trailing `onSave` closure). New parameters `traits`, `extras`, `initialStage` and `onExtrasChange`
   all have defaults, so `ThreadDetailView.swift` compiles with zero edits.
-- **Commit timing.** Changes are committed once when the sheet closes, however it closes (`onDisappear`), and only
-  when something changed. This replaces the Apply button. A tap outside the sheet keeps the changes, as in RN.
+- **Commit timing.** `ComposerPickerSession` holds the live state, the baseline from when the sheet opened, and
+  whether the person edited anything. Model, effort, mode, speed and Persistent count as edits. The stage, tab,
+  search and favorites do not.
+  - Until the first edit, `reconcile` follows late parent updates (thread load, host refresh).
+  - The sheet saves once when it closes, however it closes (`onDisappear`), and only for real edits. A second close
+    saves nothing.
+  - The rail trigger stays disabled until the thread has loaded.
+  - This replaces the Apply button. Closing keeps the changes, as in RN.
 - **Speed, Persistent and favorites.** `ComposerConfiguration` (owned by `Sources/Protocols`) carries none of them.
   The sheet takes them through the optional `traits` / `extras` / `onExtrasChange` parameters. Without traits, a
   model falls back to `ComposerModelTraits.inferred(from:)`, which offers every effort step when it reasons and
@@ -65,8 +72,37 @@ following `PHIL-01..07`. No `sparkles` glyph or loud system hue ships in native 
   iOS Simulator run. It renders through `UIHostingController` and `CALayer.render`, because hostless `xctest`
   has no render server for `drawHierarchy`. No PNG is committed.
 
+## C-Gate round 1 (on `00d18231814`)
+
+- gpt-6.3-astra REQUEST_CHANGES. One P1: an untouched close after a late load could save stale defaults.
+- claude-opus-5-5 APPROVE (P2/P3 only). Its first P2 was the same stale-save path.
+- Fixed:
+  - the session baseline, edit tracking, idempotent close and gating the rail until load
+  - a slider index for efforts the model does not offer
+  - preview reset on cancelled drags (`@GestureState`)
+  - vertical swipes ignored by the slider (RN `failOffsetY`) and selection haptics
+  - a reserved `∞` slot so the slider keeps its width across models
+  - light `statusOnline`/`prOpen` moved to canon, and every status and PR ink added to the contrast matrix
+  - a wider design gate (`.blue.opacity(`, `accentColor`)
+  - two assertions that were always true, removed
+- Left as reported P2/P3: see Open.
+
 ## Open
 
 - Wiring per-model speed, Persistent and default-model traits from the host into `ThreadDetailView` needs a
   `Sources/Protocols` change (M3-INT ownership). Until then those controls stay hidden in the app.
 - The native provider SVG glyph set is not ported yet.
+- Picker text uses fixed `.system(size:)` sizes, and the Stage 1 detent is a fixed 300pt (PHIL-04). Dynamic Type
+  scaling and an iPad form-sheet height are not done.
+- RN #6356 features not ported:
+  - the "ultrathink" prompt lock
+  - provider option descriptors
+  - Build/Plan and Runtime as separate menus
+  - the inherited model row
+  - hiding models and refreshing providers
+  - the provider update notice
+  - the keyboard-aware deck
+  - short step labels for 5+ steps
+  - reduced-motion handling of the stage transition
+- Selected-row fill is 1.25:1 (light) and 1.14:1 (dark) against the card. Selection is also carried by semibold text
+  and the `isSelected` trait, the same as RN.

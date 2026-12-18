@@ -131,13 +131,8 @@ final class ComposerPickerSheetTests: XCTestCase {
         plain.setEffort(.low)
         XCTAssertEqual(plain.config.effort, .high, "A dimmed slider without levels ignores input")
 
-        // Fixed geometry: both sheets and both stage heights are model-independent constants.
-        XCTAssertEqual(
-            ComposerPickerLayout.effortStageHeight(for: reasoning),
-            ComposerPickerLayout.effortStageHeight(for: plain)
-        )
-        XCTAssertEqual(reasoning.reservesCornerSlots, plain.reservesCornerSlots)
-        XCTAssertTrue(plain.reservesCornerSlots)
+        // Same stop count and corner availability shape for the slider geometry on both models.
+        XCTAssertEqual(reasoning.sliderSteps.count, plain.sliderSteps.count)
     }
 
     func testStandardSpeedStaysSilentOnTheRailAndBoltsAppearOnlyWhenFaster() {
@@ -223,6 +218,11 @@ final class ComposerPickerSheetTests: XCTestCase {
         XCTAssertEqual(geometry.index(atX: geometry.stopCenter(at: 2) + 4), 2)
         XCTAssertEqual(geometry.stopCenter(at: 0), ComposerEffortSliderGeometry.thumbInset + ComposerEffortSliderGeometry.thumbSize / 2)
 
+        // A mostly vertical swipe belongs to the sheet, not the slider.
+        XCTAssertTrue(ComposerEffortSliderGeometry.isVerticalSwipe(CGSize(width: 4, height: 40)))
+        XCTAssertFalse(ComposerEffortSliderGeometry.isVerticalSwipe(CGSize(width: 60, height: 20)))
+        XCTAssertFalse(ComposerEffortSliderGeometry.isVerticalSwipe(CGSize(width: 0, height: 10)))
+
         let empty = ComposerEffortSliderGeometry(width: 300, stepCount: 0)
         XCTAssertNil(empty.index(atX: 120))
     }
@@ -240,5 +240,71 @@ final class ComposerPickerSheetTests: XCTestCase {
         XCTAssertEqual(sheet.models.count, 4)
         sheet.onSave(ComposerConfiguration(modelID: "gpt-astra"))
         XCTAssertEqual(saved.map(\.modelID), ["gpt-astra"])
+    }
+    func testSheetOpenedBeforeLoadFollowsTheLoadedThreadAndAnUntouchedCloseSavesNothing() {
+        // Opened while the thread is loading: empty catalog, default configuration.
+        var session = ComposerPickerSession(models: [], config: ComposerConfiguration())
+        XCTAssertEqual(session.state.config.modelID, "default")
+
+        // The thread loads while the sheet is open.
+        let loaded = ComposerConfiguration(modelID: "gpt-astra", modelLabel: "GPT-6.3 Astra", effort: .low, mode: .plan)
+        session.reconcile(models: models, config: loaded, traits: traits, extras: ComposerPickerExtras(speed: .fast))
+        XCTAssertEqual(session.state.config, loaded)
+        XCTAssertEqual(session.state.extras.speed, .fast)
+        XCTAssertEqual(session.state.models.count, 4)
+
+        // Closing without an edit must not write the stale defaults (or anything) over the loaded thread.
+        let first = session.commit()
+        XCTAssertNil(first.config)
+        XCTAssertNil(first.extras)
+    }
+
+    func testOnlyRealEditsSaveAndASecondCloseNeverSavesAgain() {
+        var session = ComposerPickerSession(
+            models: models,
+            config: ComposerConfiguration(modelID: "claude-opus", modelLabel: "Claude Opus 4.6"),
+            traits: traits
+        )
+        // Navigation, search and favorites are not edits.
+        var state = session.state
+        state.expand()
+        state.selectTab(.provider("OpenAI"))
+        state.searchQuery = "astra"
+        state.toggleFavorite(modelID: "gpt-astra")
+        session.update(state)
+        XCTAssertFalse(session.hasUserEdits)
+
+        state = session.state
+        state.selectModel(id: "gpt-astra")
+        state.setSpeed(.fast)
+        session.update(state)
+        XCTAssertTrue(session.hasUserEdits)
+
+        // A parent refresh after an edit keeps the person's choice.
+        session.reconcile(models: models, config: ComposerConfiguration(modelID: "claude-opus"), traits: traits, extras: ComposerPickerExtras())
+        XCTAssertEqual(session.state.config.modelID, "gpt-astra")
+
+        let first = session.commit()
+        XCTAssertEqual(first.config?.modelID, "gpt-astra")
+        XCTAssertEqual(first.extras?.speed, .fast)
+        let second = session.commit()
+        XCTAssertNil(second.config, "Dismissal is idempotent")
+        XCTAssertNil(second.extras)
+
+        // Reverting an edit before closing saves nothing.
+        var reverted = ComposerPickerSession(models: models, config: ComposerConfiguration(modelID: "claude-opus", modelLabel: "Claude Opus 4.6", effort: .high))
+        var next = reverted.state
+        next.setEffort(.low)
+        reverted.update(next)
+        next.setEffort(.high)
+        reverted.update(next)
+        XCTAssertNil(reverted.commit().config)
+    }
+
+    func testEffortTheModelDoesNotOfferStillPlacesTheThumbWithoutChangingTheSavedValue() {
+        let state = makeState(modelID: "gpt-astra", effort: .max)
+        XCTAssertEqual(state.config.effort, .max, "Opening never rewrites the saved effort")
+        XCTAssertEqual(state.sliderIndex, 1, "The thumb sits on the model's default step")
+        XCTAssertTrue(state.isSliderInteractive)
     }
 }

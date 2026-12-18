@@ -129,6 +129,11 @@ public struct ThreadComposerBarView: View {
         self.onMessageSent = onMessageSent
     }
 
+    private var isThreadLoaded: Bool {
+        if case .loaded = viewModel.loadState { return true }
+        return false
+    }
+
     private var railPhrase: ComposerRailPhrase {
         let config = viewModel.composerConfig
         let model = viewModel.availableModels.first { $0.id == config.modelID }
@@ -205,6 +210,9 @@ public struct ThreadComposerBarView: View {
                     ComposerRailPhraseView(phrase: railPhrase)
                 }
                 .buttonStyle(.plain)
+                // The picker edits the loaded thread's settings; before load there is nothing to edit.
+                .disabled(!isThreadLoaded)
+                .opacity(isThreadLoaded ? 1 : 0.5)
                 .accessibilityLabel(railPhrase.accessibilityLabel)
                 .accessibilityHint("Opens model, effort and mode settings")
 
@@ -348,9 +356,10 @@ public struct ComposerModelPickerSheet: View {
     public let models: [ComposerModelOption]
     public let onSave: (ComposerConfiguration) -> Void
     public let onExtrasChange: ((ComposerPickerExtras) -> Void)?
-    private let initialConfig: ComposerConfiguration
-    private let initialExtras: ComposerPickerExtras
-    @State private var state: ComposerPickerState
+    private let currentConfig: ComposerConfiguration
+    private let traits: [String: ComposerModelTraits]
+    private let extras: ComposerPickerExtras
+    @State private var session: ComposerPickerSession
     @AppStorage("goat.composer.favoriteModelIDs") private var storedFavorites: String = ""
 
     /// - Parameters:
@@ -370,10 +379,11 @@ public struct ComposerModelPickerSheet: View {
         self.models = models
         self.onSave = onSave
         self.onExtrasChange = onExtrasChange
-        self.initialConfig = currentConfig
-        self.initialExtras = extras
-        self._state = State(
-            initialValue: ComposerPickerState(
+        self.currentConfig = currentConfig
+        self.traits = traits
+        self.extras = extras
+        self._session = State(
+            initialValue: ComposerPickerSession(
                 models: models,
                 config: currentConfig,
                 traits: traits,
@@ -383,47 +393,62 @@ public struct ComposerModelPickerSheet: View {
         )
     }
 
+    private var stateBinding: Binding<ComposerPickerState> {
+        Binding(get: { session.state }, set: { session.update($0) })
+    }
+
     private var detentSelection: Binding<PresentationDetent> {
         Binding(
-            get: { state.stage == .models ? .large : .height(ComposerPickerLayout.effortStageHeight) },
+            get: { session.state.stage == .models ? .large : .height(ComposerPickerLayout.effortStageHeight) },
             set: { next in
+                var state = session.state
                 if next == .large {
                     if state.stage != .models { state.expand() }
                 } else {
                     state.collapse()
                 }
+                session.update(state)
             }
         )
     }
 
     public var body: some View {
-        ComposerPickerStagesView(state: $state) { dismiss() }
+        ComposerPickerStagesView(state: stateBinding) { dismiss() }
             .presentationDetents([.height(ComposerPickerLayout.effortStageHeight), .large], selection: detentSelection)
             .presentationDragIndicator(.visible)
             .presentationCornerRadius(ComposerPickerLayout.sheetCornerRadius)
             .presentationBackground(palette.sheet.color)
             .onAppear(perform: restoreFavorites)
-            .onChange(of: state.extras.favoriteModelIDs) { _, next in
+            .onChange(of: currentConfig) { _, _ in reconcile() }
+            .onChange(of: models) { _, _ in reconcile() }
+            .onChange(of: traits) { _, _ in reconcile() }
+            .onChange(of: extras) { _, _ in reconcile() }
+            .onChange(of: session.state.extras.favoriteModelIDs) { _, next in
                 storedFavorites = next.sorted().joined(separator: "\n")
             }
             .onDisappear(perform: commit)
     }
 
+    private func reconcile() {
+        session.reconcile(models: models, config: currentConfig, traits: traits, extras: extras)
+    }
+
     private func restoreFavorites() {
+        var state = session.state
         let stored = Set(storedFavorites.split(separator: "\n").map(String.init))
         for id in stored where !state.extras.favoriteModelIDs.contains(id) {
             state.toggleFavorite(modelID: id)
         }
+        session.update(state)
     }
 
     private func commit() {
-        if state.config != initialConfig {
-            onSave(state.config)
+        let changes = session.commit()
+        if let config = changes.config {
+            onSave(config)
         }
-        var extras = state.extras
-        extras.favoriteModelIDs = initialExtras.favoriteModelIDs
-        if extras != initialExtras {
-            onExtrasChange?(state.extras)
+        if let extras = changes.extras {
+            onExtrasChange?(extras)
         }
     }
 }

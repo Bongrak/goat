@@ -58,6 +58,8 @@ struct ComposerEffortSlider: View {
 
     @State private var width: CGFloat = 0
     @State private var dragIndex: Int?
+    /// Resets on its own when the system cancels the drag (no `onEnded`), so a stale preview never sticks.
+    @GestureState private var isDragging = false
 
     private static let labelWidth: CGFloat = 64
 
@@ -90,6 +92,12 @@ struct ComposerEffortSlider: View {
             }
         }
         .opacity(isInteractive ? 1 : 0.5)
+        .onChange(of: isDragging) { _, dragging in
+            if !dragging && dragIndex != nil {
+                dragIndex = nil
+                onPreview(nil)
+            }
+        }
     }
 
     private var groove: some View {
@@ -136,6 +144,7 @@ struct ComposerEffortSlider: View {
             }
         )
         .animation(.snappy(duration: 0.14), value: shown)
+        .sensoryFeedback(.selection, trigger: dragIndex) { _, next in next != nil }
     }
 
     private func dotColor(_ step: Int) -> Color {
@@ -177,13 +186,17 @@ struct ComposerEffortSlider: View {
 
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
+                guard !ComposerEffortSliderGeometry.isVerticalSwipe(value.translation) else { return }
                 guard let next = geometry.index(atX: value.location.x), next != dragIndex else { return }
                 dragIndex = next
                 onPreview(next)
             }
             .onEnded { value in
-                let next = geometry.index(atX: value.location.x)
+                let next = ComposerEffortSliderGeometry.isVerticalSwipe(value.translation)
+                    ? nil
+                    : geometry.index(atX: value.location.x)
                 dragIndex = nil
                 onPreview(nil)
                 // A dimmed (Persistent) slider commits even its current step: that tap leaves Persistent.
@@ -231,6 +244,11 @@ struct ComposerEffortSliderRow: View {
                 .accessibilityValue(on ? "On" : "Off")
                 .accessibilityHint("Keeps working on longer tasks in this thread. May use more time and tokens.")
                 .accessibilityAddTraits(on ? .isSelected : [])
+            } else {
+                // Reserve the slot so the slider keeps its width across models (PHIL-04); silent when unsupported.
+                Color.clear
+                    .frame(width: GoatTokens.Layout.minTouchTarget, height: GoatTokens.Layout.minTouchTarget)
+                    .accessibilityHidden(true)
             }
         }
     }

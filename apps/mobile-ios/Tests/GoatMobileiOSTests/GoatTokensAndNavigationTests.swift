@@ -14,7 +14,7 @@ final class GoatTokensAndNavigationTests: XCTestCase {
         XCTAssertEqual(dark.focus.hexString, "#339CFF")
         XCTAssertEqual(light.attention.hexString, "#9A4708")
         XCTAssertEqual(dark.attention.hexString, "#FBBF24")
-        XCTAssertEqual(light.statusOnline.hexString, "#059669")
+        XCTAssertEqual(light.statusOnline.hexString, "#0F6D43")
         XCTAssertEqual(dark.statusOnline.hexString, "#34D399")
 
         // Recessed Precision floors (DESIGN.md §2.1 / §10.2): obsidian #0B0B0D and porcelain #F1F2F4
@@ -43,6 +43,19 @@ final class GoatTokensAndNavigationTests: XCTestCase {
                 ("focus", palette.focus), ("attention", palette.attention),
                 ("warning", palette.warning), ("danger", palette.danger),
             ]
+            // Status and PR badge hues appear as text on the floor, cards and grouped controls.
+            let badgeInks: [(String, GoatHexColor)] = [
+                ("statusOnline", palette.statusOnline), ("prOpen", palette.prOpen), ("prMerged", palette.prMerged),
+                ("prClosed", palette.prClosed), ("prDraft", palette.prDraft),
+            ]
+            for (surfaceName, surface) in surfaces.prefix(4) {
+                for (inkName, ink) in badgeInks {
+                    XCTAssertGreaterThanOrEqual(
+                        ink.contrastRatio(against: surface), 4.5,
+                        "\(name) \(inkName) on \(surfaceName) is below WCAG 2.2 AA 4.5:1"
+                    )
+                }
+            }
             for (surfaceName, surface) in surfaces {
                 for (inkName, ink) in inks {
                     XCTAssertGreaterThanOrEqual(

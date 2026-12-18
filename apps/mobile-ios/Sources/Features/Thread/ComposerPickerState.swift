@@ -259,9 +259,14 @@ public struct ComposerPickerState: Sendable, Equatable {
         isEffortAvailable ? activeTraits.effortLevels : ReasoningEffortLevel.allCases
     }
 
+    /// The stop the thumb sits on. An effort the model does not offer shows on the model's default step (else its
+    /// top step) without changing the saved value, so the slider and VoiceOver adjustment never go dead.
     public var sliderIndex: Int? {
-        guard isEffortAvailable else { return nil }
-        return activeTraits.effortLevels.firstIndex(of: config.effort)
+        let steps = activeTraits.effortLevels
+        guard !steps.isEmpty else { return nil }
+        if let exact = steps.firstIndex(of: config.effort) { return exact }
+        if let fallback = activeTraits.defaultEffort, let index = steps.firstIndex(of: fallback) { return index }
+        return steps.count - 1
     }
 
     public var isSliderInteractive: Bool { isEffortAvailable }
@@ -325,9 +330,72 @@ public struct ComposerPickerState: Sendable, Equatable {
     public var optionsDeviateFromDefault: Bool {
         config.mode != ComposerConfiguration().mode
     }
+}
 
-    /// The header always reserves both 44pt corner slots so the title never shifts (`PHIL-04`).
-    public var reservesCornerSlots: Bool { true }
+/// One presentation of the picker: the live state plus what the person actually changed.
+///
+/// The sheet can open while the thread is still loading, so the parent's configuration may arrive after the
+/// sheet's state was created. Until the person edits something, `reconcile` follows the parent; a close
+/// without edits saves nothing, and a second close never saves twice.
+public struct ComposerPickerSession: Sendable, Equatable {
+    public private(set) var state: ComposerPickerState
+    public private(set) var baselineConfig: ComposerConfiguration
+    public private(set) var baselineExtras: ComposerPickerExtras
+    public private(set) var hasUserEdits: Bool = false
+    public private(set) var isCommitted: Bool = false
+
+    public init(
+        models: [ComposerModelOption],
+        config: ComposerConfiguration,
+        traits: [String: ComposerModelTraits] = [:],
+        extras: ComposerPickerExtras = ComposerPickerExtras(),
+        stage: ComposerPickerStage = .effort
+    ) {
+        self.state = ComposerPickerState(models: models, config: config, traits: traits, extras: extras, stage: stage)
+        self.baselineConfig = config
+        self.baselineExtras = extras
+    }
+
+    /// Applies a state change from the views. Model, effort, mode, speed and Persistent count as edits; the stage,
+    /// dock tab, search text and favorites do not.
+    public mutating func update(_ next: ComposerPickerState) {
+        if next.config != state.config
+            || next.extras.speed != state.extras.speed
+            || next.extras.isPersistent != state.extras.isPersistent {
+            hasUserEdits = true
+        }
+        state = next
+    }
+
+    /// Follows new parent inputs (late load, host refresh) while the person has not edited anything yet.
+    public mutating func reconcile(
+        models: [ComposerModelOption],
+        config: ComposerConfiguration,
+        traits: [String: ComposerModelTraits],
+        extras: ComposerPickerExtras
+    ) {
+        guard !hasUserEdits, !isCommitted else { return }
+        var favorites = state.extras.favoriteModelIDs
+        favorites.formUnion(extras.favoriteModelIDs)
+        var merged = extras
+        merged.favoriteModelIDs = favorites
+        var next = ComposerPickerState(models: models, config: config, traits: traits, extras: merged, stage: state.stage)
+        next.searchQuery = state.searchQuery
+        state = next
+        baselineConfig = config
+        baselineExtras = extras
+    }
+
+    /// What to save when the sheet closes: `nil` parts mean nothing to save. Only the first call returns changes.
+    public mutating func commit() -> (config: ComposerConfiguration?, extras: ComposerPickerExtras?) {
+        guard !isCommitted else { return (nil, nil) }
+        isCommitted = true
+        guard hasUserEdits else { return (nil, nil) }
+        let config = state.config != baselineConfig ? state.config : nil
+        let changedExtras = state.extras.speed != baselineExtras.speed
+            || state.extras.isPersistent != baselineExtras.isPersistent
+        return (config, changedExtras ? state.extras : nil)
+    }
 }
 
 /// Fixed sheet geometry: heights depend on the stage only, never on the model or its options (`PHIL-04`).
@@ -340,11 +408,6 @@ public enum ComposerPickerLayout {
     public static let heroCardRadius: CGFloat = 20
     /// Corner trigger and icon button hit size.
     public static let cornerSlot: CGFloat = 44
-
-    public static func effortStageHeight(for state: ComposerPickerState) -> CGFloat {
-        _ = state
-        return effortStageHeight
-    }
 }
 
 /// The closed composer rail's fused model phrase: `[⚡] [provider] Model Effort-or-∞` (`PHIL-02`, `PHIL-06`).
@@ -423,6 +486,11 @@ public struct ComposerEffortSliderGeometry: Sendable, Equatable {
 
     public func thumbLeading(at index: Int) -> CGFloat {
         stopCenter(at: index) - Self.thumbSize / 2
+    }
+
+    /// Whether a drag moved mostly vertically (a sheet swipe, not a slider drag), like RN's `failOffsetY([-14, 14])`.
+    public static func isVerticalSwipe(_ translation: CGSize) -> Bool {
+        abs(translation.height) > 14 && abs(translation.height) > abs(translation.width)
     }
 
     /// Nearest stop under `x`, or `nil` when the slider has no steps.

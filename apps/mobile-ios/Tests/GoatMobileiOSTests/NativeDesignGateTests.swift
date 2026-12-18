@@ -16,6 +16,8 @@ final class NativeDesignGateTests: XCTestCase {
         Rule(id: "ios-blue-hex", pattern: #"(?i)(#|0x)007AFF\b"#),
         Rule(id: "swiftui-loud-hue", pattern: #"\b(Color|UIColor)\.(blue|green|yellow)\b"#),
         Rule(id: "style-loud-hue", pattern: #"\(\s*\.(blue|green|yellow)\s*\)"#),
+        Rule(id: "style-loud-hue-opacity", pattern: #"\(\s*\.(blue|green|yellow)\.opacity\("#),
+        Rule(id: "accent-color", pattern: #"(\bColor\.accentColor\b|\(\s*\.accentColor\b)"#),
     ]
 
     static var sourcesDirectory: URL {
@@ -51,6 +53,9 @@ final class NativeDesignGateTests: XCTestCase {
             ".background(Color.green)",
             ".tint(UIColor.yellow)",
             ".foregroundStyle(.yellow)",
+            ".foregroundStyle(.blue.opacity(0.4))",
+            ".tint(.accentColor)",
+            ".background(Color.accentColor)",
         ]
         for sample in forbidden {
             XCTAssertFalse(try Self.violations(in: sample, path: "sample.swift").isEmpty, "Gate missed: \(sample)")
@@ -61,6 +66,7 @@ final class NativeDesignGateTests: XCTestCase {
             "self.blue = UInt8(hex & 0xFF)",
             #"Image(systemName: "photo.stack")"#,
             ".foregroundStyle(palette.focus.color)",
+            ".foregroundStyle(accentColor)",
         ]
         for sample in allowed {
             XCTAssertTrue(try Self.violations(in: sample, path: "sample.swift").isEmpty, "False positive: \(sample)")
