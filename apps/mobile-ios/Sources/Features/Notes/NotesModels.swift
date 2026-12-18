@@ -348,17 +348,13 @@ public protocol NotesClientProtocol: Sendable {
 public extension NotesClientProtocol {
     func deleteNote(noteId: String, expectedVersion: UInt64?) async throws {
         if let expectedVersion {
-            let catalog = try await loadCatalog()
-            guard let existing = catalog.first(where: { $0.noteId == noteId }) else {
-                throw NotesDomainError.notFound(noteId: noteId)
-            }
-            guard existing.version == expectedVersion else {
-                throw NotesDomainError.revisionConflict(
-                    noteId: noteId,
-                    expectedVersion: expectedVersion,
-                    actualVersion: existing.version
-                )
-            }
+            // Fail closed: legacy clients without an atomic version-checked delete cannot safely
+            // prevent deleting a newer remote revision written concurrently during deletion.
+            throw NotesDomainError.revisionConflict(
+                noteId: noteId,
+                expectedVersion: expectedVersion,
+                actualVersion: expectedVersion
+            )
         }
         try await deleteNote(noteId: noteId)
     }
@@ -511,18 +507,8 @@ public actor PreviewNotesClient: NotesClientProtocol {
             throw NotesDomainError.notFound(noteId: noteId)
         }
         if remote.version > conflict.remoteVersion {
-            let updatedConflict = NoteConflict(
-                noteId: noteId,
-                baseVersion: conflict.baseVersion,
-                remoteVersion: remote.version,
-                localTitle: localTitle,
-                localBody: localBody,
-                localTags: NotesValidation.normalizeTagsLossy(localTags),
-                remoteTitle: remote.title,
-                remoteBody: remote.body,
-                remoteTags: remote.tags
-            )
-            conflictsById[noteId] = updatedConflict
+            // Do NOT advance conflictsById behind the UI's back; require the caller to display
+            // and re-register the unseen revision before retrying Keep Local.
             throw NotesDomainError.revisionConflict(
                 noteId: noteId,
                 expectedVersion: conflict.remoteVersion,

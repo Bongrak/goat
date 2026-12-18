@@ -63,7 +63,7 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     private(set) var dispatchedEvents: [(sessionId: String, action: LiveViewInputAction)] = []
     private var takeControlGate: AsyncGate?
     private var telemetryGate: AsyncGate?
-    private var emergencyStopGate: AsyncGate?
+    private var emergencyStopGates: [AsyncGate] = []
     private var keyDownGate: AsyncGate?
     private var keyUpGate: AsyncGate?
     private var keyUpArrivedGate: AsyncGate?
@@ -77,7 +77,13 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
 
     func setTakeControlGate(_ gate: AsyncGate?) { takeControlGate = gate }
     func setTelemetryGate(_ gate: AsyncGate?) { telemetryGate = gate }
-    func setEmergencyStopGate(_ gate: AsyncGate?) { emergencyStopGate = gate }
+    func setEmergencyStopGate(_ gate: AsyncGate?) {
+        if let gate {
+            emergencyStopGates.append(gate)
+        } else {
+            emergencyStopGates.removeAll()
+        }
+    }
     func setKeyDownGate(_ gate: AsyncGate?) { keyDownGate = gate }
     func setKeyUpGate(_ gate: AsyncGate?) { keyUpGate = gate }
     func setKeyUpArrivedGate(_ gate: AsyncGate?) { keyUpArrivedGate = gate }
@@ -166,8 +172,8 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     }
 
     func emergencyStop(sessionId: String) async throws -> LiveViewSession {
-        if let gate = emergencyStopGate {
-            emergencyStopGate = nil
+        if !emergencyStopGates.isEmpty {
+            let gate = emergencyStopGates.removeFirst()
             await gate.arriveAndWait()
         }
         return try await inner.emergencyStop(sessionId: sessionId)
@@ -253,6 +259,8 @@ private actor SpyNotesClient: NotesClientProtocol {
     private var cancelNextLoad = false
     private var loadGate: AsyncGate?
     private var saveGate: AsyncGate?
+    private var createGate: AsyncGate?
+    private var deleteGate: AsyncGate?
     private var gatedLoadResult: [NoteRecord]?
 
     init(records: [NoteRecord]) {
@@ -261,6 +269,8 @@ private actor SpyNotesClient: NotesClientProtocol {
 
     func setCancelNextLoad(_ cancel: Bool) { cancelNextLoad = cancel }
     func setSaveGate(_ gate: AsyncGate?) { saveGate = gate }
+    func setCreateGate(_ gate: AsyncGate?) { createGate = gate }
+    func setDeleteGate(_ gate: AsyncGate?) { deleteGate = gate }
     func setNextLoadGate(_ gate: AsyncGate?, overrideRecords: [NoteRecord]?) {
         self.loadGate = gate
         self.gatedLoadResult = overrideRecords
@@ -282,7 +292,11 @@ private actor SpyNotesClient: NotesClientProtocol {
     }
 
     func createNote(kind: NoteItemKind, title: String, body: String, tags: [String], nowMs: UInt64) async throws -> NoteRecord {
-        try await inner.createNote(kind: kind, title: title, body: body, tags: tags, nowMs: nowMs)
+        if let gate = createGate {
+            createGate = nil
+            await gate.arriveAndWait()
+        }
+        return try await inner.createNote(kind: kind, title: title, body: body, tags: tags, nowMs: nowMs)
     }
 
     func saveNote(
@@ -321,6 +335,10 @@ private actor SpyNotesClient: NotesClientProtocol {
     }
 
     func deleteNote(noteId: String, expectedVersion: UInt64?) async throws {
+        if let gate = deleteGate {
+            deleteGate = nil
+            await gate.arriveAndWait()
+        }
         try await inner.deleteNote(noteId: noteId, expectedVersion: expectedVersion)
     }
 }
@@ -1509,7 +1527,7 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
 
     @MainActor
     func testFinalCGateEdgeCasesOverlappingStopsNewDraftIdentityAndStaleMediaEpoch() async throws {
-        // 1. LiveView: two overlapping emergency stops stay locked until BOTH finish.
+        // 1. LiveView: two TRULY overlapping emergency stops stay locked until BOTH finish.
         let clock = Wave7GClock()
         let liveClient = SpyLiveViewClient()
         let liveVM = LiveViewViewModel(client: liveClient, nowProvider: { clock.now() })
@@ -1522,32 +1540,84 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         )
         await liveVM.takeControl(ttlMs: 60_000)
 
+        let stop1Gate = AsyncGate()
         let stop2Gate = AsyncGate()
-        let stop1Task = Task { @MainActor in await liveVM.emergencyStop() }
-        await stop1Task.value
+        await liveClient.setEmergencyStopGate(stop1Gate)
         await liveClient.setEmergencyStopGate(stop2Gate)
+        let stop1Task = Task { @MainActor in await liveVM.emergencyStop() }
+        await stop1Gate.waitUntilArrived()
         let stop2Task = Task { @MainActor in await liveVM.emergencyStop() }
         await stop2Gate.waitUntilArrived()
 
-        // While stop 2 is still in flight, attempting to re-enable access MUST NOT unlock control.
+        // Complete stop 1 while stop 2 is still pending -> re-enable MUST still be blocked!
+        await stop1Gate.release()
+        await stop1Task.value
         await liveVM.updateAccessMode(.control)
         XCTAssertEqual(liveVM.selectedSession?.accessMode, .off)
         await stop2Gate.release()
         await stop2Task.value
 
-        // 2. Notes: creating draft A, discarding it, and opening new draft B must NEVER let B adopt A's ID.
+        // 1b. LiveView: releaseControl() while key-down is suspended awaits key-down and sends key-up BEFORE revoking lease!
+        let liveClient2 = SpyLiveViewClient()
+        let liveVM2 = LiveViewViewModel(client: liveClient2, nowProvider: { clock.now() })
+        await liveVM2.load()
+        await liveVM2.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 2, frameWidth: 1440, frameHeight: 900, viewportWidth: 1440, viewportHeight: 900,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        await liveVM2.takeControl(ttlMs: 60_000)
+        let downGate = AsyncGate()
+        await liveClient2.setKeyDownGate(downGate)
+        let tapTask = Task { @MainActor in _ = await liveVM2.sendRedactedKeyTap(key: "Shift") }
+        await downGate.waitUntilArrived()
+        let releaseTask = Task { @MainActor in await liveVM2.releaseControl() }
+        await Task.yield()
+        await downGate.release()
+        await tapTask.value
+        await releaseTask.value
+        let events2 = await liveClient2.dispatchedEvents
+        XCTAssertEqual(events2.map(\.action), [
+            .keyPress(key: "Shift", down: true),
+            .keyPress(key: "Shift", down: false),
+        ], "releaseControl must await in-flight key-down and dispatch matching key-up while lease is still active")
+
+        // 2. Notes: truly overlapping create A -> discard -> open new draft B -> complete A -> B never adopts A's ID.
         let notesClient = SpyNotesClient(records: [])
         let notesVM = NotesViewModel(client: notesClient)
         await notesVM.load()
+        let createGate = AsyncGate()
+        await notesClient.setCreateGate(createGate)
         notesVM.openNewNote(kind: .note)
         notesVM.updateDraft(title: "Draft A", body: "Body A")
-        let savedA = await notesVM.saveActiveDraft()
-        XCTAssertTrue(savedA)
-        let noteAId = try XCTUnwrap(notesVM.records.first?.noteId)
-        notesVM.closeEditor()
+        let saveATask = Task { @MainActor in _ = await notesVM.saveActiveDraft() }
+        await createGate.waitUntilArrived()
+        notesVM.confirmDiscardDraftAndClose()
         notesVM.openNewNote(kind: .note)
-        XCTAssertTrue(notesVM.editorState?.isNewNote == true)
-        XCTAssertNotEqual(notesVM.editorState?.draft.noteId, noteAId)
+        notesVM.updateDraft(title: "Draft B", body: "Body B")
+        await createGate.release()
+        await saveATask.value
+        XCTAssertEqual(notesVM.editorState?.isNewNote, true)
+        XCTAssertEqual(notesVM.editorState?.draft.title, "Draft B")
+        XCTAssertEqual(notesVM.editorState?.draft.noteId, "")
+
+        // 2b. Notes: typing while confirmed delete is in flight preserves dirty edits as a new draft (never silently erased).
+        let noteAId = try XCTUnwrap(notesVM.records.first?.noteId)
+        guard let noteA = notesVM.records.first else { return XCTFail("Missing note A") }
+        notesVM.closeEditor()
+        notesVM.openNote(noteA)
+        notesVM.requestDeleteConfirmation(for: noteAId)
+        let delGate = AsyncGate()
+        await notesClient.setDeleteGate(delGate)
+        let delTask = Task { @MainActor in _ = await notesVM.confirmPendingDelete() }
+        await delGate.waitUntilArrived()
+        notesVM.updateDraft(body: "Typed during delete")
+        await delGate.release()
+        await delTask.value
+        XCTAssertNotNil(notesVM.editorState, "Dirty edits typed during delete must be preserved as a detached draft")
+        XCTAssertEqual(notesVM.editorState?.isNewNote, true)
+        XCTAssertEqual(notesVM.editorState?.draft.body, "Typed during delete")
 
         // 3. MediaStudio: stale epoch 1 approval MUST be rejected even if a newer confirmation exists for the same asset!
         let mediaClient = SpyMediaStudioClient()
