@@ -317,17 +317,20 @@ public struct ThreadMessageCardView: View {
                     .foregroundStyle(resolutionColor)
             } else {
                 // Single-layer controls inside card: solid monochrome primary + borderless tonal secondary
+                // Disabled state uses opaque semantic tokens (zero .opacity(0.45) double-dimming).
+                let approveColors = Self.primaryActionColors(palette: palette, isDisabled: isBusy)
+                let denyColors = Self.secondaryActionColors(palette: palette, isDisabled: isBusy)
                 HStack(spacing: 8) {
                     Button {
                         onResolveApproval(approval.decisionID, .approve)
                     } label: {
                         Text("Approve")
                             .font(GoatTokens.Typography.pill)
-                            .foregroundStyle(palette.primaryForeground.color)
+                            .foregroundStyle(approveColors.foreground.color)
                             .padding(.horizontal, 14)
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                            .background(palette.primary.color.opacity(isBusy ? 0.45 : 1.0))
+                            .background(approveColors.background.color)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -338,13 +341,12 @@ public struct ThreadMessageCardView: View {
                     } label: {
                         Text("Deny")
                             .font(GoatTokens.Typography.pill)
-                            .foregroundStyle(palette.foreground.color)
+                            .foregroundStyle(denyColors.foreground.color)
                             .padding(.horizontal, 14)
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                            .background(palette.groupedCard.color)
+                            .background(denyColors.background.color)
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .opacity(isBusy ? 0.45 : 1.0)
                     }
                     .buttonStyle(.plain)
                     .disabled(isBusy)
@@ -386,6 +388,7 @@ public struct ThreadMessageCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 if !ask.options.isEmpty {
+                    let optionColors = Self.secondaryActionColors(palette: palette, isDisabled: isBusy)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(ask.options, id: \.self) { option in
@@ -394,12 +397,11 @@ public struct ThreadMessageCardView: View {
                                 } label: {
                                     Text(option)
                                         .font(GoatTokens.Typography.pill)
-                                        .foregroundStyle(palette.foreground.color)
+                                        .foregroundStyle(optionColors.foreground.color)
                                         .padding(.horizontal, 14)
                                         .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                                        .background(palette.groupedCard.color)
+                                        .background(optionColors.background.color)
                                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        .opacity(isBusy ? 0.45 : 1.0)
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(isBusy)
@@ -409,6 +411,8 @@ public struct ThreadMessageCardView: View {
                 }
                 if ask.allowCustomAnswer {
                     // Borderless recessed input (concentric 8pt inside 12pt card) — zero box-in-box borders
+                    // Send button uses explicit opaque disabled tokens (no .opacity(0.45) double-dimming).
+                    let sendColors = Self.primaryActionColors(palette: palette, isDisabled: isSendDisabled)
                     HStack(spacing: 8) {
                         TextField("Custom answer...", text: $askDraftText)
                             .font(GoatTokens.Typography.body)
@@ -424,10 +428,10 @@ public struct ThreadMessageCardView: View {
                         } label: {
                             Text("Send")
                                 .font(GoatTokens.Typography.pill)
-                                .foregroundStyle(palette.primaryForeground.color)
+                                .foregroundStyle(sendColors.foreground.color)
                                 .padding(.horizontal, 16)
                                 .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                                .background(palette.primary.color.opacity(isSendDisabled ? 0.45 : 1.0))
+                                .background(sendColors.background.color)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -444,6 +448,29 @@ public struct ThreadMessageCardView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
         )
+    }
+
+    /// Opaque accessible monochrome colors for primary inline card actions (Approve / Send),
+    /// eliminating `.opacity(0.45)` double-dimming when combined with SwiftUI `.disabled(true)`.
+    public nonisolated static func primaryActionColors(
+        palette: GoatColorPalette,
+        isDisabled: Bool
+    ) -> (foreground: GoatHexColor, background: GoatHexColor) {
+        if isDisabled {
+            return (foreground: palette.foregroundMuted, background: palette.groupedCard)
+        }
+        return (foreground: palette.primaryForeground, background: palette.primary)
+    }
+
+    /// Opaque accessible monochrome colors for secondary inline card actions (Deny / quick options).
+    public nonisolated static func secondaryActionColors(
+        palette: GoatColorPalette,
+        isDisabled: Bool
+    ) -> (foreground: GoatHexColor, background: GoatHexColor) {
+        if isDisabled {
+            return (foreground: palette.foregroundMuted, background: palette.groupedCard)
+        }
+        return (foreground: palette.foreground, background: palette.groupedCard)
     }
 }
 

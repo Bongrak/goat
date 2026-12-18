@@ -1346,4 +1346,23 @@ final class Wave7DThreadFeedQualityTests: XCTestCase {
             [.fileHeader, .fileHeader, .hunkHeader, .deletion, .addition, .fileHeader, .fileHeader, .hunkHeader, .deletion, .addition]
         )
     }
+
+    func testInlineCardDisabledAndEnabledActionButtonsMeetAccessibleContrastInLightAndDark() {
+        for palette in [GoatColorPalette.light, GoatColorPalette.dark] {
+            for isDisabled in [false, true] {
+                let primary = ThreadMessageCardView.primaryActionColors(palette: palette, isDisabled: isDisabled)
+                XCTAssertGreaterThanOrEqual(
+                    primary.foreground.contrastRatio(against: primary.background),
+                    4.5,
+                    "Primary inline action button (disabled=\(isDisabled)) must meet WCAG AA (>= 4.5:1) without opacity double-dimming"
+                )
+                let secondary = ThreadMessageCardView.secondaryActionColors(palette: palette, isDisabled: isDisabled)
+                XCTAssertGreaterThanOrEqual(
+                    secondary.foreground.contrastRatio(against: secondary.background),
+                    4.5,
+                    "Secondary inline action button (disabled=\(isDisabled)) must meet WCAG AA (>= 4.5:1) without opacity double-dimming"
+                )
+            }
+        }
+    }
 }
