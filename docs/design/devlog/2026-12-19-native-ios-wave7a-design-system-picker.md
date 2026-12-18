@@ -87,6 +87,13 @@ following `PHIL-01..07`. No `sparkles` glyph or loud system hue ships in native 
   - two assertions that were always true, removed
 - Left as reported P2/P3: see Open.
 
+## C-Gate round 2 (on `d6d56e0e56d`)
+
+- gpt-6.3-astra APPROVE: P1 closed, no new P0/P1.
+- Its two P2s were fixed after the round:
+  - When the saved effort is not a model step, the title names the fallback stop, and committing that stop saves it.
+  - A provider refresh keeps the dock tab the person picked while that provider still exists.
+
 ## Open
 
 - Wiring per-model speed, Persistent and default-model traits from the host into `ThreadDetailView` needs a

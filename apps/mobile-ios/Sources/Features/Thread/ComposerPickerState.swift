@@ -106,7 +106,7 @@ public struct ComposerPickerState: Sendable, Equatable {
     public private(set) var extras: ComposerPickerExtras
     public var searchQuery: String
     /// The tab the person picked; `nil` follows the current model's provider.
-    public private(set) var chosenTab: ComposerProviderTab?
+    public fileprivate(set) var chosenTab: ComposerProviderTab?
 
     public init(
         models: [ComposerModelOption],
@@ -271,12 +271,19 @@ public struct ComposerPickerState: Sendable, Equatable {
 
     public var isSliderInteractive: Bool { isEffortAvailable }
 
+    /// The saved effort is not one of the model's steps, so the thumb shows a fallback stop; committing that stop
+    /// (even unchanged) saves it.
+    public var isSliderOnFallback: Bool {
+        isEffortAvailable && !activeTraits.effortLevels.contains(config.effort)
+    }
+
     /// Persistent keeps the chosen step but shows the slider quiet until the person picks a step again.
     public var isSliderDimmed: Bool { !isEffortAvailable || extras.isPersistent }
 
     public var effortTitle: String {
         if extras.isPersistent { return "Persistent" }
-        return isEffortAvailable ? config.effort.rawValue : "Standard"
+        guard let index = sliderIndex else { return "Standard" }
+        return activeTraits.effortLevels[index].rawValue
     }
 
     public var showsDefaultTag: Bool {
@@ -381,6 +388,11 @@ public struct ComposerPickerSession: Sendable, Equatable {
         merged.favoriteModelIDs = favorites
         var next = ComposerPickerState(models: models, config: config, traits: traits, extras: merged, stage: state.stage)
         next.searchQuery = state.searchQuery
+        if case .provider(let provider) = state.chosenTab, !next.providers.contains(provider) {
+            next.chosenTab = nil
+        } else {
+            next.chosenTab = state.chosenTab
+        }
         state = next
         baselineConfig = config
         baselineExtras = extras

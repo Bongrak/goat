@@ -253,6 +253,17 @@ final class ComposerPickerSheetTests: XCTestCase {
         XCTAssertEqual(session.state.extras.speed, .fast)
         XCTAssertEqual(session.state.models.count, 4)
 
+        // A refresh keeps the dock tab the person picked while that provider still exists.
+        var browsing = session.state
+        browsing.expand()
+        browsing.selectTab(.provider("Google"))
+        session.update(browsing)
+        session.reconcile(models: models, config: loaded, traits: traits, extras: ComposerPickerExtras(speed: .fast))
+        XCTAssertEqual(session.state.activeTab, .provider("Google"))
+        XCTAssertEqual(session.state.stage, .models)
+        session.reconcile(models: Array(models.prefix(3)), config: loaded, traits: traits, extras: ComposerPickerExtras(speed: .fast))
+        XCTAssertEqual(session.state.activeTab, .provider("OpenAI"), "A vanished provider falls back to the model's provider")
+
         // Closing without an edit must not write the stale defaults (or anything) over the loaded thread.
         let first = session.commit()
         XCTAssertNil(first.config)
@@ -305,6 +316,12 @@ final class ComposerPickerSheetTests: XCTestCase {
         let state = makeState(modelID: "gpt-astra", effort: .max)
         XCTAssertEqual(state.config.effort, .max, "Opening never rewrites the saved effort")
         XCTAssertEqual(state.sliderIndex, 1, "The thumb sits on the model's default step")
+        XCTAssertEqual(state.effortTitle, "Medium", "The title names the stop the thumb shows")
+        XCTAssertTrue(state.isSliderOnFallback)
         XCTAssertTrue(state.isSliderInteractive)
+        var committed = state
+        committed.setEffort(index: 1)
+        XCTAssertEqual(committed.config.effort, .medium, "Committing the fallback stop saves it")
+        XCTAssertFalse(committed.isSliderOnFallback)
     }
 }

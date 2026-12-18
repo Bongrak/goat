@@ -52,6 +52,8 @@ struct ComposerEffortSlider: View {
     let index: Int?
     let isInteractive: Bool
     let isDimmed: Bool
+    /// Commit even the step the thumb already shows (leaving Persistent, or saving a fallback stop).
+    let commitsCurrentStep: Bool
     let showsLabels: Bool
     let onPreview: (Int?) -> Void
     let onCommit: (Int) -> Void
@@ -199,8 +201,8 @@ struct ComposerEffortSlider: View {
                     : geometry.index(atX: value.location.x)
                 dragIndex = nil
                 onPreview(nil)
-                // A dimmed (Persistent) slider commits even its current step: that tap leaves Persistent.
-                if let next, next != index || isDimmed {
+                // A dimmed (Persistent) or fallback slider commits even its current step.
+                if let next, next != index || commitsCurrentStep {
                     onCommit(next)
                 }
             }
@@ -221,6 +223,7 @@ struct ComposerEffortSliderRow: View {
                 index: state.sliderIndex,
                 isInteractive: state.isSliderInteractive,
                 isDimmed: state.isSliderDimmed,
+                commitsCurrentStep: state.isSliderDimmed || state.isSliderOnFallback,
                 showsLabels: showsLabels,
                 onPreview: onPreview,
                 onCommit: { state.setEffort(index: $0) }
