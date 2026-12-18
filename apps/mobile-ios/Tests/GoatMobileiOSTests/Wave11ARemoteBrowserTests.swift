@@ -79,7 +79,7 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         XCTAssertEqual(viewModel.frame?.tabId, newTab)
     }
 
-    func testDisconnectedStreamShowsReconnectStateAndRetryRecovers() async throws {
+    func testDisconnectedStreamShowsRNCopyAndResumesWhenFramesReturn() async throws {
         let (viewModel, service) = makeViewModel()
         try await loadLive(viewModel)
         let tab = try XCTUnwrap(viewModel.activeTabId)
@@ -87,21 +87,20 @@ final class Wave11ARemoteBrowserTests: XCTestCase {
         try await waitUntil("disconnected") { viewModel.unavailableReason == .disconnected }
         XCTAssertNil(viewModel.frame)
         XCTAssertEqual(viewModel.unavailableReason?.message, "Browser viewer stopped. Reconnect to try again.")
-        XCTAssertTrue(viewModel.unavailableReason?.offersReconnect ?? false)
-        await viewModel.retry()
-        try await waitUntil("frame after retry") { viewModel.frame != nil }
+        await service.pushFrame(tabId: tab, seq: 500)
+        try await waitUntil("frame after reconnect") { viewModel.frame != nil }
         XCTAssertNil(viewModel.unavailableReason)
     }
 
-    func testLoadFailureOffersRetry() async throws {
+    func testLoadFailureRetriesByItselfWhenTheMachineReturns() async throws {
         let service = PreviewRemoteBrowserService()
         await service.setOffline(true)
         let (viewModel, _) = makeViewModel(service: service)
         await viewModel.load()
         XCTAssertEqual(viewModel.loadState, .failed("Machine is not connected."))
         await service.setOffline(false)
-        await viewModel.retry()
-        try await waitUntil("live after retry") { viewModel.frame != nil }
+        try await waitUntil("live after automatic retry") { viewModel.frame != nil }
+        XCTAssertEqual(viewModel.loadState, .live)
     }
 
     // MARK: Control lease gate

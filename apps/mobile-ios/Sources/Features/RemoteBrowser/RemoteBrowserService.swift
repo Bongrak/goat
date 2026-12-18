@@ -75,6 +75,8 @@ public protocol RemoteBrowserServiceProtocol: Sendable {
     func liveAccess() async throws -> RemoteBrowserLiveAccess
     func listTabs(threadId: String) async throws -> [RemoteBrowserTab]
     func tabUpdates(threadId: String) -> AsyncStream<[RemoteBrowserTab]>
+    /// Stays open across a reconnect, like the RN frames atom (switchMap over the session): it reports
+    /// unavailable("disconnected") while the session is gone and resumes frames when it returns.
     func frames(threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserFrameEvent>
     /// nil means the session closed and the host dropped every lease on it.
     func controlUpdates(threadId: String, tabId: String?) -> AsyncStream<RemoteBrowserControlState?>

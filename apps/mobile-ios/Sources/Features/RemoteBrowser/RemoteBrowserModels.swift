@@ -201,11 +201,6 @@ public enum RemoteBrowserUnavailableReason: Equatable, Sendable {
         }
     }
 
-    /// Both RN messages say "Reconnect to try again."; the native screen offers that as a button.
-    public var offersReconnect: Bool {
-        self == .disconnected || self == .loadFailed
-    }
-
     /// Reasons that disable Take control (BrowserPreviewRouteScreen controlBlockedByReason).
     public var blocksControl: Bool {
         switch self {

@@ -133,7 +133,7 @@ public struct RemoteBrowserScreenView: View {
         case .idle, .loading:
             loadingIndicator
         case let .failed(message):
-            statusView(symbol: "exclamationmark.triangle", message: message, offersReconnect: true)
+            statusView(symbol: "exclamationmark.triangle", message: message)
         case .live:
             if let frame = viewModel.frame, viewModel.unavailableReason == nil {
                 RemoteBrowserViewportView(
@@ -148,7 +148,7 @@ public struct RemoteBrowserScreenView: View {
                 .aspectRatio(frame.height > 0 ? CGFloat(frame.width) / CGFloat(frame.height) : 16 / 10, contentMode: .fit)
                 .goatCardStyle(palette, radius: 12)
             } else if let reason = viewModel.unavailableReason {
-                statusView(symbol: reason.symbolName, message: reason.message, offersReconnect: reason.offersReconnect)
+                statusView(symbol: reason.symbolName, message: reason.message)
             } else {
                 loadingIndicator
             }
@@ -161,7 +161,7 @@ public struct RemoteBrowserScreenView: View {
             .accessibilityLabel("Loading browser")
     }
 
-    private func statusView(symbol: String, message: String, offersReconnect: Bool) -> some View {
+    private func statusView(symbol: String, message: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.title2)
@@ -172,13 +172,6 @@ public struct RemoteBrowserScreenView: View {
                 .foregroundStyle(palette.foregroundMuted.color)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
-            if offersReconnect {
-                GoatSecondaryButton("Reconnect") {
-                    Task { await viewModel.retry() }
-                }
-                .fixedSize()
-                .padding(.top, 4)
-            }
         }
         .padding(.horizontal, 24)
     }

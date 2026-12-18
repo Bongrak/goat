@@ -82,6 +82,7 @@ public final class RemoteBrowserViewModel {
     @ObservationIgnored var reconcileTask: Task<Void, Never>?
     @ObservationIgnored var inputTail: Task<Void, Never>?
     @ObservationIgnored var controlTail: Task<Void, Never>?
+    @ObservationIgnored var loadRetryTask: Task<Void, Never>?
 
     public init(
         service: any RemoteBrowserServiceProtocol,
@@ -204,12 +205,28 @@ public final class RemoteBrowserViewModel {
         } catch {
             loadState = .failed(Self.message(for: error, fallback: RemoteBrowserUnavailableReason.loadFailed.message))
             log("load failed: \(Self.message(for: error, fallback: "unknown"))")
+            scheduleLoadRetry()
         }
     }
 
-    public func retry() async {
-        if !pendingReleases.isEmpty { scheduleReconcile() }
-        await load()
+    /// RN has no reconnect control: its streams resubscribe on their own when the session returns. A failed
+    /// load therefore retries by itself (250 ms doubling to 5 s) while the screen is open and in the foreground.
+    func scheduleLoadRetry() {
+        guard loadRetryTask == nil else { return }
+        loadRetryTask = Task { [weak self] in
+            var attempt = 0
+            while let self, case .failed = self.loadState, self.isForeground, !Task.isCancelled {
+                let delay = min(250 * (1 << UInt64(min(attempt, 5))), 5_000)
+                await self.sleep(UInt64(delay))
+                attempt = min(attempt + 1, 5)
+                guard case .failed = self.loadState, self.isForeground, !Task.isCancelled else { break }
+                if !self.pendingReleases.isEmpty { self.scheduleReconcile() }
+                self.loadRetryTask = nil
+                await self.load()
+                return
+            }
+            self?.loadRetryTask = nil
+        }
     }
 
     /// Leaving the screen: release the lease, stop every stream and drop queued work.
@@ -218,6 +235,8 @@ public final class RemoteBrowserViewModel {
         cancelStreams()
         inputTail = nil
         controlTail = nil
+        loadRetryTask?.cancel()
+        loadRetryTask = nil
         loadState = .idle
     }
 
@@ -226,6 +245,7 @@ public final class RemoteBrowserViewModel {
     public func setForeground(_ foreground: Bool) {
         guard foreground != isForeground else { return }
         isForeground = foreground
+        if foreground, case .failed = loadState { scheduleLoadRetry() }
         retarget()
     }
 
