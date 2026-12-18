@@ -14,6 +14,18 @@ private struct ClosureBackedBiometricAuthorizer: BiometricApprovalAuthorizer {
     }
 }
 
+private final class BoxedAuthPolicy: @unchecked Sendable {
+    let outcome: BiometricAuthorizationOutcome
+    init(outcome: BiometricAuthorizationOutcome) { self.outcome = outcome }
+}
+
+private struct ReferenceWrappingBiometricAuthorizer: BiometricApprovalAuthorizer {
+    let policy: BoxedAuthPolicy
+    func authorizeApproval(reason: String) async -> BiometricAuthorizationOutcome {
+        policy.outcome
+    }
+}
+
 private struct ExplicitIdentityClosureAuthorizer: BiometricApprovalAuthorizer, M4CRouteIdentityProviding {
     let m4cRouteIdentity: String
     let handler: @Sendable (String) async -> BiometricAuthorizationOutcome
@@ -860,6 +872,69 @@ final class Wave7FM4CControlSurfacesQualityTests: XCTestCase {
         XCTAssertNotEqual(
             explicitA1.serviceIdentityKey(for: .settings),
             explicitB.serviceIdentityKey(for: .settings)
+        )
+
+        // Exact 7-parameter M3-INT initializer reference remains 100% source-compatible
+        let sevenArgInit: (
+            any SettingsServiceProtocol,
+            any MachinesServiceProtocol,
+            any FleetControlServiceProtocol,
+            any NotificationsServiceProtocol,
+            any DiagnosticsServiceProtocol,
+            any BiometricApprovalAuthorizer,
+            GoatAppIdentity
+        ) -> M4CServiceContainer = M4CServiceContainer.init(
+            settings:machines:fleetControl:notifications:diagnostics:biometricAuthorizer:identity:
+        )
+        let builtViaOriginalInit = sevenArgInit(
+            sharedSettings,
+            sharedMachines,
+            sharedFleet,
+            sharedNotifications,
+            sharedDiagnostics,
+            authAuthorized,
+            .preview
+        )
+        XCTAssertEqual(builtViaOriginalInit.identity, .preview)
+
+        // Struct adapters wrapping different reference objects MUST produce distinct route keys;
+        // wrapping the same reference object produces an equal route key.
+        let policyObj1 = BoxedAuthPolicy(outcome: .unavailable("Policy 1"))
+        let policyObj2 = BoxedAuthPolicy(outcome: .unavailable("Policy 2"))
+        let wrapped1A = M4CServiceContainer(
+            settings: sharedSettings,
+            machines: sharedMachines,
+            fleetControl: sharedFleet,
+            notifications: sharedNotifications,
+            diagnostics: sharedDiagnostics,
+            biometricAuthorizer: ReferenceWrappingBiometricAuthorizer(policy: policyObj1),
+            identity: .preview
+        )
+        let wrapped1B = M4CServiceContainer(
+            settings: sharedSettings,
+            machines: sharedMachines,
+            fleetControl: sharedFleet,
+            notifications: sharedNotifications,
+            diagnostics: sharedDiagnostics,
+            biometricAuthorizer: ReferenceWrappingBiometricAuthorizer(policy: policyObj1),
+            identity: .preview
+        )
+        let wrapped2 = M4CServiceContainer(
+            settings: sharedSettings,
+            machines: sharedMachines,
+            fleetControl: sharedFleet,
+            notifications: sharedNotifications,
+            diagnostics: sharedDiagnostics,
+            biometricAuthorizer: ReferenceWrappingBiometricAuthorizer(policy: policyObj2),
+            identity: .preview
+        )
+        XCTAssertEqual(
+            wrapped1A.serviceIdentityKey(for: .settings),
+            wrapped1B.serviceIdentityKey(for: .settings)
+        )
+        XCTAssertNotEqual(
+            wrapped1A.serviceIdentityKey(for: .settings),
+            wrapped2.serviceIdentityKey(for: .settings)
         )
     }
 

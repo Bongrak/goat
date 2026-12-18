@@ -54,6 +54,29 @@ public struct M4CServiceContainer: Sendable {
     public let configurationID: String?
     private let instanceNonce: UUID
 
+    /// Original 7-parameter M3-INT initializer preserved verbatim for 100% source & function-reference compatibility.
+    public init(
+        settings: any SettingsServiceProtocol,
+        machines: any MachinesServiceProtocol,
+        fleetControl: any FleetControlServiceProtocol,
+        notifications: any NotificationsServiceProtocol,
+        diagnostics: any DiagnosticsServiceProtocol,
+        biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
+        identity: GoatAppIdentity = .preview
+    ) {
+        self.init(
+            settings: settings,
+            machines: machines,
+            fleetControl: fleetControl,
+            notifications: notifications,
+            diagnostics: diagnostics,
+            biometricAuthorizer: biometricAuthorizer,
+            identity: identity,
+            configurationID: nil
+        )
+    }
+
+    /// Extended initializer accepting an explicit stable `configurationID` for route state invalidation.
     public init(
         settings: any SettingsServiceProtocol,
         machines: any MachinesServiceProtocol,
@@ -62,7 +85,7 @@ public struct M4CServiceContainer: Sendable {
         diagnostics: any DiagnosticsServiceProtocol,
         biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
         identity: GoatAppIdentity = .preview,
-        configurationID: String? = nil
+        configurationID: String?
     ) {
         self.settings = settings
         self.machines = machines
@@ -113,7 +136,8 @@ public struct M4CServiceContainer: Sendable {
             notifications: CutoverGatedNotificationsService(underlying: notifications, cutoverGate: gate),
             diagnostics: CutoverGatedDiagnosticsService(underlying: diagnostics, cutoverGate: gate),
             biometricAuthorizer: biometricAuthorizer,
-            identity: identity
+            identity: identity,
+            configurationID: configurationID
         )
     }
 
@@ -173,58 +197,37 @@ public struct M4CServiceContainer: Sendable {
 
 internal struct M4CServiceInstanceFingerprint: Hashable, Sendable {
     let typeName: String
-    let objectID: ObjectIdentifier?
-    let explicitIdentity: String?
-    let valueSignature: String?
-    let opaqueClosureNonce: UUID?
+    let structuralToken: String
 
     init(_ value: Any, fallbackNonce: UUID) {
-        let runtimeType = type(of: value)
-        self.typeName = String(reflecting: runtimeType)
-        if let explicit = value as? any M4CRouteIdentityProviding {
-            self.objectID = nil
-            self.explicitIdentity = explicit.m4cRouteIdentity
-            self.valueSignature = nil
-            self.opaqueClosureNonce = nil
-        } else if runtimeType is AnyClass {
-            self.objectID = ObjectIdentifier(value as AnyObject)
-            self.explicitIdentity = nil
-            self.valueSignature = nil
-            self.opaqueClosureNonce = nil
-        } else if Self.containsOpaqueClosure(value) {
-            // Fail safe: closure-backed value types without explicit M4CRouteIdentityProviding
-            // cannot be compared reliably via reflection, so treat each container instance as distinct.
-            self.objectID = nil
-            self.explicitIdentity = nil
-            self.valueSignature = nil
-            self.opaqueClosureNonce = fallbackNonce
-        } else {
-            self.objectID = nil
-            self.explicitIdentity = nil
-            self.valueSignature = String(reflecting: value)
-            self.opaqueClosureNonce = nil
-        }
+        self.typeName = String(reflecting: type(of: value))
+        self.structuralToken = Self.computeToken(value, fallbackNonce: fallbackNonce, depth: 0)
     }
 
-    private static func containsOpaqueClosure(_ value: Any, depth: Int = 0) -> Bool {
-        guard depth < 6 else { return true }
-        let typeDescription = String(describing: type(of: value))
+    private static func computeToken(_ value: Any, fallbackNonce: UUID, depth: Int) -> String {
+        guard depth < 8 else {
+            return "depth:\(fallbackNonce.uuidString)"
+        }
+        if let explicit = value as? any M4CRouteIdentityProviding {
+            return "explicit:\(String(reflecting: type(of: value)))=\(explicit.m4cRouteIdentity)"
+        }
+        let runtimeType = type(of: value)
+        if runtimeType is AnyClass {
+            return "ref:\(String(reflecting: runtimeType)):\(ObjectIdentifier(value as AnyObject))"
+        }
+        let typeDescription = String(describing: runtimeType)
         if typeDescription.contains("->") {
-            return true
+            return "closure:\(typeDescription):\(fallbackNonce.uuidString)"
         }
         let mirror = Mirror(reflecting: value)
-        for child in mirror.children {
-            let childTypeDesc = String(describing: type(of: child.value))
-            if childTypeDesc.contains("->") {
-                return true
-            }
-            if !(type(of: child.value) is AnyClass) && !Mirror(reflecting: child.value).children.isEmpty {
-                if containsOpaqueClosure(child.value, depth: depth + 1) {
-                    return true
-                }
-            }
+        if mirror.children.isEmpty {
+            return "leaf:\(String(reflecting: runtimeType))=\(String(reflecting: value))"
         }
-        return false
+        let childTokens = mirror.children.enumerated().map { index, child in
+            let label = child.label ?? "_\(index)"
+            return "\(label)=\(computeToken(child.value, fallbackNonce: fallbackNonce, depth: depth + 1))"
+        }
+        return "struct:\(String(reflecting: runtimeType))(\(childTokens.joined(separator: ",")))"
     }
 }
 
