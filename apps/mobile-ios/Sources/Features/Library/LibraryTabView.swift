@@ -24,12 +24,6 @@ public struct LibraryTabView: View {
         let destination: LibrarySectionDestination
     }
 
-    private struct MemoryFolderRow: Identifiable {
-        let id: String
-        let title: String
-        let subtitle: String
-    }
-
     @Environment(\.goatPalette) private var palette
     @Bindable public var workspace: WorkspaceViewModel
     @State private var viewModel = LibraryViewModel()
@@ -69,24 +63,6 @@ public struct LibraryTabView: View {
                 sfSymbol: "terminal",
                 destination: .terminal
             ),
-        ]
-        let trimmed = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return all }
-        return all.filter {
-            $0.title.localizedCaseInsensitiveContains(trimmed)
-                || $0.subtitle.localizedCaseInsensitiveContains(trimmed)
-        }
-    }
-
-    private var memoryTaxonomyRows: [MemoryFolderRow] {
-        let all = [
-            MemoryFolderRow(id: "me", title: "Me", subtitle: "Identity and personal preferences"),
-            MemoryFolderRow(id: "work", title: "Work & Projects", subtitle: "Active repository conventions"),
-            MemoryFolderRow(id: "playbooks", title: "Playbooks", subtitle: "Repeatable agent procedures"),
-            MemoryFolderRow(id: "tasks", title: "Tasks", subtitle: "Durable task memory"),
-            MemoryFolderRow(id: "machines", title: "Machines", subtitle: "Host capabilities and paths"),
-            MemoryFolderRow(id: "bots", title: "Bots", subtitle: "Per-bot memory and rules"),
-            MemoryFolderRow(id: "threads", title: "Threads", subtitle: "Conversation summaries"),
         ]
         let trimmed = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return all }
@@ -301,7 +277,7 @@ public struct LibraryTabView: View {
                 Menu {
                     ForEach(machines) { machine in
                         Button {
-                            viewModel.selectedMachineID = machine.id
+                            Task { await workspace.selectMachine(id: machine.id) }
                         } label: {
                             if activeMachine?.id == machine.id {
                                 Label(machine.name, systemImage: "checkmark")
@@ -427,24 +403,6 @@ public struct LibraryTabView: View {
 
     @ViewBuilder
     private func memorySegmentContent(filteredSections: [LibrarySectionSummary]) -> some View {
-        let folders = memoryTaxonomyRows
-        if !folders.isEmpty {
-            RNInsetListSection(title: "Memory folders") {
-                ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
-                    insetRowContent(
-                        sfSymbol: "folder.fill",
-                        title: folder.title,
-                        subtitle: folder.subtitle,
-                        trailingText: nil,
-                        showsDisclosure: false
-                    )
-                    if index < folders.count - 1 {
-                        insetDivider(leadingInset: 50)
-                    }
-                }
-            }
-        }
-
         let memorySections = filteredSections.filter { $0.id == "notes" || $0.id == "archive" }
         if !memorySections.isEmpty {
             RNInsetListSection(title: "Workspace library") {
@@ -456,6 +414,24 @@ public struct LibraryTabView: View {
                 }
             }
         }
+
+        let machineLabel = viewModel.resolvedMachine(from: workspace.snapshot)?.name ?? "this machine"
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Memory is managed on \(machineLabel)")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(palette.foreground.color)
+            Text("Switch to Files to inspect workspace folders, diffs, and terminals on \(machineLabel).")
+                .font(.system(size: 14, weight: .regular))
+                .foregroundStyle(palette.foregroundMuted.color)
+            GoatCardActionButton("Browse files", systemImage: "folder") {
+                withAnimation(.snappy(duration: 0.18)) {
+                    viewModel.selectedSegment = .files
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .rnInboxCardStyle(palette, radius: 20)
     }
 
     @ViewBuilder

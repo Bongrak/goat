@@ -145,10 +145,14 @@ public struct InboxTabView: View {
 
     /// Exact RN single compact capsule filter strip with machine selector, kind selector, and priority pills.
     private func bucketFilterBar(items: [InboxDecisionItem], machines: [MachineSummary]) -> some View {
+        let snapshot = workspace.snapshot
         let onlineCount = machines.filter { $0.status == .online }.count
         let machineLabel: String = {
             guard !machines.isEmpty else { return "Pair machine" }
-            let name = viewModel.selectedMachineName ?? "All machines"
+            let selectedName = viewModel.selectedMachineID.flatMap { id in
+                machines.first(where: { $0.id == id })?.name ?? id
+            }
+            let name = selectedName ?? "All machines"
             return "\(name) · \(onlineCount)/\(machines.count)"
         }()
         let machineDotColor: Color = {
@@ -159,13 +163,13 @@ public struct InboxTabView: View {
 
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                // Machine selector menu pill (RN InboxTabScreen.tsx:906-919)
+                // Machine selector menu pill (RN InboxTabScreen.tsx:906-919, exact machineID match)
                 Menu {
                     Button {
-                        viewModel.selectedMachineName = nil
+                        viewModel.selectedMachineID = nil
                         viewModel.focusIndex = 0
                     } label: {
-                        if viewModel.selectedMachineName == nil {
+                        if viewModel.selectedMachineID == nil {
                             Label("All machines", systemImage: "checkmark")
                         } else {
                             Text("All machines")
@@ -173,10 +177,10 @@ public struct InboxTabView: View {
                     }
                     ForEach(machines) { machine in
                         Button {
-                            viewModel.selectedMachineName = machine.name
+                            viewModel.selectedMachineID = machine.id
                             viewModel.focusIndex = 0
                         } label: {
-                            if viewModel.selectedMachineName == machine.name {
+                            if viewModel.selectedMachineID == machine.id {
                                 Label(machine.name, systemImage: "checkmark")
                             } else {
                                 Text(machine.name)
@@ -186,7 +190,7 @@ public struct InboxTabView: View {
                 } label: {
                     RNCompactChip(
                         label: machineLabel,
-                        isSelected: viewModel.selectedMachineName != nil,
+                        isSelected: viewModel.selectedMachineID != nil,
                         trailingSymbol: "chevron.down",
                         isDisabled: machines.count <= 1
                     ) {
@@ -195,10 +199,10 @@ public struct InboxTabView: View {
                                 .fill(machineDotColor)
                                 .frame(width: 8, height: 8)
                                 .accessibilityHidden(true)
-                            Image(systemName: viewModel.selectedMachineName == nil && machines.count > 1 ? "server.rack" : "laptopcomputer")
+                            Image(systemName: viewModel.selectedMachineID == nil && machines.count > 1 ? "server.rack" : "laptopcomputer")
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(
-                                    viewModel.selectedMachineName != nil
+                                    viewModel.selectedMachineID != nil
                                         ? palette.primaryForeground.color
                                         : palette.iconMuted.color
                                 )
@@ -216,7 +220,7 @@ public struct InboxTabView: View {
                 // Request-kind filter menu pill (RN InboxTabScreen.tsx:920-955)
                 Menu {
                     ForEach(InboxKindFilter.allCases) { kind in
-                        let kindCount = viewModel.count(for: kind, in: items)
+                        let kindCount = viewModel.count(for: kind, in: items, snapshot: snapshot)
                         Button {
                             viewModel.kindFilter = kind
                             viewModel.focusIndex = 0
@@ -244,7 +248,7 @@ public struct InboxTabView: View {
                 // Priority bucket capsules
                 inboxFilterPill(
                     title: "All",
-                    count: items.filter { viewModel.matchesMachineAndKind($0) }.count,
+                    count: items.filter { viewModel.matchesMachineAndKind($0, in: snapshot) }.count,
                     isSelected: viewModel.filterSelection == .allBuckets
                 ) {
                     viewModel.filterSelection = .allBuckets
@@ -253,7 +257,7 @@ public struct InboxTabView: View {
                 ForEach(InboxPriorityBucket.allCases) { bucket in
                     inboxFilterPill(
                         title: bucket.rawValue,
-                        count: viewModel.count(for: bucket, in: items),
+                        count: viewModel.count(for: bucket, in: items, snapshot: snapshot),
                         isSelected: viewModel.filterSelection == .bucket(bucket)
                     ) {
                         viewModel.filterSelection = .bucket(bucket)
@@ -327,9 +331,9 @@ public struct InboxTabView: View {
                 onRetry: { Task { await workspace.refresh() } }
             )
         case .loaded(let snapshot):
-            let sections = viewModel.sections(from: snapshot.inboxItems)
+            let sections = viewModel.sections(from: snapshot.inboxItems, in: snapshot)
             if sections.isEmpty {
-                let hasActiveFilters = viewModel.selectedMachineName != nil
+                let hasActiveFilters = viewModel.selectedMachineID != nil
                     || viewModel.kindFilter != .all
                     || viewModel.filterSelection != .allBuckets
                 GoatEmptyStateView(
@@ -341,7 +345,7 @@ public struct InboxTabView: View {
                     actionTitle: hasActiveFilters ? "Clear filters" : nil,
                     onAction: hasActiveFilters ? { viewModel.clearFilters() } : nil
                 )
-            } else if viewModel.viewMode == .focus, let focused = viewModel.focusedItem(in: snapshot.inboxItems) {
+            } else if viewModel.viewMode == .focus, let focused = viewModel.focusedItem(in: snapshot.inboxItems, snapshot: snapshot) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         HStack(spacing: 8) {
@@ -361,7 +365,7 @@ public struct InboxTabView: View {
                         HStack(spacing: 8) {
                             if focused.total > 1 {
                                 GoatCardActionButton("Next", systemImage: "arrow.right") {
-                                    viewModel.advanceFocus(in: snapshot.inboxItems)
+                                    viewModel.advanceFocus(in: snapshot.inboxItems, snapshot: snapshot)
                                 }
                             }
                             GoatCardActionButton("Open thread", systemImage: "arrow.up.right") {

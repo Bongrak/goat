@@ -58,12 +58,11 @@ public final class BotsViewModel {
     }
 
     /// Resolves the main GOAT bot specifically for the RN Muse Dock `"Message GOAT"` action
-    /// (`WorkspaceMuseDock.tsx:158-164`), independent of the active machine's member bots.
+    /// (`WorkspaceMuseDock.tsx:158-164`). Never falls back to an unrelated member bot such as Reviewer.
     public func resolveMainBot(in snapshot: WorkspaceSnapshot?) -> BotRosterItem? {
         guard let bots = snapshot?.bots, !bots.isEmpty else { return nil }
         return bots.first(where: { $0.id == "bot-main" })
             ?? bots.first(where: { $0.name.caseInsensitiveCompare("GOAT") == .orderedSame })
-            ?? bots.first
     }
 
     /// Remaining unpinned bots rendered as RN flat `BotRow`s under the `"Bots"` section header.

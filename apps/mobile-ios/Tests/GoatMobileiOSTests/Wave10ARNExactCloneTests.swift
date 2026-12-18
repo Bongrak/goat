@@ -223,13 +223,12 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         libraryVM.selectedSegment = .memory
         XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "~/.goat2/memory · mac-studio")
         libraryVM.selectedSegment = .artifacts
-        libraryVM.selectedMachineID = "macbookpro2"
-        XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "Artifacts · macbookpro2")
+        XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "Artifacts · mac-studio")
     }
 
     @MainActor
-    func testCGateR1Fixes_SplitViewComposeMainBotResolutionDuplicateIDsAndInboxControls() async {
-        // 1. iPad split-view compose switches to Threads and bumps compose nonce
+    func testCGateR1AndR2Fixes_ConsumeOnceComposeMainBotOnlyLibraryMachineRoutingAndExactInboxMachineID() async {
+        // 1. Durable consume-once compose requests never replay across tab remounts
         let client = PreviewGoatCoreClient()
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
         await workspace.refresh()
@@ -238,35 +237,64 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         workspace.triggerNewThreadFromSplitView()
         XCTAssertEqual(workspace.selectedTab, .threads)
         XCTAssertEqual(workspace.pendingThreadsComposeNonce, beforeNonce + 1)
+        XCTAssertTrue(workspace.consumePendingThreadsComposeRequest(), "First consume must return true")
+        XCTAssertFalse(workspace.consumePendingThreadsComposeRequest(), "Remounting tab must NOT replay consumed compose request")
 
-        // 2. Message GOAT targets main GOAT bot even when active machine is macbookpro2 (where Reviewer lives)
+        workspace.selectedTab = .bots
+        workspace.triggerMuseComposerAction()
+        XCTAssertTrue(workspace.consumePendingBotsComposeRequest())
+        XCTAssertFalse(workspace.consumePendingBotsComposeRequest(), "Remounting Bots tab must NOT replay consumed compose request")
+
+        // 2. Message GOAT targets main GOAT bot only — NEVER falls back to Reviewer when GOAT is absent
         await workspace.selectMachine(id: "macbookpro2")
         let botsVM = BotsViewModel()
-        let mainBot = botsVM.resolveMainBot(in: workspace.snapshot)
-        XCTAssertEqual(mainBot?.id, "bot-main", "Message GOAT must target main GOAT bot, never Reviewer")
+        XCTAssertEqual(botsVM.resolveMainBot(in: workspace.snapshot)?.id, "bot-main")
+
+        let snapshotWithoutMainBot = WorkspaceSnapshot(
+            accountInitials: "J",
+            activeMachine: workspace.snapshot?.activeMachine,
+            machines: workspace.snapshot?.machines ?? [],
+            bots: PreviewGoatCoreFixtures.sampleBots.filter { $0.id != "bot-main" },
+            threads: workspace.snapshot?.threads ?? [],
+            inboxItems: [],
+            librarySections: []
+        )
+        XCTAssertNil(botsVM.resolveMainBot(in: snapshotWithoutMainBot), "Message GOAT must return nil rather than silently targeting Reviewer")
 
         // Duplicate bot IDs from aggregated rosters must never trap
         let duplicatedBots = PreviewGoatCoreFixtures.sampleBots + [PreviewGoatCoreFixtures.sampleBots[0]]
         XCTAssertEqual(botsVM.pinnedBots(from: duplicatedBots).map(\.id), ["bot-main"])
 
-        // 3. Inbox RN controls: Grouped/Focus mode, machine filter, kind filter
+        // 3. Library machine switch routes against active workspace machine and scopes pathLabel to that machine's project
+        let libraryVM = LibraryViewModel()
+        libraryVM.selectedSegment = .files
+        XCTAssertEqual(libraryVM.pathLabel(for: workspace.snapshot), "~/Developer/pen-node · macbookpro2")
+
+        // 4. Inbox RN controls: Grouped/Focus mode, exact canonical machineID filter (no substring conflation!), kind filter
         let inboxVM = InboxViewModel()
-        let items = PreviewGoatCoreFixtures.sampleInboxItems
+        let snapshot = workspace.snapshot
+        let items = snapshot?.inboxItems ?? PreviewGoatCoreFixtures.sampleInboxItems
         XCTAssertEqual(inboxVM.viewMode, .grouped)
         inboxVM.viewMode = .focus
-        let firstFocus = inboxVM.focusedItem(in: items)
+        let firstFocus = inboxVM.focusedItem(in: items, snapshot: snapshot)
         XCTAssertEqual(firstFocus?.position, 1)
         XCTAssertEqual(firstFocus?.total, 5)
-        inboxVM.advanceFocus(in: items)
-        XCTAssertEqual(inboxVM.focusedItem(in: items)?.position, 2)
+        inboxVM.advanceFocus(in: items, snapshot: snapshot)
+        XCTAssertEqual(inboxVM.focusedItem(in: items, snapshot: snapshot)?.position, 2)
 
-        inboxVM.selectedMachineName = "macbookpro2"
-        XCTAssertEqual(inboxVM.filteredItems(from: items).map(\.id), ["dec-done-4"])
-        inboxVM.selectedMachineName = nil
+        // Substring "mac" MUST NOT conflate "mac-studio" and "macbookpro2"
+        inboxVM.selectedMachineID = "mac"
+        XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot), [], "Prefix/substring 'mac' must not match 'mac-studio' or 'macbookpro2'")
+
+        // Exact machineID "macbookpro2" matches only its own item
+        inboxVM.selectedMachineID = "macbookpro2"
+        XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot).map(\.id), ["dec-done-4"])
+
+        inboxVM.selectedMachineID = nil
         inboxVM.kindFilter = .question
-        XCTAssertEqual(inboxVM.filteredItems(from: items).map(\.id), ["dec-ask-2"])
+        XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot).map(\.id), ["dec-ask-2"])
         inboxVM.clearFilters()
-        XCTAssertEqual(inboxVM.filteredItems(from: items).count, 5)
+        XCTAssertEqual(inboxVM.filteredItems(from: items, in: snapshot).count, 5)
     }
 
     // MARK: - 4. Visual Verification Snapshot Generator (8 PNGs: 4 Tabs x Light/Dark @ 393x852pt 2x)

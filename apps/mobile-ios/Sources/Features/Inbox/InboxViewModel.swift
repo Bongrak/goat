@@ -9,7 +9,7 @@ public final class InboxViewModel {
     public var filterSelection: InboxFilterSelection = .allBuckets
     public var viewMode: InboxViewMode = .grouped
     public var kindFilter: InboxKindFilter = .all
-    public var selectedMachineName: String?
+    public var selectedMachineID: String?
     public var focusIndex: Int = 0
     public var inlineAnswerDrafts: [String: String] = [:]
     public private(set) var inFlightItemIDs: Set<String> = []
@@ -17,18 +17,65 @@ public final class InboxViewModel {
 
     public init() {}
 
-    public func matchesMachineAndKind(_ item: InboxDecisionItem) -> Bool {
-        if let selectedMachineName, !selectedMachineName.isEmpty {
-            if !item.sourceLabel.localizedCaseInsensitiveContains(selectedMachineName) {
+    /// Resolves an inbox item's exact canonical machine ID without substring conflation:
+    /// 1) Exact linked thread's `machineID` in `snapshot.threads` (canonicalized against `snapshot.machines`).
+    /// 2) Exact segment match (`sourceLabel` split by `" · "`) against `machine.id` or `machine.name`.
+    public func resolvedMachineID(
+        for item: InboxDecisionItem,
+        in snapshot: WorkspaceSnapshot?
+    ) -> String? {
+        let machines = snapshot?.machines ?? []
+        let threads = snapshot?.threads ?? []
+
+        func canonicalID(for raw: String) -> String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let byID = machines.first(where: { $0.id == trimmed }) {
+                return byID.id
+            }
+            if let byName = machines.first(where: { $0.name == trimmed }) {
+                return byName.id
+            }
+            return trimmed
+        }
+
+        if let linked = threads.first(where: { $0.id == item.threadID }), !linked.machineID.isEmpty {
+            return canonicalID(for: linked.machineID)
+        }
+
+        let segments = item.sourceLabel
+            .components(separatedBy: "·")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        for segment in segments {
+            if let byID = machines.first(where: { $0.id == segment }) {
+                return byID.id
+            }
+            if let byName = machines.first(where: { $0.name == segment }) {
+                return byName.id
+            }
+        }
+        return segments.last
+    }
+
+    public func matchesMachineAndKind(
+        _ item: InboxDecisionItem,
+        in snapshot: WorkspaceSnapshot? = nil
+    ) -> Bool {
+        if let selectedMachineID, !selectedMachineID.isEmpty {
+            guard resolvedMachineID(for: item, in: snapshot) == selectedMachineID else {
                 return false
             }
         }
         return kindFilter.matches(item.kind)
     }
 
-    public func filteredItems(from items: [InboxDecisionItem]) -> [InboxDecisionItem] {
+    public func filteredItems(
+        from items: [InboxDecisionItem],
+        in snapshot: WorkspaceSnapshot? = nil
+    ) -> [InboxDecisionItem] {
         items.filter { item in
-            guard matchesMachineAndKind(item) else { return false }
+            guard matchesMachineAndKind(item, in: snapshot) else { return false }
             switch filterSelection {
             case .allBuckets:
                 return true
@@ -38,8 +85,11 @@ public final class InboxViewModel {
         }
     }
 
-    public func sections(from items: [InboxDecisionItem]) -> [InboxBucketSection] {
-        let base = items.filter { matchesMachineAndKind($0) }
+    public func sections(
+        from items: [InboxDecisionItem],
+        in snapshot: WorkspaceSnapshot? = nil
+    ) -> [InboxBucketSection] {
+        let base = items.filter { matchesMachineAndKind($0, in: snapshot) }
         let orderedBuckets: [InboxPriorityBucket]
         switch filterSelection {
         case .allBuckets:
@@ -54,29 +104,43 @@ public final class InboxViewModel {
         }
     }
 
-    public func count(for bucket: InboxPriorityBucket, in items: [InboxDecisionItem]) -> Int {
-        items.filter { matchesMachineAndKind($0) && $0.bucket == bucket }.count
+    public func count(
+        for bucket: InboxPriorityBucket,
+        in items: [InboxDecisionItem],
+        snapshot: WorkspaceSnapshot? = nil
+    ) -> Int {
+        items.filter { matchesMachineAndKind($0, in: snapshot) && $0.bucket == bucket }.count
     }
 
-    public func count(for kind: InboxKindFilter, in items: [InboxDecisionItem]) -> Int {
+    public func count(
+        for kind: InboxKindFilter,
+        in items: [InboxDecisionItem],
+        snapshot: WorkspaceSnapshot? = nil
+    ) -> Int {
         items.filter { item in
-            if let selectedMachineName, !selectedMachineName.isEmpty,
-               !item.sourceLabel.localizedCaseInsensitiveContains(selectedMachineName) {
+            if let selectedMachineID, !selectedMachineID.isEmpty,
+               resolvedMachineID(for: item, in: snapshot) != selectedMachineID {
                 return false
             }
             return kind.matches(item.kind)
         }.count
     }
 
-    public func focusedItem(in items: [InboxDecisionItem]) -> (item: InboxDecisionItem, position: Int, total: Int)? {
-        let ordered = sections(from: items).flatMap(\.items)
+    public func focusedItem(
+        in items: [InboxDecisionItem],
+        snapshot: WorkspaceSnapshot? = nil
+    ) -> (item: InboxDecisionItem, position: Int, total: Int)? {
+        let ordered = sections(from: items, in: snapshot).flatMap(\.items)
         guard !ordered.isEmpty else { return nil }
         let safeIndex = focusIndex % ordered.count
         return (ordered[safeIndex], safeIndex + 1, ordered.count)
     }
 
-    public func advanceFocus(in items: [InboxDecisionItem]) {
-        let total = sections(from: items).flatMap(\.items).count
+    public func advanceFocus(
+        in items: [InboxDecisionItem],
+        snapshot: WorkspaceSnapshot? = nil
+    ) {
+        let total = sections(from: items, in: snapshot).flatMap(\.items).count
         guard total > 1 else { return }
         focusIndex = (focusIndex + 1) % total
     }
@@ -84,7 +148,7 @@ public final class InboxViewModel {
     public func clearFilters() {
         filterSelection = .allBuckets
         kindFilter = .all
-        selectedMachineName = nil
+        selectedMachineID = nil
         focusIndex = 0
     }
 

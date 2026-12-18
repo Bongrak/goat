@@ -14,22 +14,22 @@ public final class LibraryViewModel {
     public var isSearchPresented: Bool = false
     public var searchQuery: String = ""
     public var selectedSegment: LibrarySegment = .files
-    public var selectedMachineID: String?
 
     public func resolvedMachine(from snapshot: WorkspaceSnapshot?) -> MachineSummary? {
         guard let snapshot else { return nil }
-        if let selectedMachineID,
-           let matched = snapshot.machines.first(where: { $0.id == selectedMachineID }) {
-            return matched
-        }
         return snapshot.activeMachine ?? snapshot.machines.first
     }
 
     public func pathLabel(for snapshot: WorkspaceSnapshot?) -> String {
-        let machineLabel = resolvedMachine(from: snapshot)?.name ?? "No machine"
+        let machine = resolvedMachine(from: snapshot)
+        let machineLabel = machine?.name ?? "No machine"
         switch selectedSegment {
         case .files:
-            let primaryProject = snapshot?.threads.first(where: { !$0.projectName.isEmpty })?.projectName
+            let machineThreads = snapshot?.threads.filter { thread in
+                guard let machine else { return true }
+                return thread.machineID == machine.id || thread.machineName == machine.name
+            } ?? []
+            let primaryProject = machineThreads.first(where: { !$0.projectName.isEmpty })?.projectName
             let root = primaryProject.map { "~/Developer/\($0)" } ?? "Workspace"
             return "\(root) · \(machineLabel)"
         case .memory:

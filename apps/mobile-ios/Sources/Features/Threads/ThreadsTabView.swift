@@ -5,7 +5,6 @@ public struct ThreadsTabView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var workspace: WorkspaceViewModel
     @State private var viewModel = ThreadsViewModel()
-    @State private var lastHandledComposeNonce: UInt64 = 0
 
     public init(workspace: WorkspaceViewModel) {
         self.workspace = workspace
@@ -90,8 +89,8 @@ public struct ThreadsTabView: View {
             }
             .environment(\.goatPalette, palette)
         }
-        .onChange(of: workspace.pendingThreadsComposeNonce) { _, newValue in
-            consumePendingComposeNonce(newValue, primaryAction: primaryAction)
+        .onChange(of: workspace.pendingThreadsComposeNonce) { _, _ in
+            consumePendingComposeIfNeeded(primaryAction: primaryAction)
         }
         .onChange(of: viewModel.searchQuery) { _, _ in
             Task { await viewModel.executeSearch(using: workspace.client) }
@@ -111,7 +110,7 @@ public struct ThreadsTabView: View {
             Task { await viewModel.executeSearch(using: workspace.client) }
         }
         .task {
-            consumePendingComposeNonce(workspace.pendingThreadsComposeNonce, primaryAction: primaryAction)
+            consumePendingComposeIfNeeded(primaryAction: primaryAction)
             if let pendingScope = workspace.pendingThreadsFilterScope {
                 applyPendingScope(pendingScope)
             } else if case .loaded = workspace.loadState, !viewModel.hasSyncedRemoteSearch {
@@ -120,9 +119,8 @@ public struct ThreadsTabView: View {
         }
     }
 
-    private func consumePendingComposeNonce(_ nonce: UInt64, primaryAction: ThreadsPrimaryHeaderAction) {
-        guard nonce != lastHandledComposeNonce else { return }
-        lastHandledComposeNonce = nonce
+    private func consumePendingComposeIfNeeded(primaryAction: ThreadsPrimaryHeaderAction) {
+        guard workspace.consumePendingThreadsComposeRequest() else { return }
         switch primaryAction {
         case .composeNewThread(let defaultBot, _):
             viewModel.beginNewThreadCompose(defaultBot: defaultBot)
