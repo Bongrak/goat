@@ -269,50 +269,135 @@ final class Wave10CRNExactComposerTests: XCTestCase {
             config: ComposerConfiguration(modelID: "gemini-4-neon", modelLabel: "Gemini 4 Neon", effort: .medium, mode: .auto)
         )
 
-        let sheet = HStack(alignment: .top, spacing: 24) {
-            proofColumn(
-                title: "Light (#F1F2F4 / #FDFDFE)",
-                palette: .light,
-                scheme: .light,
-                emptyVM: emptyVM,
-                typingVM: typingVM,
-                multilineVM: multilineVM,
-                persistentPlanVM: persistentPlanVM,
-                streamingVM: streamingVM
-            )
-            proofColumn(
-                title: "Dark (#0B0B0D / #2B2E35)",
-                palette: .dark,
-                scheme: .dark,
-                emptyVM: emptyVM,
-                typingVM: typingVM,
-                multilineVM: multilineVM,
-                persistentPlanVM: persistentPlanVM,
-                streamingVM: streamingVM
-            )
-        }
-        .padding(24)
-        .background(GoatColorPalette.light.border.color)
-
-        let renderer = ImageRenderer(content: sheet)
-        renderer.scale = 2.0
+        let lightColumn = proofColumn(
+            title: "Light (#F1F2F4 / #FDFDFE)",
+            palette: .light,
+            scheme: .light,
+            emptyVM: emptyVM,
+            typingVM: typingVM,
+            multilineVM: multilineVM,
+            persistentPlanVM: persistentPlanVM,
+            streamingVM: streamingVM
+        )
+        let darkColumn = proofColumn(
+            title: "Dark (#0B0B0D / #2B2E35)",
+            palette: .dark,
+            scheme: .dark,
+            emptyVM: emptyVM,
+            typingVM: typingVM,
+            multilineVM: multilineVM,
+            persistentPlanVM: persistentPlanVM,
+            streamingVM: streamingVM
+        )
 
         let url = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         #if canImport(AppKit)
-        let cgImage = try XCTUnwrap(renderer.cgImage, "ImageRenderer failed to produce CGImage on macOS")
-        let rep = NSBitmapImageRep(cgImage: cgImage)
+        _ = NSApplication.shared
+        let lightImage = try renderHostedMacColumn(lightColumn, width: 390, scheme: .light)
+        let darkImage = try renderHostedMacColumn(darkColumn, width: 390, scheme: .dark)
+        let combined = try compositeProofColumns(light: lightImage, dark: darkImage, scale: 2)
+        let rep = NSBitmapImageRep(cgImage: combined)
         let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]), "Failed to encode PNG")
         try png.write(to: url)
         #elseif canImport(UIKit)
+        let sheet = HStack(alignment: .top, spacing: 24) {
+            lightColumn
+            darkColumn
+        }
+        .padding(24)
+        .background(GoatColorPalette.light.border.color)
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2.0
         let uiImage = try XCTUnwrap(renderer.uiImage, "ImageRenderer failed to produce UIImage on iOS")
         let png = try XCTUnwrap(uiImage.pngData(), "Failed to encode PNG")
         try png.write(to: url)
         #else
-        throw XCTSkip("ImageRenderer PNG encoding requires AppKit or UIKit")
+        throw XCTSkip("Proof rendering requires AppKit or UIKit")
         #endif
     }
+
+    #if canImport(AppKit)
+    /// Renders through a real `NSHostingView` inside an offscreen `NSWindow` so `TextField` draws
+    /// actual placeholder/draft typography (instead of SwiftUI `ImageRenderer`'s yellow placeholder).
+    @MainActor
+    private func renderHostedMacColumn<V: View>(
+        _ view: V,
+        width: CGFloat,
+        scheme: ColorScheme
+    ) throws -> CGImage {
+        let hosting = NSHostingView(rootView: view)
+        let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        hosting.appearance = appearance
+        hosting.wantsLayer = true
+        hosting.frame = NSRect(x: 0, y: 0, width: width, height: 800)
+        hosting.layoutSubtreeIfNeeded()
+        let fittedHeight = max(620, ceil(hosting.fittingSize.height))
+        let size = CGSize(width: width, height: fittedHeight)
+        hosting.frame = NSRect(origin: .zero, size: size)
+
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = appearance
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+        hosting.layoutSubtreeIfNeeded()
+
+        let scale = 2
+        let rep = try XCTUnwrap(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(size.width) * scale,
+                pixelsHigh: Int(size.height) * scale,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )
+        )
+        rep.size = size
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        window.orderOut(nil)
+        return try XCTUnwrap(rep.cgImage, "NSHostingView cacheDisplay failed to produce CGImage")
+    }
+
+    private func compositeProofColumns(light: CGImage, dark: CGImage, scale: Int) throws -> CGImage {
+        let pad = 24 * scale
+        let gap = 24 * scale
+        let totalWidth = pad * 2 + light.width + gap + dark.width
+        let contentHeight = max(light.height, dark.height)
+        let totalHeight = pad * 2 + contentHeight
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(
+            CGContext(
+                data: nil,
+                width: totalWidth,
+                height: totalHeight,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        )
+        // Neutral border backdrop separating the Light and Dark 390pt panels.
+        ctx.setFillColor(red: 220.0 / 255.0, green: 223.0 / 255.0, blue: 229.0 / 255.0, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: totalWidth, height: totalHeight))
+        ctx.draw(light, in: CGRect(x: pad, y: totalHeight - pad - light.height, width: light.width, height: light.height))
+        ctx.draw(dark, in: CGRect(x: pad + light.width + gap, y: totalHeight - pad - dark.height, width: dark.width, height: dark.height))
+        return try XCTUnwrap(ctx.makeImage(), "Failed to composite Light and Dark proof columns")
+    }
+    #endif
 
     @MainActor
     private func makeLoadedViewModel(
