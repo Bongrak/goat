@@ -7,7 +7,6 @@ public final class DiffViewerViewModel {
     private struct QueuedReviewToggle {
         let path: String
         let scope: DiffScope
-        let snapshotGeneration: UInt64
         let continuation: CheckedContinuation<Void, Never>
     }
 
@@ -154,14 +153,12 @@ public final class DiffViewerViewModel {
 
     public func toggleReviewed(path: String) async {
         let targetScope = selectedScope
-        let gen = snapshotGeneration
         if isDrainingReviewToggles {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 pendingReviewToggles.append(
                     QueuedReviewToggle(
                         path: path,
                         scope: targetScope,
-                        snapshotGeneration: gen,
                         continuation: continuation
                     )
                 )
@@ -172,39 +169,55 @@ public final class DiffViewerViewModel {
         isDrainingReviewToggles = true
         defer { isDrainingReviewToggles = false }
 
-        await performSingleReviewToggle(path: path, scope: targetScope, snapshotGen: gen)
+        await performSingleReviewToggle(path: path, scope: targetScope)
 
         while !pendingReviewToggles.isEmpty {
             let next = pendingReviewToggles.removeFirst()
             await performSingleReviewToggle(
                 path: next.path,
-                scope: next.scope,
-                snapshotGen: next.snapshotGeneration
+                scope: next.scope
             )
             next.continuation.resume()
         }
     }
 
-    private func performSingleReviewToggle(path: String, scope targetScope: DiffScope, snapshotGen gen: UInt64) async {
-        guard gen == snapshotGeneration, selectedScope == targetScope else { return }
+    private func performSingleReviewToggle(path: String, scope targetScope: DiffScope) async {
+        guard selectedScope == targetScope else { return }
         actionBannerMessage = nil
         do {
             let reviewed = try await client.toggleDiffFileReviewed(threadID: threadID, scope: targetScope, path: path)
+            guard selectedScope == targetScope else { return }
+            snapshotGeneration &+= 1
+            let gen = snapshotGeneration
             let updatedSnapshot = try await client.loadDiffSnapshot(threadID: threadID, scope: targetScope)
             guard gen == snapshotGeneration, selectedScope == targetScope else { return }
             snapshotState = .loaded(updatedSnapshot)
             if let currentPath = selectedFilePath {
+                // Mint a fresh fileGeneration so any earlier in-flight loadFile cannot overwrite post-toggle detail.
+                fileGeneration &+= 1
                 let fileGen = fileGeneration
                 let updatedFile = try await client.loadDiffFile(threadID: threadID, scope: targetScope, path: currentPath)
-                guard gen == snapshotGeneration,
-                      fileGen == fileGeneration,
+                guard fileGen == fileGeneration,
                       selectedScope == targetScope,
                       selectedFilePath == currentPath else { return }
                 fileState = .loaded(updatedFile)
+                do {
+                    let comments = try await client.loadDiffReviewComments(threadID: threadID, path: currentPath)
+                    guard fileGen == fileGeneration,
+                          selectedScope == targetScope,
+                          selectedFilePath == currentPath else { return }
+                    reviewComments = comments
+                    commentsWarningMessage = nil
+                } catch {
+                    guard fileGen == fileGeneration,
+                          selectedScope == targetScope,
+                          selectedFilePath == currentPath else { return }
+                    commentsWarningMessage = "Review comments unavailable: \(error.localizedDescription)"
+                }
             }
             actionBannerMessage = reviewed ? "Marked \(shortFileName(path)) reviewed." : "Marked \(shortFileName(path)) unreviewed."
         } catch {
-            guard gen == snapshotGeneration, selectedScope == targetScope else { return }
+            guard selectedScope == targetScope else { return }
             actionBannerMessage = error.localizedDescription
         }
     }

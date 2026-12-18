@@ -298,7 +298,7 @@ struct PrDetailSheetView: View {
                 .padding(GoatTokens.Layout.cardPadding)
                 .goatCardStyle(palette)
 
-                if let msg = viewModel.actionMessage {
+                if let msg = viewModel.detailActionMessage {
                     PrActionFeedbackBanner(message: msg, tone: viewModel.actionMessageTone)
                 }
 

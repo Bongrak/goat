@@ -19,6 +19,7 @@ public final class PullRequestsViewModel {
     public private(set) var isPerformingAction: Bool = false
     public private(set) var actionMessage: String?
     public private(set) var actionMessageTone: PrActionMessageTone = .neutral
+    public private(set) var actionMessagePrID: String?
     public private(set) var lastExecutedSearchQuery: String = ""
     public private(set) var lastKnownWatchedCount: Int?
 
@@ -38,6 +39,15 @@ public final class PullRequestsViewModel {
     public var activeDetail: PrDetailItem? {
         if case .loaded(let detail) = detailState { return detail }
         return nil
+    }
+
+    /// Feedback message scoped to the currently open PR detail sheet so a late action on another PR never leaks across sheets.
+    public var detailActionMessage: String? {
+        guard let message = actionMessage else { return nil }
+        if let ownerID = actionMessagePrID, ownerID != selectedPrID {
+            return nil
+        }
+        return message
     }
 
     public var currentFilter: PrFilter {
@@ -159,7 +169,8 @@ public final class PullRequestsViewModel {
             let updated = try await client.setPullRequestWatched(prID: prID, watched: !currentlyWatched)
             setActionMessage(
                 updated.watched ? "Watching PR #\(updated.number)." : "Unwatched PR #\(updated.number).",
-                tone: .success
+                tone: .success,
+                prID: prID
             )
             await load(preserveActionMessage: true)
             if selectedPrID == prID, detailGen == detailGeneration {
@@ -168,14 +179,14 @@ public final class PullRequestsViewModel {
                 detailState = .loaded(detail)
             }
         } catch {
-            setActionMessage(error.localizedDescription, tone: .error)
+            setActionMessage(error.localizedDescription, tone: .error, prID: prID)
         }
     }
 
     public func requestMergeConfirmation() {
         guard let detail = activeDetail else { return }
         if let blocked = mergeGuardFailureReason(for: detail) {
-            setActionMessage(blocked, tone: .warning)
+            setActionMessage(blocked, tone: .warning, prID: detail.summary.prID)
             return
         }
         pendingConfirmation = .merge(
@@ -199,7 +210,7 @@ public final class PullRequestsViewModel {
         guard let detail = activeDetail else { return }
         let trimmed = reviewFeedbackDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            setActionMessage("Enter review feedback before requesting changes.", tone: .warning)
+            setActionMessage("Enter review feedback before requesting changes.", tone: .warning, prID: detail.summary.prID)
             return
         }
         pendingConfirmation = .requestChanges(
@@ -267,16 +278,18 @@ public final class PullRequestsViewModel {
             }
             setActionMessage(
                 "Updated PR #\(updated.summary.number) (\(updated.summary.state.rawValue)).",
-                tone: .success
+                tone: .success,
+                prID: prID
             )
             await load(preserveActionMessage: true)
         } catch {
-            setActionMessage(error.localizedDescription, tone: .error)
+            setActionMessage(error.localizedDescription, tone: .error, prID: prID)
         }
     }
 
-    private func setActionMessage(_ message: String?, tone: PrActionMessageTone) {
+    private func setActionMessage(_ message: String?, tone: PrActionMessageTone, prID: String? = nil) {
         actionMessage = message
         actionMessageTone = message == nil ? .neutral : tone
+        actionMessagePrID = message == nil ? nil : prID
     }
 }

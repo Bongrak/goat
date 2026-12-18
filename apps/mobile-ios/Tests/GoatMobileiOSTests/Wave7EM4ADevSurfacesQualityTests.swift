@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import XCTest
 @testable import GoatMobileiOSCore
@@ -70,7 +71,6 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
 
     func testAnsiParserConsumes256ColorAndTruecolorWithoutMisinterpretingArguments() {
         // 38;5;196 (256-color bright red) followed by 48;2;0;1;32 (background RGB containing 0=reset, 1=bold, 32=green!)
-        // Previously, iterating blindly caused `0` to reset color, `1` to enable bold, and `32` to turn foreground green.
         let spans = TerminalAnsiParser.parse("\u{1B}[38;5;196;48;2;0;1;32mALERT\u{1B}[0m")
         XCTAssertEqual(spans, [TerminalStyledSpan(text: "ALERT", color: .red, isBold: false)])
 
@@ -98,7 +98,7 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
             ]
         )
 
-        // SGR 30 -> muted, SGR 37 / 97 -> standard (coalesced when adjacent with identical style)
+        // SGR 30 -> muted, SGR 37 / 97 -> standard
         let blacksAndWhites = TerminalAnsiParser.parse("\u{1B}[30mdim\u{1B}[37mwhite\u{1B}[30mdim2\u{1B}[97mbright")
         XCTAssertEqual(
             blacksAndWhites,
@@ -252,28 +252,40 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
     }
 
     @MainActor
-    func testTerminalStaleSendDoesNotResurrectClearedScrollbackOrClobberOtherSessionDraft() async {
+    func testTerminalOrdersClearAndInputPerSessionAndIsolatesFailedDraftRestore() async {
         let client = Wave7EControlledDevClient()
         let vm = TerminalViewModel(threadID: "thr-ios-scaffold", client: client)
         await vm.load()
 
-        // Start a command send and pause it before it returns
+        // 1) Input followed by Clear: serialized so final state on both store and UI is 0 lines (no resurrection)
         client.pauseNextTerminalInput()
         vm.commandInput = "echo hello"
-        let staleSend = Task { await vm.submitCommand() }
-        let paused = await client.waitUntilTerminalInputPaused(timeoutMs: 2_000)
-        XCTAssertTrue(paused)
+        let sendFirst = Task { await vm.submitCommand() }
+        let sendPaused = await client.waitUntilTerminalInputPaused(timeoutMs: 2_000)
+        XCTAssertTrue(sendPaused)
 
-        // Clear scrollback while the old send is still in flight
-        await vm.clearScrollback()
-        XCTAssertEqual(vm.activeSession?.outputLines.count, 0)
-
-        // Resume stale send -> MUST NOT resurrect pre-clear scrollback lines!
+        let clearAfterSend = Task { await vm.clearScrollback() }
+        await Task.yield()
         client.resumePausedTerminalInput()
-        await staleSend.value
+        _ = await (sendFirst.value, clearAfterSend.value)
         XCTAssertEqual(vm.activeSession?.outputLines.count, 0)
 
-        // Failed send from session A must NOT restore draft into session B after switching sessions
+        // 2) Clear followed by Input: serialized so a late clear NEVER erases subsequent command output!
+        client.pauseNextTerminalClear()
+        let clearFirst = Task { await vm.clearScrollback() }
+        let clearPaused = await client.waitUntilTerminalClearPaused(timeoutMs: 2_000)
+        XCTAssertTrue(clearPaused)
+
+        vm.commandInput = "pwd"
+        let sendAfterClear = Task { await vm.submitCommand() }
+        let inputQueued = await waitUntil(timeoutMs: 2_000) { vm.pendingInputCount >= 1 }
+        XCTAssertTrue(inputQueued)
+
+        client.resumePausedTerminalClear()
+        _ = await (clearFirst.value, sendAfterClear.value)
+        XCTAssertEqual(vm.activeSession?.outputLines.count, 2, "Subsequent command output must survive earlier slow clear")
+
+        // 3) Failed send from session A must NOT restore draft into session B after switching sessions
         client.pauseNextTerminalInput()
         client.failNextTerminalInput = true
         vm.commandInput = "broken-cmd"
@@ -379,10 +391,10 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         XCTAssertFalse(vm.isSearching)
     }
 
-    // MARK: - P0-8: Diff Comment-Fetch Isolation, Overlapping Toggle Serialization & Stale-Response Guard
+    // MARK: - P0-8: Diff Comment-Fetch Isolation, Refresh + Queued Toggles & Stale loadFile Guard
 
     @MainActor
-    func testDiffViewerIsolatesReviewCommentsFailureSerializesOverlappingTogglesAndGuardsStaleScope() async {
+    func testDiffViewerIsolatesCommentsPreservesQueuedTogglesAcrossRefreshAndGuardsStaleLoadFile() async {
         let client = Wave7EControlledDevClient()
         client.failDiffReviewComments = true
         let vm = DiffViewerViewModel(threadID: "thr-ios-scaffold", client: client)
@@ -398,7 +410,8 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         XCTAssertTrue(vm.reviewComments.isEmpty)
         XCTAssertNotNil(vm.commentsWarningMessage)
 
-        // Overlapping toggleReviewed calls serialize cleanly so snapshot and detail stay consistent
+        // Refresh while overlapping toggleReviewed writes are queued MUST NOT drop accepted review writes!
+        client.failDiffReviewComments = false
         client.pauseNextDiffToggleReviewed()
         let toggle1 = Task { await vm.toggleReviewed(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift") }
         let togglePaused = await client.waitUntilDiffToggleReviewedPaused(timeoutMs: 2_000)
@@ -406,17 +419,35 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
 
         let toggle2 = Task { await vm.toggleReviewed(path: "apps/mobile-ios/Generated/uniffi_bindings_dump.swift") }
         await Task.yield()
+
+        // Concurrent refresh during queued writes
+        await vm.load()
+
         client.resumePausedDiffToggleReviewed()
         _ = await (toggle1.value, toggle2.value)
 
         // Originally 1 reviewed (TerminalViewModel.swift); toggling GoatTokens + uniffi_bindings_dump => 3 reviewed
         XCTAssertEqual(vm.snapshot?.reviewedFiles, 3)
         XCTAssertEqual(vm.selectedFileDetail?.summary.reviewed, true)
+        XCTAssertEqual(vm.reviewComments.count, 2, "Post-toggle detail reload must preserve review comments")
+
+        // Stale loadFile started BEFORE toggleReviewed must NOT overwrite post-toggle reviewed state!
+        client.pauseNextDiffFileLoad()
+        let staleLoadFile = Task { await vm.loadFile(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift") }
+        let staleFilePaused = await client.waitUntilDiffFileLoadPaused(timeoutMs: 2_000)
+        XCTAssertTrue(staleFilePaused)
+
+        // Toggle GoatTokens back to unreviewed (false) while staleLoadFile (which read old state) is paused
+        await vm.toggleReviewed(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
+        XCTAssertEqual(vm.selectedFileDetail?.summary.reviewed, false)
+
+        client.resumePausedDiffFileLoad()
+        await staleLoadFile.value
+        XCTAssertEqual(vm.selectedFileDetail?.summary.reviewed, false, "Older loadFile must not overwrite post-toggle detail")
 
         // Stale-response guard: switching scope while an older file diff is in-flight drops the stale file
-        client.failDiffReviewComments = false
         client.pauseNextDiffFileLoad()
-        let staleFileTask = Task { await vm.loadFile(path: "apps/mobile-ios/Sources/Features/Terminal/TerminalViewModel.swift") }
+        let staleScopeFileTask = Task { await vm.loadFile(path: "apps/mobile-ios/Sources/Features/Terminal/TerminalViewModel.swift") }
         let filePaused = await client.waitUntilDiffFileLoadPaused(timeoutMs: 2_000)
         XCTAssertTrue(filePaused)
 
@@ -425,15 +456,15 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         XCTAssertEqual(vm.selectedFilePath, "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
 
         client.resumePausedDiffFileLoad()
-        await staleFileTask.value
+        await staleScopeFileTask.value
         XCTAssertEqual(vm.selectedScope, .staged)
         XCTAssertEqual(vm.selectedFilePath, "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
     }
 
-    // MARK: - P0-9: PR Action Feedback Tone, Human-Readable Labels, Cancellation Recovery & Draft Isolation
+    // MARK: - P0-9: PR Action Feedback Tone, Human-Readable Labels, Cancellation Recovery & Detail Scoping
 
     @MainActor
-    func testPullRequestsLabelsActionToneCancellationRecoveryAndLateActionDraftIsolation() async {
+    func testPullRequestsLabelsActionToneCancellationRecoveryAndLateActionScoping() async {
         // Human-readable labels (never "Timedout" or "Actionrequired")
         XCTAssertEqual(PrCheckConclusion.timedOut.displayLabel, "Timed out")
         XCTAssertEqual(PrCheckConclusion.actionRequired.displayLabel, "Action required")
@@ -449,7 +480,7 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         await vm.load()
         XCTAssertEqual(vm.lastKnownWatchedCount, 2)
 
-        // Cancelled search load (A -> AB -> A) MUST NOT stick in .loading or claim lastExecutedSearchQuery == "A"
+        // Cancelled search load (A -> AB -> A) MUST NOT stick in .loading or claim lastExecutedSearchQuery == "6436"
         client.pauseNextPrListLoad()
         vm.searchQuery = "6436"
         let cancelledLoad = Task { await vm.load() }
@@ -475,7 +506,7 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         vm.requestChangesConfirmation()
         XCTAssertEqual(vm.actionMessageTone, .warning)
 
-        // Late PR action completing after switching to another PR MUST NOT wipe the new PR's draft!
+        // Late PR action completing after switching to another PR MUST NOT wipe the new PR's draft OR leak feedback banner!
         client.pauseNextPrAction()
         vm.reviewFeedbackDraft = "Request changes on 6436"
         vm.requestChangesConfirmation()
@@ -488,13 +519,15 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         client.resumePausedPrAction()
         await lateAction.value
         XCTAssertEqual(vm.reviewFeedbackDraft, "Draft for 6438", "Late action on pr-6436 must not wipe pr-6438 draft")
+        XCTAssertNil(vm.detailActionMessage, "Late feedback from pr-6436 must not display inside pr-6438 detail sheet")
 
-        // Merge success uses .success tone
+        // Merge success uses .success tone and shows on its own PR detail sheet
         await vm.openDetail(prID: "pr-6436")
         vm.selectedMergeMethod = .squash
         vm.requestMergeConfirmation()
         await vm.confirmPendingAction()
         XCTAssertEqual(vm.actionMessageTone, .success)
+        XCTAssertEqual(vm.detailActionMessage, "Updated PR #6436 (Merged).")
 
         // Stale-response guard: closing detail while openDetail is in-flight must NOT reopen detailState
         client.pauseNextPrDetailLoad()
@@ -510,22 +543,22 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         XCTAssertNil(vm.selectedPrID)
     }
 
-    // MARK: - Bounded Test Sync Helper
+    // MARK: - Monotonic Bounded Test Sync Helper (avoids Foundation Date.>= on macOS 27 SwiftPM)
 
     @MainActor
     private func waitUntil(timeoutMs: UInt64, condition: () -> Bool) async -> Bool {
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1_000.0)
+        let deadlineNs = DispatchTime.now().uptimeNanoseconds &+ (timeoutMs &* 1_000_000)
         while !condition() {
-            if Date() >= deadline {
+            if DispatchTime.now().uptimeNanoseconds >= deadlineNs {
                 return false
             }
-            try? await Task.sleep(for: .milliseconds(5))
+            await Task.yield()
         }
         return true
     }
 }
 
-// MARK: - Deterministic Bounded Async Gate Client for Concurrency & Fault-Injection Tests
+// MARK: - Deterministic Monotonic Bounded Async Gate Client for Concurrency & Fault-Injection Tests
 
 private final class AsyncPauseGate: @unchecked Sendable {
     private let lock = NSLock()
@@ -569,15 +602,15 @@ private final class AsyncPauseGate: @unchecked Sendable {
     }
 
     func waitUntilPaused(timeoutMs: UInt64) async -> Bool {
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1_000.0)
+        let deadlineNs = DispatchTime.now().uptimeNanoseconds &+ (timeoutMs &* 1_000_000)
         while true {
             if lock.withLock({ isPaused }) {
                 return true
             }
-            if Date() >= deadline {
+            if DispatchTime.now().uptimeNanoseconds >= deadlineNs {
                 return false
             }
-            try? await Task.sleep(for: .milliseconds(5))
+            await Task.yield()
         }
     }
 
@@ -599,6 +632,7 @@ private final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecke
     private let lock = NSLock()
     private let inner = PreviewGoatCoreClient()
     private let terminalInputGate = AsyncPauseGate()
+    private let terminalClearGate = AsyncPauseGate()
     private let filePreviewGate = AsyncPauseGate()
     private let fileSearchGate = AsyncPauseGate()
     private let diffFileGate = AsyncPauseGate()
@@ -634,6 +668,10 @@ private final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecke
     func pauseNextTerminalInput() { terminalInputGate.arm() }
     func waitUntilTerminalInputPaused(timeoutMs: UInt64) async -> Bool { await terminalInputGate.waitUntilPaused(timeoutMs: timeoutMs) }
     func resumePausedTerminalInput() { terminalInputGate.resume() }
+
+    func pauseNextTerminalClear() { terminalClearGate.arm() }
+    func waitUntilTerminalClearPaused(timeoutMs: UInt64) async -> Bool { await terminalClearGate.waitUntilPaused(timeoutMs: timeoutMs) }
+    func resumePausedTerminalClear() { terminalClearGate.resume() }
 
     func pauseNextFilePreview() { filePreviewGate.arm() }
     func waitUntilFilePreviewPaused(timeoutMs: UInt64) async -> Bool { await filePreviewGate.waitUntilPaused(timeoutMs: timeoutMs) }
@@ -752,8 +790,9 @@ private final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecke
         try await inner.loadDiffSnapshot(threadID: threadID, scope: scope)
     }
     func loadDiffFile(threadID: String?, scope: DiffScope, path: String) async throws -> DiffFileDetail {
+        let result = try await inner.loadDiffFile(threadID: threadID, scope: scope, path: path)
         await diffFileGate.pauseIfArmed()
-        return try await inner.loadDiffFile(threadID: threadID, scope: scope, path: path)
+        return result
     }
     func toggleDiffFileReviewed(threadID: String?, scope: DiffScope, path: String) async throws -> Bool {
         await diffToggleReviewedGate.pauseIfArmed()
@@ -819,7 +858,8 @@ private final class Wave7EControlledDevClient: GoatCoreClientProtocol, @unchecke
         return try await inner.sendTerminalInput(sessionID: sessionID, input: input)
     }
     func clearTerminalScrollback(sessionID: String) async throws -> TerminalSessionItem {
-        try await inner.clearTerminalScrollback(sessionID: sessionID)
+        await terminalClearGate.pauseIfArmed()
+        return try await inner.clearTerminalScrollback(sessionID: sessionID)
     }
     func reconnectTerminalSession(sessionID: String) async throws -> TerminalSessionItem {
         try await inner.reconnectTerminalSession(sessionID: sessionID)

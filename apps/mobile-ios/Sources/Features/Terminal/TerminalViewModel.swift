@@ -4,10 +4,14 @@ import Observation
 @Observable
 @MainActor
 public final class TerminalViewModel {
-    private struct QueuedTerminalInput {
-        let sessionID: String
-        let payload: String
-        let restoreDraft: String?
+    private enum SessionOperationKind {
+        case input(payload: String, restoreDraft: String?)
+        case clearScrollback
+        case reconnect
+    }
+
+    private struct QueuedSessionOperation {
+        let kind: SessionOperationKind
         let continuation: CheckedContinuation<Void, Never>
     }
 
@@ -27,11 +31,18 @@ public final class TerminalViewModel {
     public private(set) var userInputSequence: UInt64 = 0
 
     private var loadGeneration: UInt64 = 0
-    private var sessionMutationGeneration: [String: UInt64] = [:]
-    private var pendingInputs: [QueuedTerminalInput] = []
-    private var isDrainingInputQueue: Bool = false
+    private var pendingOperationsBySession: [String: [QueuedSessionOperation]] = [:]
+    private var drainingSessionIDs: Set<String> = []
+    private var activeInputOperations: Int = 0
 
-    internal var pendingInputCount: Int { pendingInputs.count }
+    internal var pendingInputCount: Int {
+        pendingOperationsBySession.values.reduce(0) { partial, ops in
+            partial + ops.reduce(0) { count, op in
+                if case .input = op.kind { return count + 1 }
+                return count
+            }
+        }
+    }
 
     public init(threadID: String? = nil, client: any GoatCoreClientProtocol) {
         self.threadID = threadID
@@ -150,14 +161,20 @@ public final class TerminalViewModel {
         }
 
         userInputSequence &+= 1
-        await enqueueTerminalInput(sessionID: session.sessionID, payload: payload, restoreDraft: restoreDraft)
+        await enqueueSessionOperation(
+            sessionID: session.sessionID,
+            kind: .input(payload: payload, restoreDraft: restoreDraft)
+        )
     }
 
-    /// Serializes rapid quick-key taps in a strict FIFO queue instead of dropping taps while sending.
+    /// Serializes rapid quick-key taps in a strict per-session FIFO queue instead of dropping taps while sending.
     public func sendQuickKey(_ key: TerminalQuickKey) async {
         guard let session = activeSession, session.status.isInteractive else { return }
         userInputSequence &+= 1
-        await enqueueTerminalInput(sessionID: session.sessionID, payload: key.sequence, restoreDraft: nil)
+        await enqueueSessionOperation(
+            sessionID: session.sessionID,
+            kind: .input(payload: key.sequence, restoreDraft: nil)
+        )
     }
 
     @discardableResult
@@ -179,38 +196,18 @@ public final class TerminalViewModel {
         return plain
     }
 
+    /// Serializes scrollback clears with input writes per session so a late clear never erases subsequent output
+    /// and a stale input never resurrects cleared lines.
     public func clearScrollback() async {
         guard let session = activeSession else { return }
-        let targetID = session.sessionID
-        let mutationGen = bumpSessionMutationGeneration(for: targetID)
-        bannerMessage = nil
-        do {
-            let updated = try await client.clearTerminalScrollback(sessionID: targetID)
-            guard mutationGen == sessionMutationGeneration[targetID, default: 0] else { return }
-            replaceSession(updated)
-            bannerMessage = "Cleared scrollback for \(updated.metadata.title)."
-        } catch {
-            guard mutationGen == sessionMutationGeneration[targetID, default: 0] else { return }
-            bannerMessage = error.localizedDescription
-        }
+        await enqueueSessionOperation(sessionID: session.sessionID, kind: .clearScrollback)
     }
 
     public func reconnectActiveSession() async {
         guard let session = activeSession, !isReconnecting else { return }
-        let targetID = session.sessionID
-        let mutationGen = bumpSessionMutationGeneration(for: targetID)
         isReconnecting = true
-        bannerMessage = nil
         defer { isReconnecting = false }
-        do {
-            let updated = try await client.reconnectTerminalSession(sessionID: targetID)
-            guard mutationGen == sessionMutationGeneration[targetID, default: 0] else { return }
-            replaceSession(updated)
-            bannerMessage = "Reconnected \(updated.metadata.title) (gen \(updated.reconnectGeneration))."
-        } catch {
-            guard mutationGen == sessionMutationGeneration[targetID, default: 0] else { return }
-            bannerMessage = error.localizedDescription
-        }
+        await enqueueSessionOperation(sessionID: session.sessionID, kind: .reconnect)
     }
 
     public func requestKillActiveSession() {
@@ -238,64 +235,96 @@ public final class TerminalViewModel {
         }
     }
 
-    private func enqueueTerminalInput(sessionID: String, payload: String, restoreDraft: String?) async {
-        if isDrainingInputQueue {
+    private func enqueueSessionOperation(sessionID: String, kind: SessionOperationKind) async {
+        if case .input = kind {
+            activeInputOperations += 1
+            isSendingInput = true
+        }
+        defer {
+            if case .input = kind {
+                activeInputOperations = max(0, activeInputOperations - 1)
+                isSendingInput = activeInputOperations > 0
+            }
+        }
+
+        if drainingSessionIDs.contains(sessionID) {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                pendingInputs.append(
-                    QueuedTerminalInput(
-                        sessionID: sessionID,
-                        payload: payload,
-                        restoreDraft: restoreDraft,
-                        continuation: continuation
-                    )
+                pendingOperationsBySession[sessionID, default: []].append(
+                    QueuedSessionOperation(kind: kind, continuation: continuation)
                 )
             }
             return
         }
 
-        isDrainingInputQueue = true
-        isSendingInput = true
+        drainingSessionIDs.insert(sessionID)
         defer {
-            isDrainingInputQueue = false
-            isSendingInput = false
+            drainingSessionIDs.remove(sessionID)
+            if pendingOperationsBySession[sessionID]?.isEmpty == true {
+                pendingOperationsBySession.removeValue(forKey: sessionID)
+            }
         }
 
-        await sendSingleInput(sessionID: sessionID, payload: payload, restoreDraft: restoreDraft)
+        await executeSessionOperation(sessionID: sessionID, kind: kind)
 
-        while !pendingInputs.isEmpty {
-            let next = pendingInputs.removeFirst()
-            await sendSingleInput(
-                sessionID: next.sessionID,
-                payload: next.payload,
-                restoreDraft: next.restoreDraft
-            )
+        while var queue = pendingOperationsBySession[sessionID], !queue.isEmpty {
+            let next = queue.removeFirst()
+            pendingOperationsBySession[sessionID] = queue
+            await executeSessionOperation(sessionID: sessionID, kind: next.kind)
             next.continuation.resume()
         }
     }
 
-    private func sendSingleInput(sessionID: String, payload: String, restoreDraft: String?) async {
+    private func executeSessionOperation(sessionID: String, kind: SessionOperationKind) async {
         guard sessions.contains(where: { $0.sessionID == sessionID }) else { return }
-        let mutationGen = sessionMutationGeneration[sessionID, default: 0]
-        bannerMessage = nil
-        do {
-            let updated = try await client.sendTerminalInput(sessionID: sessionID, input: payload)
-            // Discard stale pre-clear / pre-reconnect responses so cleared scrollback is never resurrected.
-            guard mutationGen == sessionMutationGeneration[sessionID, default: 0] else { return }
-            replaceSession(updated)
-        } catch {
-            if let restoreDraft, activeSession?.sessionID == sessionID, commandInput.isEmpty {
-                commandInput = restoreDraft
-            }
+        switch kind {
+        case .input(let payload, let restoreDraft):
             if activeSession?.sessionID == sessionID {
-                bannerMessage = error.localizedDescription
+                bannerMessage = nil
+            }
+            do {
+                let updated = try await client.sendTerminalInput(sessionID: sessionID, input: payload)
+                replaceSession(updated)
+            } catch {
+                if let restoreDraft, activeSession?.sessionID == sessionID, commandInput.isEmpty {
+                    commandInput = restoreDraft
+                }
+                if activeSession?.sessionID == sessionID {
+                    bannerMessage = error.localizedDescription
+                }
+            }
+
+        case .clearScrollback:
+            if activeSession?.sessionID == sessionID {
+                bannerMessage = nil
+            }
+            do {
+                let updated = try await client.clearTerminalScrollback(sessionID: sessionID)
+                replaceSession(updated)
+                if activeSession?.sessionID == sessionID {
+                    bannerMessage = "Cleared scrollback for \(updated.metadata.title)."
+                }
+            } catch {
+                if activeSession?.sessionID == sessionID {
+                    bannerMessage = error.localizedDescription
+                }
+            }
+
+        case .reconnect:
+            if activeSession?.sessionID == sessionID {
+                bannerMessage = nil
+            }
+            do {
+                let updated = try await client.reconnectTerminalSession(sessionID: sessionID)
+                replaceSession(updated)
+                if activeSession?.sessionID == sessionID {
+                    bannerMessage = "Reconnected \(updated.metadata.title) (gen \(updated.reconnectGeneration))."
+                }
+            } catch {
+                if activeSession?.sessionID == sessionID {
+                    bannerMessage = error.localizedDescription
+                }
             }
         }
-    }
-
-    private func bumpSessionMutationGeneration(for sessionID: String) -> UInt64 {
-        let next = sessionMutationGeneration[sessionID, default: 0] &+ 1
-        sessionMutationGeneration[sessionID] = next
-        return next
     }
 
     private func replaceSession(_ updated: TerminalSessionItem) {
