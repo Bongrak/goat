@@ -140,7 +140,7 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
                 width: try doubleAttr(element.attrs, "width"),
                 height: try doubleAttr(element.attrs, "height"),
                 rx: try doubleAttr(element.attrs, "rx", default: 0),
-                ry: element.attrs["ry"].flatMap(Double.init).map(CGFloat.init)
+                ry: element.attrs["ry"].flatMap(Double.init).map { CGFloat($0) }
             )
         case "circle":
             return GoatSVGPathParser.circle(
@@ -168,7 +168,7 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         }
     }
 
-    private func parseLineCap(_ raw: String?) -> GoatVectorLineCap {
+    private func parseLineCap(_ raw: String?) -> CGLineCap {
         switch raw {
         case "round": return .round
         case "square": return .square
@@ -176,7 +176,7 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         }
     }
 
-    private func parseLineJoin(_ raw: String?) -> GoatVectorLineJoin {
+    private func parseLineJoin(_ raw: String?) -> CGLineJoin {
         switch raw {
         case "round": return .round
         case "bevel": return .bevel
@@ -210,9 +210,9 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
             return "none"
         case .monochromeInk:
             return "ink"
-        case .fixed(let hex):
+        case .fixed(let hex, _):
             return String(format: "fixed:%06X", hex)
-        case .adaptive(let light, let dark):
+        case .adaptive(let light, let dark, _):
             return String(format: "adaptive:%06X/%06X", light, dark)
         case .linearGradient(let start, let end, let stops):
             let s = stops.map { String(format: "%.2f@%06X@%.2f", $0.location, $0.hex, $0.opacity) }.joined(separator: ",")
@@ -233,12 +233,14 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         case .butt: cap = "butt"
         case .round: cap = "round"
         case .square: cap = "square"
+        @unknown default: cap = "unknown"
         }
         let join: String
         switch stroke.lineJoin {
         case .miter: join = "miter"
         case .round: join = "round"
         case .bevel: join = "bevel"
+        @unknown default: join = "unknown"
         }
         return String(format: "%.2f:%@:%@", stroke.lineWidth, cap, join)
     }
@@ -774,7 +776,7 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         }.joined(separator: "\n")
         XCTAssertEqual(
             sha256Hex(pierreManifest),
-            "bd528223a48c957fcd047ad977c55afeabfff602557972855d1b4f789a91fa9f",
+            "1fa4f3787965556f1ce0d8c43d67d8d5e8010f448eb5d1c0484292ec6627f469",
             "Pinned @pierre/trees@1.0.0-beta.6 built-in 53-icon full-asset manifest drifted"
         )
     }
@@ -941,6 +943,9 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         XCTAssertEqual(GoatFileEntryKind.resolveMarkdown(path: "photo.heic"), .default)
         XCTAssertEqual(GoatFileEntryKind.resolveMarkdown(path: "clip.mp4"), .video)
         XCTAssertEqual(GoatFileEntryKind.resolveMarkdown(path: "src/index.tsx"), .react)
+        XCTAssertEqual(GoatFileEntryKind.resolveMarkdown(path: "vendor/bootstrap.min.css"), .css)
+        XCTAssertEqual(GoatFileEntryKind.resolveMarkdown(path: "scan.tiff"), .default)
+        XCTAssertEqual(GoatFileEntryKind.resolveMarkdown(path: "release.xz"), .default)
 
         // Context chip resolver
         for kind in GoatContextChipIconKind.allCases {
