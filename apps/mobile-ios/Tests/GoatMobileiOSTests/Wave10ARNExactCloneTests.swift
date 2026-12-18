@@ -710,6 +710,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         hosting.layoutSubtreeIfNeeded()
         // Let `.task` loads (Library files root, device settings) settle before capturing.
         for _ in 0..<6 {
+            // discipline-allow: test-fixed-sleep image-capture settle for SwiftUI .task loads; no child process or deadline
             try await Task.sleep(for: .milliseconds(100))
             hosting.layoutSubtreeIfNeeded()
         }
