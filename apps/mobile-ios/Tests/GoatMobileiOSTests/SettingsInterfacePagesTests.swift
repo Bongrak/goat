@@ -142,8 +142,8 @@ struct SettingsInterfacePagesTests {
         #expect(!model.syncHostTheme)
         #expect(model.codeWordBreak)
         #expect(model.terminalFontSizeCustom)
-        #expect(model.terminalFontSize == 10.5)
-        #expect(model.terminalFontSizeLabel == points(10.5, digits: 1))
+        #expect(model.terminalFontSize == 14)
+        #expect(model.terminalFontSizeLabel == points(14, digits: 1))
         model.setBaseFontSize(20)
         model.setTerminalFontCustom(false)
         model.setTerminalFontCustom(true)
@@ -320,7 +320,7 @@ struct SettingsInterfacePagesTests {
         let (prefs, _) = preferences()
         var settingsOpens = 0
         var routes: [SettingsRouteRequest] = []
-        let granted = SettingsMicrophonePageModel(preferences: prefs, permission: .granted) { routes.append($0) }
+        let granted = SettingsMicrophonePageModel(preferences: prefs, permission: .granted, onOpen: { routes.append($0) })
         #expect(granted.permissionActionLabel == nil)
         #expect(granted.rows.map { $0.title } == ["Other wired", "Other Bluetooth", "Built-in microphone", "CarPlay"])
         #expect(granted.rows.map { $0.subtitle } == [
@@ -374,6 +374,7 @@ struct SettingsInterfacePagesTests {
     }
 }
 
+@MainActor
 private final class RecordingHostAppearance: SettingsHostAppearanceServing {
     var resets = 0
     func current() async -> SettingsHostAppearance? {
@@ -382,6 +383,7 @@ private final class RecordingHostAppearance: SettingsHostAppearanceServing {
     func resetToDefault() async { resets += 1 }
 }
 
+@MainActor
 private final class RecordingPromptSuggestions: SettingsPromptSuggestionsServing {
     var state: SettingsPromptSuggestionsState
     var writes: [Bool] = []
@@ -395,6 +397,7 @@ private final class RecordingPromptSuggestions: SettingsPromptSuggestionsServing
     }
 }
 
+@MainActor
 private final class RecordingThreadHost: SettingsThreadHostSettingsServing {
     var snapshot: SettingsThreadHostSnapshot
     var applied = 0
