@@ -69,6 +69,10 @@ public final class DevicePreviewViewModel {
     private var unauthorizedRefreshed = false
     private var lastFrameSeq: UInt64?
     private var homeDetector = HomeDoubleTapDetector()
+    /// Set by stop(); a load that answers afterwards opens nothing.
+    private var isStopped = false
+    /// Input tasks of streams that were stopped while a send was in flight.
+    private var retiredDrains: [Task<Void, Never>] = []
 
     public init(
         threadId: String,
@@ -96,18 +100,27 @@ public final class DevicePreviewViewModel {
     public var canManageDevice: Bool { !liveAccessGate.isBlocked && !liveAccessGate.viewOnly }
     public var canShutDown: Bool { selectedPreview?.capabilities.canShutdown == true && canManageDevice && !isShuttingDown }
 
-    /// The picture is drawn only while streaming and live access is not off. View only still shows it.
+    /// The picture is drawn while streaming (or while a physical iPhone's kept picture waits for the next poll) and
+    /// live access is not off. View only still shows it.
     public var displayedImage: CGImage? {
-        streamStatus.isStreaming && !liveAccessGate.isBlocked ? frameImage : nil
+        guard !liveAccessGate.isBlocked else { return nil }
+        if streamStatus.isStreaming { return frameImage }
+        // The hub viewer covers its picture until it streams again (DeviceStreamWebView); a physical iPhone keeps it.
+        if streamStatus == .connecting, selectedPreview?.capabilities.isPhysicalIos == true { return frameImage }
+        return nil
     }
 
     // MARK: Loading and selection
 
+    /// Loads the thread's devices and opens the selected one. A load that answers after stop() or after its task
+    /// was cancelled changes nothing.
     public func load() async {
+        isStopped = false
         loadState = .loading
         do {
             let loaded = try await client.loadSnapshot(threadId: threadId)
             let reading = await client.liveAccess()
+            guard !Task.isCancelled, !isStopped else { return }
             snapshot = loaded
             previews = ThreadDevicePreviews.previews(snapshot: loaded, threadId: threadId)
             liveAccessGate = DeviceLiveAccessGate.gate(reading: reading, remoteThread: isRemoteThread)
@@ -121,6 +134,7 @@ public final class DevicePreviewViewModel {
                 stopStream()
             }
         } catch {
+            guard !Task.isCancelled, !isStopped else { return }
             loadState = .failed(Self.message(for: error))
         }
     }
@@ -137,9 +151,16 @@ public final class DevicePreviewViewModel {
         restartStream(key: key)
     }
 
-    /// Stops the stream; the screen calls this when it goes away.
+    /// Stops the stream; the screen calls this when it goes away or the app leaves the foreground.
     public func stop() {
+        isStopped = true
         stopStream()
+    }
+
+    /// The Retry on a stalled physical iPhone picture: poll again and keep the picture meanwhile.
+    public func retryStalled() {
+        guard let preview = selectedPreview, !liveAccessGate.isBlocked else { return }
+        restartStream(key: preview.key, keepFrame: preview.capabilities.isPhysicalIos)
     }
 
     // MARK: Controls overlay
@@ -157,14 +178,17 @@ public final class DevicePreviewViewModel {
 
     public func handle(_ event: DeviceStreamEvent) {
         switch event {
-        case .status(.streaming):
+        case .status(.streaming), .status(.connecting):
+            // DeviceStreamWebView clears its bootstrap timer on any status from the viewer.
             bootstrapTask?.cancel()
             bootstrapTask = nil
-            recoveredOnce = false
-            unauthorizedRefreshed = false
-            streamStatus = .streaming
-        case .status(.connecting):
-            streamStatus = .connecting
+            if event == .status(.streaming) {
+                recoveredOnce = false
+                unauthorizedRefreshed = false
+                streamStatus = .streaming
+            } else {
+                streamStatus = .connecting
+            }
         case .status(.error(let message)):
             fail(message)
         case .status(.idle):
@@ -173,13 +197,16 @@ public final class DevicePreviewViewModel {
             accept(incoming)
         case .inputConnected(let connected):
             setInputConnected(connected)
+        case .retry:
+            reconnect()
         case .unauthorized:
             // RN refreshes the hub access, which reopens the viewer; once per stream until it streams again.
+            // A physical iPhone keeps its picture while it polls again.
             guard !unauthorizedRefreshed else { return }
             unauthorizedRefreshed = true
-            if let key = activeStreamKey {
+            if let key = activeStreamKey, let preview = previews.first(where: { $0.key == key }) {
                 let recovered = recoveredOnce
-                restartStream(key: key)
+                restartStream(key: key, keepFrame: preview.capabilities.isPhysicalIos)
                 recoveredOnce = recovered
                 unauthorizedRefreshed = true
             }
@@ -275,12 +302,16 @@ public final class DevicePreviewViewModel {
     public func shutDownDevice() async {
         guard canShutDown, let key = selectedPreview?.key else { return }
         isShuttingDown = true
-        defer { isShuttingDown = false }
         do {
             try await client.shutdown(deviceKey: key)
         } catch {
+            isShuttingDown = false
             alert = DevicePreviewAlert(title: "Could not shut down device", message: Self.message(for: error))
+            return
         }
+        isShuttingDown = false
+        // RN: the host drops the session, and the screen moves on or closes when the thread has no device left.
+        await load()
     }
 
     public func retry(host: DeviceHostRecord) async {
@@ -312,20 +343,30 @@ public final class DevicePreviewViewModel {
 
     // MARK: Stream lifecycle
 
-    private func restartStream(key: String) {
-        stopStream()
+    private func restartStream(key: String, keepFrame: Bool = false) {
+        stopStream(keepFrame: keepFrame)
         recoveredOnce = false
         unauthorizedRefreshed = false
         openStream(key: key)
     }
 
-    private func stopStream() {
+    /// Waits for input tasks of stopped streams whose send was in flight (tests).
+    func waitForRetiredInput() async {
+        let retired = retiredDrains
+        retiredDrains.removeAll()
+        for task in retired { await task.value }
+    }
+
+    private func stopStream(keepFrame: Bool = false) {
         streamGeneration &+= 1
         streamTask?.cancel()
         streamTask = nil
         bootstrapTask?.cancel()
         bootstrapTask = nil
-        drainTask?.cancel()
+        if let drainTask {
+            drainTask.cancel()
+            retiredDrains.append(drainTask)
+        }
         drainTask = nil
         pendingCommands.removeAll()
         activeStreamKey = nil
@@ -335,7 +376,7 @@ public final class DevicePreviewViewModel {
         actionError = false
         lastFrameSeq = nil
         homeDetector = HomeDoubleTapDetector()
-        clearFrame()
+        if !keepFrame { clearFrame() }
     }
 
     private func openStream(key: String) {
@@ -343,7 +384,10 @@ public final class DevicePreviewViewModel {
         let generation = streamGeneration
         activeStreamKey = key
         streamStatus = .connecting
-        armBootstrapTimeout(generation: generation)
+        // The physical iOS poll never gives up (it backs off and keeps polling), so only the hub viewer is timed.
+        if previews.first(where: { $0.key == key })?.capabilities.isPhysicalIos != true {
+            armBootstrapTimeout(generation: generation)
+        }
         let client = client
         streamTask = Task { [weak self] in
             do {

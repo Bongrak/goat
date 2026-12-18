@@ -66,6 +66,9 @@ public actor PreviewDevicePreviewClient: DevicePreviewClientProtocol {
     private var continuations: [String: AsyncStream<DeviceStreamEvent>.Continuation] = [:]
     private var holdSend = false
     private var heldSend: CheckedContinuation<Void, Never>?
+    private var holdLoad = false
+    private var heldLoad: CheckedContinuation<Void, Never>?
+    private var initialStatus: DeviceStreamStatus? = .connecting
     private var loadFailure: DevicePreviewError?
     private var streamFailure: DevicePreviewError?
     private var actionFailure: DevicePreviewError?
@@ -84,11 +87,20 @@ public actor PreviewDevicePreviewClient: DevicePreviewClientProtocol {
     public func setActionFailure(_ error: DevicePreviewError?) { actionFailure = error }
     public func holdNextSend() { holdSend = true }
     public var isSendHeld: Bool { heldSend != nil }
+    public func holdNextLoad() { holdLoad = true }
+    public var isLoadHeld: Bool { heldLoad != nil }
+    /// The status a new stream reports first (nil: a viewer that never reports, for the bootstrap timeout).
+    public func setInitialStatus(_ status: DeviceStreamStatus?) { initialStatus = status }
     public var openStreamKeys: [String] { continuations.keys.sorted() }
 
     public func resumeHeldSend() {
         heldSend?.resume()
         heldSend = nil
+    }
+
+    public func resumeHeldLoad() {
+        heldLoad?.resume()
+        heldLoad = nil
     }
 
     /// Pushes an event to the viewer of the device.
@@ -102,6 +114,10 @@ public actor PreviewDevicePreviewClient: DevicePreviewClientProtocol {
     }
 
     public func loadSnapshot(threadId: String) async throws -> DeviceServiceSnapshot {
+        if holdLoad {
+            holdLoad = false
+            await withCheckedContinuation { heldLoad = $0 }
+        }
         if let loadFailure { throw loadFailure }
         return snapshot
     }
@@ -118,7 +134,7 @@ public actor PreviewDevicePreviewClient: DevicePreviewClientProtocol {
         continuations.removeValue(forKey: deviceKey)?.finish()
         let (stream, continuation) = AsyncStream<DeviceStreamEvent>.makeStream(bufferingPolicy: .bufferingNewest(64))
         continuations[deviceKey] = continuation
-        continuation.yield(.status(.connecting))
+        if let initialStatus { continuation.yield(.status(initialStatus)) }
         return stream
     }
 
@@ -134,6 +150,9 @@ public actor PreviewDevicePreviewClient: DevicePreviewClientProtocol {
     public func shutdown(deviceKey: String) async throws {
         calls.append(.shutdown(deviceKey))
         if let actionFailure { throw actionFailure }
+        // Like the host: the device's sessions end and its stream closes.
+        snapshot.sessions.removeAll { ThreadDevicePreviews.key(hostId: $0.hostId, deviceId: $0.deviceId) == deviceKey }
+        continuations.removeValue(forKey: deviceKey)?.finish()
     }
 
     public func retryHost(hostId: String) async throws {

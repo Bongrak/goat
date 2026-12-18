@@ -13,12 +13,14 @@ public struct DevicePreviewStreamViewport: View {
     public let showsActionError: Bool
     public let onGesture: (CGPoint, CGPoint, Double, CGSize) -> Void
     public let onReconnect: () -> Void
+    public let onRetryStalled: () -> Void
     @State private var dragStartTime: Date?
 
     public init(
         image: CGImage?, status: DeviceStreamStatus, acceptsInput: Bool, deviceName: String,
         stalledMessage: String?, showsActionError: Bool,
-        onGesture: @escaping (CGPoint, CGPoint, Double, CGSize) -> Void, onReconnect: @escaping () -> Void
+        onGesture: @escaping (CGPoint, CGPoint, Double, CGSize) -> Void, onReconnect: @escaping () -> Void,
+        onRetryStalled: @escaping () -> Void
     ) {
         self.image = image
         self.status = status
@@ -28,6 +30,14 @@ public struct DevicePreviewStreamViewport: View {
         self.showsActionError = showsActionError
         self.onGesture = onGesture
         self.onReconnect = onReconnect
+        self.onRetryStalled = onRetryStalled
+    }
+
+    /// What VoiceOver announces when it changes (RN accessibilityLiveRegion="polite" and role="alert").
+    private var announcement: String? {
+        if case .error(let message) = status { return message }
+        if image != nil, let stalledMessage { return stalledMessage }
+        return showsActionError ? DevicePreviewViewModel.actionErrorMessage : nil
     }
 
     public var body: some View {
@@ -48,6 +58,9 @@ public struct DevicePreviewStreamViewport: View {
             .contentShape(Rectangle())
             .gesture(dragGesture(in: geometry.size), including: acceptsInput && image != nil ? .all : .subviews)
             .overlay(alignment: .bottom) { banners }
+        }
+        .onChange(of: announcement) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
         }
     }
 
@@ -105,7 +118,7 @@ public struct DevicePreviewStreamViewport: View {
                             .font(GoatTokens.Typography.caption)
                             .foregroundStyle(palette.foregroundMuted.color)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        GoatSecondaryButton("Retry", action: onReconnect)
+                        GoatSecondaryButton("Retry", action: onRetryStalled)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)

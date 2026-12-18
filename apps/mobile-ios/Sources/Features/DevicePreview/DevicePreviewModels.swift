@@ -471,6 +471,8 @@ public enum DeviceStreamEvent: Sendable, Equatable {
     case frame(DevicePreviewFrame)
     case inputConnected(Bool)
     case unauthorized
+    /// The viewer asked to be reopened (device-stream-document "retry").
+    case retry
     /// Physical iOS: a poll failed while a picture is on screen (nil when polling recovers).
     case stalled(String?)
 }

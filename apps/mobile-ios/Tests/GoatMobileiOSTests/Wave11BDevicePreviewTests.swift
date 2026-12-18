@@ -361,9 +361,11 @@ final class Wave11BDevicePreviewViewModelTests: XCTestCase {
         remoteThread: Bool = false,
         initialKey: String? = nil,
         clock: ManualClock = ManualClock(),
-        timer: ManualTimer = ManualTimer()
+        timer: ManualTimer = ManualTimer(),
+        initialStatus: DeviceStreamStatus? = .connecting
     ) async -> (DevicePreviewViewModel, PreviewDevicePreviewClient) {
         let client = PreviewDevicePreviewClient(snapshot: snapshot, liveAccess: liveAccess)
+        await client.setInitialStatus(initialStatus)
         let model = DevicePreviewViewModel(
             threadId: DeviceServiceSnapshot.previewThreadId, isRemoteThread: remoteThread, client: client,
             initialDeviceKey: initialKey, nowProvider: { clock.now }, sleeper: { _ in try await timer.park() }
@@ -456,8 +458,7 @@ final class Wave11BDevicePreviewViewModelTests: XCTestCase {
         XCTAssertNil(model.displayedImage, "the old device's picture goes with it")
         XCTAssertFalse(model.canControl)
         await client.resumeHeldSend()
-        await waitUntil("new stream") { model.streamStatus == .connecting }
-        for _ in 0..<200 { await Task.yield() }
+        await model.waitForRetiredInput()
         let calls = await sends(client)
         XCTAssertEqual(calls.count, 1, "only the send already in flight reached the client")
         XCTAssertEqual(model.deliveredCommandCount, 0, "a send that answers after the switch is not counted")
@@ -480,21 +481,109 @@ final class Wave11BDevicePreviewViewModelTests: XCTestCase {
         XCTAssertTrue(model.controlsVisible, "nothing to hide the controls for without input")
     }
 
-    func testBootstrapTimeoutFailsOnlyWhileConnecting() async {
+    func testBootstrapTimeoutFiresOnlyWhenTheViewerNeverReports() async {
+        // A viewer that never sends a status: the 15 s timer fails it.
         let timer = ManualTimer()
-        let (model, _) = await makeLoaded(timer: timer)
+        let (model, client) = await makeLoaded(timer: timer, initialStatus: nil)
+        await DevicePreviewFixtures.waitForStream(client, key: DevicePreviewFixtures.simKey)
         await waitUntil("timer armed") { timer.pendingCount == 1 }
         timer.fireAll()
         await waitUntil("timed out") { model.streamStatus == .error(DevicePreviewViewModel.bootstrapTimeoutMessage) }
         XCTAssertNil(model.displayedImage)
 
-        let lateTimer = ManualTimer()
-        let (streaming, client) = await makeLoaded(timer: lateTimer)
-        await streamLive(streaming, client, key: DevicePreviewFixtures.simKey)
-        XCTAssertEqual(lateTimer.pendingCount, 0, "streaming cancels the bootstrap timer")
-        lateTimer.fireAll()
-        for _ in 0..<200 { await Task.yield() }
-        XCTAssertEqual(streaming.streamStatus, .streaming)
+        // Any status, even connecting, clears the timer (DeviceStreamWebView.tsx clearBootstrapTimer).
+        let reportingTimer = ManualTimer()
+        let (reporting, reportingClient) = await makeLoaded(timer: reportingTimer, initialStatus: nil)
+        await DevicePreviewFixtures.waitForStream(reportingClient, key: DevicePreviewFixtures.simKey)
+        await waitUntil("timer armed") { reportingTimer.pendingCount == 1 }
+        await reportingClient.emit(.status(.connecting), deviceKey: DevicePreviewFixtures.simKey)
+        await waitUntil("timer cleared by the status") { reportingTimer.pendingCount == 0 }
+        reportingTimer.fireAll()
+        XCTAssertEqual(reporting.streamStatus, .connecting)
+
+        // The physical iOS poll never times out the viewer.
+        let physicalTimer = ManualTimer()
+        let (physical, physicalClient) = await makeLoaded(
+            initialKey: DevicePreviewFixtures.physicalKey, timer: physicalTimer, initialStatus: nil
+        )
+        await DevicePreviewFixtures.waitForStream(physicalClient, key: DevicePreviewFixtures.physicalKey)
+        XCTAssertEqual(physicalTimer.pendingCount, 0)
+        XCTAssertEqual(physical.streamStatus, .connecting)
+    }
+
+    func testHubViewerHidesItsPictureWhileReconnecting() async {
+        let (model, client) = await makeLoaded()
+        await streamLive(model, client, key: DevicePreviewFixtures.simKey)
+        await client.emit(.status(.connecting), deviceKey: DevicePreviewFixtures.simKey)
+        await waitUntil("reconnecting") { model.streamStatus == .connecting }
+        XCTAssertNil(model.displayedImage)
+        await client.emit(.status(.streaming), deviceKey: DevicePreviewFixtures.simKey)
+        await waitUntil("streaming") { model.streamStatus == .streaming }
+        XCTAssertNotNil(model.displayedImage)
+    }
+
+    func testUnauthorizedRefreshesOnceAndPhysicalKeepsThePicture() async {
+        let (model, client) = await makeLoaded(initialKey: DevicePreviewFixtures.physicalKey)
+        await streamLive(model, client, key: DevicePreviewFixtures.physicalKey)
+        await client.emit(.unauthorized, deviceKey: DevicePreviewFixtures.physicalKey)
+        var opens = await openCount(client, DevicePreviewFixtures.physicalKey)
+        for _ in 0..<20_000 where opens < 2 {
+            await Task.yield()
+            opens = await openCount(client, DevicePreviewFixtures.physicalKey)
+        }
+        XCTAssertEqual(opens, 2, "unauthorized reopens with fresh access")
+        XCTAssertNotNil(model.displayedImage, "a physical iPhone keeps its last picture while it polls again")
+        await DevicePreviewFixtures.waitForStream(client, key: DevicePreviewFixtures.physicalKey)
+        await client.emit(.unauthorized, deviceKey: DevicePreviewFixtures.physicalKey)
+        await client.emit(.frame(DevicePreviewFixtures.frame(seq: 1)), deviceKey: DevicePreviewFixtures.physicalKey)
+        await waitUntil("next poll") { model.streamStatus == .streaming }
+        let after = await openCount(client, DevicePreviewFixtures.physicalKey)
+        XCTAssertEqual(after, 2, "a second unauthorized before streaming again does not loop")
+
+        await client.emit(.retry, deviceKey: DevicePreviewFixtures.physicalKey)
+        for _ in 0..<20_000 where opens < 3 {
+            await Task.yield()
+            opens = await openCount(client, DevicePreviewFixtures.physicalKey)
+        }
+        XCTAssertEqual(opens, 3, "the viewer's retry message reopens it")
+    }
+
+    func testLoadThatAnswersAfterStopOpensNothing() async {
+        let (model, client) = await makeLoaded()
+        await DevicePreviewFixtures.waitForStream(client, key: DevicePreviewFixtures.simKey)
+        model.stop()
+        XCTAssertEqual(model.streamStatus, .idle)
+        await client.holdNextLoad()
+        let load = Task { await model.load() }
+        var held = await client.isLoadHeld
+        for _ in 0..<20_000 where !held {
+            await Task.yield()
+            held = await client.isLoadHeld
+        }
+        XCTAssertTrue(held)
+        model.stop()
+        await client.resumeHeldLoad()
+        await load.value
+        XCTAssertEqual(model.streamStatus, .idle, "the screen went away while the host answered")
+        let opens = await openCount(client, DevicePreviewFixtures.simKey)
+        XCTAssertEqual(opens, 1)
+    }
+
+    func testSuccessfulShutdownMovesOnOrClosesLikeRN() async {
+        let (model, client) = await makeLoaded()
+        await model.shutDownDevice()
+        XCTAssertNil(model.alert)
+        XCTAssertEqual(model.previews.count, 2)
+        XCTAssertEqual(model.selectedPreview?.key, DevicePreviewFixtures.emulatorKey)
+        XCTAssertFalse(model.shouldClose)
+        let calls = await client.calls
+        XCTAssertTrue(calls.contains(.shutdown(DevicePreviewFixtures.simKey)))
+
+        var single = DeviceServiceSnapshot.preview
+        single.sessions = [single.sessions[0]]
+        let (only, _) = await makeLoaded(snapshot: single)
+        await only.shutDownDevice()
+        XCTAssertTrue(only.shouldClose, "the thread has no device left")
     }
 
     func testEndedStreamRecoversOnceThenReportsTheStop() async {
@@ -637,6 +726,7 @@ final class Wave11BDevicePreviewSnapshotTests: XCTestCase {
 
     private func settle(_ condition: () -> Bool) async {
         for _ in 0..<20_000 where !condition() { await Task.yield() }
+        XCTAssertTrue(condition(), "snapshot state never settled")
     }
 
     private func model(

@@ -9,6 +9,7 @@ import UIKit
 /// can be used; the small bar left behind (or a shake) shows it again.
 public struct DevicePreviewScreenView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable public var viewModel: DevicePreviewViewModel
     public let onClose: () -> Void
 
@@ -29,8 +30,14 @@ public struct DevicePreviewScreenView: View {
                 }
             controlsLayer
         }
-        .task(id: viewModel.threadId) {
-            if viewModel.loadState == .idle { await viewModel.load() }
+        // RN previews only while the screen is focused and the app is in the foreground.
+        .task(id: viewModel.threadId) { await viewModel.load() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: Task { await viewModel.load() }
+            case .background: viewModel.stop()
+            default: break
+            }
         }
         .onChange(of: viewModel.shouldClose) { _, close in
             if close { onClose() }
@@ -86,7 +93,8 @@ public struct DevicePreviewScreenView: View {
                 onGesture: { start, end, duration, size in
                     viewModel.perform(gestureFrom: start, to: end, durationSeconds: duration, in: size)
                 },
-                onReconnect: { viewModel.reconnect() }
+                onReconnect: { viewModel.reconnect() },
+                onRetryStalled: { viewModel.retryStalled() }
             )
         }
     }
