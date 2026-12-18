@@ -276,7 +276,9 @@ public struct IPadAdaptiveWorkspaceView<
             detailBody(layout)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(palette.card.color)
+        // RN's empty detail is bg-screen under a transparent native bar (WorkspaceEmptyDetail.tsx:19-21),
+        // so the column only rises to the card surface while a thread is open.
+        .background(state.selectedThreadID == nil ? palette.screen.color : palette.card.color)
     }
 
     private func detailHeader(

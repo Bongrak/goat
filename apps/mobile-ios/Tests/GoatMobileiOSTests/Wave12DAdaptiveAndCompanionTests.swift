@@ -351,13 +351,15 @@ final class Wave12DAdaptiveViewTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var written = 0
         for (themeName, palette, scheme) in [("light", GoatColorPalette.light, ColorScheme.light), ("dark", GoatColorPalette.dark, ColorScheme.dark)] {
-            let shots: [(String, AdaptiveViewport, Bool)] = [
-                ("ipad13-landscape-3col", .iPadPro13Landscape, true),
-                ("ipad-mini-portrait", .iPadMiniPortrait, false),
+            // (name, viewport, inspector, thread selected)
+            let shots: [(String, AdaptiveViewport, Bool, Bool)] = [
+                ("ipad13-landscape-3col", .iPadPro13Landscape, true, true),
+                ("ipad-mini-portrait", .iPadMiniPortrait, false, true),
+                ("ipad11-portrait-empty-detail", .iPadPro11Portrait, false, false),
             ]
-            for (name, viewport, inspector) in shots {
+            for (name, viewport, inspector, selected) in shots {
                 let state = AdaptiveWorkspaceState()
-                state.selectThread("thr-1")
+                if selected { state.selectThread("thr-1") }
                 if inspector { state.showInspector() }
                 let view = makeView(state, viewport)
                     .environment(\.goatPalette, palette)
@@ -375,6 +377,6 @@ final class Wave12DAdaptiveViewTests: XCTestCase {
                 written += 1
             }
         }
-        XCTAssertEqual(written, 4)
+        XCTAssertEqual(written, 6)
     }
 }
