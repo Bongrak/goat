@@ -1,0 +1,398 @@
+import Foundation
+import Observation
+
+/// Load phase for the RN-parity Settings Suite.
+public enum SettingsSuiteLoadState: Sendable, Equatable {
+    case idle
+    case loading
+    case loaded(SettingsSuiteSnapshot)
+    case failed(String)
+}
+
+/// Protocol-backed `@Observable` ViewModel for the Wave 10G Settings Suite.
+/// Guarantees fail-closed error banners that preserve the current snapshot,
+/// strict destructive confirmations (including typed account deletion), and
+/// deterministic route search across all RN Settings categories.
+@Observable
+@MainActor
+public final class SettingsSuiteViewModel {
+    public let service: any SettingsSuiteServiceProtocol
+
+    public private(set) var loadState: SettingsSuiteLoadState = .idle
+    public var navigationPath: [SettingsSuiteRoute] = []
+    public var searchQuery: String = ""
+    public var pendingConfirmation: PendingSettingsSuiteConfirmation?
+    public var deletionForm = AccountDeletionFormState()
+    public var revealAccountID: Bool = false
+    public var activeLegalDocument: SettingsLegalDocumentKind?
+    public var showsOpenSourceLicenses: Bool = false
+
+    public private(set) var isMutating: Bool = false
+    public private(set) var actionErrorMessage: String?
+    public private(set) var statusBannerMessage: String?
+
+    private var loadGeneration: UInt64 = 0
+
+    public init(service: any SettingsSuiteServiceProtocol = PreviewSettingsSuiteService()) {
+        self.service = service
+    }
+
+    public var snapshot: SettingsSuiteSnapshot? {
+        if case .loaded(let value) = loadState { return value }
+        return nil
+    }
+
+    public var filteredSections: [SettingsSuiteFilteredSection] {
+        SettingsSuiteSearchEngine.filterSections(query: searchQuery)
+    }
+
+    public func dismissBanners() {
+        actionErrorMessage = nil
+        statusBannerMessage = nil
+    }
+
+    // MARK: - Loading
+
+    public func load(preserveStatus: Bool = false) async {
+        loadGeneration &+= 1
+        let gen = loadGeneration
+        if snapshot == nil {
+            loadState = .loading
+        }
+        actionErrorMessage = nil
+        if !preserveStatus {
+            statusBannerMessage = nil
+        }
+
+        do {
+            let loaded = try await service.loadSnapshot()
+            guard gen == loadGeneration else { return }
+            loadState = .loaded(loaded)
+        } catch {
+            guard gen == loadGeneration else { return }
+            if snapshot != nil {
+                // Fail-closed: preserve currently displayed settings snapshot on refresh error.
+                actionErrorMessage = error.localizedDescription
+            } else {
+                loadState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    // MARK: - Appearance & Language
+
+    public func updateAppearance(mode: AppearancePreference, palette: SettingsThemePaletteID) async {
+        await performMutation(status: "Appearance updated to \(mode.rawValue) · \(palette.displayName).") {
+            try await self.service.updateAppearance(mode: mode, palette: palette)
+        }
+    }
+
+    public func setSyncComputerTheme(_ enabled: Bool) async {
+        await performMutation(status: enabled ? "Syncing computer theme." : "Using device theme only.") {
+            try await self.service.setSyncComputerTheme(enabled)
+        }
+    }
+
+    public func setFontScale(_ scale: SettingsFontScalePreset) async {
+        await performMutation(status: "Text scale set to \(scale.rawValue).") {
+            try await self.service.setFontScale(scale)
+        }
+    }
+
+    public func setLocale(_ locale: SettingsLocaleOption) async {
+        await performMutation(status: "Language set to \(locale.nativeDisplayName).") {
+            try await self.service.setLocale(locale)
+        }
+    }
+
+    // MARK: - Navigation, Grouping, Keyboard, Voice, Decision Inbox & Follow-ups
+
+    public func moveNavigationTab(id: String, direction: Int) async {
+        await performMutation(status: "Tab order updated.") {
+            try await self.service.moveNavigationTab(id: id, direction: direction)
+        }
+    }
+
+    public func toggleNavigationTabVisibility(id: String) async {
+        await performMutation(status: "Tab visibility updated.") {
+            try await self.service.toggleNavigationTabVisibility(id: id)
+        }
+    }
+
+    public func setProjectGrouping(_ mode: SettingsProjectGroupingMode) async {
+        await performMutation(status: "Project grouping set to \(mode.rawValue).") {
+            try await self.service.setProjectGrouping(mode)
+        }
+    }
+
+    public func setReturnKeyBehavior(_ behavior: SettingsReturnKeyBehavior) async {
+        await performMutation(status: "Return key set to \(behavior.rawValue).") {
+            try await self.service.setReturnKeyBehavior(behavior)
+        }
+    }
+
+    public func setHostPromptSuggestions(_ enabled: Bool) async {
+        await performMutation(status: enabled ? "Prompt suggestions enabled." : "Prompt suggestions hidden.") {
+            try await self.service.setHostPromptSuggestions(enabled)
+        }
+    }
+
+    public func setVoiceSettings(mode: SettingsVoiceInputMode, bluetoothHandsFree: Bool) async {
+        await performMutation(status: "Voice & microphone settings updated.") {
+            try await self.service.setVoiceSettings(mode: mode, bluetoothHandsFree: bluetoothHandsFree)
+        }
+    }
+
+    public func setDecisionAndFollowUp(
+        privacy: NotificationPrivacyMode,
+        decisionPush: Bool,
+        followUp: SettingsFollowUpBehavior,
+        autoSettle: Bool,
+        toolVisibility: SettingsToolCallVisibility
+    ) async {
+        await performMutation(status: "Decision inbox & follow-up preferences saved.") {
+            try await self.service.setDecisionAndFollowUp(
+                privacy: privacy,
+                decisionPush: decisionPush,
+                followUp: followUp,
+                autoSettle: autoSettle,
+                toolVisibility: toolVisibility
+            )
+        }
+    }
+
+    // MARK: - Agents & Integrations
+
+    public func signInProvider(_ provider: SettingsProviderKind) async {
+        await performMutation(status: "\(provider.displayName) connected.") {
+            try await self.service.signInProvider(provider)
+        }
+    }
+
+    public func moveBackupModel(id: String, direction: Int) async {
+        await performMutation(status: "Backup model order updated.") {
+            try await self.service.moveBackupModel(id: id, direction: direction)
+        }
+    }
+
+    public func updateGoatBot(
+        homeHostID: String,
+        proactiveCadence: SettingsBotProactiveCadence,
+        alertLevel: SettingsBotAlertLevel
+    ) async {
+        await performMutation(status: "GOAT Bot preferences saved.") {
+            try await self.service.updateGoatBot(
+                homeHostID: homeHostID,
+                proactiveCadence: proactiveCadence,
+                alertLevel: alertLevel
+            )
+        }
+    }
+
+    public func connectChannel(_ platform: SettingsChannelPlatform) async {
+        await performMutation(status: "\(platform.displayName) connected.") {
+            try await self.service.connectChannel(platform)
+        }
+    }
+
+    public func setConnectorAccess(connectorID: String, level: SettingsConnectorAccessLevel) async {
+        await performMutation(status: "Connector access updated to \(level.rawValue).") {
+            try await self.service.setConnectorAccess(connectorID: connectorID, level: level)
+        }
+    }
+
+    public func resolveToolApproval(approvalID: String, approved: Bool) async {
+        await performMutation(status: approved ? "Tool action approved." : "Tool action denied.") {
+            try await self.service.resolveToolApproval(approvalID: approvalID, approved: approved)
+        }
+    }
+
+    public func setScheduledTaskEnabled(taskID: String, enabled: Bool) async {
+        await performMutation(status: enabled ? "Scheduled task enabled." : "Scheduled task disabled.") {
+            try await self.service.setScheduledTaskEnabled(taskID: taskID, enabled: enabled)
+        }
+    }
+
+    public func setScheduledTaskPaused(taskID: String, paused: Bool) async {
+        await performMutation(status: paused ? "Scheduled task paused." : "Scheduled task resumed.") {
+            try await self.service.setScheduledTaskPaused(taskID: taskID, paused: paused)
+        }
+    }
+
+    public func runScheduledTaskNow(taskID: String) async {
+        await performMutation(status: "Scheduled task triggered.") {
+            try await self.service.runScheduledTaskNow(taskID: taskID)
+        }
+    }
+
+    public func updateMemoryV2(
+        retention: SettingsMemoryRetentionPolicy,
+        captureScope: SettingsMemoryCaptureScope,
+        model: SettingsMemoryModelOption,
+        conflictStrategy: SettingsMemoryConflictStrategy
+    ) async {
+        await performMutation(status: "Memory V2 settings saved.") {
+            try await self.service.updateMemoryV2(
+                retention: retention,
+                captureScope: captureScope,
+                model: model,
+                conflictStrategy: conflictStrategy
+            )
+        }
+    }
+
+    // MARK: - Machines & System
+
+    public func setDefaultExecutionHost(hostID: String) async {
+        await performMutation(status: "Default execution machine updated.") {
+            try await self.service.setDefaultExecutionHost(hostID: hostID)
+        }
+    }
+
+    public func restoreMeshDevice(deviceID: String) async {
+        await performMutation(status: "Device trust restored.") {
+            try await self.service.restoreMeshDevice(deviceID: deviceID)
+        }
+    }
+
+    public func updateServerControls(
+        workspaceMode: SettingsWorkspaceEnvMode,
+        runtimeMode: SettingsDefaultRuntimeMode,
+        autoPull: Bool,
+        includeCoAuthors: Bool,
+        streamingMode: SettingsResponseStreamingMode,
+        remoteLiveAccess: Bool
+    ) async {
+        await performMutation(status: "Server controls saved.") {
+            try await self.service.updateServerControls(
+                workspaceMode: workspaceMode,
+                runtimeMode: runtimeMode,
+                autoPull: autoPull,
+                includeCoAuthors: includeCoAuthors,
+                streamingMode: streamingMode,
+                remoteLiveAccess: remoteLiveAccess
+            )
+        }
+    }
+
+    public func checkForAppUpdate() async {
+        await performMutation(status: "Checked for updates.") {
+            try await self.service.checkForAppUpdate()
+        }
+    }
+
+    public func signBackInAccount() async {
+        await performMutation(status: "Signed back in.") {
+            try await self.service.signBackInAccount()
+        }
+    }
+
+    // MARK: - Strict Destructive Confirmations
+
+    public func requestConfirmation(_ confirmation: PendingSettingsSuiteConfirmation) {
+        pendingConfirmation = confirmation
+    }
+
+    public func cancelConfirmation() {
+        pendingConfirmation = nil
+    }
+
+    public func executeConfirmedAction(_ confirmation: PendingSettingsSuiteConfirmation) async {
+        pendingConfirmation = nil
+        switch confirmation {
+        case .signOut:
+            await performMutation(status: "Signed out of this device.") {
+                try await self.service.signOutAccount()
+            }
+        case .unbindMesh:
+            await performMutation(status: "Mesh unbound from account.") {
+                try await self.service.unbindMesh()
+            }
+        case .revokeWebSession(let sessionID, let label):
+            await performMutation(status: "Revoked session for \(label).") {
+                try await self.service.revokeWebSession(sessionID: sessionID)
+            }
+        case .revokeMeshDevice(let deviceID, let name):
+            await performMutation(status: "Revoked \(name). You can restore it anytime.") {
+                try await self.service.revokeMeshDevice(deviceID: deviceID)
+            }
+        case .clearEnvironmentCache(let environmentID, let label):
+            await performMutation(status: "Cleared cache for \(label).") {
+                try await self.service.clearEnvironmentCache(environmentID: environmentID)
+            }
+        case .clearAllClientCaches:
+            await performMutation(status: "Cleared all client caches. Saved credentials preserved.") {
+                try await self.service.clearAllClientCaches()
+            }
+        case .disconnectChannel(let platform, _):
+            await performMutation(status: "Disconnected \(platform.displayName).") {
+                try await self.service.disconnectChannel(platform)
+            }
+        case .resetBotMemory:
+            await performMutation(status: "GOAT Bot working memory reset.") {
+                try await self.service.resetBotMemory()
+            }
+        case .resetMemoryV2:
+            await performMutation(status: "Memory V2 entries cleared.") {
+                try await self.service.clearMemoryV2()
+            }
+        }
+    }
+
+    /// Executes typed-confirmation Account Deletion. Refuses submission unless acknowledgment,
+    /// matching email (when required), and `"DELETE MY ACCOUNT"` all pass.
+    @discardableResult
+    public func submitAccountDeletion() async -> Bool {
+        guard let current = snapshot else {
+            actionErrorMessage = "Account state is not loaded."
+            return false
+        }
+        guard deletionForm.canSubmit(profile: current.account) else {
+            actionErrorMessage = "Complete all confirmation checks before deleting your account."
+            return false
+        }
+
+        deletionForm.isSubmitting = true
+        actionErrorMessage = nil
+        loadGeneration &+= 1
+        defer { deletionForm.isSubmitting = false }
+
+        do {
+            let updated = try await service.deleteAccount(
+                confirmEmail: deletionForm.typedEmail,
+                confirmPhrase: deletionForm.typedPhrase
+            )
+            loadGeneration &+= 1
+            loadState = .loaded(updated)
+            deletionForm = AccountDeletionFormState()
+            statusBannerMessage = "Account deletion completed."
+            return true
+        } catch {
+            // Fail-closed: preserve current snapshot and form state on failure.
+            actionErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - Internal Fail-Closed Mutation Helper
+
+    private func performMutation(
+        status: String,
+        operation: () async throws -> SettingsSuiteSnapshot
+    ) async {
+        loadGeneration &+= 1
+        isMutating = true
+        actionErrorMessage = nil
+        defer { isMutating = false }
+
+        do {
+            let updated = try await operation()
+            loadGeneration &+= 1
+            loadState = .loaded(updated)
+            statusBannerMessage = status
+        } catch {
+            // Fail-closed: keep existing `loadState` snapshot intact and surface recoverable error banner.
+            actionErrorMessage = error.localizedDescription
+        }
+    }
+}
