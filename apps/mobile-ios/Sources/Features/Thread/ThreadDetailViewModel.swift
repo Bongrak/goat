@@ -412,6 +412,7 @@ public final class ThreadDetailViewModel {
     private var recentlyConfirmedMessages: [ThreadMessageItem] = []
     private var activeStagingOperationCount: Int = 0
     private var pendingStagingTasks: [Task<Void, Never>] = []
+    private var pendingCleanupTasks: [UUID: Task<Void, Never>] = [:]
 
     public init(
         threadID: String,
@@ -826,6 +827,17 @@ public final class ThreadDetailViewModel {
         }
     }
 
+    /// Deterministically awaits all background staged-file unlink tasks.
+    public func waitForPendingAttachmentCleanup() async {
+        while !pendingCleanupTasks.isEmpty {
+            let tasks = Array(pendingCleanupTasks.values)
+            for task in tasks {
+                await task.value
+            }
+            await Task.yield()
+        }
+    }
+
     private struct ScopedAttachmentURL: Sendable {
         let url: URL
         let didStartScope: Bool
@@ -1002,12 +1014,22 @@ public final class ThreadDetailViewModel {
                 }
             }
         }
-        guard !urlsToDelete.isEmpty else { return }
-        Task.detached(priority: .utility) {
+        enqueueBackgroundUnlink(urlsToDelete)
+    }
+
+    private func enqueueBackgroundUnlink(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let token = UUID()
+        let task = Task.detached(priority: .utility) {
             let fm = FileManager.default
-            for url in urlsToDelete {
+            for url in urls {
                 try? fm.removeItem(at: url)
             }
+        }
+        pendingCleanupTasks[token] = task
+        Task { @MainActor [weak self] in
+            await task.value
+            self?.pendingCleanupTasks.removeValue(forKey: token)
         }
     }
 
@@ -1017,9 +1039,7 @@ public final class ThreadDetailViewModel {
         if !matching.isEmpty {
             deleteOwnedStagedFiles(for: matching)
         } else if let ownedURL = ownedStagedFileURLsByID.removeValue(forKey: id) {
-            Task.detached(priority: .utility) {
-                try? FileManager.default.removeItem(at: ownedURL)
-            }
+            enqueueBackgroundUnlink([ownedURL])
         }
     }
 

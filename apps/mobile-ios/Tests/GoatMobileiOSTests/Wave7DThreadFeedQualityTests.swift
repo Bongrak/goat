@@ -703,10 +703,7 @@ final class Wave7DThreadFeedQualityTests: XCTestCase {
 
         vm.removeStagedAttachment(id: stagedItem.id)
         XCTAssertTrue(vm.stagedAttachments.isEmpty)
-        // Wait briefly for detached utility unlink
-        for _ in 0..<20 where FileManager.default.fileExists(atPath: stagedFileURL.path) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await vm.waitForPendingAttachmentCleanup()
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: stagedFileURL.path),
             "Removing a staged attachment must clean up its app-owned staged file copy"
@@ -846,9 +843,7 @@ final class Wave7DThreadFeedQualityTests: XCTestCase {
 
         // Send succeeds -> owned staged file A must be unlinked
         await vm.sendDraft()
-        for _ in 0..<30 where FileManager.default.fileExists(atPath: stagedAURL.path) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await vm.waitForPendingAttachmentCleanup()
         XCTAssertFalse(FileManager.default.fileExists(atPath: stagedAURL.path), "Staged file must be deleted after send succeeds")
 
         // 2. Offline outbox retry succeeds -> staged file B survives while queued, deleted on retry success
@@ -860,9 +855,7 @@ final class Wave7DThreadFeedQualityTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: stagedBURL.path), "Staged file must survive while queued in outbox")
         let retryEntryID = try XCTUnwrap(vm.outboxEntries.last?.id)
         await vm.retryOutboxEntry(id: retryEntryID)
-        for _ in 0..<30 where FileManager.default.fileExists(atPath: stagedBURL.path) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await vm.waitForPendingAttachmentCleanup()
         XCTAssertFalse(FileManager.default.fileExists(atPath: stagedBURL.path), "Staged file must be deleted after outbox retry succeeds")
 
         // 3. Outbox cancel -> staged file C deleted
@@ -872,9 +865,7 @@ final class Wave7DThreadFeedQualityTests: XCTestCase {
         await vm.queueCurrentDraftToOutbox()
         let cancelEntryID = try XCTUnwrap(vm.outboxEntries.last?.id)
         await vm.cancelOutboxEntry(id: cancelEntryID)
-        for _ in 0..<30 where FileManager.default.fileExists(atPath: stagedCURL.path) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await vm.waitForPendingAttachmentCleanup()
         XCTAssertFalse(FileManager.default.fileExists(atPath: stagedCURL.path), "Staged file must be deleted when outbox entry is cancelled")
     }
 
@@ -1203,9 +1194,7 @@ final class Wave7DThreadFeedQualityTests: XCTestCase {
         await vm2.load()
         let entryID = try XCTUnwrap(vm2.outboxEntries.last?.id)
         await vm2.cancelOutboxEntry(id: entryID)
-        for _ in 0..<30 where FileManager.default.fileExists(atPath: persistedStagedFile.path) {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await vm2.waitForPendingAttachmentCleanup()
         XCTAssertFalse(
             FileManager.default.fileExists(atPath: persistedStagedFile.path),
             "Reopened ViewModel must clean up regular files inside the exact canonical app staging root"
