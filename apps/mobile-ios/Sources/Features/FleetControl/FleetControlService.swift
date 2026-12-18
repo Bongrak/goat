@@ -64,7 +64,11 @@ public final class CutoverGatedFleetControlService: FleetControlServiceProtocol,
 public final class PreviewFleetControlService: FleetControlServiceProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var snapshot: FleetControlSnapshot
-    public var forcedError: M4CServiceError?
+    private var _forcedError: M4CServiceError?
+    public var forcedError: M4CServiceError? {
+        get { lock.withLock { _forcedError } }
+        set { lock.withLock { _forcedError = newValue } }
+    }
 
     public init(snapshot: FleetControlSnapshot = PreviewFleetControlService.defaultSnapshot) {
         self.snapshot = snapshot
@@ -165,7 +169,7 @@ public final class PreviewFleetControlService: FleetControlServiceProtocol, @unc
     }
 
     private func throwIfForced() throws {
-        if let err = lock.withLock({ forcedError }) {
+        if let err = lock.withLock({ _forcedError }) {
             throw err
         }
     }

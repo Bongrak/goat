@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// M4-C Bot & Fleet Control surface displaying active bots, scheduled routines, Pause/Resume
-/// controls, and the "Only my agents" fleet filter.
+/// M4-C Bot & Fleet Control surface displaying overview metrics before lists (PHIL-07),
+/// separated scope toggle and status radio filter bar (PHIL-05), and confirmation dialogs for
+/// high-impact Run Now and active-agent drain actions (P0-4).
 public struct FleetControlScreenView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: FleetControlViewModel
@@ -27,6 +28,30 @@ public struct FleetControlScreenView: View {
                 await viewModel.load()
             }
         }
+        .confirmationDialog(
+            viewModel.pendingConfirmation?.title ?? "",
+            isPresented: Binding(
+                get: { viewModel.pendingConfirmation != nil },
+                set: { if !$0 { viewModel.cancelConfirmation() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pending = viewModel.pendingConfirmation {
+                Button(
+                    pending.confirmButtonTitle,
+                    role: pending.isDestructive ? .destructive : nil
+                ) {
+                    let confirmed = pending
+                    viewModel.cancelConfirmation()
+                    Task { await viewModel.confirmPendingAction(confirmed) }
+                }
+                Button("Cancel", role: .cancel) {
+                    viewModel.cancelConfirmation()
+                }
+            }
+        } message: {
+            Text(viewModel.pendingConfirmation?.message ?? "")
+        }
     }
 
     private var headerBar: some View {
@@ -34,7 +59,7 @@ public struct FleetControlScreenView: View {
             if let onNavigateBack {
                 Button(action: onNavigateBack) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(palette.icon.color)
                         .goatMinTouchTarget()
                 }
@@ -42,14 +67,15 @@ public struct FleetControlScreenView: View {
                 .accessibilityLabel("Back")
             }
             Text("Bot & Fleet Control")
-                .font(GoatTokens.Typography.headerTitle)
+                .font(.headline)
                 .foregroundStyle(palette.foreground.color)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
                 Task { await viewModel.load() }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(palette.icon.color)
                     .goatMinTouchTarget()
             }
@@ -57,7 +83,7 @@ public struct FleetControlScreenView: View {
             .accessibilityLabel("Refresh fleet")
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
+        .frame(minHeight: GoatTokens.Layout.workspaceHeaderHeight)
     }
 
     @ViewBuilder
@@ -83,14 +109,17 @@ public struct FleetControlScreenView: View {
                         }
                         if let error = viewModel.actionErrorMessage {
                             Text(error)
-                                .font(GoatTokens.Typography.caption)
+                                .font(.footnote)
                                 .foregroundStyle(palette.danger.color)
+                                .fixedSize(horizontal: false, vertical: true)
                         } else if let banner = viewModel.statusBannerMessage {
                             Text(banner)
-                                .font(GoatTokens.Typography.caption)
+                                .font(.footnote)
                                 .foregroundStyle(palette.foregroundMuted.color)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
 
+                        // PHIL-07: Overview metrics BEFORE lists
                         FleetSummaryMetricsCard(snapshot: snapshot)
 
                         if viewModel.filteredAgents.isEmpty && viewModel.filteredRoutines.isEmpty {
@@ -109,14 +138,19 @@ public struct FleetControlScreenView: View {
                         } else {
                             if !viewModel.filteredAgents.isEmpty {
                                 Text("Active Bots")
-                                    .font(GoatTokens.Typography.sectionTitle)
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.foregroundMuted.color)
+                                    .accessibilityAddTraits(.isHeader)
                                 ForEach(viewModel.filteredAgents) { agent in
                                     FleetAgentCardView(
                                         agent: agent,
                                         isBusy: viewModel.busyItemID == agent.id,
                                         onTogglePause: {
-                                            Task { await viewModel.toggleAgentPaused(agentID: agent.id) }
+                                            if !agent.isPaused && agent.activeRunsCount > 0 {
+                                                viewModel.requestDrainAgentConfirmation(agentID: agent.id)
+                                            } else {
+                                                Task { await viewModel.toggleAgentPaused(agentID: agent.id) }
+                                            }
                                         }
                                     )
                                 }
@@ -124,8 +158,9 @@ public struct FleetControlScreenView: View {
 
                             if !viewModel.filteredRoutines.isEmpty {
                                 Text("Scheduled Runs")
-                                    .font(GoatTokens.Typography.sectionTitle)
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.foregroundMuted.color)
+                                    .accessibilityAddTraits(.isHeader)
                                     .padding(.top, 4)
                                 ForEach(viewModel.filteredRoutines) { routine in
                                     FleetRoutineCardView(
@@ -135,7 +170,7 @@ public struct FleetControlScreenView: View {
                                             Task { await viewModel.toggleRoutinePaused(routineID: routine.id) }
                                         },
                                         onTriggerNow: {
-                                            Task { await viewModel.triggerRoutineNow(routineID: routine.id) }
+                                            viewModel.requestTriggerRoutineNowConfirmation(routineID: routine.id)
                                         }
                                     )
                                 }
@@ -151,14 +186,24 @@ public struct FleetControlScreenView: View {
         }
     }
 
+    /// PHIL-05: Strict grammar separation — scope Toggle lives on its own row,
+    /// while the exclusive status chip bar carries ONLY radio status options.
     private var filterBar: some View {
         VStack(alignment: .leading, spacing: 8) {
             GoatSearchField("Search bots, routines, or hosts", text: $viewModel.searchQuery)
+
+            Toggle(isOn: $viewModel.onlyMyAgents) {
+                Text("Only my agents")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.foreground.color)
+            }
+            .tint(palette.primary.color)
+            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+            .accessibilityLabel("Only my agents")
+            .accessibilityHint("Filters both bots and scheduled runs to agents owned by you.")
+
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    GoatFilterChip("Only my agents", isSelected: viewModel.onlyMyAgents) {
-                        viewModel.toggleOnlyMyAgents()
-                    }
                     ForEach(FleetStatusFilterOption.allCases) { option in
                         GoatFilterChip(option.rawValue, isSelected: viewModel.statusFilter == option) {
                             viewModel.statusFilter = option
@@ -174,14 +219,17 @@ public struct FleetControlScreenView: View {
     private var offlineBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "wifi.slash")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(palette.warning.color)
+                .accessibilityHidden(true)
             Text("Fleet telemetry is offline — showing last synced bot states.")
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foreground.color)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .padding(12)
         .goatCardStyle(palette)
+        .accessibilityElement(children: .combine)
     }
 }

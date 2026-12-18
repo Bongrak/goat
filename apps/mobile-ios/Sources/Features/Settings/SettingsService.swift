@@ -125,7 +125,11 @@ public final class PreviewSettingsService: SettingsServiceProtocol, @unchecked S
     private let lock = NSLock()
     private var snapshot: SettingsSnapshot
     private var savedAccountProfile: (displayName: String, email: String, initials: String, workspaceLabel: String)
-    public var forcedError: M4CServiceError?
+    private var _forcedError: M4CServiceError?
+    public var forcedError: M4CServiceError? {
+        get { lock.withLock { _forcedError } }
+        set { lock.withLock { _forcedError = newValue } }
+    }
 
     public init(snapshot: SettingsSnapshot = PreviewSettingsService.defaultSnapshot) {
         self.snapshot = snapshot
@@ -187,7 +191,7 @@ public final class PreviewSettingsService: SettingsServiceProtocol, @unchecked S
     }
 
     private func throwIfForced() throws {
-        if let err = lock.withLock({ forcedError }) {
+        if let err = lock.withLock({ _forcedError }) {
             throw err
         }
     }

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// M4-C Machines & Connections surface showing multi-host routes, latency, online indicators,
-/// Select / Set Home / Reconnect / Forget confirmation, and Recently Forgotten re-add recovery.
+/// M4-C Machines & Connections surface showing overview metrics before the host list (PHIL-07),
+/// multi-host routes, Select / Set Home / Reconnect / Forget confirmation, and Recently Forgotten recovery.
 public struct MachinesScreenView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: MachinesViewModel
@@ -58,7 +58,7 @@ public struct MachinesScreenView: View {
             if let onNavigateBack {
                 Button(action: onNavigateBack) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(palette.icon.color)
                         .goatMinTouchTarget()
                 }
@@ -66,13 +66,14 @@ public struct MachinesScreenView: View {
                 .accessibilityLabel("Back")
             }
             Text("Machines & Connections")
-                .font(GoatTokens.Typography.headerTitle)
+                .font(.headline)
                 .foregroundStyle(palette.foreground.color)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             if let onPairNewMachine {
                 Button(action: onPairNewMachine) {
                     Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(palette.icon.color)
                         .goatMinTouchTarget()
                 }
@@ -83,7 +84,7 @@ public struct MachinesScreenView: View {
                 Task { await viewModel.load() }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(palette.icon.color)
                     .goatMinTouchTarget()
             }
@@ -91,7 +92,7 @@ public struct MachinesScreenView: View {
             .accessibilityLabel("Refresh machines")
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
+        .frame(minHeight: GoatTokens.Layout.workspaceHeaderHeight)
     }
 
     @ViewBuilder
@@ -117,13 +118,18 @@ public struct MachinesScreenView: View {
                         }
                         if let error = viewModel.actionErrorMessage {
                             Text(error)
-                                .font(GoatTokens.Typography.caption)
+                                .font(.footnote)
                                 .foregroundStyle(palette.danger.color)
+                                .fixedSize(horizontal: false, vertical: true)
                         } else if let banner = viewModel.statusBannerMessage {
                             Text(banner)
-                                .font(GoatTokens.Typography.caption)
+                                .font(.footnote)
                                 .foregroundStyle(palette.foregroundMuted.color)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+
+                        // PHIL-07: Overview metrics BEFORE the machine list
+                        MachinesSummaryMetricsCard(snapshot: snapshot)
 
                         if viewModel.filteredHosts.isEmpty {
                             GoatEmptyStateView(
@@ -151,8 +157,9 @@ public struct MachinesScreenView: View {
                         if !snapshot.forgottenHosts.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Recently forgotten")
-                                    .font(GoatTokens.Typography.sectionTitle)
+                                    .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(palette.foregroundMuted.color)
+                                    .accessibilityAddTraits(.isHeader)
                                 ForEach(snapshot.forgottenHosts) { host in
                                     ForgottenMachineRowView(
                                         host: host,
@@ -196,14 +203,17 @@ public struct MachinesScreenView: View {
     private var offlineBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "wifi.slash")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(palette.warning.color)
+                .accessibilityHidden(true)
             Text("Device offline — showing last known host routes.")
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foreground.color)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .padding(12)
         .goatCardStyle(palette)
+        .accessibilityElement(children: .combine)
     }
 }

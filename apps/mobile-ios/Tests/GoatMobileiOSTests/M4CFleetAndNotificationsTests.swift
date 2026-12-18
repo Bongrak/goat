@@ -46,6 +46,9 @@ final class M4CFleetAndNotificationsTests: XCTestCase {
             .active
         )
         await vm.triggerRoutineNow(routineID: "rtn-ci-digest")
+        let capturedRunNow = try! XCTUnwrap(vm.pendingConfirmation)
+        vm.cancelConfirmation()
+        await vm.confirmTriggerRoutineNow(capturedRunNow)
         XCTAssertNil(vm.actionErrorMessage)
         XCTAssertEqual(
             vm.snapshot?.routines.first(where: { $0.id == "rtn-ci-digest" })?.lastOutcomeLabel,

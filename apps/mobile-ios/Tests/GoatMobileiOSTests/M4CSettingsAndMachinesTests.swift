@@ -45,9 +45,14 @@ final class M4CSettingsAndMachinesTests: XCTestCase {
         await vm.setShowAgentCursor(true)
         XCTAssertEqual(vm.snapshot?.showAgentCursor, true)
 
+        // Shielding applies immediately; unshielding requires confirmation + biometric verification
         await vm.toggleProtectedApp(appID: "app-messages")
         XCTAssertEqual(vm.snapshot?.protectedAppCount, 4)
         await vm.toggleProtectedApp(appID: "app-messages")
+        XCTAssertEqual(vm.snapshot?.protectedAppCount, 4)
+        let capturedUnshield = try! XCTUnwrap(vm.pendingConfirmation)
+        vm.cancelConfirmation()
+        await vm.confirmPendingAction(capturedUnshield)
         XCTAssertEqual(vm.snapshot?.protectedAppCount, 3)
 
         // Biometric lock toggle succeeds when biometric authorizer authorizes

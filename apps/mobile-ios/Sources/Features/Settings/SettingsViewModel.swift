@@ -19,6 +19,9 @@ public final class SettingsViewModel {
     private var loadGeneration: UInt64 = 0
     private var appearanceGeneration: UInt64 = 0
     private var privacyGeneration: UInt64 = 0
+    private var pushGeneration: UInt64 = 0
+    private var quietHoursGeneration: UInt64 = 0
+    private var cursorGeneration: UInt64 = 0
 
     public init(
         service: any SettingsServiceProtocol,
@@ -91,42 +94,54 @@ public final class SettingsViewModel {
     }
 
     public func setPushNotificationsEnabled(_ enabled: Bool) async {
+        pushGeneration &+= 1
+        let gen = pushGeneration
         loadGeneration &+= 1
         actionErrorMessage = nil
         do {
             let updated = try await service.setPushNotificationsEnabled(enabled)
+            guard gen == pushGeneration else { return }
             loadGeneration &+= 1
             loadState = .loaded(updated)
             statusBannerMessage = enabled ? "Push notifications enabled." : "Push notifications paused."
         } catch {
+            guard gen == pushGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
 
     public func setQuietHoursEnabled(_ enabled: Bool) async {
+        quietHoursGeneration &+= 1
+        let gen = quietHoursGeneration
         loadGeneration &+= 1
         actionErrorMessage = nil
         do {
             let updated = try await service.setQuietHoursEnabled(enabled)
+            guard gen == quietHoursGeneration else { return }
             loadGeneration &+= 1
             loadState = .loaded(updated)
             statusBannerMessage = enabled ? "Quiet hours enabled." : "Quiet hours disabled."
         } catch {
+            guard gen == quietHoursGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
 
     public func setShowAgentCursor(_ enabled: Bool) async {
+        cursorGeneration &+= 1
+        let gen = cursorGeneration
         loadGeneration &+= 1
         actionErrorMessage = nil
         do {
             let updated = try await service.setShowAgentCursor(enabled)
+            guard gen == cursorGeneration else { return }
             loadGeneration &+= 1
             loadState = .loaded(updated)
             statusBannerMessage = enabled
                 ? "Agent cursor overlay enabled."
                 : "Agent cursor overlay hidden."
         } catch {
+            guard gen == cursorGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
@@ -164,25 +179,46 @@ public final class SettingsViewModel {
         }
     }
 
+    /// Shielding an app applies immediately (safe protective action). Unshielding a protected app
+    /// MUST go through explicit confirmation + biometric verification (fail-closed).
     public func toggleProtectedApp(appID: String) async {
-        guard let current = snapshot?.protectedApps.first(where: { $0.id == appID }) else { return }
+        guard !isMutating,
+              let current = snapshot?.protectedApps.first(where: { $0.id == appID }) else { return }
+
+        if current.isProtected {
+            requestUnshieldProtectedAppConfirmation(appID: appID)
+            return
+        }
+
+        isMutating = true
         loadGeneration &+= 1
         actionErrorMessage = nil
+        defer { isMutating = false }
         do {
-            let nextProtected = !current.isProtected
-            let updated = try await service.setProtectedAppEnabled(appID: appID, isProtected: nextProtected)
+            let updated = try await service.setProtectedAppEnabled(appID: appID, isProtected: true)
             loadGeneration &+= 1
             loadState = .loaded(updated)
-            statusBannerMessage = nextProtected
-                ? "\(current.name) added to protected apps."
-                : "\(current.name) removed from protected apps."
+            statusBannerMessage = "\(current.name) shielded from agent access."
         } catch {
             actionErrorMessage = error.localizedDescription
         }
     }
 
+    /// Explicitly requests confirmation before unshielding a Protected App.
+    public func requestUnshieldProtectedAppConfirmation(appID: String) {
+        guard let current = snapshot?.protectedApps.first(where: { $0.id == appID }),
+              current.isProtected else { return }
+        actionErrorMessage = nil
+        pendingConfirmation = .unshieldProtectedApp(
+            appID: current.id,
+            name: current.name,
+            categoryLabel: current.categoryLabel
+        )
+    }
+
     public func requestSignOutConfirmation() {
         guard case .signedIn(_, let email, _, _) = snapshot?.account else { return }
+        actionErrorMessage = nil
         pendingConfirmation = .signOut(email: email)
     }
 
@@ -190,12 +226,29 @@ public final class SettingsViewModel {
         pendingConfirmation = nil
     }
 
+    /// Unified confirmation executor handling both Sign Out and biometric-gated Protected App unshielding.
     /// Accepts an explicitly captured confirmation so SwiftUI `.confirmationDialog` dismissal
-    /// clearing `pendingConfirmation` never races or drops the destructive action.
+    /// clearing `pendingConfirmation` never races or drops the action.
+    public func confirmPendingAction(_ confirmation: PendingSettingsConfirmation? = nil) async {
+        guard let pending = confirmation ?? pendingConfirmation, !isMutating else { return }
+        pendingConfirmation = nil
+        switch pending {
+        case .signOut:
+            await executeSignOut()
+        case .unshieldProtectedApp(let appID, let name, _):
+            await executeBiometricGatedUnshield(appID: appID, name: name)
+        }
+    }
+
+    /// Backward-compatible wrapper executing a confirmed sign-out action.
     public func confirmSignOut(_ confirmation: PendingSettingsConfirmation? = nil) async {
         guard let pending = confirmation ?? pendingConfirmation, !isMutating else { return }
         pendingConfirmation = nil
         guard case .signOut = pending else { return }
+        await executeSignOut()
+    }
+
+    private func executeSignOut() async {
         isMutating = true
         actionErrorMessage = nil
         loadGeneration &+= 1
@@ -208,6 +261,34 @@ public final class SettingsViewModel {
             statusBannerMessage = "Signed out of this device."
         } catch {
             actionErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func executeBiometricGatedUnshield(appID: String, name: String) async {
+        isMutating = true
+        actionErrorMessage = nil
+        loadGeneration &+= 1
+        defer { isMutating = false }
+
+        let outcome = await biometricAuthorizer.authorizeApproval(
+            reason: "Authenticate to allow agent access to \(name)."
+        )
+        switch outcome {
+        case .authorized:
+            do {
+                let updated = try await service.setProtectedAppEnabled(appID: appID, isProtected: false)
+                loadGeneration &+= 1
+                loadState = .loaded(updated)
+                statusBannerMessage = "\(name) unshielded. Re-shield anytime under Protected Apps."
+            } catch {
+                actionErrorMessage = error.localizedDescription
+            }
+        case .cancelled:
+            actionErrorMessage = "Biometric verification cancelled; \(name) remains shielded."
+        case .denied(let detail):
+            actionErrorMessage = "Biometric verification denied; \(name) remains shielded (\(detail))."
+        case .unavailable(let detail):
+            actionErrorMessage = "Unshielding \(name) blocked: \(detail)"
         }
     }
 

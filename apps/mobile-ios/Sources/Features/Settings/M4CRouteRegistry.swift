@@ -105,6 +105,72 @@ public struct M4CServiceContainer: Sendable {
             identity: identity
         )
     }
+
+    /// Deterministic identity key for a route's backing services and app identity.
+    /// Stable across SwiftUI body re-renders when identical instances are passed, yet changes
+    /// whenever a service, authorizer, or identity is swapped (preventing stale `@State` ViewModels).
+    internal func serviceIdentityKey(for route: M4CRoute) -> M4CRouteServiceIdentityKey {
+        let identityFingerprint = "\(identity.bundleIdentifier)|\(identity.penChannel.rawValue)|\(identity.displayName)"
+        switch route {
+        case .settings:
+            return M4CRouteServiceIdentityKey(
+                route: route,
+                primaryService: M4CServiceInstanceFingerprint(settings),
+                secondaryService: M4CServiceInstanceFingerprint(biometricAuthorizer),
+                identityFingerprint: identityFingerprint
+            )
+        case .machines:
+            return M4CRouteServiceIdentityKey(
+                route: route,
+                primaryService: M4CServiceInstanceFingerprint(machines),
+                secondaryService: nil,
+                identityFingerprint: identityFingerprint
+            )
+        case .fleetControl:
+            return M4CRouteServiceIdentityKey(
+                route: route,
+                primaryService: M4CServiceInstanceFingerprint(fleetControl),
+                secondaryService: nil,
+                identityFingerprint: identityFingerprint
+            )
+        case .notifications:
+            return M4CRouteServiceIdentityKey(
+                route: route,
+                primaryService: M4CServiceInstanceFingerprint(notifications),
+                secondaryService: nil,
+                identityFingerprint: identityFingerprint
+            )
+        case .diagnostics:
+            return M4CRouteServiceIdentityKey(
+                route: route,
+                primaryService: M4CServiceInstanceFingerprint(diagnostics),
+                secondaryService: nil,
+                identityFingerprint: identityFingerprint
+            )
+        }
+    }
+}
+
+internal struct M4CServiceInstanceFingerprint: Hashable, Sendable {
+    let typeName: String
+    let objectID: ObjectIdentifier?
+
+    init(_ value: Any) {
+        let runtimeType = type(of: value)
+        self.typeName = String(reflecting: runtimeType)
+        if runtimeType is AnyClass {
+            self.objectID = ObjectIdentifier(value as AnyObject)
+        } else {
+            self.objectID = nil
+        }
+    }
+}
+
+internal struct M4CRouteServiceIdentityKey: Hashable, Sendable {
+    let route: M4CRoute
+    let primaryService: M4CServiceInstanceFingerprint
+    let secondaryService: M4CServiceInstanceFingerprint?
+    let identityFingerprint: String
 }
 
 /// Strict fail-closed route metadata and URI resolver for all M4-C screens.
@@ -208,17 +274,23 @@ public struct M4CScreenFactory {
 
     @ViewBuilder
     public func makeView(for route: M4CRoute) -> some View {
+        let identityKey = services.serviceIdentityKey(for: route)
         switch route {
         case .settings:
             M4CSettingsRouteContainer(services: services, callbacks: callbacks)
+                .id(identityKey)
         case .machines:
             M4CMachinesRouteContainer(services: services, callbacks: callbacks)
+                .id(identityKey)
         case .fleetControl:
             M4CFleetRouteContainer(services: services, callbacks: callbacks)
+                .id(identityKey)
         case .notifications:
             M4CNotificationsRouteContainer(services: services, callbacks: callbacks)
+                .id(identityKey)
         case .diagnostics:
             M4CDiagnosticsRouteContainer(services: services, callbacks: callbacks)
+                .id(identityKey)
         }
     }
 }

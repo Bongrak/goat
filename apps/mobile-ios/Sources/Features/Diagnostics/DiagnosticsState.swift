@@ -4,6 +4,11 @@ public enum DiagnosticsHealthLevel: String, Sendable, Equatable, Codable {
     case healthy = "Healthy"
     case degraded = "Degraded"
     case critical = "Critical"
+
+    /// PHIL-02: Healthy is silent by default; only Degraded and Critical surface exception badges.
+    public var showsExceptionBadge: Bool {
+        self != .healthy
+    }
 }
 
 public struct DiagnosticsLogEntry: Identifiable, Sendable, Equatable, Hashable {

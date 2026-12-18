@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// Presentation ViewModel for the M4-C Bot & Fleet Control surface supporting pause/resume
-/// toggles on bots & scheduled routines plus the "Only my agents" fleet filter.
+/// toggles on bots & scheduled routines, explicit confirmations for high-impact Run Now and
+/// active-agent drain actions, and the "Only my agents" fleet filter.
 @Observable
 @MainActor
 public final class FleetControlViewModel {
@@ -11,6 +12,7 @@ public final class FleetControlViewModel {
     public var onlyMyAgents: Bool = false
     public var statusFilter: FleetStatusFilterOption = .all
     public var searchQuery: String = ""
+    public var pendingConfirmation: PendingFleetConfirmation?
 
     public private(set) var loadState: FleetControlLoadState = .idle
     public private(set) var busyItemID: String?
@@ -104,21 +106,44 @@ public final class FleetControlViewModel {
         searchQuery = ""
     }
 
+    public func cancelConfirmation() {
+        pendingConfirmation = nil
+    }
+
+    /// Stages explicit confirmation before draining an active running agent.
+    public func requestDrainAgentConfirmation(agentID: String) {
+        guard busyItemID == nil,
+              let agent = snapshot?.agents.first(where: { $0.id == agentID }),
+              !agent.isPaused else { return }
+        actionErrorMessage = nil
+        pendingConfirmation = .drainAgent(
+            agentID: agent.id,
+            name: agent.name,
+            machineName: agent.machineName,
+            activeRunsCount: agent.activeRunsCount
+        )
+    }
+
+    /// Toggles agent pause/resume state (used directly for one-tap Resume reverse state and idle agents).
     public func toggleAgentPaused(agentID: String) async {
         guard busyItemID == nil,
               let agent = snapshot?.agents.first(where: { $0.id == agentID }) else { return }
+        await setAgentPaused(agentID: agentID, name: agent.name, paused: !agent.isPaused)
+    }
+
+    private func setAgentPaused(agentID: String, name: String, paused: Bool) async {
+        guard busyItemID == nil else { return }
         busyItemID = agentID
         actionErrorMessage = nil
         loadGeneration &+= 1
         defer { busyItemID = nil }
-        let nextPaused = !agent.isPaused
         do {
-            let updated = try await service.setAgentPaused(agentID: agentID, paused: nextPaused)
+            let updated = try await service.setAgentPaused(agentID: agentID, paused: paused)
             loadGeneration &+= 1
             loadState = .loaded(updated)
-            statusBannerMessage = nextPaused
-                ? "Paused \(agent.name)."
-                : "Resumed \(agent.name)."
+            statusBannerMessage = paused
+                ? "Paused \(name). Resume anytime."
+                : "Resumed \(name)."
         } catch {
             actionErrorMessage = error.localizedDescription
         }
@@ -144,9 +169,53 @@ public final class FleetControlViewModel {
         }
     }
 
-    public func triggerRoutineNow(routineID: String) async {
+    /// Stages explicit confirmation before triggering an immediate routine run.
+    /// Fails closed immediately if the routine is paused rather than showing a misleading dialog.
+    public func requestTriggerRoutineNowConfirmation(routineID: String) {
         guard busyItemID == nil,
               let routine = snapshot?.routines.first(where: { $0.id == routineID }) else { return }
+        if routine.isPaused {
+            pendingConfirmation = nil
+            actionErrorMessage = "Resume \(routine.name) before triggering an immediate run."
+            return
+        }
+        actionErrorMessage = nil
+        pendingConfirmation = .triggerRoutineNow(
+            routineID: routine.id,
+            name: routine.name,
+            botName: routine.botName,
+            machineName: routine.machineName
+        )
+    }
+
+    /// High-impact immediate run now requires confirmation; calling this stages confirmation
+    /// rather than firing unconfirmed.
+    public func triggerRoutineNow(routineID: String) async {
+        requestTriggerRoutineNowConfirmation(routineID: routineID)
+    }
+
+    /// Executes a confirmed high-impact Fleet action (`Run Now` or `Drain`), surviving SwiftUI
+    /// `.confirmationDialog` dismissal races via the explicitly captured confirmation value.
+    public func confirmPendingAction(_ confirmation: PendingFleetConfirmation? = nil) async {
+        guard let pending = confirmation ?? pendingConfirmation, busyItemID == nil else { return }
+        pendingConfirmation = nil
+        switch pending {
+        case .triggerRoutineNow(let routineID, let name, _, _):
+            await executeTriggerRoutineNow(routineID: routineID, name: name)
+        case .drainAgent(let agentID, let name, _, _):
+            await setAgentPaused(agentID: agentID, name: name, paused: true)
+        }
+    }
+
+    /// Executes a confirmed routine Run Now action.
+    public func confirmTriggerRoutineNow(_ confirmation: PendingFleetConfirmation? = nil) async {
+        guard let pending = confirmation ?? pendingConfirmation, busyItemID == nil else { return }
+        pendingConfirmation = nil
+        guard case .triggerRoutineNow(let routineID, let name, _, _) = pending else { return }
+        await executeTriggerRoutineNow(routineID: routineID, name: name)
+    }
+
+    private func executeTriggerRoutineNow(routineID: String, name: String) async {
         busyItemID = routineID
         actionErrorMessage = nil
         loadGeneration &+= 1
@@ -155,7 +224,7 @@ public final class FleetControlViewModel {
             let updated = try await service.triggerRoutineNow(routineID: routineID)
             loadGeneration &+= 1
             loadState = .loaded(updated)
-            statusBannerMessage = "Triggered \(routine.name) now."
+            statusBannerMessage = "Triggered \(name) now."
         } catch {
             actionErrorMessage = error.localizedDescription
         }

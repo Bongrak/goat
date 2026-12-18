@@ -1,6 +1,56 @@
 import SwiftUI
 
-/// Multi-host card displaying route status badge, latency/online indicators, and host actions.
+/// Overview metrics card rendered BEFORE the machine list (PHIL-07: data before lists).
+/// Uses monochrome tabular numerals; chromatic warning tint appears only when attentionCount > 0 (PHIL-02, PHIL-03).
+public struct MachinesSummaryMetricsCard: View {
+    @Environment(\.goatPalette) private var palette
+    public let snapshot: MachinesSnapshot
+
+    public init(snapshot: MachinesSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    public var body: some View {
+        HStack(spacing: 12) {
+            metricColumn(label: "Hosts", count: snapshot.hosts.count, tint: palette.foreground.color)
+            Divider().frame(height: 30).overlay(palette.border.color)
+            metricColumn(label: "Online", count: snapshot.onlineCount, tint: palette.foreground.color)
+            Divider().frame(height: 30).overlay(palette.border.color)
+            metricColumn(label: "Direct", count: snapshot.directRouteCount, tint: palette.foreground.color)
+            Divider().frame(height: 30).overlay(palette.border.color)
+            metricColumn(
+                label: "Attention",
+                count: snapshot.attentionCount,
+                tint: snapshot.attentionCount > 0 ? palette.warning.color : palette.foregroundMuted.color
+            )
+        }
+        .padding(GoatTokens.Layout.cardPadding)
+        .frame(maxWidth: .infinity)
+        .goatCardStyle(palette)
+    }
+
+    private func metricColumn(label: String, count: Int, tint: Color) -> some View {
+        VStack(spacing: 2) {
+            Text("\(count)")
+                .font(.headline)
+                .foregroundStyle(tint)
+                .goatTabularDigits()
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(palette.foregroundMuted.color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(count) \(label)")
+    }
+}
+
+/// Multi-host card obeying PHIL-01..05:
+/// - Selected host is marked ONCE by tonal surface fill only (no fill+border+checkmark or "Active" pill).
+/// - Normal `.online` hosts stay silent (no green dot or "Online" badge); exceptions surface with icon + text.
+/// - Invariant 4-slot action bar keeps button coordinates stable across selection, Home, and reconnect state changes.
 public struct MachineHostCardView: View {
     @Environment(\.goatPalette) private var palette
     public let host: MachineHostItem
@@ -28,95 +78,176 @@ public struct MachineHostCardView: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 9, height: 9)
-                    .padding(.top, 6)
-
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(host.name)
-                            .font(GoatTokens.Typography.rowTitle)
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(palette.foreground.color)
                         if host.isHomeHost {
-                            badgePill("Home", highlighted: true)
-                        }
-                        if host.isSelected {
-                            badgePill("Active", highlighted: false)
+                            Text("· Home")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(palette.foregroundMuted.color)
                         }
                     }
                     Text("\(host.osLabel) · \(host.hostAddress)")
-                        .font(GoatTokens.Typography.caption)
+                        .font(.footnote)
                         .foregroundStyle(palette.foregroundMuted.color)
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 6)
 
-                Text(host.statusDisplayLabel)
-                    .font(GoatTokens.Typography.badge)
-                    .foregroundStyle(statusColor)
+                // PHIL-02: Default `.online` state is silent; surface non-online exception states with icon + text
+                if host.showsExceptionStatusBadge {
+                    HStack(spacing: 4) {
+                        Image(systemName: exceptionSymbol)
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                        Text(host.statusDisplayLabel)
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(exceptionColor)
+                }
             }
 
             HStack(spacing: 8) {
-                GoatRouteBadge(routeKind: host.routeKind, latencyMillis: host.latencyMillis)
-                Spacer()
+                HStack(spacing: 5) {
+                    Image(systemName: host.routeKind.sfSymbol)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(palette.iconMuted.color)
+                        .accessibilityHidden(true)
+                    Text(routeSummaryText)
+                        .font(.footnote)
+                        .foregroundStyle(palette.foreground.color)
+                        .goatTabularDigits()
+                }
+                Spacer(minLength: 6)
                 Text("\(host.activeBotCount) bots · \(host.activeThreadCount) threads")
-                    .font(GoatTokens.Typography.caption)
+                    .font(.footnote)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    if !host.isSelected {
-                        GoatPrimaryButton("Select", isDisabled: isBusy, action: onSelect)
-                    }
-                    if !host.isHomeHost {
-                        GoatSecondaryButton("Set Home", systemImage: "house", isDisabled: isBusy, action: onSetHome)
-                    }
-                    if host.status != .online {
-                        GoatSecondaryButton(
-                            "Reconnect",
-                            systemImage: "arrow.triangle.2.circlepath",
-                            isDisabled: isBusy,
-                            action: onReconnect
-                        )
-                    }
-                    GoatSecondaryButton(
-                        "Forget",
-                        systemImage: "trash",
-                        isDestructive: true,
-                        isDisabled: isBusy,
-                        action: onForget
-                    )
-                }
+            Divider().overlay(palette.border.color)
+
+            // PHIL-04 & PHIL-05: Invariant 4-slot monochrome action bar (unavailable actions dim in place)
+            HStack(spacing: 4) {
+                actionButton(
+                    title: "Select",
+                    systemImage: "arrow.right.circle",
+                    isDisabled: isBusy || host.isSelected,
+                    isDestructive: false,
+                    accessibilityLabel: "Select \(host.name)",
+                    accessibilityHint: host.isSelected ? "Already selected." : "Switch active machine to \(host.name).",
+                    action: onSelect
+                )
+                actionButton(
+                    title: "Home",
+                    systemImage: "house",
+                    isDisabled: isBusy || host.isHomeHost,
+                    isDestructive: false,
+                    accessibilityLabel: "Set \(host.name) as Home host",
+                    accessibilityHint: host.isHomeHost ? "Already designated as Home host." : "Designate \(host.name) as Home host.",
+                    action: onSetHome
+                )
+                actionButton(
+                    title: "Reconnect",
+                    systemImage: "arrow.triangle.2.circlepath",
+                    isDisabled: isBusy || host.status == .online,
+                    isDestructive: false,
+                    accessibilityLabel: "Reconnect \(host.name)",
+                    accessibilityHint: host.status == .online ? "Already connected." : "Attempt reconnection to \(host.name).",
+                    action: onReconnect
+                )
+                actionButton(
+                    title: "Forget",
+                    systemImage: "trash",
+                    isDisabled: isBusy,
+                    isDestructive: true,
+                    accessibilityLabel: "Forget \(host.name)",
+                    accessibilityHint: "Prompts for confirmation before detaching \(host.name).",
+                    action: onForget
+                )
             }
         }
         .padding(GoatTokens.Layout.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .goatCardStyle(palette)
+        // PHIL-01: Selected machine marked ONCE by tonal fill only (no extra border accent, no checkmark, no "Active" pill)
+        .background(host.isSelected ? palette.groupedCard.color : palette.card.color)
+        .clipShape(RoundedRectangle(cornerRadius: GoatTokens.Radius.card, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: GoatTokens.Radius.card, style: .continuous)
+                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(cardAccessibilitySummary)
     }
 
-    private func badgePill(_ label: String, highlighted: Bool) -> some View {
-        Text(label)
-            .font(GoatTokens.Typography.badge)
-            .foregroundStyle(highlighted ? palette.primaryForeground.color : palette.foreground.color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2)
-            .background(highlighted ? palette.primary.color : palette.groupedCard.color)
-            .clipShape(Capsule())
+    private func actionButton(
+        title: String,
+        systemImage: String,
+        isDisabled: Bool,
+        isDestructive: Bool,
+        accessibilityLabel: String,
+        accessibilityHint: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: systemImage)
+                    .font(.footnote.weight(.medium))
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(isDestructive ? palette.danger.color : palette.foreground.color)
+            .opacity(isDisabled ? 0.35 : 1.0)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(accessibilityHint)
     }
 
-    private var statusColor: Color {
+    private var routeSummaryText: String {
+        if let latencyMillis = host.latencyMillis {
+            return "\(host.routeKind.rawValue) · \(latencyMillis) ms"
+        }
+        return host.routeKind.rawValue
+    }
+
+    private var cardAccessibilitySummary: String {
+        var parts = [host.name]
+        if host.isSelected { parts.append("Selected") }
+        if host.isHomeHost { parts.append("Home host") }
+        if host.showsExceptionStatusBadge { parts.append(host.statusDisplayLabel) }
+        parts.append(routeSummaryText)
+        return parts.joined(separator: ", ")
+    }
+
+    private var exceptionSymbol: String {
+        switch host.status {
+        case .online: return "checkmark"
+        case .connecting: return "arrow.triangle.2.circlepath"
+        case .degraded: return "exclamationmark.triangle"
+        case .offline: return "wifi.slash"
+        case .authExpired: return "key.slash"
+        }
+    }
+
+    private var exceptionColor: Color {
         switch host.status {
         case .online:
-            return palette.statusOnline.color
+            return palette.foregroundMuted.color
         case .connecting, .degraded:
             return palette.warning.color
         case .offline:
-            return palette.iconMuted.color
+            return palette.foregroundMuted.color
         case .authExpired:
             return palette.danger.color
         }
@@ -140,15 +271,27 @@ public struct ForgottenMachineRowView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(host.name)
-                    .font(GoatTokens.Typography.body)
+                    .font(.body.weight(.medium))
                     .foregroundStyle(palette.foreground.color)
                 Text("\(host.routeKind.rawValue) · \(host.hostAddress)")
-                    .font(GoatTokens.Typography.caption)
+                    .font(.footnote)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            GoatSecondaryButton("Re-add", systemImage: "plus.circle", isDisabled: isBusy, action: onReAdd)
+            Button(action: onReAdd) {
+                Label("Re-add", systemImage: "plus.circle")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.foreground.color)
+                    .opacity(isBusy ? 0.4 : 1.0)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isBusy)
+            .accessibilityLabel("Re-add \(host.name)")
+            .accessibilityHint("Restores \(host.name) to your connected machines.")
         }
         .padding(GoatTokens.Layout.cardPadding)
         .goatCardStyle(palette)

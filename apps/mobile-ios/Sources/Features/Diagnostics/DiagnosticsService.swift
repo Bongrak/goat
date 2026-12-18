@@ -56,7 +56,11 @@ public final class PreviewDiagnosticsService: DiagnosticsServiceProtocol, @unche
     private var storage: StorageCacheBreakdown
     private var rawLogLines: [(id: String, time: String, subsystem: String, level: DiagnosticsHealthLevel, raw: String)]
     private var isOffline: Bool
-    public var forcedError: M4CServiceError?
+    private var _forcedError: M4CServiceError?
+    public var forcedError: M4CServiceError? {
+        get { lock.withLock { _forcedError } }
+        set { lock.withLock { _forcedError = newValue } }
+    }
 
     public init(
         storage: StorageCacheBreakdown = StorageCacheBreakdown(
@@ -98,7 +102,7 @@ public final class PreviewDiagnosticsService: DiagnosticsServiceProtocol, @unche
     }
 
     private func throwIfForced() throws {
-        if let err = lock.withLock({ forcedError }) {
+        if let err = lock.withLock({ _forcedError }) {
             throw err
         }
     }

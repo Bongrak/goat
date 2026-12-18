@@ -58,7 +58,7 @@ public struct DiagnosticsScreenView: View {
             if let onNavigateBack {
                 Button(action: onNavigateBack) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(palette.icon.color)
                         .goatMinTouchTarget()
                 }
@@ -66,14 +66,15 @@ public struct DiagnosticsScreenView: View {
                 .accessibilityLabel("Back")
             }
             Text("Diagnostics")
-                .font(GoatTokens.Typography.headerTitle)
+                .font(.headline)
                 .foregroundStyle(palette.foreground.color)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
                 Task { await viewModel.load() }
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(palette.icon.color)
                     .goatMinTouchTarget()
             }
@@ -81,7 +82,7 @@ public struct DiagnosticsScreenView: View {
             .accessibilityLabel("Refresh diagnostics")
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
+        .frame(minHeight: GoatTokens.Layout.workspaceHeaderHeight)
     }
 
     @ViewBuilder
@@ -103,12 +104,14 @@ public struct DiagnosticsScreenView: View {
                     }
                     if let error = viewModel.actionErrorMessage {
                         Text(error)
-                            .font(GoatTokens.Typography.caption)
+                            .font(.footnote)
                             .foregroundStyle(palette.danger.color)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else if let banner = viewModel.statusBannerMessage {
                         Text(banner)
-                            .font(GoatTokens.Typography.caption)
+                            .font(.footnote)
                             .foregroundStyle(palette.foregroundMuted.color)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     DiagnosticsRuntimeCardView(snapshot: snapshot)
@@ -146,14 +149,17 @@ public struct DiagnosticsScreenView: View {
     private var offlineBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "wifi.slash")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(palette.warning.color)
+                .accessibilityHidden(true)
             Text("Offline — diagnostics reflect local device health and cached telemetry.")
-                .font(GoatTokens.Typography.caption)
+                .font(.footnote)
                 .foregroundStyle(palette.foreground.color)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
         }
         .padding(12)
         .goatCardStyle(palette)
+        .accessibilityElement(children: .combine)
     }
 }

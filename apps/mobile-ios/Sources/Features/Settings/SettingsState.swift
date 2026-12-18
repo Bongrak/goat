@@ -169,11 +169,14 @@ public enum SettingsLoadState: Sendable, Equatable {
 
 public enum PendingSettingsConfirmation: Identifiable, Sendable, Equatable {
     case signOut(email: String)
+    case unshieldProtectedApp(appID: String, name: String, categoryLabel: String)
 
     public var id: String {
         switch self {
         case .signOut(let email):
             return "sign-out:\(email)"
+        case .unshieldProtectedApp(let appID, _, _):
+            return "unshield-app:\(appID)"
         }
     }
 
@@ -181,6 +184,8 @@ public enum PendingSettingsConfirmation: Identifiable, Sendable, Equatable {
         switch self {
         case .signOut:
             return "Sign out of GOAT?"
+        case .unshieldProtectedApp(_, let name, _):
+            return "Allow agent access to \(name)?"
         }
     }
 
@@ -188,6 +193,8 @@ public enum PendingSettingsConfirmation: Identifiable, Sendable, Equatable {
         switch self {
         case .signOut(let email):
             return "Local session credentials for \(email) will be revoked on this device. Paired hosts remain intact and you can sign back in anytime."
+        case .unshieldProtectedApp(_, let name, let categoryLabel):
+            return "Unshielding \(name) (\(categoryLabel)) allows agents to observe and interact with it. Biometric verification is required, and you can re-shield it anytime."
         }
     }
 
@@ -195,6 +202,8 @@ public enum PendingSettingsConfirmation: Identifiable, Sendable, Equatable {
         switch self {
         case .signOut:
             return "Sign Out"
+        case .unshieldProtectedApp:
+            return "Verify & Unshield"
         }
     }
 }
