@@ -1,4 +1,131 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+/// Single-pass SwiftUI `Layout` replicating RN `FeedUserCell` shrink-wrap + `82%` max-width cap
+/// without `GeometryReader` (safe inside `LazyVStack` and `ImageRenderer`).
+public struct UserBubbleShrinkWrapLayout: Layout {
+    public let maxWidthFraction: CGFloat
+    public let fallbackMaxWidth: CGFloat
+
+    public init(
+        maxWidthFraction: CGFloat = ThreadRNFeedStyle.userBubbleMaxWidthFraction,
+        fallbackMaxWidth: CGFloat = ThreadRNFeedStyle.userBubbleFallbackMaxWidth
+    ) {
+        self.maxWidthFraction = maxWidthFraction
+        self.fallbackMaxWidth = fallbackMaxWidth
+    }
+
+    public func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let bubble = subviews.first else { return .zero }
+        let containerWidth = proposal.width
+        let maxBubbleWidth = containerWidth.map { max(1, floor($0 * maxWidthFraction)) } ?? fallbackMaxWidth
+        let measured = bubble.sizeThatFits(ProposedViewSize(width: maxBubbleWidth, height: nil))
+        let clampedBubbleWidth = min(maxBubbleWidth, measured.width)
+        return CGSize(width: containerWidth ?? clampedBubbleWidth, height: measured.height)
+    }
+
+    public func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let bubble = subviews.first else { return }
+        let maxBubbleWidth = max(1, floor(bounds.width * maxWidthFraction))
+        let measured = bubble.sizeThatFits(ProposedViewSize(width: maxBubbleWidth, height: nil))
+        let bubbleWidth = min(maxBubbleWidth, measured.width)
+        let originX = bounds.maxX - bubbleWidth
+        bubble.place(
+            at: CGPoint(x: originX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: bubbleWidth, height: measured.height)
+        )
+    }
+}
+
+/// Quiet 1:1 RN `FeedMessageFooter` (`height: 30pt`): `13pt` icon-only actions (Copy) +
+/// `12pt` medium `tabular-nums` timestamp in secondary ink, trailing for user and leading for assistant.
+private struct ThreadMessageFooterView: View {
+    @Environment(\.goatPalette) private var palette
+    let alignment: HorizontalAlignment
+    let copyText: String
+    let timestampLabel: String
+    @State private var didCopy: Bool = false
+
+    private var hasCopyableText: Bool {
+        !copyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasTimestamp: Bool {
+        !timestampLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        if hasCopyableText || hasTimestamp {
+            let iconColor = ThreadRNFeedStyle.footerIconSubtle(for: palette).color
+            let metaColor = ThreadRNFeedStyle.footerSecondaryInk(for: palette).color
+
+            HStack(spacing: 4) {
+                if alignment == .trailing {
+                    Spacer(minLength: 0)
+                }
+
+                if hasCopyableText {
+                    Button {
+                        copyToClipboard(copyText)
+                        didCopy = true
+                    } label: {
+                        Image(systemName: didCopy ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: ThreadRNFeedStyle.messageFooterIconSize, weight: .regular))
+                            .foregroundStyle(iconColor)
+                            .frame(width: 28, height: ThreadRNFeedStyle.messageFooterHeight)
+                            .contentShape(Rectangle().inset(by: -7))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(didCopy ? "Copied message" : "Copy message")
+                }
+
+                if hasTimestamp {
+                    Text(timestampLabel)
+                        .font(ThreadRNFeedStyle.footerTimestampFont)
+                        .foregroundStyle(metaColor)
+                        .goatTabularDigits()
+                        .lineLimit(1)
+                }
+
+                if alignment == .leading {
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: ThreadRNFeedStyle.messageFooterHeight)
+            .task(id: didCopy) {
+                guard didCopy else { return }
+                try? await Task.sleep(for: .seconds(1.2))
+                if !Task.isCancelled {
+                    didCopy = false
+                }
+            }
+        }
+    }
+
+    private func copyToClipboard(_ value: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = value
+        #elseif canImport(AppKit)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #endif
+    }
+}
 
 /// Dedicated lightweight leaf view isolating streaming token text updates from ancestor feed layout.
 /// Consumes incrementally parsed blocks from `ThreadStreamingTailStore` so completed prefix blocks
@@ -90,29 +217,40 @@ public struct ThreadToolCallCardView: View {
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
 
             if isExpanded {
-                Divider().overlay(palette.border.color)
+                Divider().overlay(ThreadRNFeedStyle.subtleBorder(for: palette).color)
                 VStack(alignment: .leading, spacing: 6) {
                     if !toolCall.argumentsPreview.isEmpty {
                         Text("Args: \(toolCall.argumentsPreview)")
-                            .font(GoatTokens.Typography.mono)
+                            .font(ThreadRNFeedStyle.codeFont)
+                            .lineSpacing(ThreadRNFeedStyle.codeLineSpacing)
                             .foregroundStyle(palette.foregroundMuted.color)
                             .textSelection(.enabled)
                     }
                     if !toolCall.outputPreview.isEmpty {
-                        Text(toolCall.outputPreview)
-                            .font(GoatTokens.Typography.mono)
-                            .foregroundStyle(palette.foreground.color)
-                            .textSelection(.enabled)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Text(toolCall.outputPreview)
+                                .font(ThreadRNFeedStyle.codeFont)
+                                .lineSpacing(ThreadRNFeedStyle.codeLineSpacing)
+                                .foregroundStyle(palette.foreground.color)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: true, vertical: true)
+                                .textSelection(.enabled)
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 10)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(ThreadRNFeedStyle.mdCodeBg(for: palette).color)
+                        .clipShape(RoundedRectangle(cornerRadius: ThreadRNFeedStyle.codeBlockCornerRadius, style: .continuous))
                     }
                 }
                 .padding(12)
             }
         }
         .background(palette.card.color)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: ThreadRNFeedStyle.toolCardCornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+            RoundedRectangle(cornerRadius: ThreadRNFeedStyle.toolCardCornerRadius, style: .continuous)
+                .strokeBorder(ThreadRNFeedStyle.subtleBorder(for: palette).color, lineWidth: GoatTokens.Layout.borderWidth)
         )
     }
 
@@ -150,11 +288,14 @@ public struct ThreadToolCallCardView: View {
     }
 }
 
-/// Thread message view obeying the Recessed Precision Surface Decision Tree (`DESIGN.md §2`, `PHIL-01`):
-/// - `.user` renders as a trailing-aligned `L2-Bubble` (`14pt` radius, `groupedCard`, `1pt` border),
-///   suppressing nested borders on embedded markdown blocks (`insideBorderedSurface: true`).
+/// Thread message view implementing 1:1 RN `FeedUserCell` / `FeedAssistantCell` parity (`RN-Parity-Spec-2` §1.2–§1.5):
+/// - Zero author header rows (`"You"` / `"Assistant"` / `"Claude"`) and zero top-right timestamps.
+/// - `.user` renders as a trailing-aligned shrink-wrapped borderless bubble (`maxWidth: 82%`, `userBubble`
+///   `#EFF1F5` Light / `#24262C` Dark, `18pt` continuous radius, `10pt × 14pt` padding, `16pt / 23pt` body)
+///   with a `30pt` trailing footer below (quiet `13pt` icon-only Copy + `12pt` medium tabular timestamp).
 /// - `.assistant` / `.system` / `.tool` render directly on the open transparent `L1-Flat` canvas
-///   (zero outer card box/border), keeping embedded code/diff/tool/approval/ask cards single-layer.
+///   (zero outer card box/border), with `16pt / 23pt` prose, single-layer embedded cards, and a `30pt`
+///   leading footer below when not streaming.
 public struct ThreadMessageCardView: View {
     @Environment(\.goatPalette) private var palette
     public let message: ThreadMessageItem
@@ -190,29 +331,27 @@ public struct ThreadMessageCardView: View {
     }
 
     private var userBubbleBody: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 48)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(message.authorLabel)
-                        .font(GoatTokens.Typography.badge)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                    Spacer(minLength: 8)
-                    Text(message.timestampLabel)
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .goatTabularDigits()
-                }
+        VStack(alignment: .trailing, spacing: 2) {
+            UserBubbleShrinkWrapLayout(
+                maxWidthFraction: ThreadRNFeedStyle.userBubbleMaxWidthFraction,
+                fallbackMaxWidth: ThreadRNFeedStyle.userBubbleFallbackMaxWidth
+            ) {
                 messageBodyContent(isMutedProse: false, insideBorderedSurface: true)
+                    .padding(.horizontal, ThreadRNFeedStyle.userBubbleHorizontalPadding)
+                    .padding(.vertical, ThreadRNFeedStyle.userBubbleVerticalPadding)
+                    .background(ThreadRNFeedStyle.userBubble(for: palette).color)
+                    .clipShape(
+                        RoundedRectangle(
+                            cornerRadius: ThreadRNFeedStyle.userBubbleCornerRadius,
+                            style: .continuous
+                        )
+                    )
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .frame(maxWidth: 520, alignment: .leading)
-            .background(palette.groupedCard.color)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+
+            ThreadMessageFooterView(
+                alignment: .trailing,
+                copyText: message.body,
+                timestampLabel: message.timestampLabel
             )
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -220,17 +359,6 @@ public struct ThreadMessageCardView: View {
 
     private var flatCanvasBody: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(message.authorLabel)
-                    .font(GoatTokens.Typography.badge)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                Spacer()
-                Text(message.timestampLabel)
-                    .font(GoatTokens.Typography.caption)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .goatTabularDigits()
-            }
-
             messageBodyContent(isMutedProse: message.role == .system, insideBorderedSurface: false)
 
             ForEach(message.toolCalls) { toolCall in
@@ -248,8 +376,16 @@ public struct ThreadMessageCardView: View {
             if let ask = message.askRequest {
                 inlineAskCard(ask)
             }
+
+            if !message.isStreaming {
+                ThreadMessageFooterView(
+                    alignment: .leading,
+                    copyText: message.body,
+                    timestampLabel: message.timestampLabel
+                )
+            }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -289,24 +425,31 @@ public struct ThreadMessageCardView: View {
             }
         }()
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.shield")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(headerIconColor)
-                Text(approval.title)
-                    .font(GoatTokens.Typography.sectionTitle)
-                    .foregroundStyle(palette.foreground.color)
-                if approval.requiresBiometricApproval && approval.resolutionLabel == nil {
-                    Image(systemName: "faceid")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(palette.iconMuted.color)
-                        .accessibilityLabel("Requires biometric authentication")
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.shield")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(headerIconColor)
+                    Text(approval.resolutionLabel == nil ? "Approval needed" : "Approval")
+                        .font(ThreadRNFeedStyle.footerTimestampFont)
+                        .foregroundStyle(headerIconColor)
+                    if approval.requiresBiometricApproval && approval.resolutionLabel == nil {
+                        Image(systemName: "faceid")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.iconMuted.color)
+                            .accessibilityLabel("Requires biometric authentication")
+                    }
                 }
+                Text(approval.title)
+                    .font(Font.system(size: 17, weight: .semibold, design: .default))
+                    .foregroundStyle(palette.foreground.color)
             }
+
             Text(approval.summary)
-                .font(GoatTokens.Typography.caption)
+                .font(Font.system(size: 14, weight: .regular, design: .default))
                 .foregroundStyle(palette.foregroundMuted.color)
+                .fixedSize(horizontal: false, vertical: true)
 
             if let resolution = approval.resolutionLabel {
                 let resolutionColor: Color = resolvedTone == .dangerDenied
@@ -316,8 +459,8 @@ public struct ThreadMessageCardView: View {
                     .font(GoatTokens.Typography.badge)
                     .foregroundStyle(resolutionColor)
             } else {
-                // Single-layer controls inside card: solid monochrome primary + borderless tonal secondary
-                // Disabled state uses opaque semantic tokens (zero .opacity(0.45) double-dimming).
+                // Single-layer RN controls inside 20pt cardAlt: opaque monochrome primary + borderless tonal secondary
+                // Preserves Wave 7D's opaque 5.9:1 / 5.4:1 accessible disabled tokens (zero .opacity(0.45)).
                 let approveColors = Self.primaryActionColors(palette: palette, isDisabled: isBusy)
                 let denyColors = Self.secondaryActionColors(palette: palette, isDisabled: isBusy)
                 HStack(spacing: 8) {
@@ -331,7 +474,12 @@ public struct ThreadMessageCardView: View {
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                             .background(approveColors.background.color)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .clipShape(
+                                RoundedRectangle(
+                                    cornerRadius: ThreadRNFeedStyle.decisionControlCornerRadius,
+                                    style: .continuous
+                                )
+                            )
                     }
                     .buttonStyle(.plain)
                     .disabled(isBusy)
@@ -346,20 +494,36 @@ public struct ThreadMessageCardView: View {
                             .frame(maxWidth: .infinity)
                             .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                             .background(denyColors.background.color)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .clipShape(
+                                RoundedRectangle(
+                                    cornerRadius: ThreadRNFeedStyle.decisionControlCornerRadius,
+                                    style: .continuous
+                                )
+                            )
                     }
                     .buttonStyle(.plain)
                     .disabled(isBusy)
                 }
             }
         }
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.card.color)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(ThreadRNFeedStyle.cardAlt(for: palette).color)
+        .clipShape(
+            RoundedRectangle(
+                cornerRadius: ThreadRNFeedStyle.decisionCardCornerRadius,
+                style: .continuous
+            )
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+            RoundedRectangle(
+                cornerRadius: ThreadRNFeedStyle.decisionCardCornerRadius,
+                style: .continuous
+            )
+            .strokeBorder(
+                ThreadRNFeedStyle.subtleBorder(for: palette).color,
+                lineWidth: GoatTokens.Layout.borderWidth
+            )
         )
     }
 
@@ -370,57 +534,76 @@ public struct ThreadMessageCardView: View {
         let isSendDisabled = isBusy
             || askDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "questionmark.bubble")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(isAnswered ? palette.iconMuted.color : palette.attention.color)
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "questionmark.bubble")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(isAnswered ? palette.iconMuted.color : palette.attention.color)
+                    Text(isAnswered ? "Answered" : "User input needed")
+                        .font(ThreadRNFeedStyle.footerTimestampFont)
+                        .foregroundStyle(isAnswered ? palette.foregroundMuted.color : palette.attention.color)
+                }
                 Text(ask.question)
-                    .font(GoatTokens.Typography.sectionTitle)
+                    .font(Font.system(size: 17, weight: .semibold, design: .default))
                     .foregroundStyle(palette.foreground.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let answered = ask.answeredText {
                 // Calm neutral ink, full multi-line wrapping (never bright green, never clipped)
                 Text("Answered: \(answered)")
-                    .font(GoatTokens.Typography.caption)
+                    .font(Font.system(size: 14, weight: .regular, design: .default))
                     .foregroundStyle(palette.foregroundMuted.color)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 if !ask.options.isEmpty {
+                    // Single-layer 16pt borderless tonal option tiles (matches RN PendingUserInputBody rounded-2xl)
                     let optionColors = Self.secondaryActionColors(palette: palette, isDisabled: isBusy)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(ask.options, id: \.self) { option in
-                                Button {
-                                    onAnswerAsk(ask.decisionID, option)
-                                } label: {
-                                    Text(option)
-                                        .font(GoatTokens.Typography.pill)
-                                        .foregroundStyle(optionColors.foreground.color)
-                                        .padding(.horizontal, 14)
-                                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                                        .background(optionColors.background.color)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isBusy)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(ask.options, id: \.self) { option in
+                            Button {
+                                onAnswerAsk(ask.decisionID, option)
+                            } label: {
+                                Text(option)
+                                    .font(Font.system(size: 15, weight: .medium, design: .default))
+                                    .foregroundStyle(optionColors.foreground.color)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                                    .background(optionColors.background.color)
+                                    .clipShape(
+                                        RoundedRectangle(
+                                            cornerRadius: ThreadRNFeedStyle.decisionControlCornerRadius,
+                                            style: .continuous
+                                        )
+                                    )
                             }
+                            .buttonStyle(.plain)
+                            .disabled(isBusy)
                         }
                     }
                 }
                 if ask.allowCustomAnswer {
-                    // Borderless recessed input (concentric 8pt inside 12pt card) — zero box-in-box borders
-                    // Send button uses explicit opaque disabled tokens (no .opacity(0.45) double-dimming).
+                    // Single-layer 16pt plain TextField (borderless recessed input) + 16pt opaque Send CTA
+                    // Send button preserves Wave 7D's opaque 5.9:1 / 5.4:1 accessible disabled tokens.
                     let sendColors = Self.primaryActionColors(palette: palette, isDisabled: isSendDisabled)
                     HStack(spacing: 8) {
-                        TextField("Custom answer...", text: $askDraftText)
-                            .font(GoatTokens.Typography.body)
+                        TextField("Or type a custom answer", text: $askDraftText)
+                            .textFieldStyle(.plain)
+                            .font(ThreadRNFeedStyle.bodyFont)
                             .foregroundStyle(palette.foreground.color)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 14)
                             .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                            .background(palette.groupedCard.color)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .background(ThreadRNFeedStyle.customAnswerInputBg(for: palette).color)
+                            .clipShape(
+                                RoundedRectangle(
+                                    cornerRadius: ThreadRNFeedStyle.decisionControlCornerRadius,
+                                    style: .continuous
+                                )
+                            )
                             .disabled(isBusy)
 
                         Button {
@@ -432,7 +615,12 @@ public struct ThreadMessageCardView: View {
                                 .padding(.horizontal, 16)
                                 .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                                 .background(sendColors.background.color)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .clipShape(
+                                    RoundedRectangle(
+                                        cornerRadius: ThreadRNFeedStyle.decisionControlCornerRadius,
+                                        style: .continuous
+                                    )
+                                )
                         }
                         .buttonStyle(.plain)
                         .disabled(isSendDisabled)
@@ -440,13 +628,24 @@ public struct ThreadMessageCardView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.card.color)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(ThreadRNFeedStyle.cardAlt(for: palette).color)
+        .clipShape(
+            RoundedRectangle(
+                cornerRadius: ThreadRNFeedStyle.decisionCardCornerRadius,
+                style: .continuous
+            )
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+            RoundedRectangle(
+                cornerRadius: ThreadRNFeedStyle.decisionCardCornerRadius,
+                style: .continuous
+            )
+            .strokeBorder(
+                ThreadRNFeedStyle.subtleBorder(for: palette).color,
+                lineWidth: GoatTokens.Layout.borderWidth
+            )
         )
     }
 
@@ -457,7 +656,7 @@ public struct ThreadMessageCardView: View {
         isDisabled: Bool
     ) -> (foreground: GoatHexColor, background: GoatHexColor) {
         if isDisabled {
-            return (foreground: palette.foregroundMuted, background: palette.groupedCard)
+            return (foreground: palette.foregroundMuted, background: ThreadRNFeedStyle.cardTonalActionBg(for: palette))
         }
         return (foreground: palette.primaryForeground, background: palette.primary)
     }
@@ -467,10 +666,11 @@ public struct ThreadMessageCardView: View {
         palette: GoatColorPalette,
         isDisabled: Bool
     ) -> (foreground: GoatHexColor, background: GoatHexColor) {
+        let tonalBg = ThreadRNFeedStyle.cardTonalActionBg(for: palette)
         if isDisabled {
-            return (foreground: palette.foregroundMuted, background: palette.groupedCard)
+            return (foreground: palette.foregroundMuted, background: tonalBg)
         }
-        return (foreground: palette.foreground, background: palette.groupedCard)
+        return (foreground: palette.foreground, background: tonalBg)
     }
 }
 
