@@ -22,6 +22,7 @@ public final class FilesBrowserViewModel {
     private var treeGeneration: UInt64 = 0
     private var previewGeneration: UInt64 = 0
     private var searchGeneration: UInt64 = 0
+    private var activePreviewRange: (path: String, startLine: Int, endLine: Int)?
 
     public init(threadID: String? = nil, client: any GoatCoreClientProtocol) {
         self.threadID = threadID
@@ -90,7 +91,9 @@ public final class FilesBrowserViewModel {
             guard gen == treeGeneration else { return }
             treeState = .loaded(next)
             if let filePath = selectedFilePath {
-                if let slice = loadedPreview?.slice {
+                if let range = activePreviewRange, range.path == filePath {
+                    await openFilePreview(path: filePath, startLine: range.startLine, endLine: range.endLine)
+                } else if let slice = loadedPreview?.slice {
                     await openFilePreview(path: filePath, startLine: slice.startLine, endLine: slice.endLine)
                 } else {
                     await openFilePreview(path: filePath)
@@ -111,6 +114,7 @@ public final class FilesBrowserViewModel {
         actionErrorMessage = nil
         if targetDir.isEmpty {
             previewGeneration &+= 1
+            activePreviewRange = nil
             currentDirectoryPath = ""
             selectedFilePath = nil
             previewState = .idle
@@ -123,6 +127,7 @@ public final class FilesBrowserViewModel {
             let updated = try await client.setDirectoryExpanded(threadID: threadID, dirPath: targetDir, expanded: true)
             guard gen == treeGeneration else { return }
             previewGeneration &+= 1
+            activePreviewRange = nil
             currentDirectoryPath = targetDir
             selectedFilePath = nil
             previewState = .idle
@@ -171,6 +176,7 @@ public final class FilesBrowserViewModel {
         let gen = previewGeneration
         let clampedStart = max(1, startLine)
         let clampedEnd = min(max(clampedStart, endLine), clampedStart + Self.maxPreviewWindowLines - 1)
+        activePreviewRange = (path: path, startLine: clampedStart, endLine: clampedEnd)
         selectedFilePath = path
         previewState = .loading
         actionErrorMessage = nil
@@ -205,6 +211,7 @@ public final class FilesBrowserViewModel {
 
     public func closePreview() {
         previewGeneration &+= 1
+        activePreviewRange = nil
         selectedFilePath = nil
         previewState = .idle
     }
@@ -234,6 +241,7 @@ public final class FilesBrowserViewModel {
             isSearching = false
         } catch {
             guard gen == searchGeneration, !Task.isCancelled else { return }
+            searchResults = []
             isSearching = false
             actionErrorMessage = error.localizedDescription
         }

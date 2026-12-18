@@ -55,15 +55,16 @@ struct PrMergeMethodSegmentedControl: View {
                         .frame(maxWidth: .infinity, minHeight: GoatTokens.Layout.minTouchTarget - 6)
                         .background(isSelected ? palette.primary.color : Color.clear)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .padding(.vertical, 3)
+                        .frame(maxWidth: .infinity, minHeight: GoatTokens.Layout.minTouchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                 .accessibilityLabel("Merge method \(method.rawValue)")
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(3)
+        .padding(.horizontal, 3)
         .background(palette.groupedCard.color)
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(

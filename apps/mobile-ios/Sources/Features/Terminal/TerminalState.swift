@@ -50,6 +50,15 @@ public enum TerminalCtrlModifier {
             return nil
         }
         let value = scalar.value
+        if value == 0x20 { // Ctrl+Space -> NUL
+            return "\u{00}"
+        }
+        if value == 0x3F { // Ctrl+? -> DEL
+            return "\u{7F}"
+        }
+        if value == 0x2D || value == 0x2F { // Ctrl+- / Ctrl+/ -> US (0x1F)
+            return "\u{1F}"
+        }
         let normalized: UInt32
         if (0x61...0x7A).contains(value) { // a...z -> A...Z
             normalized = value - 0x20

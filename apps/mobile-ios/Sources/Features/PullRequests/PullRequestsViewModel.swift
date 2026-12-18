@@ -20,9 +20,11 @@ public final class PullRequestsViewModel {
     public private(set) var actionMessage: String?
     public private(set) var actionMessageTone: PrActionMessageTone = .neutral
     public private(set) var lastExecutedSearchQuery: String = ""
+    public private(set) var lastKnownWatchedCount: Int?
 
     private var listGeneration: UInt64 = 0
     private var detailGeneration: UInt64 = 0
+    private var lastLoadedSnapshot: PrSnapshot?
 
     public init(client: any GoatCoreClientProtocol) {
         self.client = client
@@ -67,17 +69,39 @@ public final class PullRequestsViewModel {
         listGeneration &+= 1
         let gen = listGeneration
         let querySnapshot = searchQuery
-        lastExecutedSearchQuery = querySnapshot
+        let previousState = listState
         listState = .loading
         if !preserveActionMessage {
             setActionMessage(nil, tone: .neutral)
         }
         do {
             let next = try await client.loadPullRequests(filter: currentFilter)
-            guard gen == listGeneration, !Task.isCancelled else { return }
+            if Task.isCancelled {
+                if gen == listGeneration {
+                    listState = lastLoadedSnapshot.map(PullRequestsLoadState.loaded) ?? .idle
+                }
+                return
+            }
+            guard gen == listGeneration else { return }
+            lastExecutedSearchQuery = querySnapshot
+            lastLoadedSnapshot = next
+            lastKnownWatchedCount = next.watchedCount
             listState = .loaded(next)
+        } catch is CancellationError {
+            if gen == listGeneration {
+                listState = lastLoadedSnapshot.map(PullRequestsLoadState.loaded) ?? previousState
+                if case .loading = listState {
+                    listState = .idle
+                }
+            }
         } catch {
-            guard gen == listGeneration, !Task.isCancelled else { return }
+            if Task.isCancelled {
+                if gen == listGeneration {
+                    listState = lastLoadedSnapshot.map(PullRequestsLoadState.loaded) ?? .idle
+                }
+                return
+            }
+            guard gen == listGeneration else { return }
             listState = .failed(error.localizedDescription)
         }
     }
@@ -239,8 +263,8 @@ public final class PullRequestsViewModel {
             let updated = try await client.performPullRequestAction(prID: prID, action: action)
             if detailGen == detailGeneration, selectedPrID == prID {
                 detailState = .loaded(updated)
+                reviewFeedbackDraft = ""
             }
-            reviewFeedbackDraft = ""
             setActionMessage(
                 "Updated PR #\(updated.summary.number) (\(updated.summary.state.rawValue)).",
                 tone: .success

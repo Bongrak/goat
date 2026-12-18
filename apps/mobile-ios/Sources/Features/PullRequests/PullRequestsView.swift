@@ -69,8 +69,16 @@ public struct PullRequestsView: View {
         }
         // P0-5: Drive debounced search via .task(id:) instead of async Binding.set so CJK IME composition stays intact.
         .task(id: viewModel.searchQuery) {
-            guard viewModel.searchQuery != viewModel.lastExecutedSearchQuery else { return }
-            let trimmed = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            let query = viewModel.searchQuery
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if query == viewModel.lastExecutedSearchQuery {
+                if viewModel.snapshot != nil {
+                    return
+                }
+                if trimmed.isEmpty, case .loading = viewModel.listState {
+                    return
+                }
+            }
             if !trimmed.isEmpty {
                 do {
                     try await Task.sleep(for: .milliseconds(200))
@@ -79,6 +87,9 @@ public struct PullRequestsView: View {
                 }
             }
             guard !Task.isCancelled else { return }
+            if query == viewModel.lastExecutedSearchQuery, viewModel.snapshot != nil {
+                return
+            }
             await viewModel.load()
         }
     }
@@ -98,7 +109,7 @@ public struct PullRequestsView: View {
                     HStack(spacing: 5) {
                         Image(systemName: viewModel.watchedOnly ? "bell.fill" : "bell")
                             .font(.system(size: 14, weight: .medium))
-                        if let watchedCount = viewModel.snapshot?.watchedCount {
+                        if let watchedCount = viewModel.snapshot?.watchedCount ?? viewModel.lastKnownWatchedCount {
                             Text("\(watchedCount)")
                                 .font(GoatTokens.Typography.badge)
                                 .goatTabularDigits()

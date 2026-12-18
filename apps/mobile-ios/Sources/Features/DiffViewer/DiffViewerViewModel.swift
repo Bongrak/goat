@@ -4,6 +4,13 @@ import Observation
 @Observable
 @MainActor
 public final class DiffViewerViewModel {
+    private struct QueuedReviewToggle {
+        let path: String
+        let scope: DiffScope
+        let snapshotGeneration: UInt64
+        let continuation: CheckedContinuation<Void, Never>
+    }
+
     public let threadID: String?
     public let client: any GoatCoreClientProtocol
 
@@ -21,6 +28,8 @@ public final class DiffViewerViewModel {
 
     private var snapshotGeneration: UInt64 = 0
     private var fileGeneration: UInt64 = 0
+    private var pendingReviewToggles: [QueuedReviewToggle] = []
+    private var isDrainingReviewToggles: Bool = false
 
     public init(
         threadID: String? = nil,
@@ -146,19 +155,51 @@ public final class DiffViewerViewModel {
     public func toggleReviewed(path: String) async {
         let targetScope = selectedScope
         let gen = snapshotGeneration
-        let fileGen = fileGeneration
+        if isDrainingReviewToggles {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                pendingReviewToggles.append(
+                    QueuedReviewToggle(
+                        path: path,
+                        scope: targetScope,
+                        snapshotGeneration: gen,
+                        continuation: continuation
+                    )
+                )
+            }
+            return
+        }
+
+        isDrainingReviewToggles = true
+        defer { isDrainingReviewToggles = false }
+
+        await performSingleReviewToggle(path: path, scope: targetScope, snapshotGen: gen)
+
+        while !pendingReviewToggles.isEmpty {
+            let next = pendingReviewToggles.removeFirst()
+            await performSingleReviewToggle(
+                path: next.path,
+                scope: next.scope,
+                snapshotGen: next.snapshotGeneration
+            )
+            next.continuation.resume()
+        }
+    }
+
+    private func performSingleReviewToggle(path: String, scope targetScope: DiffScope, snapshotGen gen: UInt64) async {
+        guard gen == snapshotGeneration, selectedScope == targetScope else { return }
         actionBannerMessage = nil
         do {
             let reviewed = try await client.toggleDiffFileReviewed(threadID: threadID, scope: targetScope, path: path)
             let updatedSnapshot = try await client.loadDiffSnapshot(threadID: threadID, scope: targetScope)
             guard gen == snapshotGeneration, selectedScope == targetScope else { return }
             snapshotState = .loaded(updatedSnapshot)
-            if selectedFilePath == path {
-                let updatedFile = try await client.loadDiffFile(threadID: threadID, scope: targetScope, path: path)
+            if let currentPath = selectedFilePath {
+                let fileGen = fileGeneration
+                let updatedFile = try await client.loadDiffFile(threadID: threadID, scope: targetScope, path: currentPath)
                 guard gen == snapshotGeneration,
                       fileGen == fileGeneration,
                       selectedScope == targetScope,
-                      selectedFilePath == path else { return }
+                      selectedFilePath == currentPath else { return }
                 fileState = .loaded(updatedFile)
             }
             actionBannerMessage = reviewed ? "Marked \(shortFileName(path)) reviewed." : "Marked \(shortFileName(path)) unreviewed."
