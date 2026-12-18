@@ -38,6 +38,7 @@ actor Wave12EGatedReviewService: PRInlineReviewService {
     func waitUntilGatedCallStarted() async -> Bool {
         if let gated, started[gated, default: 0] > 0 { return true }
         let timeout = Task { [weak self] in
+            // discipline-allow: test-fixed-sleep 5 s upper bound only; the wait resumes on the gated call's continuation and this turns a hang into a failure
             try? await Task.sleep(for: .seconds(5))
             await self?.expireWaiters()
         }
@@ -102,6 +103,7 @@ actor Wave12EGatedDecisionService: DecisionHistoryService {
     func waitUntilFirstLoadStarted() async -> Bool {
         if hasFirstStarted { return true }
         let timeout = Task { [weak self] in
+            // discipline-allow: test-fixed-sleep 5 s upper bound only; the wait resumes when the first load starts and this turns a hang into a failure
             try? await Task.sleep(for: .seconds(5))
             await self?.expireFirstStarted()
         }
