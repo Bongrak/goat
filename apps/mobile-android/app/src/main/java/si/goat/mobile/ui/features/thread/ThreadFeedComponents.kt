@@ -87,7 +87,9 @@ private const val THREAD_REF_MAX_LABEL_CHARS = 28
 internal val LocalThreadLinkNavigator = staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 // Hoisted compiled inline Markdown regexes (P0-3: never recompiled during recomposition).
-private val BARE_URL_OR_THREAD_REGEX = Regex("""(?:https?://|goat-thread://v1/|t3-thread://v1/)[^\s<>'"`]+""")
+// Negative lookahead prevents adjacent bare URLs (e.g. `https://a.com(https://b.com)`) from merging.
+private val BARE_URL_OR_THREAD_REGEX =
+    Regex("""(?:https?://|goat-thread://v1/|t3-thread://v1/)(?:(?!https?://|goat-thread://v1/|t3-thread://v1/)[^\s<>'"`])+""")
 private val THREAD_LINK_HREF_REGEX = Regex("""^(?:goat-thread|t3-thread)://v1/([A-Za-z0-9._:@-]+)$""")
 private val SAFE_EXTERNAL_URL_REGEX = Regex("""^(?:https?://[^\s<>'"`]+|mailto:[^\s<>'"`]+)$""", RegexOption.IGNORE_CASE)
 private val ALWAYS_STRIP_TRAILING_URL_PUNCT = setOf('.', ',', ';', ':', '!', '?')
@@ -237,16 +239,26 @@ internal fun ThreadFeedRow(
         }
         item.approval?.let { approval ->
             val approvalId = approval.approvalId
-            val bridgedFlow = remember(approvalId) { ThreadActionBridge.observe(approvalId) }
+            val hasExplicitState = inFlightActionIds != null || actionErrors != null
+            val bridgedFlow = remember(approvalId, hasExplicitState) {
+                if (hasExplicitState) null else ThreadActionBridge.observe(ThreadActionKind.APPROVAL, approvalId)
+            }
             val bridgedState = bridgedFlow?.collectAsStateWithLifecycle()?.value
-            val isSubmitting = inFlightActionIds?.contains(approvalId)
-                ?: bridgedState?.isSubmitting
-                ?: false
-            val errorMessage = actionErrors?.get(approvalId) ?: bridgedState?.errorMessage
+            val isSubmitting = if (inFlightActionIds != null) {
+                approvalId in inFlightActionIds
+            } else {
+                bridgedState?.isSubmitting ?: false
+            }
+            val errorMessage = if (actionErrors != null) {
+                actionErrors[approvalId]
+            } else {
+                bridgedState?.errorMessage
+            }
             val retryCallback: (() -> Unit)? = when {
                 onRetryApproval != null -> {
                     { onRetryApproval(approvalId) }
                 }
+                hasExplicitState -> null
                 else -> bridgedState?.onRetry
             }
             InlineApprovalCard(
@@ -261,16 +273,26 @@ internal fun ThreadFeedRow(
         }
         item.ask?.let { ask ->
             val askId = ask.askId
-            val bridgedFlow = remember(askId) { ThreadActionBridge.observe(askId) }
+            val hasExplicitState = inFlightActionIds != null || actionErrors != null
+            val bridgedFlow = remember(askId, hasExplicitState) {
+                if (hasExplicitState) null else ThreadActionBridge.observe(ThreadActionKind.ASK, askId)
+            }
             val bridgedState = bridgedFlow?.collectAsStateWithLifecycle()?.value
-            val isSubmitting = inFlightActionIds?.contains(askId)
-                ?: bridgedState?.isSubmitting
-                ?: false
-            val errorMessage = actionErrors?.get(askId) ?: bridgedState?.errorMessage
+            val isSubmitting = if (inFlightActionIds != null) {
+                askId in inFlightActionIds
+            } else {
+                bridgedState?.isSubmitting ?: false
+            }
+            val errorMessage = if (actionErrors != null) {
+                actionErrors[askId]
+            } else {
+                bridgedState?.errorMessage
+            }
             val retryCallback: (() -> Unit)? = when {
                 onRetryAsk != null -> {
                     { onRetryAsk(askId) }
                 }
+                hasExplicitState -> null
                 else -> bridgedState?.onRetry
             }
             InlineAskCard(
@@ -803,8 +825,16 @@ internal fun trimTrailingUnbalancedUrlPunctuation(rawUrl: String): Pair<String, 
                 closeParens--
                 end--
             }
+            last == '(' && openParens > closeParens -> {
+                openParens--
+                end--
+            }
             last == ']' && closeBrackets > openBrackets -> {
                 closeBrackets--
+                end--
+            }
+            last == '[' && openBrackets > closeBrackets -> {
+                openBrackets--
                 end--
             }
             else -> break
@@ -842,6 +872,13 @@ internal fun parseInlineMarkdownTokens(
     var i = 0
     val len = raw.length
     var lineEnd = raw.indexOf('\n').let { if (it == -1) len else it }
+    // Per-line high-water failure flags prevent quadratic rescanning on pathological unmatched delimiters.
+    var noMoreBackticksOnLine = false
+    var noMoreCloseAngleOnLine = false
+    var noMoreLinkCloseOnLine = false
+    var noMoreBoldCloseOnLine = false
+    var noMoreStrikeCloseOnLine = false
+    var noMoreItalicCloseOnLine = false
 
     while (i < len) {
         val ch = raw[i]
@@ -849,13 +886,21 @@ internal fun parseInlineMarkdownTokens(
             textBuffer.append(ch)
             i++
             lineEnd = raw.indexOf('\n', startIndex = i).let { if (it == -1) len else it }
+            noMoreBackticksOnLine = false
+            noMoreCloseAngleOnLine = false
+            noMoreLinkCloseOnLine = false
+            noMoreBoldCloseOnLine = false
+            noMoreStrikeCloseOnLine = false
+            noMoreItalicCloseOnLine = false
             continue
         }
 
         // 1. Inline code: `code` (always highest precedence; no nested formatting)
-        if (ch == '`') {
+        if (ch == '`' && !noMoreBackticksOnLine) {
             val close = indexOfCharBefore(raw, '`', start = i + 1, endExclusive = lineEnd)
-            if (close > i + 1) {
+            if (close == -1) {
+                noMoreBackticksOnLine = true
+            } else if (close > i + 1) {
                 flushText()
                 tokens += InlineMarkdownToken.Code(raw.substring(i + 1, close))
                 i = close + 1
@@ -864,9 +909,11 @@ internal fun parseInlineMarkdownTokens(
         }
 
         // 2. Angle-bracket autolink: <https://...> or <goat-thread://v1/...>
-        if (allowLinks && ch == '<') {
+        if (allowLinks && ch == '<' && !noMoreCloseAngleOnLine) {
             val closeAngle = indexOfCharBefore(raw, '>', start = i + 1, endExclusive = lineEnd)
-            if (closeAngle > i + 1) {
+            if (closeAngle == -1) {
+                noMoreCloseAngleOnLine = true
+            } else if (closeAngle > i + 1) {
                 val candidate = raw.substring(i + 1, closeAngle)
                 if (candidate.none { it.isWhitespace() }) {
                     val threadId = parseThreadRefId(candidate)
@@ -893,41 +940,50 @@ internal fun parseInlineMarkdownTokens(
         }
 
         // 3. Markdown link: [label](url) or [label](<url>)
-        if (allowLinks && ch == '[') {
-            val parsedLink = tryParseMarkdownLink(raw, openBracket = i, lineEnd = lineEnd)
-            if (parsedLink != null) {
-                flushText()
-                val (label, dest, nextIndex) = parsedLink
-                val threadId = parseThreadRefId(dest)
-                when {
-                    threadId != null -> tokens += InlineMarkdownToken.ThreadRef(
-                        label = label,
-                        href = dest,
-                        threadId = threadId,
-                    )
-                    SAFE_EXTERNAL_URL_REGEX.matches(dest) -> {
-                        val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
-                            parseInlineMarkdownTokens(label, depth = depth + 1, allowLinks = false)
-                        } else {
-                            listOf(InlineMarkdownToken.Text(label))
-                        }
-                        tokens += InlineMarkdownToken.Link(
+        if (allowLinks && ch == '[' && !noMoreLinkCloseOnLine) {
+            val closeBracket = indexOfCharBefore(raw, ']', start = i + 1, endExclusive = lineEnd)
+            if (closeBracket == -1) {
+                noMoreLinkCloseOnLine = true
+            } else {
+                val parsedLink = tryParseMarkdownLink(raw, openBracket = i, closeBracket = closeBracket, lineEnd = lineEnd)
+                if (parsedLink != null) {
+                    flushText()
+                    val (label, dest, nextIndex) = parsedLink
+                    val threadId = parseThreadRefId(dest)
+                    when {
+                        threadId != null -> tokens += InlineMarkdownToken.ThreadRef(
                             label = label,
-                            url = dest,
-                            children = children,
+                            href = dest,
+                            threadId = threadId,
                         )
+                        SAFE_EXTERNAL_URL_REGEX.matches(dest) -> {
+                            val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
+                                parseInlineMarkdownTokens(label, depth = depth + 1, allowLinks = false)
+                            } else {
+                                listOf(InlineMarkdownToken.Text(label))
+                            }
+                            tokens += InlineMarkdownToken.Link(
+                                label = label,
+                                url = dest,
+                                children = children,
+                            )
+                        }
+                        else -> textBuffer.append(label)
                     }
-                    else -> textBuffer.append(label)
+                    i = nextIndex
+                    continue
                 }
-                i = nextIndex
-                continue
             }
         }
 
-        // 4. Bold: **text** (supports nested links/code/italic/strike)
-        if (ch == '*' && i + 1 < lineEnd && raw[i + 1] == '*') {
+        // 4. Bold: **text** (respects inline code spans & supports nested links/italic/strike)
+        if (ch == '*' && i + 1 < lineEnd && raw[i + 1] == '*' && !noMoreBoldCloseOnLine) {
             val close = findClosingDelimiter(raw, startContent = i + 2, lineEnd = lineEnd, delimiter = "**")
-            if (close != -1) {
+            if (close == -1) {
+                if (raw.indexOf("**", startIndex = i + 2).let { it == -1 || it + 2 > lineEnd }) {
+                    noMoreBoldCloseOnLine = true
+                }
+            } else {
                 flushText()
                 val inner = raw.substring(i + 2, close)
                 val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
@@ -942,9 +998,13 @@ internal fun parseInlineMarkdownTokens(
         }
 
         // 5. Double-tilde strikethrough: ~~text~~ (single tilde stays literal per DESIGN.md §9)
-        if (ch == '~' && i + 1 < lineEnd && raw[i + 1] == '~') {
+        if (ch == '~' && i + 1 < lineEnd && raw[i + 1] == '~' && !noMoreStrikeCloseOnLine) {
             val close = findClosingDelimiter(raw, startContent = i + 2, lineEnd = lineEnd, delimiter = "~~")
-            if (close != -1) {
+            if (close == -1) {
+                if (raw.indexOf("~~", startIndex = i + 2).let { it == -1 || it + 2 > lineEnd }) {
+                    noMoreStrikeCloseOnLine = true
+                }
+            } else {
                 flushText()
                 val inner = raw.substring(i + 2, close)
                 val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
@@ -958,10 +1018,14 @@ internal fun parseInlineMarkdownTokens(
             }
         }
 
-        // 6. Italic: *text* (non-whitespace flanking, not starting with **)
-        if (ch == '*' && (i + 1 >= lineEnd || raw[i + 1] != '*')) {
+        // 6. Italic: *text* (non-whitespace flanking, respects inline code spans)
+        if (ch == '*' && (i + 1 >= lineEnd || raw[i + 1] != '*') && !noMoreItalicCloseOnLine) {
             val close = findClosingSingleStar(raw, startContent = i + 1, lineEnd = lineEnd)
-            if (close != -1) {
+            if (close == -1) {
+                if (indexOfCharBefore(raw, '*', start = i + 1, endExclusive = lineEnd) == -1) {
+                    noMoreItalicCloseOnLine = true
+                }
+            } else {
                 flushText()
                 val inner = raw.substring(i + 1, close)
                 val children = if (depth < MAX_INLINE_NESTING_DEPTH) {
@@ -1031,8 +1095,12 @@ private fun indexOfCharBefore(raw: String, target: Char, start: Int, endExclusiv
     return -1
 }
 
-private fun tryParseMarkdownLink(raw: String, openBracket: Int, lineEnd: Int): ParsedMarkdownLink? {
-    val closeBracket = indexOfCharBefore(raw, ']', start = openBracket + 1, endExclusive = lineEnd)
+private fun tryParseMarkdownLink(
+    raw: String,
+    openBracket: Int,
+    closeBracket: Int,
+    lineEnd: Int,
+): ParsedMarkdownLink? {
     if (closeBracket <= openBracket + 1 || closeBracket + 1 >= lineEnd || raw[closeBracket + 1] != '(') {
         return null
     }
@@ -1072,6 +1140,10 @@ private fun tryParseMarkdownLink(raw: String, openBracket: Int, lineEnd: Int): P
     return null
 }
 
+/**
+ * Finds the closing 2-character delimiter on the same line while skipping over matched inline
+ * code spans (so `` **run `x**2` here** `` respects code-span precedence).
+ */
 private fun findClosingDelimiter(
     raw: String,
     startContent: Int,
@@ -1079,14 +1151,22 @@ private fun findClosingDelimiter(
     delimiter: String,
 ): Int {
     if (startContent >= lineEnd || raw[startContent].isWhitespace()) return -1
-    var search = startContent
-    while (search + delimiter.length <= lineEnd) {
-        val idx = raw.indexOf(delimiter, startIndex = search)
-        if (idx == -1 || idx + delimiter.length > lineEnd) return -1
-        if (idx > startContent && !raw[idx - 1].isWhitespace()) {
-            return idx
+    val d0 = delimiter[0]
+    val d1 = delimiter[1]
+    var i = startContent
+    while (i + 1 < lineEnd) {
+        val c = raw[i]
+        if (c == '`') {
+            val closeTick = indexOfCharBefore(raw, '`', start = i + 1, endExclusive = lineEnd)
+            if (closeTick > i + 1) {
+                i = closeTick + 1
+                continue
+            }
         }
-        search = idx + delimiter.length
+        if (c == d0 && raw[i + 1] == d1 && i > startContent && !raw[i - 1].isWhitespace()) {
+            return i
+        }
+        i++
     }
     return -1
 }
@@ -1095,7 +1175,15 @@ private fun findClosingSingleStar(raw: String, startContent: Int, lineEnd: Int):
     if (startContent >= lineEnd || raw[startContent].isWhitespace()) return -1
     var i = startContent
     while (i < lineEnd) {
-        if (raw[i] == '*') {
+        val c = raw[i]
+        if (c == '`') {
+            val closeTick = indexOfCharBefore(raw, '`', start = i + 1, endExclusive = lineEnd)
+            if (closeTick > i + 1) {
+                i = closeTick + 1
+                continue
+            }
+        }
+        if (c == '*') {
             val isDouble = (i + 1 < lineEnd && raw[i + 1] == '*') ||
                 (i > startContent && raw[i - 1] == '*')
             if (!isDouble && i > startContent && !raw[i - 1].isWhitespace()) {

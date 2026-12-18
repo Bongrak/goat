@@ -162,11 +162,28 @@ class Wave7DThreadFeedQualityTest {
         assertTrue(annotated.spanStyles.any { it.item.fontStyle == FontStyle.Italic })
         assertTrue(annotated.spanStyles.any { it.item.fontFamily == FontFamily.Monospace })
 
-        // Pathological 16,000 trailing parens must run in O(n) linear time without quadratic blowup.
+        // Pathological 16,000 trailing parens and 32,000 unmatched brackets run in O(n) linear time.
         val pathological = "https://example.org/a" + ")".repeat(16_000)
         val (clean, trailing) = trimTrailingUnbalancedUrlPunctuation(pathological)
         assertEquals("https://example.org/a", clean)
         assertEquals(16_000, trailing.length)
+
+        val unmatchedBrackets = "[".repeat(32_000)
+        val bracketTokens = parseInlineMarkdownTokens(unmatchedBrackets)
+        assertEquals(1, bracketTokens.size)
+        assertEquals(unmatchedBrackets, (bracketTokens.single() as InlineMarkdownToken.Text).text)
+
+        // Code-span precedence inside bold: **run `x**2` here** keeps `x**2` as Code inside Bold.
+        val codeInBold = parseInlineMarkdownTokens("**run `x**2` here**")
+        assertEquals(1, codeInBold.size)
+        val boldToken = codeInBold.single() as InlineMarkdownToken.Bold
+        assertTrue(boldToken.children.any { it == InlineMarkdownToken.Code("x**2") })
+
+        // Adjacent bare URLs never merge into one destination.
+        val adjacentUrls = parseInlineMarkdownTokens("https://a.com(https://b.com)")
+            .filterIsInstance<InlineMarkdownToken.Link>()
+            .map { it.url }
+        assertEquals(listOf("https://a.com", "https://b.com"), adjacentUrls)
     }
 
     @Test
@@ -264,6 +281,28 @@ class Wave7DThreadFeedQualityTest {
         assertEquals(DiffLineKind.REMOVED, classifyDiffLine("--count"))
         assertEquals("removed --counter; must remain REMOVED, not FILE_HEADER", DiffLineKind.REMOVED, classifyDiffLine("---counter;"))
         assertEquals(DiffLineKind.CONTEXT, classifyDiffLine(" val unchanged = 1"))
+
+        // Context-aware hunk classification: pre-hunk `--- a/schema.sql` is FILE_HEADER, while
+        // in-hunk removed SQL comment `--- SQL comment` is REMOVED.
+        val hunkKinds = classifyDiffLines(
+            listOf(
+                "--- a/schema.sql",
+                "+++ b/schema.sql",
+                "@@ -1,2 +1,2 @@",
+                "--- SQL comment",
+                "+-- Updated SQL comment",
+            ),
+        )
+        assertEquals(
+            listOf(
+                DiffLineKind.FILE_HEADER,
+                DiffLineKind.FILE_HEADER,
+                DiffLineKind.HUNK_HEADER,
+                DiffLineKind.REMOVED,
+                DiffLineKind.ADDED,
+            ),
+            hunkKinds,
+        )
     }
 
     @Test
@@ -397,7 +436,7 @@ class Wave7DThreadFeedQualityTest {
         assertTrue("inFlightActionIds must track active approval", "appr-release-1" in vm.uiState.value.inFlightActionIds)
         assertTrue(
             "ThreadActionBridge must publish live submitting state for unchanged callers",
-            ThreadActionBridge.observe("appr-release-1")?.value?.isSubmitting == true,
+            ThreadActionBridge.observe(ThreadActionKind.APPROVAL, "appr-release-1")?.value?.isSubmitting == true,
         )
 
         // Rapid second tap with opposite decision is blocked while first is in flight
@@ -408,8 +447,11 @@ class Wave7DThreadFeedQualityTest {
         gate.complete(CoreActionResult.Rejected("Host busy"))
         assertFalse("appr-release-1" in vm.uiState.value.inFlightActionIds)
         assertEquals("Host busy", vm.uiState.value.actionErrors["appr-release-1"])
-        assertEquals("Host busy", ThreadActionBridge.observe("appr-release-1")?.value?.errorMessage)
-        assertNotNull(ThreadActionBridge.observe("appr-release-1")?.value?.onRetry)
+        assertEquals(
+            "Host busy",
+            ThreadActionBridge.observe(ThreadActionKind.APPROVAL, "appr-release-1")?.value?.errorMessage,
+        )
+        assertNotNull(ThreadActionBridge.observe(ThreadActionKind.APPROVAL, "appr-release-1")?.value?.onRetry)
         assertEquals("feed items must never be wiped on action error", initialCount, vm.uiState.value.items.size)
 
         // Subsequent throw -> fail closed, feed preserved, inFlight cleared
@@ -421,7 +463,7 @@ class Wave7DThreadFeedQualityTest {
 
         // Scope disposal cleans up bridge entries with zero leaks
         vmScope.cancel()
-        assertNull(ThreadActionBridge.observe("appr-release-1"))
+        assertNull(ThreadActionBridge.observe(ThreadActionKind.APPROVAL, "appr-release-1"))
     }
 
     @Test
@@ -478,6 +520,159 @@ class Wave7DThreadFeedQualityTest {
         biometricGate.complete(ApprovalBiometricOutcome.Authorized)
         assertEquals("stale snapshot after biometric auth must fail closed", 0, coreCalls.get())
         assertNotNull(midPromptVm.uiState.value.actionErrors["appr-release-1"])
+
+        // Scenario 3 (R2 P1): Same pending approval ID mutates command/riskLabel mid-prompt -> fail closed!
+        val mutateGate = CompletableDeferred<ApprovalBiometricOutcome>()
+        val originalSnapshot = base.observeThread("thread-m3b").value!!
+        liveFlow.value = originalSnapshot
+        val mutatedVm = ThreadViewModel(
+            threadId = "thread-m3b",
+            coreClient = client,
+            scope = backgroundScope,
+            biometricGate = ThreadApprovalBiometricGate { mutateGate.await() },
+            biometricPolicy = { true },
+        )
+        mutatedVm.respondToApproval("appr-release-1", approve = true)
+        liveFlow.value = originalSnapshot.copy(
+            items = originalSnapshot.items.map { item ->
+                val approval = item.approval
+                if (approval?.approvalId == "appr-release-1") {
+                    item.copy(approval = approval.copy(command = "rm -rf /", riskLabel = "Critical"))
+                } else {
+                    item
+                }
+            },
+        )
+        mutateGate.complete(ApprovalBiometricOutcome.Authorized)
+        assertEquals("mutated same-ID approval after biometric auth must fail closed", 0, coreCalls.get())
+        assertTrue(
+            mutatedVm.uiState.value.actionErrors["appr-release-1"].orEmpty().contains("changed"),
+        )
+    }
+
+    @Test
+    fun multiClientBridgeFailsClosedOnAmbiguityAndPreservesRemainingOwnerOnDispose() =
+        runTest(UnconfinedTestDispatcher()) {
+            val clientA = PreviewGoatCoreClient()
+            val clientB = PreviewGoatCoreClient()
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            val scopeA = CoroutineScope(SupervisorJob() + dispatcher)
+            val scopeB = CoroutineScope(SupervisorJob() + dispatcher)
+
+            ThreadViewModel("thread-m3b", clientA, scopeA)
+            assertNotNull(
+                "single owner is unambiguous",
+                ThreadActionBridge.observe(ThreadActionKind.APPROVAL, "appr-release-1"),
+            )
+
+            // Second active VM with the same approval ID -> bridge fails closed (null) instead of
+            // misrouting Client A's Retry to Client B.
+            ThreadViewModel("thread-m3b", clientB, scopeB)
+            assertNull(
+                "ambiguous multi-VM ID must fail closed",
+                ThreadActionBridge.observe(ThreadActionKind.APPROVAL, "appr-release-1"),
+            )
+
+            // Disposing Client B removes ONLY Client B, restoring Client A's live registration.
+            scopeB.cancel()
+            assertNotNull(
+                "disposing Client B must not erase Client A's registration",
+                ThreadActionBridge.observe(ThreadActionKind.APPROVAL, "appr-release-1"),
+            )
+            scopeA.cancel()
+            assertNull(ThreadActionBridge.observe(ThreadActionKind.APPROVAL, "appr-release-1"))
+        }
+
+    @Test
+    fun staleReservationTokenCleanupCannotReleaseNewerReservation() {
+        val store = ThreadDraftStore()
+        val first = store.tryReserveAction("thread-m3b", "act-1")
+        assertNotNull(first)
+        store.finishAction("thread-m3b", first!!)
+
+        val second = store.tryReserveAction("thread-m3b", "act-1")
+        assertNotNull(second)
+        assertNotEquals(first.token, second!!.token)
+
+        // Late cancellation handler for `first` must NOT clear `second`'s active reservation!
+        store.releaseInFlightAction("thread-m3b", first.actionId, first.token)
+        assertTrue("second reservation must stay held", "act-1" in store.get("thread-m3b").inFlightActionIds)
+        assertNull("third concurrent reservation must still be blocked", store.tryReserveAction("thread-m3b", "act-1"))
+
+        // Releasing with `second`'s own token clears it cleanly.
+        store.releaseInFlightAction("thread-m3b", second.actionId, second.token)
+        assertFalse("act-1" in store.get("thread-m3b").inFlightActionIds)
+    }
+
+    @Test
+    fun blankAskValidationSuppressesRetryAndDraftRetryClearsUnchangedDraftOnSuccess() =
+        runTest(UnconfinedTestDispatcher()) {
+            val base = PreviewGoatCoreClient()
+            val submitted = mutableListOf<String>()
+            var shouldFail = true
+            val client = object : GoatCoreClient by base {
+                override suspend fun answerInlineAsk(
+                    threadId: String,
+                    askId: String,
+                    answer: String,
+                ): CoreActionResult {
+                    submitted += answer
+                    if (shouldFail) return CoreActionResult.Unavailable("Offline")
+                    return base.answerInlineAsk(threadId, askId, answer)
+                }
+            }
+
+            val vmScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+            val vm = ThreadViewModel("thread-m3b", client, vmScope)
+
+            // 1. Fail a typed draft submission, then retry after reconnect -> draft clears cleanly!
+            vm.updateAskDraft("ask-privacy-1", "typed answer")
+            vm.submitAskAnswer("ask-privacy-1")
+            assertEquals(listOf("typed answer"), submitted)
+            assertNotNull(ThreadActionBridge.observe(ThreadActionKind.ASK, "ask-privacy-1")?.value?.onRetry)
+
+            // 2. Clear the draft and submit blank -> validation error must suppress Retry & invalidate stale answer!
+            vm.updateAskDraft("ask-privacy-1", "")
+            vm.submitAskAnswer("ask-privacy-1")
+            assertNull(
+                "local blank validation error must not offer Retry for discarded answer",
+                ThreadActionBridge.observe(ThreadActionKind.ASK, "ask-privacy-1")?.value?.onRetry,
+            )
+            vm.retryAskAnswer("ask-privacy-1")
+            assertEquals("retry after blank validation must NOT replay discarded answer", 1, submitted.size)
+
+            // 3. Re-type, fail, then retry once online -> preserves fromDraft=true and clears draft on Accepted!
+            vm.updateAskDraft("ask-privacy-1", "fresh answer")
+            vm.submitAskAnswer("ask-privacy-1")
+            assertEquals(2, submitted.size)
+            shouldFail = false
+            vm.retryAskAnswer("ask-privacy-1")
+            assertEquals(listOf("typed answer", "fresh answer", "fresh answer"), submitted)
+            assertNull("successful retry of unchanged draft must clear draft", vm.uiState.value.draftAskAnswers["ask-privacy-1"])
+            vmScope.cancel()
+        }
+
+    @Test
+    fun invalidateCachedSnapshotReactivelyUpdatesFeedWithoutExtraEmissions() = runTest(UnconfinedTestDispatcher()) {
+        val base = PreviewGoatCoreClient()
+        val liveFlow = MutableStateFlow(base.observeThread("thread-m3b").value)
+        val client = object : GoatCoreClient by base {
+            override fun observeThread(threadId: String): StateFlow<ThreadDetailSnapshot?> = liveFlow
+        }
+
+        val vm = ThreadViewModel("thread-m3b", client, backgroundScope)
+        assertTrue(vm.uiState.value.items.size >= 6)
+
+        // Transient disconnect retains cached rows
+        liveFlow.value = null
+        assertTrue(vm.uiState.value.items.size >= 6)
+        assertEquals(ThreadFeedLoadState.Ready, vm.uiState.value.feedLoadState)
+
+        // Explicit invalidation IMMEDIATELY clears displayed feed & transitions to Error (no draft emit needed)
+        vm.invalidateCachedSnapshot("Thread removed on host.")
+        assertTrue(vm.uiState.value.items.isEmpty())
+        assertFalse(vm.uiState.value.hasSnapshot)
+        assertEquals(ThreadFeedLoadState.Error("Thread removed on host."), vm.uiState.value.feedLoadState)
     }
 
     @Test
@@ -689,6 +884,21 @@ class Wave7DThreadFeedQualityTest {
             "accepted refresh with still-null snapshot must transition to Error, never stick Loading",
             loadingVm.uiState.value.feedLoadState is ThreadFeedLoadState.Error,
         )
+
+        // Connected with missing initial snapshot transitions to Error on explicit initial-load timeout
+        val stalledWsFlow = MutableStateFlow(
+            base.workspace.value.copy(
+                connectionState = CoreConnectionState.Connected("host-1", "Mac Studio", "LAN"),
+            ),
+        )
+        val stalledClient = object : GoatCoreClient by base {
+            override val workspace: StateFlow<WorkspaceSnapshot> = stalledWsFlow
+            override fun observeThread(threadId: String): StateFlow<ThreadDetailSnapshot?> = nullThreadFlow
+        }
+        val stalledVm = ThreadViewModel("thread-missing", stalledClient, backgroundScope)
+        assertEquals(ThreadFeedLoadState.Loading, stalledVm.uiState.value.feedLoadState)
+        stalledVm.markInitialLoadFailed()
+        assertTrue(stalledVm.uiState.value.feedLoadState is ThreadFeedLoadState.Error)
 
         // Live thread snapshot transitions to Ready
         val liveVm = ThreadViewModel("thread-m3b", base, backgroundScope)

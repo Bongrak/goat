@@ -11,7 +11,7 @@ import si.goat.mobile.core.InlineApprovalPayload
 import si.goat.mobile.core.OutboxMessageItem
 import si.goat.mobile.core.SuggestionTrigger
 import si.goat.mobile.core.ThreadFeedItem
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface MarkdownBlock {
     data class Heading(val text: String, val level: Int = 2) : MarkdownBlock
@@ -65,11 +65,25 @@ internal fun approvalRequiresBiometric(approval: InlineApprovalPayload): Boolean
     return PROTECTED_APPROVAL_RISK_KEYWORDS.any { keyword -> keyword in normalized }
 }
 
+internal enum class ThreadActionKind {
+    APPROVAL,
+    ASK,
+}
+
+internal data class ThreadActionKey(
+    val kind: ThreadActionKind,
+    val actionId: String,
+)
+
 /**
- * Lifecycle-scoped bridge exposing live per-action submitting/error/retry state from an active
- * [ThreadViewModel] to [ThreadFeedRow] when callers such as the M3-INT-owned `ThreadDetailScreen`
- * do not yet pass explicit action-state arguments. Entries are bound to the ViewModel's scope and
- * removed automatically upon cancellation/disposal.
+ * Lifecycle-scoped, fail-closed bridge exposing live per-action submitting/error/retry state from
+ * an active [ThreadViewModel] to [ThreadFeedRow] when callers such as the M3-INT-owned
+ * `ThreadDetailScreen` do not yet pass explicit action-state arguments.
+ *
+ * Keyed by `(kind, actionId)` with per-owner entries:
+ * - Multiple concurrent ViewModels sharing the same `(kind, actionId)` fail closed (`observe`
+ *   returns `null`) rather than routing Retry to another client/ViewModel.
+ * - Disposing one ViewModel removes only its own entries, leaving other active ViewModels intact.
  */
 internal data class ThreadActionLiveState(
     val isSubmitting: Boolean = false,
@@ -83,18 +97,75 @@ internal class ThreadActionBridgeHandle(
 )
 
 internal object ThreadActionBridge {
-    private val active = ConcurrentHashMap<String, ThreadActionBridgeHandle>()
+    private val lock = Any()
+    private val active = HashMap<ThreadActionKey, MutableList<ThreadActionBridgeHandle>>()
 
-    fun register(actionId: String, ownerToken: Any, stateFlow: StateFlow<ThreadActionLiveState>) {
-        active[actionId] = ThreadActionBridgeHandle(ownerToken = ownerToken, stateFlow = stateFlow)
+    fun register(
+        kind: ThreadActionKind,
+        actionId: String,
+        ownerToken: Any,
+        stateFlow: StateFlow<ThreadActionLiveState>,
+    ) = synchronized(lock) {
+        val key = ThreadActionKey(kind, actionId)
+        val handles = active.getOrPut(key) { mutableListOf() }
+        val existingIndex = handles.indexOfFirst { it.ownerToken === ownerToken }
+        val handle = ThreadActionBridgeHandle(ownerToken = ownerToken, stateFlow = stateFlow)
+        if (existingIndex >= 0) {
+            handles[existingIndex] = handle
+        } else {
+            handles.add(handle)
+        }
     }
 
-    fun observe(actionId: String): StateFlow<ThreadActionLiveState>? = active[actionId]?.stateFlow
+    /**
+     * Returns the live state flow ONLY when exactly one active owner is registered for
+     * `(kind, actionId)`. Fails closed (`null`) if zero or multiple owners share the ID.
+     */
+    fun observe(kind: ThreadActionKind, actionId: String): StateFlow<ThreadActionLiveState>? =
+        synchronized(lock) {
+            val handles = active[ThreadActionKey(kind, actionId)] ?: return@synchronized null
+            if (handles.size == 1) handles[0].stateFlow else null
+        }
 
-    fun unregisterAll(ownerToken: Any) {
-        active.entries.removeIf { it.value.ownerToken === ownerToken }
+    fun unregisterKeys(ownerToken: Any, keepKeys: Set<ThreadActionKey>) = synchronized(lock) {
+        val iterator = active.entries.iterator()
+        while (iterator.hasNext()) {
+            val (key, handles) = iterator.next()
+            if (key !in keepKeys) {
+                handles.removeAll { it.ownerToken === ownerToken }
+                if (handles.isEmpty()) iterator.remove()
+            }
+        }
+    }
+
+    fun unregisterAll(ownerToken: Any) = synchronized(lock) {
+        val iterator = active.entries.iterator()
+        while (iterator.hasNext()) {
+            val (_, handles) = iterator.next()
+            handles.removeAll { it.ownerToken === ownerToken }
+            if (handles.isEmpty()) iterator.remove()
+        }
     }
 }
+
+internal data class ThreadActionReservation(
+    val actionId: String,
+    val token: Long,
+)
+
+data class PendingAskRetry(
+    val answer: String,
+    val fromDraft: Boolean,
+    val draftRevision: Long,
+)
+
+internal data class ThreadAskSubmissionReservation(
+    val askId: String,
+    val token: Long,
+    val answer: String,
+    val fromDraft: Boolean,
+    val draftRevision: Long,
+)
 
 data class ActiveTriggerQuery(
     val trigger: SuggestionTrigger,
@@ -107,22 +178,26 @@ data class ThreadDraftEntry(
     val attachments: List<ComposerAttachment> = emptyList(),
     val draftRevision: Long = 0L,
     val isSending: Boolean = false,
+    val sendReservationToken: Long = 0L,
     val nextAttachmentSeq: Int = 1,
     val expandedToolCallIds: Set<String> = emptySet(),
     val draftAskAnswers: Map<String, String> = emptyMap(),
     val draftAskRevisions: Map<String, Long> = emptyMap(),
-    val inFlightActionIds: Set<String> = emptySet(),
+    val inFlightActionTokens: Map<String, Long> = emptyMap(),
     val actionErrors: Map<String, String> = emptyMap(),
     val lastApprovalDecisions: Map<String, Boolean> = emptyMap(),
-    val lastAskSubmissions: Map<String, String> = emptyMap(),
+    val lastAskSubmissions: Map<String, PendingAskRetry> = emptyMap(),
 ) {
+    val inFlightActionIds: Set<String>
+        get() = inFlightActionTokens.keys
+
     val isIdleAndEmpty: Boolean
         get() = !isSending &&
             draftText.isEmpty() &&
             attachments.isEmpty() &&
             expandedToolCallIds.isEmpty() &&
             draftAskAnswers.isEmpty() &&
-            inFlightActionIds.isEmpty() &&
+            inFlightActionTokens.isEmpty() &&
             actionErrors.isEmpty() &&
             lastApprovalDecisions.isEmpty() &&
             lastAskSubmissions.isEmpty()
@@ -132,28 +207,20 @@ data class ThreadSendReservation(
     val revision: Long,
     val draftText: String,
     val attachments: List<ComposerAttachment>,
-)
-
-internal data class ThreadAskSubmissionReservation(
-    val answer: String,
-    val fromDraft: Boolean,
-    val draftRevision: Long,
+    val token: Long = 0L,
 )
 
 /**
  * Shared per-thread draft & in-flight action/send coordinator backed by a bounded LRU map.
  *
- * Keeping [ThreadDraftEntry.draftRevision], [ThreadDraftEntry.isSending],
- * [ThreadDraftEntry.inFlightActionIds], [ThreadDraftEntry.draftAskRevisions], and
- * [ThreadDraftEntry.nextAttachmentSeq] here ensures:
- * - A suspended send or inline approval/ask cannot be duplicated across A -> B -> A switches.
- * - Late acknowledgements only clear the exact revision they submitted.
- * - Restored attachments never suffer ID collisions.
+ * Every reservation carries a unique monotonic token so cancellation cleanup and completion
+ * handlers are strictly idempotent and can never release a newer reservation.
  */
 class ThreadDraftStore(
     private val maxEntries: Int = 32,
 ) {
     private val lock = Any()
+    private val nextReservationToken = AtomicLong(0L)
     private val flows = LinkedHashMap<String, MutableStateFlow<ThreadDraftEntry>>(16, 0.75f, true)
 
     fun observe(threadId: String): StateFlow<ThreadDraftEntry> = synchronized(lock) {
@@ -183,12 +250,14 @@ class ThreadDraftStore(
         val flow = getOrCreateLocked(threadId)
         val current = flow.value
         if (current.isSending) return null
+        val token = nextReservationToken.incrementAndGet()
         val reservation = ThreadSendReservation(
             revision = current.draftRevision,
             draftText = current.draftText,
             attachments = current.attachments,
+            token = token,
         )
-        flow.value = current.copy(isSending = true)
+        flow.value = current.copy(isSending = true, sendReservationToken = token)
         reservation
     }
 
@@ -199,6 +268,10 @@ class ThreadDraftStore(
     ) = synchronized(lock) {
         val flow = getOrCreateLocked(threadId)
         val current = flow.value
+        if (!current.isSending) return@synchronized
+        if (reservation.token != 0L && current.sendReservationToken != reservation.token) {
+            return@synchronized
+        }
         val shouldClear = clearDraftIfUnchanged && current.draftRevision == reservation.revision
         flow.value = if (shouldClear) {
             current.copy(
@@ -206,22 +279,42 @@ class ThreadDraftStore(
                 attachments = emptyList(),
                 draftRevision = current.draftRevision + 1L,
                 isSending = false,
+                sendReservationToken = 0L,
             )
         } else {
-            current.copy(isSending = false)
+            current.copy(isSending = false, sendReservationToken = 0L)
         }
         pruneLocked(keepThreadId = threadId)
     }
 
-    fun tryReserveAction(threadId: String, actionId: String): Boolean = synchronized(lock) {
+    internal fun tryReserveAction(threadId: String, actionId: String): ThreadActionReservation? =
+        synchronized(lock) {
+            val flow = getOrCreateLocked(threadId)
+            val current = flow.value
+            if (actionId in current.inFlightActionTokens) return null
+            val token = nextReservationToken.incrementAndGet()
+            flow.value = current.copy(
+                inFlightActionTokens = current.inFlightActionTokens + (actionId to token),
+                actionErrors = current.actionErrors - actionId,
+            )
+            ThreadActionReservation(actionId = actionId, token = token)
+        }
+
+    internal fun tryReserveApproval(
+        threadId: String,
+        approvalId: String,
+        approve: Boolean,
+    ): ThreadActionReservation? = synchronized(lock) {
         val flow = getOrCreateLocked(threadId)
         val current = flow.value
-        if (actionId in current.inFlightActionIds) return false
+        if (approvalId in current.inFlightActionTokens) return null
+        val token = nextReservationToken.incrementAndGet()
         flow.value = current.copy(
-            inFlightActionIds = current.inFlightActionIds + actionId,
-            actionErrors = current.actionErrors - actionId,
+            inFlightActionTokens = current.inFlightActionTokens + (approvalId to token),
+            actionErrors = current.actionErrors - approvalId,
+            lastApprovalDecisions = current.lastApprovalDecisions + (approvalId to approve),
         )
-        true
+        ThreadActionReservation(actionId = approvalId, token = token)
     }
 
     internal fun tryReserveAskSubmission(
@@ -231,17 +324,26 @@ class ThreadDraftStore(
     ): ThreadAskSubmissionReservation? = synchronized(lock) {
         val flow = getOrCreateLocked(threadId)
         val current = flow.value
-        if (askId in current.inFlightActionIds) return null
+        if (askId in current.inFlightActionTokens) return null
         val fromDraft = explicitAnswer == null
         val answer = (explicitAnswer ?: current.draftAskAnswers[askId].orEmpty()).trim()
         if (answer.isEmpty()) return null
         val revision = current.draftAskRevisions[askId] ?: 0L
+        val token = nextReservationToken.incrementAndGet()
         flow.value = current.copy(
-            inFlightActionIds = current.inFlightActionIds + askId,
+            inFlightActionTokens = current.inFlightActionTokens + (askId to token),
             actionErrors = current.actionErrors - askId,
-            lastAskSubmissions = current.lastAskSubmissions + (askId to answer),
+            lastAskSubmissions = current.lastAskSubmissions + (
+                askId to PendingAskRetry(
+                    answer = answer,
+                    fromDraft = fromDraft,
+                    draftRevision = revision,
+                )
+            ),
         )
         ThreadAskSubmissionReservation(
+            askId = askId,
+            token = token,
             answer = answer,
             fromDraft = fromDraft,
             draftRevision = revision,
@@ -250,24 +352,32 @@ class ThreadDraftStore(
 
     internal fun finishAskSubmission(
         threadId: String,
-        askId: String,
         reservation: ThreadAskSubmissionReservation,
         accepted: Boolean,
         errorMessage: String? = null,
     ) = synchronized(lock) {
         val flow = getOrCreateLocked(threadId)
         val current = flow.value
-        val currentRevision = current.draftAskRevisions[askId] ?: 0L
+        if (current.inFlightActionTokens[reservation.askId] != reservation.token) return@synchronized
+        val currentRevision = current.draftAskRevisions[reservation.askId] ?: 0L
         val shouldClearDraft = accepted && reservation.fromDraft && currentRevision == reservation.draftRevision
-        val nextDrafts = if (shouldClearDraft) current.draftAskAnswers - askId else current.draftAskAnswers
-        val nextLastSubmissions = if (accepted) current.lastAskSubmissions - askId else current.lastAskSubmissions
-        val nextErrors = if (errorMessage != null) {
-            current.actionErrors + (askId to errorMessage)
+        val nextDrafts = if (shouldClearDraft) {
+            current.draftAskAnswers - reservation.askId
         } else {
-            current.actionErrors - askId
+            current.draftAskAnswers
+        }
+        val nextLastSubmissions = if (accepted) {
+            current.lastAskSubmissions - reservation.askId
+        } else {
+            current.lastAskSubmissions
+        }
+        val nextErrors = if (errorMessage != null) {
+            current.actionErrors + (reservation.askId to errorMessage)
+        } else {
+            current.actionErrors - reservation.askId
         }
         flow.value = current.copy(
-            inFlightActionIds = current.inFlightActionIds - askId,
+            inFlightActionTokens = current.inFlightActionTokens - reservation.askId,
             draftAskAnswers = nextDrafts,
             lastAskSubmissions = nextLastSubmissions,
             actionErrors = nextErrors,
@@ -275,31 +385,48 @@ class ThreadDraftStore(
         pruneLocked(keepThreadId = threadId)
     }
 
-    fun finishAction(
+    internal fun finishAction(
         threadId: String,
-        actionId: String,
+        reservation: ThreadActionReservation,
         errorMessage: String? = null,
+        clearLastApprovalDecision: Boolean = false,
     ) = synchronized(lock) {
         val flow = getOrCreateLocked(threadId)
         val current = flow.value
+        if (current.inFlightActionTokens[reservation.actionId] != reservation.token) return@synchronized
         val nextErrors = if (errorMessage != null) {
-            current.actionErrors + (actionId to errorMessage)
+            current.actionErrors + (reservation.actionId to errorMessage)
         } else {
-            current.actionErrors - actionId
+            current.actionErrors - reservation.actionId
+        }
+        val nextLastApprovals = if (clearLastApprovalDecision) {
+            current.lastApprovalDecisions - reservation.actionId
+        } else {
+            current.lastApprovalDecisions
         }
         flow.value = current.copy(
-            inFlightActionIds = current.inFlightActionIds - actionId,
+            inFlightActionTokens = current.inFlightActionTokens - reservation.actionId,
             actionErrors = nextErrors,
+            lastApprovalDecisions = nextLastApprovals,
         )
         pruneLocked(keepThreadId = threadId)
     }
 
-    /** Releases an in-flight action slot without altering recorded [actionErrors] (e.g., on cancellation). */
-    fun releaseInFlightAction(threadId: String, actionId: String) = synchronized(lock) {
+    /**
+     * Ownership-checked cancellation cleanup: releases ONLY the exact reservation identified by
+     * `(actionId, token)` so a stale completion callback can never free a newer reservation.
+     */
+    internal fun releaseInFlightAction(
+        threadId: String,
+        actionId: String,
+        token: Long,
+    ) = synchronized(lock) {
         val flow = getOrCreateLocked(threadId)
         val current = flow.value
-        if (actionId in current.inFlightActionIds) {
-            flow.value = current.copy(inFlightActionIds = current.inFlightActionIds - actionId)
+        if (current.inFlightActionTokens[actionId] == token) {
+            flow.value = current.copy(
+                inFlightActionTokens = current.inFlightActionTokens - actionId,
+            )
             pruneLocked(keepThreadId = threadId)
         }
     }
@@ -339,7 +466,7 @@ class ThreadDraftStore(
             val entry = flow.value
             if (id != keepThreadId &&
                 !entry.isSending &&
-                entry.inFlightActionIds.isEmpty() &&
+                entry.inFlightActionTokens.isEmpty() &&
                 flow.subscriptionCount.value == 0
             ) {
                 iterator.remove()

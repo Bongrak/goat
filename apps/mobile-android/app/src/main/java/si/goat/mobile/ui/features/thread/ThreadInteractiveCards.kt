@@ -112,16 +112,30 @@ private fun isUnifiedDiffFileHeader(line: String): Boolean =
         line.startsWith("index ")
 
 /**
- * Classifies unified diff lines so `+++`/`---` file headers are never misclassified as content
- * addition or deletion lines, while added `++counter;` (`+++counter;`) and removed `--counter;`
- * (`---counter;`) content lines stay classified accurately (Audit-N2 P0-6).
+ * Classifies unified diff lines so `+++`/`---` file headers outside a hunk are never misclassified
+ * as content additions/deletions, while in-hunk lines like `--- SQL comment`, `+++counter;`, and
+ * `---counter;` stay classified accurately as content lines (Audit-N2 P0-6).
  */
-internal fun classifyDiffLine(line: String): DiffLineKind = when {
-    isUnifiedDiffFileHeader(line) -> DiffLineKind.FILE_HEADER
+internal fun classifyDiffLine(line: String, inHunk: Boolean = false): DiffLineKind = when {
+    line.startsWith("diff --git ") || line.startsWith("index ") -> DiffLineKind.FILE_HEADER
+    !inHunk && isUnifiedDiffFileHeader(line) -> DiffLineKind.FILE_HEADER
     line.startsWith("@@") -> DiffLineKind.HUNK_HEADER
     line.startsWith("+") -> DiffLineKind.ADDED
     line.startsWith("-") -> DiffLineKind.REMOVED
     else -> DiffLineKind.CONTEXT
+}
+
+internal fun classifyDiffLines(lines: List<String>): List<DiffLineKind> {
+    var inHunk = false
+    return lines.map { line ->
+        val kind = classifyDiffLine(line, inHunk = inHunk)
+        when (kind) {
+            DiffLineKind.HUNK_HEADER -> inHunk = true
+            DiffLineKind.FILE_HEADER -> inHunk = false
+            else -> Unit
+        }
+        kind
+    }
 }
 
 internal fun diffLineVisualStyle(
@@ -362,9 +376,9 @@ internal fun DiffPreviewCard(diff: DiffPayload) {
                             .width(IntrinsicSize.Max),
                         verticalArrangement = Arrangement.spacedBy(1.dp),
                     ) {
-                        diff.hunkLines.forEach { line ->
-                            val kind = classifyDiffLine(line)
-                            val style = diffLineVisualStyle(kind, colors)
+                        val lineKinds = classifyDiffLines(diff.hunkLines)
+                        diff.hunkLines.forEachIndexed { index, line ->
+                            val style = diffLineVisualStyle(lineKinds[index], colors)
                             Text(
                                 text = line,
                                 style = if (style.isBold) {
