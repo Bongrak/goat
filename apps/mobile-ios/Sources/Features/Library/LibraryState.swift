@@ -46,3 +46,12 @@ public enum LibraryPullRequestDiffResolution: Sendable, Equatable {
     case linkedThread(threadID: String, initialFilePath: String?)
     case unavailable(message: String, externalURL: URL?)
 }
+
+/// Exact RN `LibraryTabScreen` 3-way segmented control (`Files | Memory | Artifacts`).
+public enum LibrarySegment: String, CaseIterable, Identifiable, Sendable {
+    case files = "Files"
+    case memory = "Memory"
+    case artifacts = "Artifacts"
+
+    public var id: String { rawValue }
+}

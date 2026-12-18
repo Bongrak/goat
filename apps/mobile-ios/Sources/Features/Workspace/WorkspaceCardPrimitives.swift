@@ -1,5 +1,155 @@
 import SwiftUI
 
+/// RN Recessed Precision derived surface colors that complement `GoatColorPalette`
+/// without mutating read-only `GoatTokens.swift`.
+public enum RNWorkspaceSurfaces {
+    /// Returns true when the resolved palette is dark mode.
+    public static func isDark(_ palette: GoatColorPalette) -> Bool {
+        palette.screen.relativeLuminance < 0.5
+    }
+
+    /// Exact RN `threadSelected` fill (`#FFFFFF` Light / `#2C3038` Dark) for the Muse dock active tab pill.
+    public static func threadSelected(for palette: GoatColorPalette) -> Color {
+        isDark(palette)
+            ? GoatHexColor(hex: 0x2C3038).color
+            : GoatHexColor(hex: 0xFFFFFF).color
+    }
+
+    /// Exact RN `cardAlt` (`surfaceRaised`, `#FDFDFE` Light / `#2B2E35` Dark) for Inbox decision & approval cards.
+    public static func cardAlt(for palette: GoatColorPalette) -> Color {
+        isDark(palette)
+            ? GoatHexColor(hex: 0x2B2E35).color
+            : GoatHexColor(hex: 0xFDFDFE).color
+    }
+
+    /// Exact RN `borderSubtle` (`70%` opacity hairline) for flat row and inset group separators.
+    public static func borderSubtle(for palette: GoatColorPalette) -> Color {
+        palette.border.color.opacity(0.7)
+    }
+}
+
+/// Exact RN `Chip.tsx` pill (`minHeight: 32`, `px: 12`, `py: 6`, `cornerRadius: 16`, `1px` border).
+struct RNCompactChip<Leading: View>: View {
+    @Environment(\.goatPalette) private var palette
+    let label: String
+    let isSelected: Bool
+    let trailingSymbol: String?
+    let isDisabled: Bool
+    @ViewBuilder let leading: () -> Leading
+
+    init(
+        label: String,
+        isSelected: Bool = false,
+        trailingSymbol: String? = nil,
+        isDisabled: Bool = false,
+        @ViewBuilder leading: @escaping () -> Leading = { EmptyView() }
+    ) {
+        self.label = label
+        self.isSelected = isSelected
+        self.trailingSymbol = trailingSymbol
+        self.isDisabled = isDisabled
+        self.leading = leading
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            leading()
+            Text(label)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(isSelected ? palette.primaryForeground.color : palette.foreground.color)
+                .lineLimit(1)
+            if let trailingSymbol {
+                Image(systemName: trailingSymbol)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isSelected ? palette.primaryForeground.color : palette.iconMuted.color)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .frame(minHeight: 32)
+        .background(isSelected ? palette.primary.color : palette.card.color)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    isSelected ? Color.clear : palette.border.color,
+                    lineWidth: GoatTokens.Layout.borderWidth
+                )
+        )
+        .opacity(isDisabled ? 0.45 : 1.0)
+        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Exact RN iOS inset-grouped `ListSection` (`cornerRadius: 24`, `groupedCard`, `1px` outer border).
+struct RNInsetListSection<Content: View, Trailing: View>: View {
+    @Environment(\.goatPalette) private var palette
+    let title: String?
+    let footer: String?
+    @ViewBuilder let trailing: () -> Trailing
+    @ViewBuilder let content: () -> Content
+
+    init(
+        title: String? = nil,
+        footer: String? = nil,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.footer = footer
+        self.trailing = trailing
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                HStack(alignment: .center, spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    trailing()
+                }
+                .padding(.horizontal, 8)
+            }
+
+            VStack(spacing: 0) {
+                content()
+            }
+            .background(palette.groupedCard.color)
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+            )
+
+            if let footer {
+                Text(footer)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .padding(.horizontal, 12)
+            }
+        }
+    }
+}
+
+extension View {
+    /// Exact RN `20pt` rounded `cardAlt` container for Inbox approval & durable decision cards.
+    func rnInboxCardStyle(_ palette: GoatColorPalette, radius: CGFloat = 20) -> some View {
+        self
+            .background(RNWorkspaceSurfaces.cardAlt(for: palette))
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+            )
+    }
+}
+
 /// Borderless recessed capsule action button for secondary actions inside `.goatCardStyle` cards (`PHIL-01`, `INV-03`).
 /// Eliminates nested pill borders inside bordered cards while preserving the `44pt` touch floor.
 struct GoatCardActionButton: View {
@@ -114,7 +264,7 @@ struct GoatFlatChoiceRow: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
-                        .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                        .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(palette.foreground.color)
                     if let subtitle {
                         Text(subtitle)
@@ -174,7 +324,7 @@ struct GoatCardRouteBadge: View {
         .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(palette.groupedCard.color)
+        .background(palette.card.color)
         .clipShape(Capsule())
         .layoutPriority(1)
     }

@@ -34,6 +34,10 @@ public final class WorkspaceViewModel {
     public var selectedThreadID: String?
     public var selectedThreadMachineID: String?
     public var pendingThreadsFilterScope: ThreadsFilterScope?
+    public var pendingBotsComposeNonce: UInt64 = 0
+    public var pendingThreadsComposeNonce: UInt64 = 0
+    public private(set) var hasPendingBotsComposeRequest: Bool = false
+    public private(set) var hasPendingThreadsComposeRequest: Bool = false
     public private(set) var activePairingViewModel: PairingViewModel?
     public var isMachinePickerPresented: Bool = false
     public var appearancePreference: AppearancePreference = .system
@@ -358,6 +362,41 @@ public final class WorkspaceViewModel {
     public func openArchivedThreads() {
         pendingThreadsFilterScope = .archived
         selectedTab = .threads
+    }
+
+    /// Dispatches the signature Muse Dock Row 1 composer pill action for the active tab (`Message GOAT` / `New thread`).
+    public func triggerMuseComposerAction() {
+        switch selectedTab {
+        case .bots:
+            hasPendingBotsComposeRequest = true
+            pendingBotsComposeNonce &+= 1
+        case .threads:
+            hasPendingThreadsComposeRequest = true
+            pendingThreadsComposeNonce &+= 1
+        case .inbox, .library:
+            break
+        }
+    }
+
+    /// Triggers New Thread compose from iPad split-view chrome (sidebar / empty detail), switching to Threads if needed.
+    public func triggerNewThreadFromSplitView() {
+        selectedTab = .threads
+        hasPendingThreadsComposeRequest = true
+        pendingThreadsComposeNonce &+= 1
+    }
+
+    /// Consumes a pending Bots compose request exactly once so remounting the tab never replays it.
+    public func consumePendingBotsComposeRequest() -> Bool {
+        guard hasPendingBotsComposeRequest else { return false }
+        hasPendingBotsComposeRequest = false
+        return true
+    }
+
+    /// Consumes a pending Threads compose request exactly once so remounting the tab never replays it.
+    public func consumePendingThreadsComposeRequest() -> Bool {
+        guard hasPendingThreadsComposeRequest else { return false }
+        hasPendingThreadsComposeRequest = false
+        return true
     }
 
     public func presentPairing() {

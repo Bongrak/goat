@@ -2,14 +2,16 @@ import Foundation
 import Observation
 
 /// Presentation ViewModel for the Threads tab supporting FTS-ready search, project-grouped vs flat mode,
-/// machine/status/`OwnedAgentsOnly` filters, pin/archive/unarchive reverse states, and keyset pagination.
+/// machine/project/status/`OwnedAgentsOnly` filters, pin/archive/unarchive reverse states, and keyset pagination.
 @Observable
 @MainActor
 public final class ThreadsViewModel {
     public var searchQuery: String = ""
+    public var isSearchPresented: Bool = false
     public var filterScope: ThreadsFilterScope = .all
     public var layoutMode: ThreadsLayoutMode = .grouped
     public var selectedMachineID: String?
+    public var selectedProjectName: String?
     public var ownedAgentsOnly: Bool = false
 
     public private(set) var pagedItems: [ThreadSummary] = []
@@ -28,6 +30,24 @@ public final class ThreadsViewModel {
 
     public init() {}
 
+    public var hasActiveFilters: Bool {
+        selectedMachineID != nil
+            || selectedProjectName != nil
+            || filterScope != .all
+            || ownedAgentsOnly
+    }
+
+    public func toggleSearch() {
+        if isSearchPresented {
+            isSearchPresented = false
+            if !searchQuery.isEmpty {
+                searchQuery = ""
+            }
+        } else {
+            isSearchPresented = true
+        }
+    }
+
     public var activeSearchQuery: ThreadSearchQuery {
         let runStates: Set<ThreadRunState>? = (filterScope == .active) ? [.running, .needsApproval] : nil
         return ThreadSearchQuery(
@@ -42,6 +62,17 @@ public final class ThreadsViewModel {
         )
     }
 
+    public func availableProjects(from threads: [ThreadSummary]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for thread in threads where !thread.projectName.isEmpty {
+            if seen.insert(thread.projectName).inserted {
+                result.append(thread.projectName)
+            }
+        }
+        return result
+    }
+
     public func resolvedThreads(from snapshotThreads: [ThreadSummary]) -> [ThreadSummary] {
         let base = hasSyncedRemoteSearch ? pagedItems : snapshotThreads
         return filteredThreads(from: base)
@@ -53,6 +84,9 @@ public final class ThreadsViewModel {
                 return false
             }
             if let selectedMachineID, !selectedMachineID.isEmpty, thread.machineID != selectedMachineID {
+                return false
+            }
+            if let selectedProjectName, !selectedProjectName.isEmpty, thread.projectName != selectedProjectName {
                 return false
             }
             switch filterScope {
@@ -243,6 +277,7 @@ public final class ThreadsViewModel {
         searchQuery = ""
         filterScope = .all
         selectedMachineID = nil
+        selectedProjectName = nil
         ownedAgentsOnly = false
     }
 
