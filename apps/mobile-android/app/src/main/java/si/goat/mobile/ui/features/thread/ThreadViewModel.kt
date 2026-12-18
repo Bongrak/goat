@@ -15,12 +15,15 @@ import si.goat.mobile.core.ComposerSelection
 import si.goat.mobile.core.ComposerSuggestion
 import si.goat.mobile.core.CoreActionResult
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.core.InlineApprovalPayload
 
 class ThreadViewModel(
     private val threadId: String,
     private val coreClient: GoatCoreClient,
     private val scope: CoroutineScope,
     draftStore: ThreadDraftStore? = null,
+    private val biometricGate: ThreadApprovalBiometricGate = FailClosedThreadApprovalBiometricGate(),
+    private val biometricPolicy: (InlineApprovalPayload) -> Boolean = ::approvalRequiresBiometric,
 ) {
     private val store: ThreadDraftStore = draftStore ?: ThreadDraftStore()
 
@@ -28,6 +31,8 @@ class ThreadViewModel(
         val showModelPickerSheet: Boolean = false,
         val showAttachPickerSheet: Boolean = false,
         val feedbackMessage: String? = null,
+        val isRetryingLoad: Boolean = false,
+        val loadErrorMessage: String? = null,
     )
 
     private val chrome = MutableStateFlow(EphemeralChromeState())
@@ -44,6 +49,12 @@ class ThreadViewModel(
             suggestions = snapshot?.suggestions.orEmpty(),
             activeTrigger = trigger,
         )
+        val feedLoadState = when {
+            snapshot != null -> ThreadFeedLoadState.Ready
+            chromeState.isRetryingLoad -> ThreadFeedLoadState.Loading
+            chromeState.loadErrorMessage != null -> ThreadFeedLoadState.Error(chromeState.loadErrorMessage)
+            else -> ThreadFeedLoadState.Loading
+        }
         ThreadUiState(
             threadId = threadId,
             title = snapshot?.title ?: "Thread",
@@ -67,6 +78,9 @@ class ThreadViewModel(
             showAttachPickerSheet = chromeState.showAttachPickerSheet,
             feedbackMessage = chromeState.feedbackMessage,
             hasSnapshot = snapshot != null,
+            inFlightActionIds = draft.inFlightActionIds,
+            actionErrors = draft.actionErrors,
+            feedLoadState = feedLoadState,
         )
     }.stateIn(
         scope = scope,
@@ -80,6 +94,9 @@ class ThreadViewModel(
                 attachments = initialDraft.attachments,
                 expandedToolCallIds = initialDraft.expandedToolCallIds,
                 draftAskAnswers = initialDraft.draftAskAnswers,
+                inFlightActionIds = initialDraft.inFlightActionIds,
+                actionErrors = initialDraft.actionErrors,
+                feedLoadState = ThreadFeedLoadState.Loading,
             )
         },
     )
@@ -176,33 +193,216 @@ class ThreadViewModel(
 
     fun updateAskDraft(askId: String, text: String) {
         store.mutate(threadId) { current ->
-            current.copy(draftAskAnswers = current.draftAskAnswers + (askId to text))
+            current.copy(
+                draftAskAnswers = current.draftAskAnswers + (askId to text),
+                actionErrors = current.actionErrors - askId,
+            )
         }
     }
 
+    /**
+     * Submits an inline approval decision with:
+     * - Atomic [ThreadUiState.inFlightActionIds] double-submit protection.
+     * - Fail-closed biometric gate for protected approvals when approving (`approve == true`).
+     * - Fail-closed error preservation (never clears or resets loaded feed items).
+     */
     fun respondToApproval(approvalId: String, approve: Boolean) {
-        launchGuarded("Could not submit approval decision.") {
-            handleActionResult(coreClient.respondToInlineApproval(threadId, approvalId, approve))
+        if (!store.tryReserveAction(threadId, approvalId)) return
+        store.mutate(threadId) { current ->
+            current.copy(lastApprovalDecisions = current.lastApprovalDecisions + (approvalId to approve))
+        }
+        val approval = uiState.value.items.firstOrNull { it.approval?.approvalId == approvalId }?.approval
+        chrome.update { it.copy(feedbackMessage = null) }
+
+        scope.launch {
+            var actionError: String? = null
+            try {
+                if (approve && approval != null && biometricPolicy(approval)) {
+                    val outcome = try {
+                        biometricGate.authorize(approval)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        val category = error::class.simpleName ?: "BiometricError"
+                        ApprovalBiometricOutcome.Unavailable("Could not verify biometrics ($category).")
+                    }
+                    when (outcome) {
+                        ApprovalBiometricOutcome.Authorized -> Unit
+                        ApprovalBiometricOutcome.Cancelled -> {
+                            actionError = "Biometric verification cancelled; approval unchanged."
+                            chrome.update { it.copy(feedbackMessage = actionError) }
+                            return@launch
+                        }
+                        is ApprovalBiometricOutcome.Denied -> {
+                            actionError = "Biometric verification denied: ${outcome.reason}"
+                            chrome.update { it.copy(feedbackMessage = actionError) }
+                            return@launch
+                        }
+                        is ApprovalBiometricOutcome.Unavailable -> {
+                            actionError = outcome.reason
+                            chrome.update { it.copy(feedbackMessage = actionError) }
+                            return@launch
+                        }
+                    }
+                }
+
+                when (val result = coreClient.respondToInlineApproval(threadId, approvalId, approve)) {
+                    CoreActionResult.Accepted -> {
+                        store.mutate(threadId) { current ->
+                            current.copy(lastApprovalDecisions = current.lastApprovalDecisions - approvalId)
+                        }
+                        chrome.update { it.copy(feedbackMessage = null) }
+                    }
+                    is CoreActionResult.QueuedOffline -> {
+                        store.mutate(threadId) { current ->
+                            current.copy(lastApprovalDecisions = current.lastApprovalDecisions - approvalId)
+                        }
+                        chrome.update { it.copy(feedbackMessage = result.message) }
+                    }
+                    is CoreActionResult.Unavailable -> {
+                        actionError = result.reason
+                        chrome.update { it.copy(feedbackMessage = result.reason) }
+                    }
+                    is CoreActionResult.Rejected -> {
+                        actionError = result.message
+                        chrome.update { it.copy(feedbackMessage = result.message) }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val category = error::class.simpleName ?: "ActionError"
+                actionError = "Could not submit approval decision ($category)."
+                chrome.update { it.copy(feedbackMessage = actionError) }
+            } finally {
+                store.finishAction(
+                    threadId = threadId,
+                    actionId = approvalId,
+                    errorMessage = actionError,
+                )
+            }
         }
     }
 
+    /**
+     * Submits an inline ask response with atomic [ThreadUiState.inFlightActionIds] double-submit
+     * protection while preserving both the user's draft answer and loaded feed on failure.
+     */
     fun submitAskAnswer(askId: String, explicitAnswer: String? = null) {
         val answer = (explicitAnswer ?: store.get(threadId).draftAskAnswers[askId].orEmpty()).trim()
         if (answer.isEmpty()) {
-            chrome.update { it.copy(feedbackMessage = "Select or type an answer first.") }
+            val message = "Select or type an answer first."
+            store.setActionError(threadId, askId, message)
+            chrome.update { it.copy(feedbackMessage = message) }
             return
         }
-        launchGuarded("Could not submit answer.") {
-            val result = coreClient.answerInlineAsk(threadId, askId, answer)
-            if (result is CoreActionResult.Accepted) {
-                store.mutate(threadId) { current ->
-                    current.copy(draftAskAnswers = current.draftAskAnswers - askId)
+        if (!store.tryReserveAction(threadId, askId)) return
+        store.mutate(threadId) { current ->
+            current.copy(lastAskSubmissions = current.lastAskSubmissions + (askId to answer))
+        }
+        chrome.update { it.copy(feedbackMessage = null) }
+
+        scope.launch {
+            var actionError: String? = null
+            try {
+                when (val result = coreClient.answerInlineAsk(threadId, askId, answer)) {
+                    CoreActionResult.Accepted -> {
+                        store.mutate(threadId) { current ->
+                            current.copy(
+                                draftAskAnswers = current.draftAskAnswers - askId,
+                                lastAskSubmissions = current.lastAskSubmissions - askId,
+                            )
+                        }
+                        chrome.update { it.copy(feedbackMessage = null) }
+                    }
+                    is CoreActionResult.QueuedOffline -> {
+                        store.mutate(threadId) { current ->
+                            current.copy(
+                                draftAskAnswers = current.draftAskAnswers - askId,
+                                lastAskSubmissions = current.lastAskSubmissions - askId,
+                            )
+                        }
+                        chrome.update { it.copy(feedbackMessage = result.message) }
+                    }
+                    is CoreActionResult.Unavailable -> {
+                        actionError = result.reason
+                        chrome.update { it.copy(feedbackMessage = result.reason) }
+                    }
+                    is CoreActionResult.Rejected -> {
+                        actionError = result.message
+                        chrome.update { it.copy(feedbackMessage = result.message) }
+                    }
                 }
-                chrome.update { it.copy(feedbackMessage = null) }
-            } else {
-                handleActionResult(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val category = error::class.simpleName ?: "ActionError"
+                actionError = "Could not submit answer ($category)."
+                chrome.update { it.copy(feedbackMessage = actionError) }
+            } finally {
+                store.finishAction(
+                    threadId = threadId,
+                    actionId = askId,
+                    errorMessage = actionError,
+                )
             }
         }
+    }
+
+    /**
+     * Retries loading/syncing the thread snapshot without clearing any already-rendered feed items.
+     */
+    fun retryLoad() {
+        if (!store.tryReserveAction(threadId, RETRY_LOAD_ACTION_ID)) return
+        chrome.update { it.copy(isRetryingLoad = true, loadErrorMessage = null, feedbackMessage = null) }
+
+        scope.launch {
+            var loadError: String? = null
+            try {
+                when (val result = coreClient.refreshWorkspace()) {
+                    CoreActionResult.Accepted -> {
+                        loadError = null
+                    }
+                    is CoreActionResult.QueuedOffline -> {
+                        loadError = result.message
+                    }
+                    is CoreActionResult.Unavailable -> {
+                        loadError = result.reason
+                    }
+                    is CoreActionResult.Rejected -> {
+                        loadError = result.message
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val category = error::class.simpleName ?: "LoadError"
+                loadError = "Could not load thread ($category)."
+            } finally {
+                chrome.update {
+                    it.copy(
+                        isRetryingLoad = false,
+                        loadErrorMessage = loadError,
+                        feedbackMessage = loadError ?: it.feedbackMessage,
+                    )
+                }
+                store.finishAction(threadId, RETRY_LOAD_ACTION_ID)
+            }
+        }
+    }
+
+    fun retryApproval(approvalId: String) {
+        val lastDecision = store.get(threadId).lastApprovalDecisions[approvalId] ?: return
+        respondToApproval(approvalId, approve = lastDecision)
+    }
+
+    fun retryAskAnswer(askId: String) {
+        val lastAnswer = store.get(threadId).lastAskSubmissions[askId]
+        submitAskAnswer(askId, explicitAnswer = lastAnswer)
+    }
+
+    fun clearActionError(actionId: String) {
+        store.setActionError(threadId, actionId, null)
     }
 
     /**
@@ -266,14 +466,42 @@ class ThreadViewModel(
     }
 
     fun retryOutbox(outboxId: String) {
-        launchGuarded("Could not retry queued message.") {
-            handleActionResult(coreClient.retryOutboxItem(threadId, outboxId))
+        if (!store.tryReserveAction(threadId, outboxId)) return
+        scope.launch {
+            var actionError: String? = null
+            try {
+                val result = coreClient.retryOutboxItem(threadId, outboxId)
+                actionError = when (result) {
+                    CoreActionResult.Accepted, is CoreActionResult.QueuedOffline -> null
+                    is CoreActionResult.Unavailable -> result.reason
+                    is CoreActionResult.Rejected -> result.message
+                }
+                handleActionResult(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val category = error::class.simpleName ?: "ActionError"
+                actionError = "Could not retry queued message ($category)"
+                chrome.update { it.copy(feedbackMessage = actionError) }
+            } finally {
+                store.finishAction(threadId, outboxId, actionError)
+            }
         }
     }
 
     fun cancelOutbox(outboxId: String) {
-        launchGuarded("Could not cancel queued message.") {
-            handleActionResult(coreClient.cancelOutboxItem(threadId, outboxId))
+        if (!store.tryReserveAction(threadId, outboxId)) return
+        scope.launch {
+            try {
+                handleActionResult(coreClient.cancelOutboxItem(threadId, outboxId))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                val category = error::class.simpleName ?: "ActionError"
+                chrome.update { it.copy(feedbackMessage = "Could not cancel queued message ($category)") }
+            } finally {
+                store.finishAction(threadId, outboxId)
+            }
         }
     }
 
@@ -309,5 +537,9 @@ class ThreadViewModel(
             is CoreActionResult.Unavailable -> chrome.update { it.copy(feedbackMessage = result.reason) }
             is CoreActionResult.Rejected -> chrome.update { it.copy(feedbackMessage = result.message) }
         }
+    }
+
+    private companion object {
+        const val RETRY_LOAD_ACTION_ID = "__thread_retry_load__"
     }
 }

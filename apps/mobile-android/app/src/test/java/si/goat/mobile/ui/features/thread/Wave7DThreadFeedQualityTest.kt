@@ -1,0 +1,601 @@
+package si.goat.mobile.ui.features.thread
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import si.goat.mobile.core.AttachmentKind
+import si.goat.mobile.core.ComposerAttachment
+import si.goat.mobile.core.CoreActionResult
+import si.goat.mobile.core.DiffPayload
+import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.core.InlineApprovalPayload
+import si.goat.mobile.core.InlineAskPayload
+import si.goat.mobile.core.InlineDecisionState
+import si.goat.mobile.core.PreviewGoatCoreClient
+import si.goat.mobile.core.ThreadFeedItem
+import si.goat.mobile.core.ThreadMessageKind
+import si.goat.mobile.core.ToolCallPayload
+import si.goat.mobile.core.ToolCallStatus
+import si.goat.mobile.core.UnboundGoatCoreClient
+import si.goat.mobile.ui.theme.GoatColorTokens
+import si.goat.mobile.ui.theme.GoatTokens
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+
+/**
+ * Wave 7D-Android (Audit-N2): Thread Feed, Inline Markdown & Interactive Cards verification suite.
+ *
+ * Covers P0-1, P0-3, P0-5, P0-6 and P1-1..P1-3 from Audit-N2 against DESIGN.md §1.2, §1.3
+ * (PHIL-01..07), §2, §9, §10.2 (>=12sp floor), and §11.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class Wave7DThreadFeedQualityTest {
+
+    // ---- P0-3: Bare URL balanced punctuation & link extraction ----
+
+    @Test
+    fun bareUrlStripsTrailingUnbalancedPunctuationWithoutOrphanParens() {
+        assertEquals(
+            "https://example.com/docs" to ").",
+            trimTrailingUnbalancedUrlPunctuation("https://example.com/docs)."),
+        )
+        assertEquals(
+            "https://en.wikipedia.org/wiki/Kotlin_(programming_language)" to ".",
+            trimTrailingUnbalancedUrlPunctuation("https://en.wikipedia.org/wiki/Kotlin_(programming_language)."),
+        )
+        assertEquals(
+            "https://en.wikipedia.org/wiki/Kotlin_(programming_language)" to ")",
+            trimTrailingUnbalancedUrlPunctuation("https://en.wikipedia.org/wiki/Kotlin_(programming_language))"),
+        )
+        assertEquals(
+            "https://example.com/items[0]" to "]",
+            trimTrailingUnbalancedUrlPunctuation("https://example.com/items[0]]"),
+        )
+        assertEquals(
+            "https://example.com/path?x=1" to "!;:,",
+            trimTrailingUnbalancedUrlPunctuation("https://example.com/path?x=1!;:,")
+        )
+    }
+
+    @Test
+    fun inlineMarkdownParsesLinksBoldItalicCodeDoubleStrikeAndThreadRefs() {
+        val raw =
+            "Check **bold**, *italic*, `code **raw**`, ~~strike~~, ~literal~, " +
+                "[Kotlin](https://en.wikipedia.org/wiki/Kotlin_(programming_language)), " +
+                "(https://goat.si/docs), and [Fix race](goat-thread://v1/thr_42)."
+
+        val tokens = parseInlineMarkdownTokens(raw)
+        assertTrue(tokens.any { it == InlineMarkdownToken.Bold("bold") })
+        assertTrue(tokens.any { it == InlineMarkdownToken.Italic("italic") })
+        assertTrue(tokens.any { it == InlineMarkdownToken.Code("code **raw**") })
+        assertTrue(tokens.any { it == InlineMarkdownToken.Strikethrough("strike") })
+        assertTrue(
+            "single tilde must stay literal (singleTilde: false)",
+            tokens.none { it is InlineMarkdownToken.Strikethrough && it.text == "literal" },
+        )
+        assertTrue(tokens.any { it is InlineMarkdownToken.Text && it.text.contains("~literal~") })
+        assertTrue(
+            tokens.any {
+                it == InlineMarkdownToken.Link(
+                    label = "Kotlin",
+                    url = "https://en.wikipedia.org/wiki/Kotlin_(programming_language)",
+                )
+            },
+        )
+        assertTrue(
+            tokens.any {
+                it == InlineMarkdownToken.Link(
+                    label = "https://goat.si/docs",
+                    url = "https://goat.si/docs",
+                )
+            },
+        )
+        assertTrue(
+            tokens.any {
+                it == InlineMarkdownToken.ThreadRef(
+                    label = "Fix race",
+                    href = "goat-thread://v1/thr_42",
+                    threadId = "thr_42",
+                )
+            },
+        )
+
+        // Bare goat-thread:// with trailing punctuation, angle-bracket destination, invalid empty id,
+        // and arithmetic stars must all parse cleanly.
+        val edgeTokens = parseInlineMarkdownTokens(
+            "See goat-thread://v1/thr_bare., [Angle](<goat-thread://v1/thr_angle>), " +
+                "invalid goat-thread://v1/, and 2 * 3 * 4.",
+        )
+        assertTrue(
+            edgeTokens.any {
+                it == InlineMarkdownToken.ThreadRef("thr_bare", "goat-thread://v1/thr_bare", "thr_bare")
+            },
+        )
+        assertTrue(
+            edgeTokens.any {
+                it == InlineMarkdownToken.ThreadRef("Angle", "goat-thread://v1/thr_angle", "thr_angle")
+            },
+        )
+        assertTrue(edgeTokens.none { it is InlineMarkdownToken.ThreadRef && it.threadId.isEmpty() })
+        assertTrue("spaced multiplication must not parse as italic", edgeTokens.none { it is InlineMarkdownToken.Italic })
+    }
+
+    @Test
+    fun inlineMarkdownAttachesRealClickableLinkAnnotationsAndMonochromeThreadChips() {
+        val raw =
+            "See [Docs](https://goat.si/docs) and (https://example.com/a_(b)). " +
+                "Thread: [Wave 7D](goat-thread://v1/thr_7d) **강조** *note* ~~old~~ `val x = 1`"
+
+        listOf(GoatTokens.LightColors, GoatTokens.DarkColors).forEach { palette ->
+            val annotated = buildInlineMarkdownAnnotatedString(raw, palette)
+            val links = annotated.getLinkAnnotations(0, annotated.length)
+            val urls = links.mapNotNull { (it.item as? LinkAnnotation.Url)?.url }
+
+            assertEquals(
+                listOf(
+                    "https://goat.si/docs",
+                    "https://example.com/a_(b)",
+                    "goat-thread://v1/thr_7d",
+                ),
+                urls,
+            )
+
+            // No orphan closing paren inside the bare URL link text
+            val bareRange = links[1]
+            assertEquals("https://example.com/a_(b)", annotated.text.substring(bareRange.start, bareRange.end))
+
+            // Thread ref chip uses monochrome ink & neutral surface, NEVER chromatic link blue or underline
+            val threadLink = links[2].item as LinkAnnotation.Url
+            val threadStyle = threadLink.styles?.style
+            assertNotNull("thread ref must carry explicit monochrome LinkStyles", threadStyle)
+            assertEquals(palette.foreground, threadStyle!!.color)
+            assertEquals(palette.groupedCard, threadStyle.background)
+            assertNotEquals(palette.link, threadStyle.color)
+            assertEquals(TextDecoration.None, threadStyle.textDecoration)
+
+            // External links use link token with underline
+            val externalLink = links[0].item as LinkAnnotation.Url
+            assertEquals(palette.link, externalLink.styles?.style?.color)
+            assertEquals(TextDecoration.Underline, externalLink.styles?.style?.textDecoration)
+
+            // Bold uses SemiBold (>=600 for Korean), Italic uses Italic, Strike uses LineThrough, Code uses Monospace
+            val spans = annotated.spanStyles
+            assertTrue(spans.any { it.item.fontWeight == FontWeight.SemiBold })
+            assertTrue(spans.any { it.item.fontStyle == FontStyle.Italic })
+            assertTrue(spans.any { it.item.textDecoration == TextDecoration.LineThrough })
+            assertTrue(spans.any { it.item.fontFamily == FontFamily.Monospace })
+        }
+    }
+
+    @Test
+    fun unsafeLinkSchemesAreNotAttachedAsClickableUrlAnnotations() {
+        val annotated = buildInlineMarkdownAnnotatedString(
+            "Do not click [bad](javascript:alert(1)) or [local](file:///etc/passwd).",
+            GoatTokens.LightColors,
+        )
+        assertTrue(
+            "unsafe URI schemes must never emit LinkAnnotation.Url",
+            annotated.getLinkAnnotations(0, annotated.length).isEmpty(),
+        )
+        assertTrue(annotated.text.contains("bad"))
+        assertTrue(annotated.text.contains("local"))
+    }
+
+    // ---- P0-6: Diff +++ / --- header classification & WCAG AA washes ----
+
+    @Test
+    fun diffLineClassificationDistinguishesFileHeadersFromContentAdditionsAndDeletions() {
+        assertEquals(DiffLineKind.FILE_HEADER, classifyDiffLine("+++ b/app/Main.kt"))
+        assertEquals(DiffLineKind.FILE_HEADER, classifyDiffLine("--- a/app/Main.kt"))
+        assertEquals(DiffLineKind.FILE_HEADER, classifyDiffLine("diff --git a/Main.kt b/Main.kt"))
+        assertEquals(DiffLineKind.FILE_HEADER, classifyDiffLine("index 1234567..89abcdef 100644"))
+        assertEquals(DiffLineKind.HUNK_HEADER, classifyDiffLine("@@ -10,4 +10,6 @@ fun render()"))
+        assertEquals(DiffLineKind.ADDED, classifyDiffLine("+val added = true"))
+        assertEquals(DiffLineKind.ADDED, classifyDiffLine("++count"))
+        assertEquals(DiffLineKind.REMOVED, classifyDiffLine("-val removed = false"))
+        assertEquals(DiffLineKind.REMOVED, classifyDiffLine("--count"))
+        assertEquals(DiffLineKind.CONTEXT, classifyDiffLine(" val unchanged = 1"))
+    }
+
+    @Test
+    fun diffWashesAndForegroundsMeetWcagAaContrastInLightAndDark() {
+        listOf(GoatTokens.LightColors, GoatTokens.DarkColors).forEach { palette ->
+            val theme = if (palette.isDark) "dark" else "light"
+            val added = diffLineVisualStyle(DiffLineKind.ADDED, palette)
+            val removed = diffLineVisualStyle(DiffLineKind.REMOVED, palette)
+            val hunk = diffLineVisualStyle(DiffLineKind.HUNK_HEADER, palette)
+            val header = diffLineVisualStyle(DiffLineKind.FILE_HEADER, palette)
+            val context = diffLineVisualStyle(DiffLineKind.CONTEXT, palette)
+
+            // Added and removed must have subtle non-transparent washes; file headers must stay transparent
+            assertTrue("$theme added wash must be subtle non-zero alpha", added.background.alpha in 0.08f..0.20f)
+            assertTrue("$theme removed wash must be subtle non-zero alpha", removed.background.alpha in 0.08f..0.20f)
+            assertEquals("$theme file header must not have add/remove wash", Color.Transparent, header.background)
+
+            listOf(
+                "added" to added,
+                "removed" to removed,
+                "hunk" to hunk,
+                "header" to header,
+                "context" to context,
+            ).forEach { (kind, style) ->
+                val effectiveBg = compositeOver(style.background, palette.card)
+                val ratio = contrast(style.foreground, effectiveBg)
+                assertTrue(
+                    "$theme diff $kind contrast ${"%.2f".format(ratio)}:1 must be >= 4.5:1",
+                    ratio >= 4.5,
+                )
+            }
+        }
+    }
+
+    // ---- P1-1: Denied approval is NEVER painted green; ToolCall/Resolved states avoid chromatic noise ----
+
+    @Test
+    fun approvalDecisionStylingNeverPaintsDeniedGreenAndKeepsApprovedMonochrome() {
+        listOf(GoatTokens.LightColors, GoatTokens.DarkColors).forEach { palette ->
+            val approved = approvalDecisionVisualStyle(InlineDecisionState.APPROVED, palette)
+            val denied = approvalDecisionVisualStyle(InlineDecisionState.DENIED, palette)
+
+            assertNotEquals("denied must never use statusOnline green", palette.statusOnline, denied.foreground)
+            assertEquals("denied must use semantic danger", palette.danger, denied.foreground)
+            assertEquals("approved stays quiet monochrome (PHIL-02/03)", palette.foregroundMuted, approved.foreground)
+            assertTrue("approved contrast >= 4.5:1", contrast(approved.foreground, palette.card) >= 4.5)
+            assertTrue("denied contrast >= 4.5:1", contrast(denied.foreground, palette.card) >= 4.5)
+        }
+    }
+
+    @Test
+    fun toolCallStatusStylingAvoidsChromaticSuccessAndRunningNoise() {
+        listOf(GoatTokens.LightColors, GoatTokens.DarkColors).forEach { palette ->
+            val running = toolCallStatusVisualStyle(ToolCallStatus.RUNNING, palette)
+            val succeeded = toolCallStatusVisualStyle(ToolCallStatus.SUCCEEDED, palette)
+            val failed = toolCallStatusVisualStyle(ToolCallStatus.FAILED, palette)
+
+            assertEquals(palette.foreground, running.foreground)
+            assertEquals(palette.foregroundMuted, succeeded.foreground)
+            assertNotEquals("done tool call must not use chromatic green", palette.statusOnline, succeeded.foreground)
+            assertEquals(palette.danger, failed.foreground)
+        }
+    }
+
+    // ---- P1-3: ThreadFeedRow preserves body & attachments alongside interactive payloads ----
+
+    @Test
+    fun threadFeedRowPlanPreservesBodyAttachmentsAndAllInteractivePayloads() {
+        val attachment = ComposerAttachment("att-1", "patch.diff", AttachmentKind.DIFF, "4 KB")
+        val itemWithApprovalAndBody = ThreadFeedItem(
+            id = "msg-5",
+            kind = ThreadMessageKind.APPROVAL,
+            authorLabel = "Release Bot",
+            body = "Please verify this build command before release.",
+            timestampLabel = "1m",
+            approval = InlineApprovalPayload(
+                approvalId = "appr-1",
+                title = "Run release check",
+                command = "./gradlew check",
+                riskLabel = "Build verification",
+            ),
+            attachments = listOf(attachment),
+        )
+
+        val plan = resolveThreadFeedRowPlan(itemWithApprovalAndBody, hasStreamingDelta = false)
+        assertTrue("body must not be dropped when approval payload is present", plan.showBody)
+        assertTrue("attachments must not be dropped when approval payload is present", plan.showAttachments)
+        assertTrue(plan.showApproval)
+        assertFalse(plan.isUserBubble)
+
+        val compositeItem = ThreadFeedItem(
+            id = "msg-composite",
+            kind = ThreadMessageKind.ASSISTANT,
+            authorLabel = "Assistant",
+            body = "Ran checks and produced a diff.",
+            timestampLabel = "now",
+            toolCall = ToolCallPayload("gradle", "./gradlew test", "Passed", "OK", ToolCallStatus.SUCCEEDED, "2s"),
+            diff = DiffPayload("Main.kt", 1, 1, listOf("-old", "+new")),
+        )
+        val compositePlan = resolveThreadFeedRowPlan(compositeItem, hasStreamingDelta = false)
+        assertTrue(compositePlan.showBody)
+        assertTrue(compositePlan.showToolCall)
+        assertTrue(compositePlan.showDiff)
+    }
+
+    // ---- P0-5: inFlightActionIds double-submit guard, fail-closed error preservation, biometric gate ----
+
+    @Test
+    fun inlineApprovalDoubleSubmitIsBlockedAndFailurePreservesFeed() = runTest(UnconfinedTestDispatcher()) {
+        val base = PreviewGoatCoreClient()
+        val gate = CompletableDeferred<CoreActionResult>()
+        val calls = AtomicInteger(0)
+        var shouldThrow = false
+        val client = object : GoatCoreClient by base {
+            override suspend fun respondToInlineApproval(
+                threadId: String,
+                approvalId: String,
+                approve: Boolean,
+            ): CoreActionResult {
+                calls.incrementAndGet()
+                if (shouldThrow) throw IOException("relay timeout")
+                return gate.await()
+            }
+        }
+
+        val vm = ThreadViewModel("thread-m3b", client, backgroundScope)
+        val initialCount = vm.uiState.value.items.size
+        assertTrue(initialCount > 0)
+
+        vm.respondToApproval("appr-release-1", approve = true)
+        assertTrue("inFlightActionIds must track active approval", "appr-release-1" in vm.uiState.value.inFlightActionIds)
+
+        // Rapid second tap is blocked while first is in flight
+        vm.respondToApproval("appr-release-1", approve = true)
+        assertEquals(1, calls.get())
+
+        // Resolve with Rejected -> feed preserved, error captured, inFlight cleared
+        gate.complete(CoreActionResult.Rejected("Host busy"))
+        assertFalse("appr-release-1" in vm.uiState.value.inFlightActionIds)
+        assertEquals("Host busy", vm.uiState.value.actionErrors["appr-release-1"])
+        assertEquals("feed items must never be wiped on action error", initialCount, vm.uiState.value.items.size)
+
+        // Subsequent throw -> fail closed, feed preserved, inFlight cleared
+        shouldThrow = true
+        vm.respondToApproval("appr-release-1", approve = false)
+        assertFalse("appr-release-1" in vm.uiState.value.inFlightActionIds)
+        assertTrue(vm.uiState.value.actionErrors["appr-release-1"].orEmpty().contains("IOException"))
+        assertEquals(initialCount, vm.uiState.value.items.size)
+    }
+
+    @Test
+    fun inlineAskDoubleSubmitIsBlockedAndFailurePreservesDraftAndFeed() = runTest(UnconfinedTestDispatcher()) {
+        val base = PreviewGoatCoreClient()
+        val gate = CompletableDeferred<CoreActionResult>()
+        val calls = AtomicInteger(0)
+        val client = object : GoatCoreClient by base {
+            override suspend fun answerInlineAsk(
+                threadId: String,
+                askId: String,
+                answer: String,
+            ): CoreActionResult {
+                calls.incrementAndGet()
+                return gate.await()
+            }
+        }
+
+        val vm = ThreadViewModel("thread-m3b", client, backgroundScope)
+        val initialCount = vm.uiState.value.items.size
+        vm.updateAskDraft("ask-privacy-1", "Keep safe generic")
+
+        vm.submitAskAnswer("ask-privacy-1")
+        assertTrue("ask-privacy-1" in vm.uiState.value.inFlightActionIds)
+
+        // Rapid double-submit blocked
+        vm.submitAskAnswer("ask-privacy-1")
+        assertEquals(1, calls.get())
+
+        // Failure preserves both the typed draft and the entire feed
+        gate.complete(CoreActionResult.Unavailable("Offline"))
+        assertFalse("ask-privacy-1" in vm.uiState.value.inFlightActionIds)
+        assertEquals("Keep safe generic", vm.uiState.value.draftAskAnswers["ask-privacy-1"])
+        assertEquals("Offline", vm.uiState.value.actionErrors["ask-privacy-1"])
+        assertEquals(initialCount, vm.uiState.value.items.size)
+    }
+
+    @Test
+    fun protectedApprovalFailsClosedWithoutBiometricAuthAndAllowsAuthorizedOrDeny() =
+        runTest(UnconfinedTestDispatcher()) {
+            val base = PreviewGoatCoreClient()
+            val calls = AtomicInteger(0)
+            val trackingClient = object : GoatCoreClient by base {
+                override suspend fun respondToInlineApproval(
+                    threadId: String,
+                    approvalId: String,
+                    approve: Boolean,
+                ): CoreActionResult {
+                    calls.incrementAndGet()
+                    return base.respondToInlineApproval(threadId, approvalId, approve)
+                }
+            }
+
+            // Default fail-closed biometric gate blocks protected approval when approving
+            val failClosedVm = ThreadViewModel(
+                threadId = "thread-m3b",
+                coreClient = trackingClient,
+                scope = backgroundScope,
+                biometricPolicy = { true },
+            )
+            failClosedVm.respondToApproval("appr-release-1", approve = true)
+            assertEquals("fail-closed gate must block core approval call", 0, calls.get())
+            assertFalse("appr-release-1" in failClosedVm.uiState.value.inFlightActionIds)
+            assertNotNull(failClosedVm.uiState.value.actionErrors["appr-release-1"])
+            assertTrue(failClosedVm.uiState.value.items.isNotEmpty())
+
+            // Denying a protected approval does NOT require biometric unlock
+            failClosedVm.respondToApproval("appr-release-1", approve = false)
+            assertEquals("deny must succeed without biometric prompt", 1, calls.get())
+
+            // Authorized biometric gate allows protected approval through
+            val freshBase = PreviewGoatCoreClient()
+            val freshCalls = AtomicInteger(0)
+            val freshClient = object : GoatCoreClient by freshBase {
+                override suspend fun respondToInlineApproval(
+                    threadId: String,
+                    approvalId: String,
+                    approve: Boolean,
+                ): CoreActionResult {
+                    freshCalls.incrementAndGet()
+                    return freshBase.respondToInlineApproval(threadId, approvalId, approve)
+                }
+            }
+            val authorizedVm = ThreadViewModel(
+                threadId = "thread-m3b",
+                coreClient = freshClient,
+                scope = backgroundScope,
+                biometricGate = ThreadApprovalBiometricGate { ApprovalBiometricOutcome.Authorized },
+                biometricPolicy = { true },
+            )
+            authorizedVm.respondToApproval("appr-release-1", approve = true)
+            assertEquals(1, freshCalls.get())
+            assertNull(authorizedVm.uiState.value.actionErrors["appr-release-1"])
+        }
+
+    @Test
+    fun biometricPolicyDetectsProtectedRiskLabelsAndRetryPreservesDenyDirection() =
+        runTest(UnconfinedTestDispatcher()) {
+            val baseApproval = InlineApprovalPayload("a1", "Title", "cmd", "Build verification")
+            assertFalse(approvalRequiresBiometric(baseApproval))
+            assertTrue(approvalRequiresBiometric(baseApproval.copy(riskLabel = "High risk")))
+            assertTrue(approvalRequiresBiometric(baseApproval.copy(riskLabel = "Production deploy")))
+            assertTrue(approvalRequiresBiometric(baseApproval.copy(riskLabel = "Biometric required")))
+            assertTrue(approvalRequiresBiometric(baseApproval.copy(riskLabel = "Destructive shell")))
+
+            val base = PreviewGoatCoreClient()
+            val decisions = mutableListOf<Boolean>()
+            var failFirst = true
+            val client = object : GoatCoreClient by base {
+                override suspend fun respondToInlineApproval(
+                    threadId: String,
+                    approvalId: String,
+                    approve: Boolean,
+                ): CoreActionResult {
+                    decisions += approve
+                    if (failFirst) {
+                        failFirst = false
+                        return CoreActionResult.Unavailable("Temporary network drop")
+                    }
+                    return base.respondToInlineApproval(threadId, approvalId, approve)
+                }
+            }
+
+            val vm = ThreadViewModel("thread-m3b", client, backgroundScope)
+            vm.respondToApproval("appr-release-1", approve = false)
+            assertEquals(listOf(false), decisions)
+            assertNotNull(vm.uiState.value.actionErrors["appr-release-1"])
+
+            // Retry must preserve the original Deny decision (never flip to Approve!)
+            vm.retryApproval("appr-release-1")
+            assertEquals(listOf(false, false), decisions)
+            assertNull(vm.uiState.value.actionErrors["appr-release-1"])
+        }
+
+    @Test
+    fun feedLoadStateTracksLoadingErrorAndRetryWithoutWipingItems() = runTest(UnconfinedTestDispatcher()) {
+        val unbound = UnboundGoatCoreClient()
+        val vm = ThreadViewModel("thread-missing", unbound, backgroundScope)
+        assertEquals(ThreadFeedLoadState.Loading, vm.uiState.value.feedLoadState)
+
+        vm.retryLoad()
+        assertTrue(
+            "unbound refresh must transition to explicit Error state",
+            vm.uiState.value.feedLoadState is ThreadFeedLoadState.Error,
+        )
+
+        val liveClient = PreviewGoatCoreClient()
+        val liveVm = ThreadViewModel("thread-m3b", liveClient, backgroundScope)
+        assertEquals(ThreadFeedLoadState.Ready, liveVm.uiState.value.feedLoadState)
+    }
+
+    // ---- Structural Audit-N2 source checks (P0-1, P0-3, P1-2) ----
+
+    @Test
+    fun sourceGuardsVerifyFlatCanvasNoBoxInBoxHoistedRegexAndTwelveSpFloor() {
+        val feedSource = source("ThreadFeedComponents.kt")
+        val cardsSource = source("ThreadInteractiveCards.kt")
+
+        // P0-3: No Regex(...) compiled inside @Composable function bodies
+        val styleFn = functionBody(feedSource, "private fun styleInlineMarkdown(")
+        assertFalse("Regex must be hoisted out of composable", styleFn.contains("Regex("))
+        assertTrue("LinkAnnotation.Url must be used for clickable links", feedSource.contains("LinkAnnotation.Url"))
+
+        // P0-3: Heading renders inline markdown
+        val bodyFn = functionBody(feedSource, "private fun MarkdownMessageBody(")
+        assertTrue(
+            "MarkdownBlock.Heading must apply inline markdown styling",
+            Regex("""is MarkdownBlock\.Heading\s*->[\s\S]*?styleInlineMarkdown\(block\.text""").containsMatchIn(bodyFn),
+        )
+
+        // P1-2: Zero 11.sp labelSmall or GoatSemanticBadge (which renders 11.sp) in feed & interactive cards
+        assertFalse("ThreadFeedComponents must not use 11.sp labelSmall", feedSource.contains("labelSmall"))
+        assertFalse("ThreadFeedComponents must not use GoatSemanticBadge (11.sp)", feedSource.contains("GoatSemanticBadge"))
+        assertFalse("ThreadInteractiveCards must not use 11.sp labelSmall", cardsSource.contains("labelSmall"))
+        assertFalse("ThreadInteractiveCards must not use GoatSemanticBadge (11.sp)", cardsSource.contains("GoatSemanticBadge"))
+
+        // P0-1: Each interactive card has at most one bordered Surface and uses HorizontalDivider
+        listOf(
+            "internal fun ToolCallCard(",
+            "internal fun DiffPreviewCard(",
+            "internal fun InlineApprovalCard(",
+            "internal fun InlineAskCard(",
+        ).forEach { signature ->
+            val fn = functionBody(cardsSource, signature)
+            val surfaceCount = Regex("""\bSurface\(""").findAll(fn).count()
+            val borderCount = Regex("""\bBorderStroke\(""").findAll(fn).count()
+            assertTrue("$signature must use HorizontalDivider between header and body", fn.contains("HorizontalDivider"))
+            assertTrue(
+                "$signature must not nest bordered Surfaces (found $borderCount BorderStrokes)",
+                borderCount <= 2, // outer card + at most 1 Deny/Retry outlined button
+            )
+            if (signature != "internal fun InlineAskCard(") {
+                assertEquals("$signature must have exactly 1 Surface card layer", 1, surfaceCount)
+            }
+        }
+    }
+
+    // ---- Contrast & source helpers ----
+
+    private fun compositeOver(foreground: Color, background: Color): Color {
+        val alpha = foreground.alpha
+        val inv = 1f - alpha
+        return Color(
+            red = foreground.red * alpha + background.red * inv,
+            green = foreground.green * alpha + background.green * inv,
+            blue = foreground.blue * alpha + background.blue * inv,
+            alpha = 1f,
+        )
+    }
+
+    private fun channel(value: Float): Double {
+        val c = value.toDouble()
+        return if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)
+    }
+
+    private fun luminance(color: Color): Double =
+        0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
+
+    private fun contrast(a: Color, b: Color): Double {
+        val la = luminance(a)
+        val lb = luminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    private fun source(name: String): String {
+        val relative = "src/main/java/si/goat/mobile/ui/features/thread/$name"
+        val file = listOf(File(relative), File("app/$relative"), File("apps/mobile-android/app/$relative"))
+            .firstOrNull { it.isFile } ?: error("missing $relative")
+        return file.readText()
+    }
+
+    private fun functionBody(text: String, signature: String): String {
+        val start = text.indexOf(signature)
+        assertTrue("missing $signature", start >= 0)
+        val next = Regex("""\n(@Composable|internal |private |@OptIn)""").find(text, start + signature.length)
+        return text.substring(start, next?.range?.first ?: text.length)
+    }
+}

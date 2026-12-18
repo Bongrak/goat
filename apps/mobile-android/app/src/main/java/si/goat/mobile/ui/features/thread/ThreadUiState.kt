@@ -7,15 +7,61 @@ import si.goat.mobile.core.ComposerAttachment
 import si.goat.mobile.core.ComposerModelOption
 import si.goat.mobile.core.ComposerSelection
 import si.goat.mobile.core.ComposerSuggestion
+import si.goat.mobile.core.InlineApprovalPayload
 import si.goat.mobile.core.OutboxMessageItem
 import si.goat.mobile.core.SuggestionTrigger
 import si.goat.mobile.core.ThreadFeedItem
 
 sealed interface MarkdownBlock {
-    data class Heading(val text: String) : MarkdownBlock
+    data class Heading(val text: String, val level: Int = 2) : MarkdownBlock
     data class Bullet(val text: String) : MarkdownBlock
     data class CodeBlock(val language: String?, val code: String) : MarkdownBlock
     data class Paragraph(val text: String) : MarkdownBlock
+}
+
+sealed interface ThreadFeedLoadState {
+    data object Loading : ThreadFeedLoadState
+    data object Ready : ThreadFeedLoadState
+    data class Error(val message: String) : ThreadFeedLoadState
+}
+
+sealed interface ApprovalBiometricOutcome {
+    data object Authorized : ApprovalBiometricOutcome
+    data object Cancelled : ApprovalBiometricOutcome
+    data class Denied(val reason: String) : ApprovalBiometricOutcome
+    data class Unavailable(val reason: String) : ApprovalBiometricOutcome
+}
+
+fun interface ThreadApprovalBiometricGate {
+    suspend fun authorize(approval: InlineApprovalPayload): ApprovalBiometricOutcome
+}
+
+/**
+ * Default fail-closed biometric gate for protected inline approvals: never silently bypasses
+ * authentication when a live BiometricPrompt bridge is absent.
+ */
+class FailClosedThreadApprovalBiometricGate(
+    private val reason: String = "Biometric verification is required for protected approvals.",
+) : ThreadApprovalBiometricGate {
+    override suspend fun authorize(approval: InlineApprovalPayload): ApprovalBiometricOutcome =
+        ApprovalBiometricOutcome.Unavailable(reason)
+}
+
+private val PROTECTED_APPROVAL_RISK_KEYWORDS = listOf(
+    "biometric",
+    "high",
+    "critical",
+    "destructive",
+    "production",
+    "deploy",
+    "secret",
+    "privilege",
+    "protected",
+)
+
+internal fun approvalRequiresBiometric(approval: InlineApprovalPayload): Boolean {
+    val normalized = approval.riskLabel.trim().lowercase()
+    return PROTECTED_APPROVAL_RISK_KEYWORDS.any { keyword -> keyword in normalized }
 }
 
 data class ActiveTriggerQuery(
@@ -32,13 +78,21 @@ data class ThreadDraftEntry(
     val nextAttachmentSeq: Int = 1,
     val expandedToolCallIds: Set<String> = emptySet(),
     val draftAskAnswers: Map<String, String> = emptyMap(),
+    val inFlightActionIds: Set<String> = emptySet(),
+    val actionErrors: Map<String, String> = emptyMap(),
+    val lastApprovalDecisions: Map<String, Boolean> = emptyMap(),
+    val lastAskSubmissions: Map<String, String> = emptyMap(),
 ) {
     val isIdleAndEmpty: Boolean
         get() = !isSending &&
             draftText.isEmpty() &&
             attachments.isEmpty() &&
             expandedToolCallIds.isEmpty() &&
-            draftAskAnswers.isEmpty()
+            draftAskAnswers.isEmpty() &&
+            inFlightActionIds.isEmpty() &&
+            actionErrors.isEmpty() &&
+            lastApprovalDecisions.isEmpty() &&
+            lastAskSubmissions.isEmpty()
 }
 
 data class ThreadSendReservation(
@@ -48,11 +102,11 @@ data class ThreadSendReservation(
 )
 
 /**
- * Shared per-thread draft & in-flight send coordinator backed by a bounded LRU map.
+ * Shared per-thread draft & in-flight action/send coordinator backed by a bounded LRU map.
  *
- * Keeping [ThreadDraftEntry.draftRevision], [ThreadDraftEntry.isSending], and
- * [ThreadDraftEntry.nextAttachmentSeq] here ensures:
- * - A suspended send cannot be duplicated across A -> B -> A thread switches.
+ * Keeping [ThreadDraftEntry.draftRevision], [ThreadDraftEntry.isSending],
+ * [ThreadDraftEntry.inFlightActionIds], and [ThreadDraftEntry.nextAttachmentSeq] here ensures:
+ * - A suspended send or inline approval/ask cannot be duplicated across A -> B -> A switches.
  * - Late acknowledgements only clear the exact revision they submitted.
  * - Restored attachments never suffer ID collisions.
  */
@@ -119,6 +173,52 @@ class ThreadDraftStore(
         pruneLocked(keepThreadId = threadId)
     }
 
+    fun tryReserveAction(threadId: String, actionId: String): Boolean = synchronized(lock) {
+        val flow = getOrCreateLocked(threadId)
+        val current = flow.value
+        if (actionId in current.inFlightActionIds) return false
+        flow.value = current.copy(
+            inFlightActionIds = current.inFlightActionIds + actionId,
+            actionErrors = current.actionErrors - actionId,
+        )
+        true
+    }
+
+    fun finishAction(
+        threadId: String,
+        actionId: String,
+        errorMessage: String? = null,
+    ) = synchronized(lock) {
+        val flow = getOrCreateLocked(threadId)
+        val current = flow.value
+        val nextErrors = if (errorMessage != null) {
+            current.actionErrors + (actionId to errorMessage)
+        } else {
+            current.actionErrors - actionId
+        }
+        flow.value = current.copy(
+            inFlightActionIds = current.inFlightActionIds - actionId,
+            actionErrors = nextErrors,
+        )
+        pruneLocked(keepThreadId = threadId)
+    }
+
+    fun setActionError(
+        threadId: String,
+        actionId: String,
+        errorMessage: String?,
+    ) = synchronized(lock) {
+        val flow = getOrCreateLocked(threadId)
+        val current = flow.value
+        val nextErrors = if (errorMessage != null) {
+            current.actionErrors + (actionId to errorMessage)
+        } else {
+            current.actionErrors - actionId
+        }
+        flow.value = current.copy(actionErrors = nextErrors)
+        pruneLocked(keepThreadId = threadId)
+    }
+
     fun clear() = synchronized(lock) {
         flows.values.forEach { it.value = ThreadDraftEntry() }
         flows.clear()
@@ -135,7 +235,12 @@ class ThreadDraftStore(
         val iterator = flows.entries.iterator()
         while (flows.size > maxEntries && iterator.hasNext()) {
             val (id, flow) = iterator.next()
-            if (id != keepThreadId && !flow.value.isSending && flow.subscriptionCount.value == 0) {
+            val entry = flow.value
+            if (id != keepThreadId &&
+                !entry.isSending &&
+                entry.inFlightActionIds.isEmpty() &&
+                flow.subscriptionCount.value == 0
+            ) {
                 iterator.remove()
             }
         }
@@ -165,10 +270,16 @@ data class ThreadUiState(
     val showAttachPickerSheet: Boolean = false,
     val feedbackMessage: String? = null,
     val hasSnapshot: Boolean = false,
+    val inFlightActionIds: Set<String> = emptySet(),
+    val actionErrors: Map<String, String> = emptyMap(),
+    val feedLoadState: ThreadFeedLoadState =
+        if (hasSnapshot) ThreadFeedLoadState.Ready else ThreadFeedLoadState.Loading,
 ) {
     val canSend: Boolean
         get() = hasSnapshot && !isSending && (draftText.isNotBlank() || attachments.isNotEmpty())
 }
+
+private val HEADING_PREFIX_REGEX = Regex("""^(#{1,6})\s+(.+)$""")
 
 /**
  * Pure deterministic parser splitting thread message markdown into paragraphs, headings, bullets,
@@ -182,6 +293,7 @@ internal fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
     while (i < lines.size) {
         val line = lines[i]
         val trimmed = line.trimStart()
+        val headingMatch = HEADING_PREFIX_REGEX.matchEntire(trimmed)
         when {
             trimmed.startsWith("```") -> {
                 val lang = trimmed.removePrefix("```").trim().takeIf { it.isNotEmpty() }
@@ -196,8 +308,10 @@ internal fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
                 }
                 blocks.add(MarkdownBlock.CodeBlock(language = lang, code = codeLines.joinToString("\n")))
             }
-            trimmed.startsWith("# ") || trimmed.startsWith("## ") || trimmed.startsWith("### ") -> {
-                blocks.add(MarkdownBlock.Heading(trimmed.trimStart('#').trim()))
+            headingMatch != null -> {
+                val level = headingMatch.groupValues[1].length
+                val text = headingMatch.groupValues[2].trim()
+                blocks.add(MarkdownBlock.Heading(text = text, level = level))
                 i++
             }
             trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
@@ -214,9 +328,7 @@ internal fun parseMarkdownBlocks(raw: String): List<MarkdownBlock> {
                     val nextTrimmed = lines[i].trimStart()
                     if (nextTrimmed.isEmpty() ||
                         nextTrimmed.startsWith("```") ||
-                        nextTrimmed.startsWith("# ") ||
-                        nextTrimmed.startsWith("## ") ||
-                        nextTrimmed.startsWith("### ") ||
+                        HEADING_PREFIX_REGEX.matches(nextTrimmed) ||
                         nextTrimmed.startsWith("- ") ||
                         nextTrimmed.startsWith("* ")
                     ) {
