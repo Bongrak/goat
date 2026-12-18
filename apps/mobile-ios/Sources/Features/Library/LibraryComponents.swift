@@ -47,12 +47,13 @@ public struct ConnectedMachinesSettingsCard: View {
                             Text(machine.name)
                                 .font(GoatTokens.Typography.pill)
                                 .foregroundStyle(palette.foreground.color)
+                                .lineLimit(1)
                             Text(machine.hostAddress.isEmpty ? machine.transportLabel : machine.hostAddress)
                                 .font(GoatTokens.Typography.mono)
                                 .foregroundStyle(palette.foregroundMuted.color)
                                 .lineLimit(1)
                         }
-                        Spacer()
+                        Spacer(minLength: 8)
                         GoatCardRouteBadge(routeKind: machine.routeKind, latencyMillis: machine.latencyMillis)
                     }
                     .padding(.vertical, 4)

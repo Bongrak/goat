@@ -413,6 +413,15 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         let libraryComponentsSource = try readSource("Features/Library/LibraryComponents.swift")
         XCTAssertFalse(libraryComponentsSource.contains("GoatRouteBadge("), "ConnectedMachinesSettingsCard must use borderless GoatCardRouteBadge inside cards")
         XCTAssertFalse(libraryComponentsSource.contains("GoatSecondaryButton("), "Library cards must use borderless GoatCardActionButton inside cards")
+
+        let cardPrimitivesSource = try readSource("Features/Workspace/WorkspaceCardPrimitives.swift")
+        let routeBadgeSection = cardPrimitivesSource
+            .components(separatedBy: "struct GoatCardRouteBadge")
+            .dropFirst()
+            .first ?? ""
+        XCTAssertTrue(routeBadgeSection.contains(".lineLimit(1)"), "GoatCardRouteBadge must stay single-line on 390pt iPhone")
+        XCTAssertTrue(routeBadgeSection.contains(".fixedSize(horizontal: true, vertical: false)"), "GoatCardRouteBadge must resist horizontal compression wrapping")
+        XCTAssertTrue(routeBadgeSection.contains(".layoutPriority(1)"), "GoatCardRouteBadge must hold layout priority so long host strings truncate first")
     }
 
     @MainActor

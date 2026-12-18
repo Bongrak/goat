@@ -161,17 +161,22 @@ struct GoatCardRouteBadge: View {
             Text(routeKind.rawValue)
                 .font(GoatTokens.Typography.badge)
                 .foregroundStyle(palette.foreground.color)
+                .lineLimit(1)
             if let latencyMillis {
                 Text("\(latencyMillis)ms")
                     .font(GoatTokens.Typography.badge)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
+                    .lineLimit(1)
             }
         }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .background(palette.groupedCard.color)
         .clipShape(Capsule())
+        .layoutPriority(1)
     }
 
     private var routeColor: Color {
