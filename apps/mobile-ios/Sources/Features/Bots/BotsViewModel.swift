@@ -53,8 +53,17 @@ public final class BotsViewModel {
         } else {
             allowedIDs = mainID.map { [$0] } ?? []
         }
-        let byID = Dictionary(uniqueKeysWithValues: bots.map { ($0.id, $0) })
+        let byID = Dictionary(bots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return allowedIDs.compactMap { byID[$0] }
+    }
+
+    /// Resolves the main GOAT bot specifically for the RN Muse Dock `"Message GOAT"` action
+    /// (`WorkspaceMuseDock.tsx:158-164`), independent of the active machine's member bots.
+    public func resolveMainBot(in snapshot: WorkspaceSnapshot?) -> BotRosterItem? {
+        guard let bots = snapshot?.bots, !bots.isEmpty else { return nil }
+        return bots.first(where: { $0.id == "bot-main" })
+            ?? bots.first(where: { $0.name.caseInsensitiveCompare("GOAT") == .orderedSame })
+            ?? bots.first
     }
 
     /// Remaining unpinned bots rendered as RN flat `BotRow`s under the `"Bots"` section header.

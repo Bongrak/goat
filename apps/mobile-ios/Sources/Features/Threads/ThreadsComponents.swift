@@ -369,7 +369,6 @@ public struct ThreadRowCard: View {
                 .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
                 .padding(.vertical, 11)
                 .frame(minHeight: GoatTokens.Layout.minTouchTarget, alignment: .leading)
-                .opacity(thread.isArchived ? 0.65 : 1.0)
 
                 if showTrailingDivider {
                     Rectangle()

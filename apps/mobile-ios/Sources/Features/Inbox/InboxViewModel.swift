@@ -7,13 +7,39 @@ import Observation
 @MainActor
 public final class InboxViewModel {
     public var filterSelection: InboxFilterSelection = .allBuckets
+    public var viewMode: InboxViewMode = .grouped
+    public var kindFilter: InboxKindFilter = .all
+    public var selectedMachineName: String?
+    public var focusIndex: Int = 0
     public var inlineAnswerDrafts: [String: String] = [:]
     public private(set) var inFlightItemIDs: Set<String> = []
     public private(set) var actionErrorMessage: String?
 
     public init() {}
 
+    public func matchesMachineAndKind(_ item: InboxDecisionItem) -> Bool {
+        if let selectedMachineName, !selectedMachineName.isEmpty {
+            if !item.sourceLabel.localizedCaseInsensitiveContains(selectedMachineName) {
+                return false
+            }
+        }
+        return kindFilter.matches(item.kind)
+    }
+
+    public func filteredItems(from items: [InboxDecisionItem]) -> [InboxDecisionItem] {
+        items.filter { item in
+            guard matchesMachineAndKind(item) else { return false }
+            switch filterSelection {
+            case .allBuckets:
+                return true
+            case .bucket(let bucket):
+                return item.bucket == bucket
+            }
+        }
+    }
+
     public func sections(from items: [InboxDecisionItem]) -> [InboxBucketSection] {
+        let base = items.filter { matchesMachineAndKind($0) }
         let orderedBuckets: [InboxPriorityBucket]
         switch filterSelection {
         case .allBuckets:
@@ -22,14 +48,44 @@ public final class InboxViewModel {
             orderedBuckets = [bucket]
         }
         return orderedBuckets.compactMap { bucket in
-            let matching = items.filter { $0.bucket == bucket }
+            let matching = base.filter { $0.bucket == bucket }
             guard !matching.isEmpty else { return nil }
             return InboxBucketSection(bucket: bucket, items: matching)
         }
     }
 
     public func count(for bucket: InboxPriorityBucket, in items: [InboxDecisionItem]) -> Int {
-        items.filter { $0.bucket == bucket }.count
+        items.filter { matchesMachineAndKind($0) && $0.bucket == bucket }.count
+    }
+
+    public func count(for kind: InboxKindFilter, in items: [InboxDecisionItem]) -> Int {
+        items.filter { item in
+            if let selectedMachineName, !selectedMachineName.isEmpty,
+               !item.sourceLabel.localizedCaseInsensitiveContains(selectedMachineName) {
+                return false
+            }
+            return kind.matches(item.kind)
+        }.count
+    }
+
+    public func focusedItem(in items: [InboxDecisionItem]) -> (item: InboxDecisionItem, position: Int, total: Int)? {
+        let ordered = sections(from: items).flatMap(\.items)
+        guard !ordered.isEmpty else { return nil }
+        let safeIndex = focusIndex % ordered.count
+        return (ordered[safeIndex], safeIndex + 1, ordered.count)
+    }
+
+    public func advanceFocus(in items: [InboxDecisionItem]) {
+        let total = sections(from: items).flatMap(\.items).count
+        guard total > 1 else { return }
+        focusIndex = (focusIndex + 1) % total
+    }
+
+    public func clearFilters() {
+        filterSelection = .allBuckets
+        kindFilter = .all
+        selectedMachineName = nil
+        focusIndex = 0
     }
 
     public func unreadCount(in items: [InboxDecisionItem]) -> Int {

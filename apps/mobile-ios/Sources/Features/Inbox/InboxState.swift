@@ -26,6 +26,40 @@ public enum InboxFilterSelection: Hashable, Sendable {
     }
 }
 
+/// Exact RN `InboxTabScreen` view mode switcher (`Grouped` list vs single-item `Focus` triage).
+public enum InboxViewMode: String, CaseIterable, Identifiable, Sendable {
+    case grouped = "Grouped"
+    case focus = "Focus"
+
+    public var id: String { rawValue }
+}
+
+/// Exact RN `InboxTabScreen` request-kind filter (`All types`, `Approvals`, `Questions`, `Reviews`, `Updates`).
+public enum InboxKindFilter: String, CaseIterable, Identifiable, Sendable {
+    case all = "All types"
+    case approval = "Approvals"
+    case question = "Questions"
+    case pullRequestReview = "Reviews"
+    case update = "Updates"
+
+    public var id: String { rawValue }
+
+    public func matches(_ kind: InboxDecisionKind) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .approval:
+            return kind == .approval
+        case .question:
+            return kind == .question
+        case .pullRequestReview:
+            return kind == .pullRequestReview
+        case .update:
+            return kind == .runningUpdate || kind == .completedResult || kind == .runFailure
+        }
+    }
+}
+
 /// Pure presentation contract for Inbox bucket section headers (`PHIL-02`, `PHIL-03`).
 public struct InboxBucketHeaderPresentation: Sendable, Equatable {
     public enum Tone: Sendable, Equatable {

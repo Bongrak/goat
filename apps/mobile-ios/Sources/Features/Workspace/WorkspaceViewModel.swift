@@ -374,6 +374,12 @@ public final class WorkspaceViewModel {
         }
     }
 
+    /// Triggers New Thread compose from iPad split-view chrome (sidebar / empty detail), switching to Threads if needed.
+    public func triggerNewThreadFromSplitView() {
+        selectedTab = .threads
+        pendingThreadsComposeNonce &+= 1
+    }
+
     public func presentPairing() {
         guard !isBlockedByCutover else { return }
         if activePairingViewModel == nil {

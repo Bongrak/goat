@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Shared `52pt` top header across Bots, Threads, Inbox, and Library tabs so tab switches never shift chrome.
-/// Mirrors `apps/mobile/src/features/workspace/WorkspaceTabHeader.tsx:21-91` 1:1 (zero full-width bottom divider).
-public struct WorkspaceTabHeader<CenterContent: View, BottomContent: View>: View {
+/// Mirrors `apps/mobile/src/features/workspace/WorkspaceTabHeader.tsx:21-91` 1:1 (zero full-width bottom divider)
+/// while preserving the single-generic `WorkspaceTabHeader<CenterContent>` public API signature.
+public struct WorkspaceTabHeader<CenterContent: View>: View {
     @Environment(\.goatPalette) private var palette
 
     public let accountInitials: String
@@ -11,25 +12,6 @@ public struct WorkspaceTabHeader<CenterContent: View, BottomContent: View>: View
     public let onAccountTap: () -> Void
     public let onTrailingTap: () -> Void
     @ViewBuilder public let center: () -> CenterContent
-    @ViewBuilder public let bottomContent: () -> BottomContent
-
-    public init(
-        accountInitials: String,
-        trailingSymbol: String,
-        trailingAccessibilityLabel: String,
-        onAccountTap: @escaping () -> Void,
-        onTrailingTap: @escaping () -> Void,
-        @ViewBuilder center: @escaping () -> CenterContent,
-        @ViewBuilder bottomContent: @escaping () -> BottomContent
-    ) {
-        self.accountInitials = accountInitials
-        self.trailingSymbol = trailingSymbol
-        self.trailingAccessibilityLabel = trailingAccessibilityLabel
-        self.onAccountTap = onAccountTap
-        self.onTrailingTap = onTrailingTap
-        self.center = center
-        self.bottomContent = bottomContent
-    }
 
     public init(
         accountInitials: String,
@@ -38,74 +20,67 @@ public struct WorkspaceTabHeader<CenterContent: View, BottomContent: View>: View
         onAccountTap: @escaping () -> Void,
         onTrailingTap: @escaping () -> Void,
         @ViewBuilder center: @escaping () -> CenterContent
-    ) where BottomContent == EmptyView {
-        self.init(
-            accountInitials: accountInitials,
-            trailingSymbol: trailingSymbol,
-            trailingAccessibilityLabel: trailingAccessibilityLabel,
-            onAccountTap: onAccountTap,
-            onTrailingTap: onTrailingTap,
-            center: center,
-            bottomContent: { EmptyView() }
-        )
+    ) {
+        self.accountInitials = accountInitials
+        self.trailingSymbol = trailingSymbol
+        self.trailingAccessibilityLabel = trailingAccessibilityLabel
+        self.onAccountTap = onAccountTap
+        self.onTrailingTap = onTrailingTap
+        self.center = center
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button(action: onAccountTap) {
-                    ZStack(alignment: .leading) {
-                        Text(accountInitials)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(palette.primaryForeground.color)
-                            .frame(width: 38, height: 38)
-                            .background(palette.primary.color)
-                            .clipShape(Circle())
-                    }
-                    .frame(
-                        width: GoatTokens.Layout.minTouchTarget,
-                        height: GoatTokens.Layout.minTouchTarget,
-                        alignment: .leading
-                    )
-                    .contentShape(Rectangle())
+        HStack(spacing: 8) {
+            Button(action: onAccountTap) {
+                ZStack(alignment: .leading) {
+                    Text(accountInitials)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.primaryForeground.color)
+                        .frame(width: 38, height: 38)
+                        .background(palette.primary.color)
+                        .clipShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Account and connections")
-
-                center()
-                    .frame(maxWidth: .infinity, alignment: .center)
-
-                Button(action: onTrailingTap) {
-                    ZStack(alignment: .trailing) {
-                        Image(systemName: trailingSymbol)
-                            .font(.system(size: GoatTokens.Layout.headerIconSize, weight: .medium))
-                            .foregroundStyle(palette.icon.color)
-                            .frame(
-                                width: GoatTokens.Layout.headerActionButtonSize,
-                                height: GoatTokens.Layout.headerActionButtonSize
-                            )
-                            .background(palette.card.color)
-                            .clipShape(Circle())
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
-                            )
-                    }
-                    .frame(
-                        width: GoatTokens.Layout.minTouchTarget,
-                        height: GoatTokens.Layout.minTouchTarget,
-                        alignment: .trailing
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(trailingAccessibilityLabel)
+                .frame(
+                    width: GoatTokens.Layout.minTouchTarget,
+                    height: GoatTokens.Layout.minTouchTarget,
+                    alignment: .leading
+                )
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-            .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Account and connections")
 
-            bottomContent()
+            center()
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            Button(action: onTrailingTap) {
+                ZStack(alignment: .trailing) {
+                    Image(systemName: trailingSymbol)
+                        .font(.system(size: GoatTokens.Layout.headerIconSize, weight: .medium))
+                        .foregroundStyle(palette.icon.color)
+                        .frame(
+                            width: GoatTokens.Layout.headerActionButtonSize,
+                            height: GoatTokens.Layout.headerActionButtonSize
+                        )
+                        .background(palette.card.color)
+                        .clipShape(Circle())
+                        .overlay(
+                            Circle()
+                                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+                        )
+                }
+                .frame(
+                    width: GoatTokens.Layout.minTouchTarget,
+                    height: GoatTokens.Layout.minTouchTarget,
+                    alignment: .trailing
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(trailingAccessibilityLabel)
         }
+        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+        .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
         .background(palette.screen.color)
     }
 }

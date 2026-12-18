@@ -106,7 +106,7 @@ public struct WorkspaceShellView: View {
                 workspaceMuseDock
                     .padding(.horizontal, 14)
                     .padding(.top, 6)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 6)
                     .background(palette.screen.color)
             }
             .navigationDestination(item: $viewModel.selectedThreadID) { threadID in
@@ -182,9 +182,8 @@ public struct WorkspaceShellView: View {
                                 )
                                 .lineLimit(1)
                         }
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 48)
                         .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                         .background {
                             if isSelected {
                                 Capsule()
@@ -251,6 +250,23 @@ public struct WorkspaceShellView: View {
                 .tag(tab)
             }
             .navigationTitle(viewModel.identity.displayName)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        if viewModel.selectedTab == .bots {
+                            viewModel.triggerMuseComposerAction()
+                        } else {
+                            viewModel.triggerNewThreadFromSplitView()
+                        }
+                    } label: {
+                        Label(
+                            viewModel.selectedTab == .bots ? "Message GOAT" : "New thread",
+                            systemImage: "square.and.pencil"
+                        )
+                    }
+                    .accessibilityLabel(viewModel.selectedTab == .bots ? "Message GOAT" : "New thread")
+                }
+            }
         } content: {
             VStack(spacing: 0) {
                 statusBanners
@@ -264,7 +280,15 @@ public struct WorkspaceShellView: View {
                 GoatEmptyStateView(
                     symbolName: "text.alignleft",
                     title: "Select a thread",
-                    subtitle: "Choose a thread or bot conversation from the list to inspect activity and reply."
+                    subtitle: "Choose a thread or bot conversation from the list, or start a new thread.",
+                    actionTitle: viewModel.selectedTab == .bots ? "Message GOAT" : "New thread",
+                    onAction: {
+                        if viewModel.selectedTab == .bots {
+                            viewModel.triggerMuseComposerAction()
+                        } else {
+                            viewModel.triggerNewThreadFromSplitView()
+                        }
+                    }
                 )
                 .background(palette.screen.color)
             }

@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Exact 1:1 RN inset-grouped `ListSection` Library tab rebuild:
+/// Exact 1:1 RN `LibraryTabScreen` + inset-grouped `ListSection` rebuild:
 /// - `WorkspaceTabHeader` (`AccountAvatar` | `"Library"` | `magnifyingglass`/`xmark` search toggle, NO bottom divider)
-/// - Zero separate floating white pill cards per row!
-/// - Three crisp RN inset-grouped `ListSection` containers (`cornerRadius: 24`, `groupedCard`, `1px` outer border,
-///   flat rows inside with `20pt` leading monochrome icons, `16pt` medium title, trailing count + chevron, thin inset dividers):
-///   `"Workspace library"`, `"Developer surfaces"`, `"Connected machines"` + compact `"Device & preferences"` group.
+/// - Collapsible `WorkspaceSearchField` when toggled open
+/// - Exact RN 3-way segmented control (`Files | Memory | Artifacts`, `cornerRadius: 12`, `groupedCard`, active `card` `cornerRadius: 8`)
+/// - Exact RN path & machine selector row (`folder` + path label + machine `RNCompactChip` selector)
+/// - Crisp RN iOS inset-grouped `RNInsetListSection` containers (`cornerRadius: 24`, `groupedCard`, `1px` outer border, flat rows inside with `20pt` leading monochrome icons, `16pt` medium title, trailing count + chevron, thin inset dividers — ZERO 9 floating white pill cards!).
 public struct LibraryTabView: View {
     private enum DeviceSettingsSheet: String, Identifiable {
         case appearance
@@ -22,6 +22,12 @@ public struct LibraryTabView: View {
         let subtitle: String
         let sfSymbol: String
         let destination: LibrarySectionDestination
+    }
+
+    private struct MemoryFolderRow: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
     }
 
     @Environment(\.goatPalette) private var palette
@@ -72,10 +78,30 @@ public struct LibraryTabView: View {
         }
     }
 
+    private var memoryTaxonomyRows: [MemoryFolderRow] {
+        let all = [
+            MemoryFolderRow(id: "me", title: "Me", subtitle: "Identity and personal preferences"),
+            MemoryFolderRow(id: "work", title: "Work & Projects", subtitle: "Active repository conventions"),
+            MemoryFolderRow(id: "playbooks", title: "Playbooks", subtitle: "Repeatable agent procedures"),
+            MemoryFolderRow(id: "tasks", title: "Tasks", subtitle: "Durable task memory"),
+            MemoryFolderRow(id: "machines", title: "Machines", subtitle: "Host capabilities and paths"),
+            MemoryFolderRow(id: "bots", title: "Bots", subtitle: "Per-bot memory and rules"),
+            MemoryFolderRow(id: "threads", title: "Threads", subtitle: "Conversation summaries"),
+        ]
+        let trimmed = viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return all }
+        return all.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed)
+                || $0.subtitle.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
     public var body: some View {
         let filteredSections = viewModel.filteredSections(from: workspace.snapshot?.librarySections ?? [])
         let filteredMachines = viewModel.filteredMachines(from: workspace.snapshot?.machines ?? [])
         let surfaces = developerSurfaces
+        let machines = workspace.snapshot?.machines ?? []
+        let activeMachine = viewModel.resolvedMachine(from: workspace.snapshot)
 
         VStack(spacing: 0) {
             WorkspaceTabHeader(
@@ -92,11 +118,17 @@ public struct LibraryTabView: View {
                 Text("Library")
                     .font(GoatTokens.Typography.headerTitle)
                     .foregroundStyle(palette.foreground.color)
-            } bottomContent: {
-                if viewModel.isSearchPresented {
-                    WorkspaceSearchField("Filter library, tools, or machines", text: $viewModel.searchQuery)
-                }
             }
+
+            if viewModel.isSearchPresented {
+                WorkspaceSearchField(searchPlaceholder, text: $viewModel.searchQuery)
+            }
+
+            // Exact RN 3-way segmented control: Files | Memory | Artifacts (LibraryTabScreen.tsx:376-416)
+            librarySegmentedControl
+
+            // Exact RN Path & Machine selector row (LibraryTabScreen.tsx:418-449)
+            pathAndMachineRow(activeMachine: activeMachine, machines: machines)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -111,95 +143,21 @@ public struct LibraryTabView: View {
                         pullRequestDiffNoticeView(diffNotice)
                     }
 
-                    // Group 1: Workspace library (RN inset-grouped ListSection, cornerRadius: 24)
-                    if !filteredSections.isEmpty {
-                        RNInsetListSection(title: "Workspace library") {
-                            ForEach(Array(filteredSections.enumerated()), id: \.element.id) { index, section in
-                                libraryRow(section)
-                                if index < filteredSections.count - 1 {
-                                    insetDivider(leadingInset: 50)
-                                }
-                            }
-                        }
-                    }
-
-                    // Group 2: Developer surfaces (RN inset-grouped ListSection, cornerRadius: 24)
-                    if !surfaces.isEmpty {
-                        RNInsetListSection(title: "Developer surfaces") {
-                            ForEach(Array(surfaces.enumerated()), id: \.element.id) { index, surface in
-                                Button {
-                                    openLibraryDestination(surface.destination)
-                                } label: {
-                                    insetRowContent(
-                                        sfSymbol: surface.sfSymbol,
-                                        title: surface.title,
-                                        subtitle: surface.subtitle,
-                                        trailingText: nil,
-                                        showsDisclosure: true
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(surface.title)
-                                .accessibilityHint(surface.subtitle)
-
-                                if index < surfaces.count - 1 {
-                                    insetDivider(leadingInset: 50)
-                                }
-                            }
-                        }
-                    }
-
-                    // Group 3: Connected machines (RN inset-grouped ListSection, cornerRadius: 24)
-                    RNInsetListSection(
-                        title: "Connected machines",
-                        trailing: {
-                            Button("Pair") {
-                                workspace.presentPairing()
-                            }
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(palette.foreground.color)
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Pair new machine")
-                        }
-                    ) {
-                        if filteredMachines.isEmpty {
-                            Button {
-                                workspace.presentPairing()
-                            } label: {
-                                insetRowContent(
-                                    sfSymbol: "qrcode.viewfinder",
-                                    title: "Pair a machine",
-                                    subtitle: "Connect a computer to browse workspaces",
-                                    trailingText: nil,
-                                    showsDisclosure: true
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            ForEach(Array(filteredMachines.enumerated()), id: \.element.id) { index, machine in
-                                Button {
-                                    workspace.isMachinePickerPresented = true
-                                } label: {
-                                    machineInsetRow(machine)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityElement(children: .combine)
-                                .accessibilityLabel("\(machine.name), \(machine.status.rawValue), \(machine.routeKind.rawValue)")
-
-                                if index < filteredMachines.count - 1 {
-                                    insetDivider(leadingInset: 38)
-                                }
-                            }
-                        }
-                    }
-
-                    // Group 4: Compact Device & preferences inset group
-                    if viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        deviceSettingsInsetSection
+                    switch viewModel.selectedSegment {
+                    case .files:
+                        filesSegmentContent(
+                            filteredSections: filteredSections,
+                            surfaces: surfaces,
+                            filteredMachines: filteredMachines
+                        )
+                    case .memory:
+                        memorySegmentContent(filteredSections: filteredSections)
+                    case .artifacts:
+                        artifactsSegmentContent(filteredSections: filteredSections, surfaces: surfaces)
                     }
                 }
                 .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-                .padding(.top, 8)
+                .padding(.top, 4)
                 .padding(.bottom, 16)
             }
             .scrollIndicators(.hidden)
@@ -262,6 +220,279 @@ public struct LibraryTabView: View {
                 await viewModel.load(using: workspace.client, identity: workspace.identity)
                 if let savedAppearance = viewModel.settings?.appearance {
                     workspace.applyAppearance(savedAppearance)
+                }
+            }
+        }
+    }
+
+    private var searchPlaceholder: String {
+        switch viewModel.selectedSegment {
+        case .files:
+            return "Filter library, tools, or machines"
+        case .memory:
+            return "Filter memory folders"
+        case .artifacts:
+            return "Filter artifacts and pull requests"
+        }
+    }
+
+    /// Exact RN `Files | Memory | Artifacts` segmented control (`LibraryTabScreen.tsx:376-416`).
+    private var librarySegmentedControl: some View {
+        HStack(spacing: 4) {
+            ForEach(LibrarySegment.allCases) { segment in
+                let isActive = viewModel.selectedSegment == segment
+                Button {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        viewModel.selectedSegment = segment
+                    }
+                } label: {
+                    Text(segment.rawValue)
+                        .font(.system(size: 14, weight: isActive ? .semibold : .medium))
+                        .foregroundStyle(isActive ? palette.foreground.color : palette.foregroundMuted.color)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(isActive ? palette.card.color : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isActive ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(palette.groupedCard.color)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+        .padding(.top, 2)
+        .padding(.bottom, 10)
+    }
+
+    /// Exact RN Path & Machine Pill selector row (`LibraryTabScreen.tsx:418-449`).
+    private func pathAndMachineRow(activeMachine: MachineSummary?, machines: [MachineSummary]) -> some View {
+        let machineLabel = activeMachine?.name ?? "Pair machine"
+        return HStack(spacing: 8) {
+            Image(systemName: "folder")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(palette.iconMuted.color)
+                .accessibilityHidden(true)
+
+            Text(viewModel.pathLabel(for: workspace.snapshot))
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(palette.foregroundMuted.color)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            if machines.count <= 1 {
+                Button {
+                    if machines.isEmpty {
+                        workspace.presentPairing()
+                    } else {
+                        workspace.isMachinePickerPresented = true
+                    }
+                } label: {
+                    RNCompactChip(
+                        label: machineLabel,
+                        trailingSymbol: machines.isEmpty ? "chevron.down" : nil
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(machines.isEmpty ? "Pair machine" : "Library machine, \(machineLabel)")
+            } else {
+                Menu {
+                    ForEach(machines) { machine in
+                        Button {
+                            viewModel.selectedMachineID = machine.id
+                        } label: {
+                            if activeMachine?.id == machine.id {
+                                Label(machine.name, systemImage: "checkmark")
+                            } else {
+                                Text(machine.name)
+                            }
+                        }
+                    }
+                    Section {
+                        Button("Manage machines…", systemImage: "desktopcomputer") {
+                            workspace.isMachinePickerPresented = true
+                        }
+                    }
+                } label: {
+                    RNCompactChip(
+                        label: machineLabel,
+                        trailingSymbol: "chevron.down"
+                    )
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .accessibilityLabel("Library machine, \(machineLabel)")
+            }
+        }
+        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+        .padding(.bottom, 6)
+    }
+
+    @ViewBuilder
+    private func filesSegmentContent(
+        filteredSections: [LibrarySectionSummary],
+        surfaces: [DeveloperSurfaceRow],
+        filteredMachines: [MachineSummary]
+    ) -> some View {
+        // Group 1: Workspace library (RN inset-grouped ListSection, cornerRadius: 24)
+        if !filteredSections.isEmpty {
+            RNInsetListSection(title: "Workspace library") {
+                ForEach(Array(filteredSections.enumerated()), id: \.element.id) { index, section in
+                    libraryRow(section)
+                    if index < filteredSections.count - 1 {
+                        insetDivider(leadingInset: 50)
+                    }
+                }
+            }
+        }
+
+        // Group 2: Developer surfaces (RN inset-grouped ListSection, cornerRadius: 24)
+        if !surfaces.isEmpty {
+            RNInsetListSection(title: "Developer surfaces") {
+                ForEach(Array(surfaces.enumerated()), id: \.element.id) { index, surface in
+                    Button {
+                        openLibraryDestination(surface.destination)
+                    } label: {
+                        insetRowContent(
+                            sfSymbol: surface.sfSymbol,
+                            title: surface.title,
+                            subtitle: surface.subtitle,
+                            trailingText: nil,
+                            showsDisclosure: true
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(surface.title)
+                    .accessibilityHint(surface.subtitle)
+
+                    if index < surfaces.count - 1 {
+                        insetDivider(leadingInset: 50)
+                    }
+                }
+            }
+        }
+
+        // Group 3: Connected machines (RN inset-grouped ListSection, cornerRadius: 24)
+        RNInsetListSection(
+            title: "Connected machines",
+            trailing: {
+                Button("Pair") {
+                    workspace.presentPairing()
+                }
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(palette.foreground.color)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Pair new machine")
+            }
+        ) {
+            if filteredMachines.isEmpty {
+                Button {
+                    workspace.presentPairing()
+                } label: {
+                    insetRowContent(
+                        sfSymbol: "qrcode.viewfinder",
+                        title: "Pair a machine",
+                        subtitle: "Connect a computer to browse workspaces",
+                        trailingText: nil,
+                        showsDisclosure: true
+                    )
+                }
+                .buttonStyle(.plain)
+            } else {
+                ForEach(Array(filteredMachines.enumerated()), id: \.element.id) { index, machine in
+                    Button {
+                        workspace.isMachinePickerPresented = true
+                    } label: {
+                        machineInsetRow(machine)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(machine.name), \(machine.status.rawValue), \(machine.routeKind.rawValue)")
+
+                    if index < filteredMachines.count - 1 {
+                        insetDivider(leadingInset: 38)
+                    }
+                }
+            }
+        }
+
+        // Group 4: Compact Device & preferences inset group
+        if viewModel.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            deviceSettingsInsetSection
+        }
+    }
+
+    @ViewBuilder
+    private func memorySegmentContent(filteredSections: [LibrarySectionSummary]) -> some View {
+        let folders = memoryTaxonomyRows
+        if !folders.isEmpty {
+            RNInsetListSection(title: "Memory folders") {
+                ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
+                    insetRowContent(
+                        sfSymbol: "folder.fill",
+                        title: folder.title,
+                        subtitle: folder.subtitle,
+                        trailingText: nil,
+                        showsDisclosure: false
+                    )
+                    if index < folders.count - 1 {
+                        insetDivider(leadingInset: 50)
+                    }
+                }
+            }
+        }
+
+        let memorySections = filteredSections.filter { $0.id == "notes" || $0.id == "archive" }
+        if !memorySections.isEmpty {
+            RNInsetListSection(title: "Workspace library") {
+                ForEach(Array(memorySections.enumerated()), id: \.element.id) { index, section in
+                    libraryRow(section)
+                    if index < memorySections.count - 1 {
+                        insetDivider(leadingInset: 50)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func artifactsSegmentContent(
+        filteredSections: [LibrarySectionSummary],
+        surfaces: [DeveloperSurfaceRow]
+    ) -> some View {
+        let artifactSections = filteredSections.filter { $0.id == "artifacts" || $0.id == "pull-requests" }
+        if !artifactSections.isEmpty {
+            RNInsetListSection(title: "Saved artifacts & reviews") {
+                ForEach(Array(artifactSections.enumerated()), id: \.element.id) { index, section in
+                    libraryRow(section)
+                    if index < artifactSections.count - 1 {
+                        insetDivider(leadingInset: 50)
+                    }
+                }
+            }
+        }
+
+        if !surfaces.isEmpty {
+            RNInsetListSection(title: "Developer surfaces") {
+                ForEach(Array(surfaces.enumerated()), id: \.element.id) { index, surface in
+                    Button {
+                        openLibraryDestination(surface.destination)
+                    } label: {
+                        insetRowContent(
+                            sfSymbol: surface.sfSymbol,
+                            title: surface.title,
+                            subtitle: surface.subtitle,
+                            trailingText: nil,
+                            showsDisclosure: true
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    if index < surfaces.count - 1 {
+                        insetDivider(leadingInset: 50)
+                    }
                 }
             }
         }

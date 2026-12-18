@@ -8,6 +8,7 @@ public struct BotsTabView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var workspace: WorkspaceViewModel
     @State private var viewModel = BotsViewModel()
+    @State private var lastHandledBotsComposeNonce: UInt64 = 0
 
     public init(workspace: WorkspaceViewModel) {
         self.workspace = workspace
@@ -39,8 +40,11 @@ public struct BotsTabView: View {
             content
         }
         .background(palette.screen.color)
-        .onChange(of: workspace.pendingBotsComposeNonce) { _, _ in
-            triggerPrimaryAction(primaryAction)
+        .onChange(of: workspace.pendingBotsComposeNonce) { _, newValue in
+            consumePendingBotsComposeNonce(newValue)
+        }
+        .task {
+            consumePendingBotsComposeNonce(workspace.pendingBotsComposeNonce)
         }
         .sheet(
             item: $viewModel.launchingBot,
@@ -73,6 +77,17 @@ public struct BotsTabView: View {
         case .quickLaunch(let bot):
             viewModel.beginQuickLaunch(for: bot)
         case .pairMachine:
+            workspace.presentPairing()
+        }
+    }
+
+    /// RN `WorkspaceMuseDock` `"Message GOAT"` explicitly targets the main GOAT bot (`WorkspaceMuseDock.tsx:158-164`).
+    private func consumePendingBotsComposeNonce(_ nonce: UInt64) {
+        guard nonce != lastHandledBotsComposeNonce else { return }
+        lastHandledBotsComposeNonce = nonce
+        if let mainBot = viewModel.resolveMainBot(in: workspace.snapshot) {
+            viewModel.beginQuickLaunch(for: mainBot)
+        } else {
             workspace.presentPairing()
         }
     }

@@ -43,6 +43,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertEqual(WorkspaceTab.library.museDockCornerRadius, 30)
     }
 
+    @MainActor
     func testWorkspaceTabHeaderAndMuseDockSourceMatchRNExactSpec() throws {
         let headerSource = try readSource("Features/Workspace/WorkspaceTabHeader.swift")
         XCTAssertTrue(headerSource.contains(".frame(width: 38, height: 38)"), "Leading avatar must be 38x38 solid bg-primary circle")
@@ -57,7 +58,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("matchedGeometryEffect(id: \"muse-dock-active-pill\""), "Muse dock active indicator must slide across slots")
         XCTAssertTrue(shellSource.contains(".padding(7)"), "Muse dock inner padding must be 7pt")
         XCTAssertTrue(shellSource.contains(".padding(.horizontal, 14)"), "Muse dock outer horizontal inset must be 14pt")
-        XCTAssertTrue(shellSource.contains(".frame(minHeight: 48)"), "Muse dock tab slots must be minHeight 48pt")
+        XCTAssertTrue(shellSource.contains(".frame(maxWidth: .infinity, minHeight: 48)"), "Muse dock tab slots must be minHeight 48pt")
+        XCTAssertTrue(shellSource.contains("triggerNewThreadFromSplitView()"), "iPad split view must preserve New thread compose action")
         let museDockSection = shellSource
             .components(separatedBy: "private var workspaceMuseDock")
             .dropFirst()
@@ -65,6 +67,17 @@ final class Wave10ARNExactCloneTests: XCTestCase {
             .components(separatedBy: "// MARK: - iPad Adaptive Split Shell")
             .first ?? shellSource
         XCTAssertFalse(museDockSection.contains("Text(\"\\(viewModel.needsYouCount)\")"), "iPhone Muse dock Inbox icon must use 8pt attention dot only, never numeric pill")
+
+        // Verify single-generic public signature WorkspaceTabHeader<Text> remains source-compatible.
+        let _: WorkspaceTabHeader<Text> = WorkspaceTabHeader(
+            accountInitials: "J",
+            trailingSymbol: "plus",
+            trailingAccessibilityLabel: "Add",
+            onAccountTap: {},
+            onTrailingTap: {}
+        ) {
+            Text("Title")
+        }
 
         let primitivesSource = try readSource("Features/Workspace/WorkspaceCardPrimitives.swift")
         XCTAssertTrue(primitivesSource.contains("0x2C3038"), "Dark threadSelected fill must be #2C3038")
@@ -85,6 +98,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
 
         XCTAssertFalse(compSource.contains("GoatSearchField("), "Threads filter bar must NOT permanently show a giant search box")
         XCTAssertFalse(compSource.contains(".goatCardStyle("), "Thread rows must be sleek flat borderless rows, never wrapped in bordered cards")
+        XCTAssertFalse(compSource.contains(".opacity(thread.isArchived"), "Archived rows must keep WCAG AA contrast without low-opacity dimming")
     }
 
     func testBotsTabEliminatesDashboardCardsAndQuickPromptButtons() throws {
@@ -103,6 +117,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let tabSource = try readSource("Features/Library/LibraryTabView.swift")
 
         XCTAssertTrue(tabSource.contains("viewModel.isSearchPresented ? \"xmark\" : \"magnifyingglass\""), "Library header trailing button must toggle magnifyingglass / xmark")
+        XCTAssertTrue(tabSource.contains("LibrarySegment.allCases"), "Library must render RN 3-way Files | Memory | Artifacts segmented control")
+        XCTAssertTrue(tabSource.contains("viewModel.pathLabel(for: workspace.snapshot)"), "Library must render RN path and machine selector row")
         XCTAssertTrue(tabSource.contains("RNInsetListSection(title: \"Workspace library\")"), "Library must group Workspace library inside RNInsetListSection")
         XCTAssertTrue(tabSource.contains("RNInsetListSection(title: \"Developer surfaces\")"), "Library must group Developer surfaces inside RNInsetListSection")
         XCTAssertTrue(tabSource.contains("title: \"Connected machines\""), "Library must group Connected machines inside RNInsetListSection")
@@ -116,6 +132,9 @@ final class Wave10ARNExactCloneTests: XCTestCase {
 
         XCTAssertTrue(tabSource.contains("trailingSymbol: \"clock\""), "Inbox header trailing button must use clock (Decision history)")
         XCTAssertTrue(tabSource.contains(".background(palette.primary.color)"), "Inbox header count badge must use bg-primary capsule")
+        XCTAssertTrue(tabSource.contains("InboxViewMode.allCases"), "Inbox must render RN Grouped | Focus view mode toggle")
+        XCTAssertTrue(tabSource.contains("InboxKindFilter.allCases"), "Inbox must render RN request-kind filter control")
+        XCTAssertTrue(tabSource.contains("Inbox machine filter"), "Inbox must render RN machine filter control")
         XCTAssertFalse(tabSource.contains("Divider()"), "Inbox tab must NOT render a full-width header divider")
         XCTAssertTrue(compSource.contains(".rnInboxCardStyle(palette, radius: 20)"), "Inbox decision cards must use 20pt rounded cardAlt surface")
         XCTAssertTrue(compSource.contains(".textFieldStyle(.plain)"), "Inbox custom answer TextField must use plain style")
@@ -186,7 +205,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         botsVM.togglePin(botID: "bot-main", in: bots)
         XCTAssertEqual(botsVM.pinnedBots(from: bots).first?.id, "bot-main")
 
-        // Library search toggle & filtering
+        // Library search toggle & filtering + RN segments & path label
         let libraryVM = LibraryViewModel()
         XCTAssertFalse(libraryVM.isSearchPresented)
         libraryVM.toggleSearch()
@@ -197,6 +216,57 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         libraryVM.toggleSearch()
         XCTAssertFalse(libraryVM.isSearchPresented)
         XCTAssertEqual(libraryVM.searchQuery, "")
+
+        let snapshot = PreviewGoatCoreFixtures.sampleSnapshot
+        XCTAssertEqual(libraryVM.selectedSegment, .files)
+        XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "~/Developer/goat · mac-studio")
+        libraryVM.selectedSegment = .memory
+        XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "~/.goat2/memory · mac-studio")
+        libraryVM.selectedSegment = .artifacts
+        libraryVM.selectedMachineID = "macbookpro2"
+        XCTAssertEqual(libraryVM.pathLabel(for: snapshot), "Artifacts · macbookpro2")
+    }
+
+    @MainActor
+    func testCGateR1Fixes_SplitViewComposeMainBotResolutionDuplicateIDsAndInboxControls() async {
+        // 1. iPad split-view compose switches to Threads and bumps compose nonce
+        let client = PreviewGoatCoreClient()
+        let workspace = WorkspaceViewModel(client: client, identity: .preview)
+        await workspace.refresh()
+        workspace.selectedTab = .library
+        let beforeNonce = workspace.pendingThreadsComposeNonce
+        workspace.triggerNewThreadFromSplitView()
+        XCTAssertEqual(workspace.selectedTab, .threads)
+        XCTAssertEqual(workspace.pendingThreadsComposeNonce, beforeNonce + 1)
+
+        // 2. Message GOAT targets main GOAT bot even when active machine is macbookpro2 (where Reviewer lives)
+        await workspace.selectMachine(id: "macbookpro2")
+        let botsVM = BotsViewModel()
+        let mainBot = botsVM.resolveMainBot(in: workspace.snapshot)
+        XCTAssertEqual(mainBot?.id, "bot-main", "Message GOAT must target main GOAT bot, never Reviewer")
+
+        // Duplicate bot IDs from aggregated rosters must never trap
+        let duplicatedBots = PreviewGoatCoreFixtures.sampleBots + [PreviewGoatCoreFixtures.sampleBots[0]]
+        XCTAssertEqual(botsVM.pinnedBots(from: duplicatedBots).map(\.id), ["bot-main"])
+
+        // 3. Inbox RN controls: Grouped/Focus mode, machine filter, kind filter
+        let inboxVM = InboxViewModel()
+        let items = PreviewGoatCoreFixtures.sampleInboxItems
+        XCTAssertEqual(inboxVM.viewMode, .grouped)
+        inboxVM.viewMode = .focus
+        let firstFocus = inboxVM.focusedItem(in: items)
+        XCTAssertEqual(firstFocus?.position, 1)
+        XCTAssertEqual(firstFocus?.total, 5)
+        inboxVM.advanceFocus(in: items)
+        XCTAssertEqual(inboxVM.focusedItem(in: items)?.position, 2)
+
+        inboxVM.selectedMachineName = "macbookpro2"
+        XCTAssertEqual(inboxVM.filteredItems(from: items).map(\.id), ["dec-done-4"])
+        inboxVM.selectedMachineName = nil
+        inboxVM.kindFilter = .question
+        XCTAssertEqual(inboxVM.filteredItems(from: items).map(\.id), ["dec-ask-2"])
+        inboxVM.clearFilters()
+        XCTAssertEqual(inboxVM.filteredItems(from: items).count, 5)
     }
 
     // MARK: - 4. Visual Verification Snapshot Generator (8 PNGs: 4 Tabs x Light/Dark @ 393x852pt 2x)
