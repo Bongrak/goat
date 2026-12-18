@@ -38,6 +38,39 @@ struct ComposerSpeedGlyph: View {
     }
 }
 
+/// Accessibility summary for `ComposerEffortSlider`, guarding single-step or empty rails so VoiceOver
+/// never advertises an adjustable `0 / (1 - 1)` slider or emits `"nan"`, while preserving a VoiceOver
+/// activate path when a single-step slider must commit (leaving Persistent or saving a fallback stop).
+struct ComposerEffortSliderAccessibility: Sendable, Equatable {
+    let value: String
+    let isAdjustable: Bool
+    let isActivatable: Bool
+
+    static func resolve(
+        steps: [ReasoningEffortLevel],
+        index: Int?,
+        isInteractive: Bool,
+        commitsCurrentStep: Bool = false
+    ) -> ComposerEffortSliderAccessibility {
+        guard !steps.isEmpty, let index, steps.indices.contains(index) else {
+            return ComposerEffortSliderAccessibility(
+                value: "Not available",
+                isAdjustable: false,
+                isActivatable: false
+            )
+        }
+        let trimmed = steps[index].rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeValue = (trimmed.isEmpty || trimmed.lowercased() == "nan") ? "Standard" : trimmed
+        let adjustable = isInteractive && steps.count > 1
+        let activatable = isInteractive && steps.count == 1 && commitsCurrentStep
+        return ComposerEffortSliderAccessibility(
+            value: safeValue,
+            isAdjustable: adjustable,
+            isActivatable: activatable
+        )
+    }
+}
+
 /// Recessed precision effort slider: a recessed groove, a full-bodied ink fill that reaches the rim at the
 /// top stop, crisp dot stops and an elevated thumb (RN `ReasoningStepSlider`, `PHIL-03`).
 struct ComposerEffortSlider: View {
@@ -63,26 +96,57 @@ struct ComposerEffortSlider: View {
         ComposerEffortSliderGeometry(width: width, stepCount: steps.count)
     }
 
-    private var shown: Int { dragIndex ?? index ?? 0 }
+    private var shown: Int {
+        guard !steps.isEmpty else { return 0 }
+        let raw = dragIndex ?? index ?? 0
+        return min(max(raw, 0), steps.count - 1)
+    }
+
     private var isQuiet: Bool { (isDimmed && dragIndex == nil) || index == nil }
+
+    private var accessibilitySummary: ComposerEffortSliderAccessibility {
+        ComposerEffortSliderAccessibility.resolve(
+            steps: steps,
+            index: index,
+            isInteractive: isInteractive,
+            commitsCurrentStep: commitsCurrentStep
+        )
+    }
+
+    @ViewBuilder
+    private func applyAdjustableAction<Content: View>(to content: Content) -> some View {
+        if accessibilitySummary.isAdjustable {
+            content.accessibilityAdjustableAction { direction in
+                guard isInteractive, steps.count > 1, let index, steps.indices.contains(index) else { return }
+                switch direction {
+                case .increment: onCommit(min(steps.count - 1, index + 1))
+                case .decrement: onCommit(max(0, index - 1))
+                @unknown default: break
+                }
+            }
+        } else if accessibilitySummary.isActivatable {
+            content
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction {
+                    guard isInteractive, let index, steps.indices.contains(index) else { return }
+                    onCommit(index)
+                }
+        } else {
+            content
+        }
+    }
 
     var body: some View {
         VStack(spacing: 2) {
-            groove
-                .padding(.vertical, 5)
-                .contentShape(Rectangle())
-                .gesture(dragGesture, including: isInteractive ? .all : .none)
-                .accessibilityElement()
-                .accessibilityLabel("Reasoning effort")
-                .accessibilityValue(index.map { steps[$0].rawValue } ?? "Not available")
-                .accessibilityAdjustableAction { direction in
-                    guard isInteractive, let index else { return }
-                    switch direction {
-                    case .increment: onCommit(min(steps.count - 1, index + 1))
-                    case .decrement: onCommit(max(0, index - 1))
-                    @unknown default: break
-                    }
-                }
+            applyAdjustableAction(
+                to: groove
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                    .gesture(dragGesture, including: isInteractive ? .all : .none)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Reasoning effort")
+                    .accessibilityValue(accessibilitySummary.value)
+            )
             if showsLabels {
                 labels
             }
