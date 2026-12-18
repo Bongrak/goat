@@ -28,6 +28,9 @@ public final class MediaStudioViewModel {
 
     private var loadGeneration: UInt64 = 0
     private var activeLoadTask: Task<Void, Never>?
+    /// Monotonic epoch incremented on preview switches, filter changes, and catalog invalidations
+    /// so SwiftUI confirmationDialog dismissal never races a confirmed delete while stale targets fail closed.
+    public private(set) var deleteConfirmationEpoch: UInt64 = 0
 
     public init(
         client: any MediaStudioClientProtocol,
@@ -69,14 +72,21 @@ public final class MediaStudioViewModel {
     }
 
     public func load() async {
+        guard !Task.isCancelled else { return }
         loadGeneration &+= 1
         let expectedGen = loadGeneration
         let requestedFilter = filter
+        let previousLoadState = loadState
         loadState = .loading
         lastError = nil
         do {
             let snapshot = try await client.loadSnapshot(filter: requestedFilter)
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedGen == loadGeneration else {
+                if expectedGen == loadGeneration {
+                    loadState = previousLoadState
+                }
+                return
+            }
             assets = snapshot.assets
             jobs = snapshot.jobs
             cacheStats = snapshot.cacheStats
@@ -88,17 +98,31 @@ public final class MediaStudioViewModel {
                 let previewStillMatches = selectedAssetForPreview == nil
                     || selectedAssetForPreview?.assetId == pending.assetId
                 if !stillPresent || !previewStillMatches {
+                    deleteConfirmationEpoch &+= 1
                     deleteConfirmation = .none
                 }
             }
             loadState = .loaded
         } catch is CancellationError {
+            if expectedGen == loadGeneration {
+                loadState = previousLoadState
+            }
             return
         } catch let error as MediaStudioDomainError {
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedGen == loadGeneration else {
+                if expectedGen == loadGeneration {
+                    loadState = previousLoadState
+                }
+                return
+            }
             handleDomainError(error, updateLoadState: true)
         } catch {
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedGen == loadGeneration else {
+                if expectedGen == loadGeneration {
+                    loadState = previousLoadState
+                }
+                return
+            }
             loadState = .failed(error.localizedDescription)
         }
     }
@@ -146,6 +170,9 @@ public final class MediaStudioViewModel {
     }
 
     public func openPreview(for asset: MediaAsset) {
+        if selectedAssetForPreview?.assetId != asset.assetId {
+            deleteConfirmationEpoch &+= 1
+        }
         selectedAssetForPreview = asset
         switch deleteConfirmation {
         case .deleted:
@@ -158,6 +185,7 @@ public final class MediaStudioViewModel {
     }
 
     public func closePreview() {
+        deleteConfirmationEpoch &+= 1
         selectedAssetForPreview = nil
         if case .pending = deleteConfirmation {
             deleteConfirmation = .none
@@ -329,14 +357,29 @@ public final class MediaStudioViewModel {
     }
 
     /// Confirms deletion bound strictly to the pending asset's immutable ID (and optional `expectedAssetId`).
-    /// Refuses and clears stale confirmations if the gallery/filter or active preview changed.
+    /// Accepts an optional synchronously captured `(asset, epoch)` so SwiftUI dialog dismissal cannot race a confirmed tap,
+    /// while still failing closed if any preview switch, filter change, or catalog reload occurred.
     @discardableResult
-    public func confirmDeleteAsset(expectedAssetId: String? = nil) async -> MediaDeletePlan? {
-        guard case .pending(let asset) = deleteConfirmation else {
+    public func confirmDeleteAsset(
+        expectedAssetId: String? = nil,
+        capturedAsset: MediaAsset? = nil,
+        confirmationEpoch: UInt64? = nil
+    ) async -> MediaDeletePlan? {
+        let asset: MediaAsset
+        if case .pending(let pending) = deleteConfirmation {
+            asset = pending
+        } else if let capturedAsset,
+                  let confirmationEpoch,
+                  confirmationEpoch == deleteConfirmationEpoch
+        {
+            asset = capturedAsset
+        } else {
             return nil
         }
+
         let targetId = asset.assetId
         if let expectedAssetId, expectedAssetId != targetId {
+            deleteConfirmationEpoch &+= 1
             deleteConfirmation = .none
             actionBanner = MediaStudioActionBanner(
                 message: "Delete cancelled because the selected asset changed.",
@@ -347,6 +390,7 @@ public final class MediaStudioViewModel {
         let stillInCatalog = assets.contains(where: { $0.assetId == targetId })
         let previewMatches = selectedAssetForPreview == nil || selectedAssetForPreview?.assetId == targetId
         guard stillInCatalog, previewMatches else {
+            deleteConfirmationEpoch &+= 1
             deleteConfirmation = .none
             actionBanner = MediaStudioActionBanner(
                 message: "Delete cancelled because the gallery selection changed.",
@@ -356,6 +400,7 @@ public final class MediaStudioViewModel {
         }
 
         lastError = nil
+        deleteConfirmationEpoch &+= 1
         deleteConfirmation = .deleting(assetId: targetId)
         do {
             let plan = try await client.deleteAsset(assetId: targetId)
@@ -392,6 +437,7 @@ public final class MediaStudioViewModel {
 
     private func cancelStalePendingDeleteConfirmation() {
         if case .pending = deleteConfirmation {
+            deleteConfirmationEpoch &+= 1
             deleteConfirmation = .none
         }
     }

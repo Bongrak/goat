@@ -21,7 +21,7 @@ public final class NotesViewModel {
     public private(set) var pendingDeleteConfirmation: PendingNoteDeleteConfirmation?
     public private(set) var isDiscardDraftPromptPresented: Bool = false
 
-    private var loadGeneration: UInt64 = 0
+    private var catalogEpoch: UInt64 = 0
     private var activeLoadTask: Task<Void, Never>?
 
     public var hasUnsavedDraftChanges: Bool {
@@ -108,26 +108,46 @@ public final class NotesViewModel {
     }
 
     public func load() async {
-        loadGeneration &+= 1
-        let expectedGen = loadGeneration
+        guard !Task.isCancelled else { return }
+        catalogEpoch &+= 1
+        let expectedEpoch = catalogEpoch
+        let previousLoadState = loadState
         loadState = .loading
         bannerMessage = nil
         do {
             let loaded = try await client.loadCatalog()
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedEpoch == catalogEpoch else {
+                if expectedEpoch == catalogEpoch {
+                    loadState = previousLoadState
+                }
+                return
+            }
             records = loaded
             loadState = .loaded
         } catch is CancellationError {
+            if expectedEpoch == catalogEpoch {
+                loadState = previousLoadState
+            }
             return
         } catch let error as NotesDomainError {
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedEpoch == catalogEpoch else {
+                if expectedEpoch == catalogEpoch {
+                    loadState = previousLoadState
+                }
+                return
+            }
             if case .offline = error {
                 loadState = .offline(error.localizedDescription)
             } else {
                 loadState = .failed(error.localizedDescription)
             }
         } catch {
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedEpoch == catalogEpoch else {
+                if expectedEpoch == catalogEpoch {
+                    loadState = previousLoadState
+                }
+                return
+            }
             loadState = .failed(error.localizedDescription)
         }
     }
@@ -262,7 +282,32 @@ public final class NotesViewModel {
     @discardableResult
     public func confirmPendingDelete() async -> Bool {
         guard let target = pendingDeleteConfirmation else { return false }
-        pendingDeleteConfirmation = nil
+        return await confirmDelete(target: target)
+    }
+
+    /// Executes a confirmed delete bound to a synchronously captured target and verifies the revision
+    /// has not changed remotely since confirmation was requested.
+    @discardableResult
+    public func confirmDelete(target: PendingNoteDeleteConfirmation) async -> Bool {
+        if pendingDeleteConfirmation?.noteId == target.noteId {
+            pendingDeleteConfirmation = nil
+        }
+        guard let currentRecord = records.first(where: { $0.noteId == target.noteId }) else {
+            let err = NotesDomainError.notFound(noteId: target.noteId)
+            editorState?.validationError = err.localizedDescription
+            bannerMessage = err.localizedDescription
+            return false
+        }
+        guard currentRecord.version == target.version else {
+            let err = NotesDomainError.revisionConflict(
+                noteId: target.noteId,
+                expectedVersion: target.version,
+                actualVersion: currentRecord.version
+            )
+            editorState?.validationError = err.localizedDescription
+            bannerMessage = err.localizedDescription
+            return false
+        }
         return await deleteNote(noteId: target.noteId)
     }
 
@@ -345,59 +390,54 @@ public final class NotesViewModel {
         editorState = current
 
         let nowMs = nowProvider()
+        let submittedIsNew = current.isNewNote
+        let submittedNoteId = current.draft.noteId
+        let submittedTitle = current.draft.title
+        let submittedBody = current.draft.body
+        let submittedTags = current.draft.tags
         do {
-            if current.isNewNote {
+            if submittedIsNew {
                 let created = try await client.createNote(
                     kind: current.kind,
-                    title: current.draft.title,
-                    body: current.draft.body,
-                    tags: current.draft.tags,
+                    title: submittedTitle,
+                    body: submittedBody,
+                    tags: submittedTags,
                     nowMs: nowMs
                 )
+                catalogEpoch &+= 1
                 upsertLocalRecord(created)
                 loadState = .loaded
                 activeConflict = nil
-                editorState = NotesEditorSheetState(
-                    isNewNote: false,
-                    kind: created.kind,
-                    draft: NoteDraft(
-                        noteId: created.noteId,
-                        baseVersion: created.version,
-                        title: created.title,
-                        body: created.body,
-                        tags: created.tags,
-                        updatedAtMs: created.updatedAtMs,
-                        dirty: false
-                    ),
-                    mode: current.mode
+                reconcileEditorAfterSave(
+                    committed: created,
+                    wasNewNote: true,
+                    originalNoteId: submittedNoteId,
+                    submittedTitle: submittedTitle,
+                    submittedBody: submittedBody,
+                    submittedTags: submittedTags
                 )
                 bannerMessage = "Created \"\(created.title)\"."
                 return true
             } else {
                 let saved = try await client.saveNote(
-                    noteId: current.draft.noteId,
+                    noteId: submittedNoteId,
                     expectedVersion: current.draft.baseVersion,
-                    title: current.draft.title,
-                    body: current.draft.body,
-                    tags: current.draft.tags,
+                    title: submittedTitle,
+                    body: submittedBody,
+                    tags: submittedTags,
                     nowMs: nowMs
                 )
+                catalogEpoch &+= 1
                 upsertLocalRecord(saved)
                 loadState = .loaded
                 activeConflict = nil
-                editorState = NotesEditorSheetState(
-                    isNewNote: false,
-                    kind: saved.kind,
-                    draft: NoteDraft(
-                        noteId: saved.noteId,
-                        baseVersion: saved.version,
-                        title: saved.title,
-                        body: saved.body,
-                        tags: saved.tags,
-                        updatedAtMs: saved.updatedAtMs,
-                        dirty: false
-                    ),
-                    mode: current.mode
+                reconcileEditorAfterSave(
+                    committed: saved,
+                    wasNewNote: false,
+                    originalNoteId: submittedNoteId,
+                    submittedTitle: submittedTitle,
+                    submittedBody: submittedBody,
+                    submittedTags: submittedTags
                 )
                 bannerMessage = "Saved v\(saved.version)."
                 return true
@@ -476,6 +516,7 @@ public final class NotesViewModel {
             lastConflictOutcome = outcome
             activeConflict = nil
             loadState = .loaded
+            catalogEpoch &+= 1
 
             if let updated = outcome.updatedRecord {
                 upsertLocalRecord(updated)
@@ -562,6 +603,7 @@ public final class NotesViewModel {
         do {
             try await client.deleteNote(noteId: noteId)
             guard !Task.isCancelled else { return false }
+            catalogEpoch &+= 1
             records.removeAll { $0.noteId == noteId }
             if editorState?.draft.noteId == noteId {
                 editorState = nil
@@ -601,7 +643,15 @@ public final class NotesViewModel {
             bannerMessage = error.localizedDescription
             return
         }
+        catalogEpoch &+= 1
         upsertLocalRecord(persisted)
+
+        if let pendingDelete = pendingDeleteConfirmation,
+           pendingDelete.noteId == persisted.noteId,
+           pendingDelete.version != persisted.version
+        {
+            pendingDeleteConfirmation = nil
+        }
 
         guard let current = editorState,
               !current.isNewNote,
@@ -648,6 +698,63 @@ public final class NotesViewModel {
             await client.recordRemoteConflict(conflict)
             guard !Task.isCancelled else { return }
             activeConflict = conflict
+        }
+    }
+
+    private func reconcileEditorAfterSave(
+        committed: NoteRecord,
+        wasNewNote: Bool,
+        originalNoteId: String,
+        submittedTitle: String,
+        submittedBody: String,
+        submittedTags: [String]
+    ) {
+        guard let live = editorState else { return }
+        let matchesSession = wasNewNote
+            ? live.isNewNote
+            : (!live.isNewNote && live.draft.noteId == originalNoteId)
+        guard matchesSession else { return }
+
+        let userEditedDuringSave = live.draft.title != submittedTitle
+            || live.draft.body != submittedBody
+            || live.draft.tags != submittedTags
+
+        if userEditedDuringSave {
+            editorState = NotesEditorSheetState(
+                isNewNote: false,
+                kind: committed.kind,
+                draft: NoteDraft(
+                    noteId: committed.noteId,
+                    baseVersion: committed.version,
+                    title: live.draft.title,
+                    body: live.draft.body,
+                    tags: live.draft.tags,
+                    updatedAtMs: live.draft.updatedAtMs,
+                    dirty: true
+                ),
+                mode: live.mode,
+                tagInput: live.tagInput,
+                isSaving: false,
+                validationError: nil
+            )
+        } else {
+            editorState = NotesEditorSheetState(
+                isNewNote: false,
+                kind: committed.kind,
+                draft: NoteDraft(
+                    noteId: committed.noteId,
+                    baseVersion: committed.version,
+                    title: committed.title,
+                    body: committed.body,
+                    tags: committed.tags,
+                    updatedAtMs: committed.updatedAtMs,
+                    dirty: false
+                ),
+                mode: live.mode,
+                tagInput: live.tagInput,
+                isSaving: false,
+                validationError: nil
+            )
         }
     }
 

@@ -304,7 +304,9 @@ public struct NoteEditorPaneView: View {
             titleVisibility: .visible
         ) {
             Button("Delete Note", role: .destructive) {
-                Task { _ = await viewModel.confirmPendingDelete() }
+                if let capturedTarget = viewModel.pendingDeleteConfirmation {
+                    Task { _ = await viewModel.confirmDelete(target: capturedTarget) }
+                }
             }
             Button("Cancel", role: .cancel) {
                 viewModel.cancelDeleteConfirmation()

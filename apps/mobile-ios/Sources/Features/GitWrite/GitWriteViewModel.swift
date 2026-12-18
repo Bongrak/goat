@@ -104,19 +104,34 @@ public final class GitWriteViewModel {
     // MARK: - Snapshot Loading
 
     public func load() async {
+        guard !Task.isCancelled else { return }
         loadGeneration &+= 1
         let expectedGen = loadGeneration
+        let previousLoadState = loadState
         loadState = .loading
         lastError = nil
         feedback = nil
         do {
             let loaded = try await client.loadSnapshot()
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedGen == loadGeneration else {
+                if expectedGen == loadGeneration {
+                    loadState = previousLoadState
+                }
+                return
+            }
             applyLoadedSnapshot(loaded)
         } catch is CancellationError {
+            if expectedGen == loadGeneration {
+                loadState = previousLoadState
+            }
             return
         } catch let error as GitWriteDomainError {
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedGen == loadGeneration else {
+                if expectedGen == loadGeneration {
+                    loadState = previousLoadState
+                }
+                return
+            }
             lastError = error
             if case .offline(let message) = error {
                 loadState = .offline(message)
@@ -124,7 +139,12 @@ public final class GitWriteViewModel {
                 loadState = .failed(error.localizedDescription)
             }
         } catch {
-            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
+            guard !Task.isCancelled, expectedGen == loadGeneration else {
+                if expectedGen == loadGeneration {
+                    loadState = previousLoadState
+                }
+                return
+            }
             let wrapped = GitWriteDomainError.domain(error.localizedDescription)
             lastError = wrapped
             loadState = .failed(error.localizedDescription)
@@ -337,25 +357,43 @@ public final class GitWriteViewModel {
             return
         }
 
-        // Guard against stale challenge issued for a different repo, environment, branch, or missing target files.
-        if let currentSnap = snapshot {
-            let repoMismatch = !pending.repoPath.isEmpty && currentSnap.repoPath != pending.repoPath
-            let envMismatch = !pending.environmentId.isEmpty && currentSnap.environmentId != pending.environmentId
-            let branchMismatch = !pending.branchName.isEmpty && currentSnap.currentBranch != pending.branchName
-            if repoMismatch || envMismatch || branchMismatch {
+        // Fail closed: never confirm a destructive challenge without a live verified snapshot.
+        guard let currentSnap = snapshot else {
+            consumedConfirmationTokens.insert(token)
+            activeConfirmation = nil
+            recordError(GitWriteDomainError.invalidConfirmationToken)
+            return
+        }
+
+        // Guard against stale challenge issued for a different repo, environment, branch, or changed affected file set.
+        let repoMismatch = !pending.repoPath.isEmpty && currentSnap.repoPath != pending.repoPath
+        let envMismatch = !pending.environmentId.isEmpty && currentSnap.environmentId != pending.environmentId
+        let branchMismatch = !pending.branchName.isEmpty && currentSnap.currentBranch != pending.branchName
+        if repoMismatch || envMismatch || branchMismatch {
+            consumedConfirmationTokens.insert(token)
+            activeConfirmation = nil
+            recordError(GitWriteDomainError.invalidConfirmationToken)
+            return
+        }
+        switch pending.intent {
+        case .discard(let paths):
+            let currentPaths = Set(currentSnap.files.map(\.path))
+            if !paths.allSatisfy({ currentPaths.contains($0) }) {
                 consumedConfirmationTokens.insert(token)
                 activeConfirmation = nil
                 recordError(GitWriteDomainError.invalidConfirmationToken)
                 return
             }
-            if case .discard(let paths) = pending.intent {
-                let currentPaths = Set(currentSnap.files.map(\.path))
-                if !paths.allSatisfy({ currentPaths.contains($0) }) {
-                    consumedConfirmationTokens.insert(token)
-                    activeConfirmation = nil
-                    recordError(GitWriteDomainError.invalidConfirmationToken)
-                    return
-                }
+        case .stash(_, let includeUntracked):
+            let liveAffectedStashPaths = currentSnap.files
+                .filter { includeUntracked || $0.staged || $0.unstaged || !$0.untracked }
+                .map(\.path)
+                .sorted()
+            if liveAffectedStashPaths != pending.affectedPaths {
+                consumedConfirmationTokens.insert(token)
+                activeConfirmation = nil
+                recordError(GitWriteDomainError.invalidConfirmationToken)
+                return
             }
         }
 

@@ -62,6 +62,8 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     private(set) var dispatchedActions: [LiveViewInputAction] = []
     private var takeControlGate: AsyncGate?
     private var telemetryGate: AsyncGate?
+    private var emergencyStopGate: AsyncGate?
+    private var keyDownGate: AsyncGate?
     private var cancelNextLoad = false
     private var cancelNextTakeControl = false
 
@@ -71,6 +73,8 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
 
     func setTakeControlGate(_ gate: AsyncGate?) { takeControlGate = gate }
     func setTelemetryGate(_ gate: AsyncGate?) { telemetryGate = gate }
+    func setEmergencyStopGate(_ gate: AsyncGate?) { emergencyStopGate = gate }
+    func setKeyDownGate(_ gate: AsyncGate?) { keyDownGate = gate }
     func setCancelNextLoad(_ cancel: Bool) { cancelNextLoad = cancel }
     func setCancelNextTakeControl(_ cancel: Bool) { cancelNextTakeControl = cancel }
 
@@ -128,11 +132,20 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
 
     func dispatchInput(sessionId: String, action: LiveViewInputAction, nowMs: UInt64) async throws -> ValidatedLiveViewInput {
         dispatchedActions.append(action)
-        return try await inner.dispatchInput(sessionId: sessionId, action: action, nowMs: nowMs)
+        let validated = try await inner.dispatchInput(sessionId: sessionId, action: action, nowMs: nowMs)
+        if case .keyPress(_, let down) = action, down, let gate = keyDownGate {
+            keyDownGate = nil
+            await gate.arriveAndWait()
+        }
+        return validated
     }
 
     func emergencyStop(sessionId: String) async throws -> LiveViewSession {
-        try await inner.emergencyStop(sessionId: sessionId)
+        if let gate = emergencyStopGate {
+            emergencyStopGate = nil
+            await gate.arriveAndWait()
+        }
+        return try await inner.emergencyStop(sessionId: sessionId)
     }
 }
 
@@ -143,7 +156,9 @@ private actor SpyGitWriteClient: GitWriteClientProtocol {
     private var nextSnapshotOverride: GitRepoSnapshot?
     private var discardGate: AsyncGate?
     private var cancelNextLoad = false
+    private var failNextLoad = false
     private(set) var discardCallCount = 0
+    private(set) var stashCallCount = 0
 
     init(snapshot: GitRepoSnapshot) {
         self.inner = PreviewGitWriteClient(snapshot: snapshot)
@@ -156,11 +171,16 @@ private actor SpyGitWriteClient: GitWriteClientProtocol {
 
     func setDiscardGate(_ gate: AsyncGate?) { discardGate = gate }
     func setCancelNextLoad(_ cancel: Bool) { cancelNextLoad = cancel }
+    func setFailNextLoad(_ fail: Bool) { failNextLoad = fail }
 
     func loadSnapshot() async throws -> GitRepoSnapshot {
         if cancelNextLoad {
             cancelNextLoad = false
             throw CancellationError()
+        }
+        if failNextLoad {
+            failNextLoad = false
+            throw GitWriteDomainError.offline("Temporary disconnect")
         }
         if let override = nextSnapshotOverride {
             nextSnapshotOverride = nil
@@ -194,7 +214,8 @@ private actor SpyGitWriteClient: GitWriteClientProtocol {
     }
 
     func stash(message: String?, includeUntracked: Bool, confirmationToken: String?, nowMs: UInt64) async throws -> GitRepoSnapshot {
-        try await inner.stash(message: message, includeUntracked: includeUntracked, confirmationToken: confirmationToken, nowMs: nowMs)
+        stashCallCount += 1
+        return try await inner.stash(message: message, includeUntracked: includeUntracked, confirmationToken: confirmationToken, nowMs: nowMs)
     }
 }
 
@@ -206,6 +227,7 @@ private actor SpyNotesClient: NotesClientProtocol {
     private(set) var recordedConflicts: [NoteConflict] = []
     private var cancelNextLoad = false
     private var loadGate: AsyncGate?
+    private var saveGate: AsyncGate?
     private var gatedLoadResult: [NoteRecord]?
 
     init(records: [NoteRecord]) {
@@ -213,6 +235,7 @@ private actor SpyNotesClient: NotesClientProtocol {
     }
 
     func setCancelNextLoad(_ cancel: Bool) { cancelNextLoad = cancel }
+    func setSaveGate(_ gate: AsyncGate?) { saveGate = gate }
     func setNextLoadGate(_ gate: AsyncGate?, overrideRecords: [NoteRecord]?) {
         self.loadGate = gate
         self.gatedLoadResult = overrideRecords
@@ -241,6 +264,10 @@ private actor SpyNotesClient: NotesClientProtocol {
         noteId: String, expectedVersion: UInt64, title: String, body: String, tags: [String], nowMs: UInt64
     ) async throws -> NoteRecord {
         saveNoteCallCount += 1
+        if let gate = saveGate {
+            saveGate = nil
+            await gate.arriveAndWait()
+        }
         return try await inner.saveNote(
             noteId: noteId, expectedVersion: expectedVersion, title: title, body: body, tags: tags, nowMs: nowMs
         )
@@ -433,13 +460,18 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         XCTAssertFalse(vm.hasActiveLocalControlLease)
 
         // All pointer, scroll, keyboard, and history calls MUST be blocked locally with ZERO RPCs sent.
-        XCTAssertNil(await vm.dispatchTap(x: 100, y: 100))
+        let blockedTap = await vm.dispatchTap(x: 100, y: 100)
+        XCTAssertNil(blockedTap)
         XCTAssertEqual(vm.lastError, .controlLeaseRequired(sessionId: "lv-browser-01", holder: .none))
-        XCTAssertNil(await vm.dispatchScroll(x: 100, y: 100, deltaX: 0, deltaY: -40))
+        let blockedScroll = await vm.dispatchScroll(x: 100, y: 100, deltaX: 0, deltaY: -40)
+        XCTAssertNil(blockedScroll)
         vm.pendingSecureText = "secret"
-        XCTAssertNil(await vm.sendRedactedTextInput())
-        XCTAssertNil(await vm.sendRedactedKeyTap(key: "Escape"))
-        XCTAssertNil(await vm.navigateHistory(back: true))
+        let blockedText = await vm.sendRedactedTextInput()
+        XCTAssertNil(blockedText)
+        let blockedKeyTap = await vm.sendRedactedKeyTap(key: "Escape")
+        XCTAssertNil(blockedKeyTap)
+        let blockedNav = await vm.navigateHistory(back: true)
+        XCTAssertNil(blockedNav)
 
         let rpcCountWithoutLease = await client.dispatchedActions.count
         XCTAssertEqual(rpcCountWithoutLease, 0, "Local lease gate must reject input before sending any RPC")
@@ -447,7 +479,8 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         // Acquire short lease, let it expire, and verify expired tap also sends ZERO RPCs.
         await vm.takeControl(ttlMs: 5_000)
         clock.advance(by: 5_000)
-        XCTAssertNil(await vm.dispatchTap(x: 50, y: 50))
+        let expiredTap = await vm.dispatchTap(x: 50, y: 50)
+        XCTAssertNil(expiredTap)
         XCTAssertEqual(vm.lastError, .leaseExpired(sessionId: "lv-browser-01"))
         let rpcCountAfterExpiry = await client.dispatchedActions.count
         XCTAssertEqual(rpcCountAfterExpiry, 0, "Expired local lease must be rejected locally before sending any RPC")
@@ -974,11 +1007,272 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
     func testMediaStudioCancellationErrorDoesNotFailLoad() async {
         let client = SpyMediaStudioClient()
         let vm = MediaStudioViewModel(client: client)
-        await client.setCancelNextLoad(true)
-
         await vm.load()
-        if case .failed = vm.loadState {
-            XCTFail("CancellationError must not transition MediaStudio loadState to .failed")
+        XCTAssertEqual(vm.loadState, .loaded)
+
+        await client.setCancelNextLoad(true)
+        await vm.load()
+        XCTAssertEqual(vm.loadState, .loaded, "Cancelled refresh must restore previous .loaded state")
+    }
+
+    // MARK: - C-Gate R1 Hardening Regression Proofs
+
+    @MainActor
+    func testLiveViewRefreshDuringPendingEmergencyStopCannotResurrectControl() async {
+        let clock = Wave7GClock()
+        let client = SpyLiveViewClient()
+        let vm = LiveViewViewModel(client: client, nowProvider: { clock.now() })
+        await vm.load()
+
+        await vm.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 2, frameWidth: 1440, frameHeight: 900, viewportWidth: 1440, viewportHeight: 900,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        await vm.takeControl(ttlMs: 60_000)
+        XCTAssertTrue(vm.hasActiveLocalControlLease)
+
+        // Delay emergencyStop RPC so a refresh runs WHILE emergencyStop is in flight.
+        let stopGate = AsyncGate()
+        await client.setEmergencyStopGate(stopGate)
+
+        let stopTask = Task { @MainActor in
+            await vm.emergencyStop()
         }
+        await stopGate.waitUntilArrived()
+
+        // Refresh starts AFTER emergencyStop incremented generation, while remote still has active lease.
+        await vm.load()
+        XCTAssertEqual(vm.selectedSession?.accessMode, .off)
+        XCTAssertEqual(vm.selectedSession?.controlLease.holder, ControlLeaseHolder.none)
+        XCTAssertTrue(vm.isCurtainOverlayVisible)
+        let blockedTap = await vm.dispatchTap(x: 100, y: 100)
+        XCTAssertNil(blockedTap, "Tap must be blocked while Emergency Stop is pending even after refresh")
+
+        await stopGate.release()
+        await stopTask.value
+    }
+
+    @MainActor
+    func testLiveViewKeyTapCancellationMidFlightDispatchesKeyUpAndSelectSessionWipesSecret() async {
+        let clock = Wave7GClock()
+        let client = SpyLiveViewClient()
+        let vm = LiveViewViewModel(client: client, nowProvider: { clock.now() })
+        await vm.load()
+
+        // Clear curtain on both lv-browser-01 and lv-phone-01 to test cross-session secret wiping.
+        await vm.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 2, frameWidth: 1440, frameHeight: 900, viewportWidth: 1440, viewportHeight: 900,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        await vm.takeControl(ttlMs: 60_000)
+
+        // Buffer secret text on session A, switch to clear session B -> text MUST be wiped.
+        vm.selectSession("lv-phone-01")
+        await vm.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 5, frameWidth: 393, frameHeight: 852, viewportWidth: 393, viewportHeight: 852,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        vm.selectSession("lv-browser-01")
+        vm.pendingSecureText = "session-a-secret"
+        vm.selectSession("lv-phone-01")
+        XCTAssertEqual(vm.pendingSecureText, "", "Switching between clear sessions must unconditionally wipe pendingSecureText")
+
+        // Switch back to lv-browser-01 and cancel sendRedactedKeyTap AFTER server accepted key-down.
+        vm.selectSession("lv-browser-01")
+        let keyDownGate = AsyncGate()
+        await client.setKeyDownGate(keyDownGate)
+
+        let tapTask = Task { @MainActor in
+            _ = await vm.sendRedactedKeyTap(key: "Control")
+        }
+        await keyDownGate.waitUntilArrived()
+        tapTask.cancel()
+        await keyDownGate.release()
+        await tapTask.value
+
+        // Give the scheduled uncancelled key-up task a moment to complete on MainActor.
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 20_000_000)
+
+        let actions = await client.dispatchedActions
+        XCTAssertEqual(actions, [
+            .keyPress(key: "Control", down: true),
+            .keyPress(key: "Control", down: false),
+        ], "Mid-flight task cancellation after key-down must still send matching key-up")
+    }
+
+    @MainActor
+    func testGitWriteConfirmationFailsClosedWithoutSnapshotAndRevalidatesStashAffectedSet() async {
+        let clock = Wave7GClock()
+        let client = SpyGitWriteClient(snapshot: .previewDefault)
+        let vm = GitWriteViewModel(client: client, nowProvider: { clock.now() })
+        await vm.load()
+
+        // 1. Fail closed if snapshot becomes unavailable (e.g. failed refresh) while challenge is open.
+        await vm.requestDiscardConfirmation(paths: ["crates/goat2-client-core/src/domains/git_write/store.rs"])
+        vm.setConfirmationArmed(true)
+        await client.setFailNextLoad(true)
+        await vm.load()
+        XCTAssertNil(vm.snapshot)
+
+        await vm.confirmPendingChallenge(requireArmed: true)
+        XCTAssertEqual(vm.lastError, .invalidConfirmationToken)
+        let discardCount = await client.discardCallCount
+        XCTAssertEqual(discardCount, 0, "Destructive confirmation must fail closed when snapshot is nil")
+
+        // 2. Stash revalidates affected file set: newly staged file absent from confirmation rejects stash.
+        await vm.load()
+        await vm.requestStashConfirmation(message: "wip", includeUntracked: false)
+        vm.setConfirmationArmed(true)
+        // Stage the untracked file AFTER confirmation was requested (so it wasn't in tracked stash set!).
+        await vm.stageSingleFile("apps/mobile-ios/Tests/GoatMobileiOSTests/M4BGitWriteTests.swift")
+        await vm.confirmPendingChallenge(requireArmed: true)
+        XCTAssertEqual(vm.lastError, .invalidConfirmationToken)
+        let stashCount = await client.stashCallCount
+        XCTAssertEqual(stashCount, 0, "Stash confirmation must reject if newly staged files were not in the approved set")
+    }
+
+    @MainActor
+    func testNotesPreservesNewerEditsDuringSaveChecksDeleteRevisionAndBlocksStaleLoadOverMutation() async {
+        let clock = Wave7GClock()
+        let base = NoteRecord(
+            noteId: "note-guard-1", kind: .note, title: "Title v1", body: "Body v1",
+            tags: ["ios"], version: 1, updatedAtMs: 1_000
+        )
+        let client = SpyNotesClient(records: [base])
+        let vm = NotesViewModel(client: client, nowProvider: { clock.now() })
+        await vm.load()
+
+        // 1. Continue typing during in-flight save -> newer local edits must be preserved with dirty == true.
+        vm.openNote(base)
+        vm.updateDraft(body: "Body v2 submitted")
+        let saveGate = AsyncGate()
+        await client.setSaveGate(saveGate)
+
+        let saveTask = Task { @MainActor in
+            _ = await vm.saveActiveDraft()
+        }
+        await saveGate.waitUntilArrived()
+        vm.updateDraft(body: "Body v2 submitted + newer typing")
+        await saveGate.release()
+        await saveTask.value
+
+        XCTAssertEqual(vm.editorState?.draft.baseVersion, 2)
+        XCTAssertEqual(vm.editorState?.draft.body, "Body v2 submitted + newer typing")
+        XCTAssertEqual(vm.editorState?.draft.dirty, true)
+
+        // 2. Delete confirmation checks revision: confirming captured v2 after remote bumped to v3 fails closed.
+        vm.requestDeleteConfirmation(for: "note-guard-1")
+        guard let capturedV2 = vm.pendingDeleteConfirmation else {
+            return XCTFail("Expected delete confirmation target")
+        }
+        XCTAssertEqual(capturedV2.version, 2)
+
+        let remoteV3 = NoteRecord(
+            noteId: "note-guard-1", kind: .note, title: "Title v3", body: "Remote v3",
+            tags: ["ios"], version: 3, updatedAtMs: 3_000
+        )
+        await vm.receiveRemoteNote(remoteV3)
+        let deletedStale = await vm.confirmDelete(target: capturedV2)
+        XCTAssertFalse(deletedStale, "Delete confirmation bound to v2 must not delete remote v3")
+        XCTAssertEqual(vm.records.first(where: { $0.noteId == "note-guard-1" })?.version, 3)
+
+        // 3. Stale catalog load returning after receiveRemoteNote(v4) must NOT overwrite v4 with v1.
+        let loadGate = AsyncGate()
+        await client.setNextLoadGate(loadGate, overrideRecords: [base])
+        let staleLoad = Task { @MainActor in
+            await vm.load()
+        }
+        await loadGate.waitUntilArrived()
+
+        let remoteV4 = NoteRecord(
+            noteId: "note-guard-1", kind: .note, title: "Title v4", body: "Remote v4",
+            tags: ["ios"], version: 4, updatedAtMs: 4_000
+        )
+        await vm.receiveRemoteNote(remoteV4)
+        await loadGate.release()
+        await staleLoad.value
+
+        XCTAssertEqual(vm.records.first(where: { $0.noteId == "note-guard-1" })?.version, 4)
+    }
+
+    @MainActor
+    func testMemoryFlushRejectsUnapprovedDeletionAndInvalidReplacementPreservesQueuedEdit() async {
+        let clock = Wave7GClock()
+        let client = PreviewMemoryClient(entries: MemoryEntry.previewCatalog)
+        let vm = MemoryViewModel(client: client, nowProvider: {
+            clock.advance(by: 10)
+            return clock.now()
+        })
+        await vm.load()
+
+        guard let writable = vm.entries.first(where: { !$0.readOnly }) else {
+            return XCTFail("Expected writable memory entry")
+        }
+
+        // 1. Valid queued edit must survive a subsequent invalid (empty-content) replacement attempt.
+        let validEdit = await vm.queueEdit(
+            entryId: writable.entryId, expectedRevision: writable.revision,
+            title: "Valid title", content: "Valid body", tags: ["safe"]
+        )
+        XCTAssertNotNil(validEdit)
+        XCTAssertEqual(vm.pendingQueueCount, 1)
+
+        let invalidReplacement = await vm.queueEdit(
+            entryId: writable.entryId, expectedRevision: writable.revision,
+            title: "Broken", content: "   ", tags: []
+        )
+        XCTAssertNil(invalidReplacement)
+        XCTAssertEqual(vm.pendingQueueCount, 1, "Invalid replacement must NOT destroy existing valid queued edit")
+        XCTAssertEqual(vm.pendingMutations.first?.mutationId, validEdit?.mutationId)
+
+        // 2. Flush confirmation captured with 0 deletes MUST reject if queue mutated to contain an unapproved delete.
+        vm.requestFlushConfirmation()
+        guard let approvedZeroDeleteSummary = vm.pendingFlushConfirmation else {
+            return XCTFail("Expected flush confirmation summary")
+        }
+        XCTAssertEqual(approvedZeroDeleteSummary.editCount, 1)
+        XCTAssertEqual(approvedZeroDeleteSummary.deleteCount, 0)
+
+        // Replace edit with a delete after confirmation was opened.
+        _ = await vm.queueDelete(for: writable, reason: "Unapproved delete")
+        let committed = await vm.confirmFlush(summary: approvedZeroDeleteSummary)
+        XCTAssertEqual(committed, 0, "Flush confirmation with 0 deletes must never commit an unapproved deletion")
+        XCTAssertNotNil(vm.entries.first(where: { $0.entryId == writable.entryId }))
+    }
+
+    @MainActor
+    func testConfirmationCapturedTargetsSurviveSwiftUIDismissalOrdering() async {
+        // Notes: dialog dismissal clears pendingDeleteConfirmation before Task runs, captured target still succeeds.
+        let notesVM = NotesViewModel(client: PreviewNotesClient())
+        await notesVM.load()
+        guard let note = notesVM.records.first else { return XCTFail("Missing note") }
+        notesVM.requestDeleteConfirmation(for: note.noteId)
+        guard let capturedNote = notesVM.pendingDeleteConfirmation else { return XCTFail("Missing target") }
+        notesVM.cancelDeleteConfirmation()
+        let deletedNote = await notesVM.confirmDelete(target: capturedNote)
+        XCTAssertTrue(deletedNote)
+
+        // MediaStudio: dialog dismissal clears deleteConfirmation before Task runs, captured (asset, epoch) still succeeds.
+        let mediaVM = MediaStudioViewModel(client: SpyMediaStudioClient())
+        await mediaVM.load()
+        guard let asset = mediaVM.assets.first else { return XCTFail("Missing asset") }
+        mediaVM.openPreview(for: asset)
+        mediaVM.requestDeleteConfirmation(for: asset)
+        let capturedAsset = mediaVM.deleteConfirmation.pendingAsset
+        let capturedEpoch = mediaVM.deleteConfirmationEpoch
+        mediaVM.cancelDeleteConfirmation()
+        let plan = await mediaVM.confirmDeleteAsset(
+            expectedAssetId: asset.assetId,
+            capturedAsset: capturedAsset,
+            confirmationEpoch: capturedEpoch
+        )
+        XCTAssertEqual(plan?.assetId, asset.assetId)
     }
 }

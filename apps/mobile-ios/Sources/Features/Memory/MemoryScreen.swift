@@ -76,7 +76,9 @@ public struct MemoryScreen: View {
             titleVisibility: .visible
         ) {
             Button("Queue Delete", role: .destructive) {
-                Task { _ = await viewModel.confirmPendingDelete() }
+                if let capturedTarget = viewModel.pendingDeleteConfirmation {
+                    Task { _ = await viewModel.confirmDelete(target: capturedTarget) }
+                }
             }
             Button("Cancel", role: .cancel) {
                 viewModel.cancelDeleteConfirmation()
@@ -99,7 +101,9 @@ public struct MemoryScreen: View {
             titleVisibility: .visible
         ) {
             Button("Commit Changes", role: .destructive) {
-                Task { _ = await viewModel.confirmFlushPendingMutations() }
+                if let capturedSummary = viewModel.pendingFlushConfirmation {
+                    Task { _ = await viewModel.confirmFlush(summary: capturedSummary) }
+                }
             }
             Button("Cancel", role: .cancel) {
                 viewModel.cancelFlushConfirmation()
@@ -225,7 +229,7 @@ public struct MemoryScreen: View {
                     .font(GoatTokens.Typography.pill)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .buttonStyle(.plain)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                    .goatMinTouchTarget()
                     .accessibilityLabel("Clear memory filters")
                 }
             }

@@ -632,8 +632,8 @@ public struct GitConfirmationChallengeDialog: View {
                             .goatTabularDigits()
 
                         ScrollView {
-                            VStack(alignment: .leading, spacing: 3) {
-                                ForEach(Array(paths.prefix(8)), id: \.self) { path in
+                            LazyVStack(alignment: .leading, spacing: 3) {
+                                ForEach(paths, id: \.self) { path in
                                     Text(path)
                                         .font(GoatTokens.Typography.mono)
                                         .foregroundStyle(palette.foreground.color)
@@ -641,15 +641,9 @@ public struct GitConfirmationChallengeDialog: View {
                                         .truncationMode(.middle)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                if paths.count > 8 {
-                                    Text("+\(paths.count - 8) more file(s)")
-                                        .font(GoatTokens.Typography.caption)
-                                        .foregroundStyle(palette.foregroundMuted.color)
-                                        .goatTabularDigits()
-                                }
                             }
                         }
-                        .frame(maxHeight: 112)
+                        .frame(maxHeight: 140)
                     }
                 }
 

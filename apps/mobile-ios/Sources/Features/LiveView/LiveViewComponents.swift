@@ -83,37 +83,41 @@ public struct LiveViewControlBar: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if session.controlLease.holder != .none || session.accessMode != .control {
-                HStack(spacing: 8) {
-                    if session.controlLease.holder != .none {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(leaseColor)
-                                .frame(width: 7, height: 7)
-                            Text("Control: \(session.controlLease.holder.displayLabel)")
+            // Fixed single-line status rail preserves invariant silhouette (`PHIL-04`) across lease changes.
+            HStack(spacing: 8) {
+                if session.controlLease.holder != .none {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(leaseColor)
+                            .frame(width: 7, height: 7)
+                        Text("Control: \(session.controlLease.holder.displayLabel)")
+                            .font(GoatTokens.Typography.badge)
+                            .foregroundStyle(palette.foreground.color)
+                        if remainingSeconds > 0 {
+                            Text("· \(remainingSeconds)s")
                                 .font(GoatTokens.Typography.badge)
-                                .foregroundStyle(palette.foreground.color)
-                            if remainingSeconds > 0 {
-                                Text("· \(remainingSeconds)s")
-                                    .font(GoatTokens.Typography.badge)
-                                    .foregroundStyle(palette.foregroundMuted.color)
-                                    .goatTabularDigits()
-                            }
+                                .foregroundStyle(palette.foregroundMuted.color)
+                                .goatTabularDigits()
                         }
                     }
-
-                    Spacer()
-
-                    if session.accessMode != .control {
-                        Text(session.accessMode.label)
-                            .font(GoatTokens.Typography.badge)
-                            .foregroundStyle(
-                                session.accessMode == .off ? palette.danger.color : palette.foregroundMuted.color
-                            )
-                    }
+                } else {
+                    Text(" ")
+                        .font(GoatTokens.Typography.badge)
+                        .accessibilityHidden(true)
                 }
-                .padding(.horizontal, 2)
+
+                Spacer()
+
+                if session.accessMode != .control {
+                    Text(session.accessMode.label)
+                        .font(GoatTokens.Typography.badge)
+                        .foregroundStyle(
+                            session.accessMode == .off ? palette.danger.color : palette.foregroundMuted.color
+                        )
+                }
             }
+            .frame(minHeight: 18)
+            .padding(.horizontal, 2)
 
             HStack(spacing: 10) {
                 if hasLocalLease {
@@ -387,6 +391,18 @@ public struct LiveViewViewportSurface: View {
                             ? "Live viewport for \(session.targetId), interactive control active"
                             : "Live viewport for \(session.targetId), view only"
                     )
+                    .accessibilityAction(named: "Tap center") {
+                        guard canDispatchInput else { return }
+                        onTap(viewportW / 2.0, viewportH / 2.0)
+                    }
+                    .accessibilityAction(named: "Scroll down") {
+                        guard canDispatchInput else { return }
+                        onScroll(viewportW / 2.0, viewportH / 2.0, 0, -160)
+                    }
+                    .accessibilityAction(named: "Scroll up") {
+                        guard canDispatchInput else { return }
+                        onScroll(viewportW / 2.0, viewportH / 2.0, 0, 160)
+                    }
                 }
 
                 if isCurtainVisible {

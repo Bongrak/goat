@@ -60,7 +60,15 @@ public struct MediaStudioScreen: View {
             ) {
                 Button("Delete Asset", role: .destructive) {
                     let targetId = asset.assetId
-                    Task { _ = await viewModel.confirmDeleteAsset(expectedAssetId: targetId) }
+                    let capturedPending = viewModel.deleteConfirmation.pendingAsset
+                    let capturedEpoch = viewModel.deleteConfirmationEpoch
+                    Task {
+                        _ = await viewModel.confirmDeleteAsset(
+                            expectedAssetId: targetId,
+                            capturedAsset: capturedPending,
+                            confirmationEpoch: capturedEpoch
+                        )
+                    }
                 }
                 Button("Cancel", role: .cancel) {
                     viewModel.cancelDeleteConfirmation()
@@ -232,7 +240,7 @@ public struct MediaStudioScreen: View {
                     .font(GoatTokens.Typography.pill)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .buttonStyle(.plain)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                    .goatMinTouchTarget()
                     .accessibilityLabel("Clear media filters")
                 }
             }
