@@ -18,8 +18,14 @@ final class M4CFleetAndNotificationsTests: XCTestCase {
         XCTAssertEqual(vm.filteredAgents.map(\.id), ["bot-goat-lead", "bot-ci-sweeper"])
         XCTAssertEqual(vm.filteredRoutines.map(\.id), ["rtn-ci-digest", "rtn-stale-pr"])
 
-        // Pause -> Resume reverse toggle on bot
+        // Active agent with active runs requires Drain confirmation; Resume executes in one tap
         await vm.toggleAgentPaused(agentID: "bot-goat-lead")
+        XCTAssertEqual(
+            vm.snapshot?.agents.first(where: { $0.id == "bot-goat-lead" })?.status,
+            .running
+        )
+        let drainConfirmation = try! XCTUnwrap(vm.pendingConfirmation)
+        await vm.confirmPendingAction(drainConfirmation)
         XCTAssertEqual(
             vm.snapshot?.agents.first(where: { $0.id == "bot-goat-lead" })?.status,
             .paused
@@ -47,7 +53,6 @@ final class M4CFleetAndNotificationsTests: XCTestCase {
         )
         await vm.triggerRoutineNow(routineID: "rtn-ci-digest")
         let capturedRunNow = try! XCTUnwrap(vm.pendingConfirmation)
-        vm.cancelConfirmation()
         await vm.confirmTriggerRoutineNow(capturedRunNow)
         XCTAssertNil(vm.actionErrorMessage)
         XCTAssertEqual(

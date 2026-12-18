@@ -41,9 +41,9 @@ public struct FleetControlScreenView: View {
                     pending.confirmButtonTitle,
                     role: pending.isDestructive ? .destructive : nil
                 ) {
-                    let confirmed = pending
-                    viewModel.cancelConfirmation()
-                    Task { await viewModel.confirmPendingAction(confirmed) }
+                    if let claimed = viewModel.claimPendingConfirmation(matching: pending) {
+                        Task { await viewModel.executeClaimedConfirmation(claimed) }
+                    }
                 }
                 Button("Cancel", role: .cancel) {
                     viewModel.cancelConfirmation()
@@ -146,11 +146,7 @@ public struct FleetControlScreenView: View {
                                         agent: agent,
                                         isBusy: viewModel.busyItemID == agent.id,
                                         onTogglePause: {
-                                            if !agent.isPaused && agent.activeRunsCount > 0 {
-                                                viewModel.requestDrainAgentConfirmation(agentID: agent.id)
-                                            } else {
-                                                Task { await viewModel.toggleAgentPaused(agentID: agent.id) }
-                                            }
+                                            Task { await viewModel.toggleAgentPaused(agentID: agent.id) }
                                         }
                                     )
                                 }

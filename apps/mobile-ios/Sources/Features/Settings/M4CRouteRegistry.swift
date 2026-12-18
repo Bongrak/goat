@@ -106,11 +106,19 @@ public struct M4CServiceContainer: Sendable {
         )
     }
 
-    /// Deterministic identity key for a route's backing services and app identity.
-    /// Stable across SwiftUI body re-renders when identical instances are passed, yet changes
-    /// whenever a service, authorizer, or identity is swapped (preventing stale `@State` ViewModels).
+    /// Deterministic identity key for a route's backing services and full app identity.
+    /// Stable across SwiftUI body re-renders when identical instances/configurations are passed,
+    /// yet changes whenever any service, authorizer configuration, or identity field is swapped
+    /// (preventing stale `@State` ViewModels).
     internal func serviceIdentityKey(for route: M4CRoute) -> M4CRouteServiceIdentityKey {
-        let identityFingerprint = "\(identity.bundleIdentifier)|\(identity.penChannel.rawValue)|\(identity.displayName)"
+        let identityFingerprint = [
+            identity.bundleIdentifier,
+            identity.displayName,
+            identity.urlScheme,
+            identity.keychainAccessGroup,
+            identity.appGroupIdentifier,
+            identity.penChannel.rawValue,
+        ].joined(separator: "|")
         switch route {
         case .settings:
             return M4CRouteServiceIdentityKey(
@@ -154,14 +162,17 @@ public struct M4CServiceContainer: Sendable {
 internal struct M4CServiceInstanceFingerprint: Hashable, Sendable {
     let typeName: String
     let objectID: ObjectIdentifier?
+    let valueSignature: String?
 
     init(_ value: Any) {
         let runtimeType = type(of: value)
         self.typeName = String(reflecting: runtimeType)
         if runtimeType is AnyClass {
             self.objectID = ObjectIdentifier(value as AnyObject)
+            self.valueSignature = nil
         } else {
             self.objectID = nil
+            self.valueSignature = String(reflecting: value)
         }
     }
 }

@@ -2,8 +2,10 @@ import SwiftUI
 
 /// Overview metrics card rendered BEFORE the machine list (PHIL-07: data before lists).
 /// Uses monochrome tabular numerals; chromatic warning tint appears only when attentionCount > 0 (PHIL-02, PHIL-03).
+/// Adapts from a 4-column bar to a 2-column grid at accessibility Dynamic Type sizes without shrinking text.
 public struct MachinesSummaryMetricsCard: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     public let snapshot: MachinesSnapshot
 
     public init(snapshot: MachinesSnapshot) {
@@ -11,18 +13,36 @@ public struct MachinesSummaryMetricsCard: View {
     }
 
     public var body: some View {
-        HStack(spacing: 12) {
-            metricColumn(label: "Hosts", count: snapshot.hosts.count, tint: palette.foreground.color)
-            Divider().frame(height: 30).overlay(palette.border.color)
-            metricColumn(label: "Online", count: snapshot.onlineCount, tint: palette.foreground.color)
-            Divider().frame(height: 30).overlay(palette.border.color)
-            metricColumn(label: "Direct", count: snapshot.directRouteCount, tint: palette.foreground.color)
-            Divider().frame(height: 30).overlay(palette.border.color)
-            metricColumn(
-                label: "Attention",
-                count: snapshot.attentionCount,
-                tint: snapshot.attentionCount > 0 ? palette.warning.color : palette.foregroundMuted.color
-            )
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
+                    spacing: 12
+                ) {
+                    metricColumn(label: "Hosts", count: snapshot.hosts.count, tint: palette.foreground.color)
+                    metricColumn(label: "Online", count: snapshot.onlineCount, tint: palette.foreground.color)
+                    metricColumn(label: "Direct", count: snapshot.directRouteCount, tint: palette.foreground.color)
+                    metricColumn(
+                        label: "Attention",
+                        count: snapshot.attentionCount,
+                        tint: snapshot.attentionCount > 0 ? palette.warning.color : palette.foregroundMuted.color
+                    )
+                }
+            } else {
+                HStack(spacing: 12) {
+                    metricColumn(label: "Hosts", count: snapshot.hosts.count, tint: palette.foreground.color)
+                    Divider().frame(height: 30).overlay(palette.border.color)
+                    metricColumn(label: "Online", count: snapshot.onlineCount, tint: palette.foreground.color)
+                    Divider().frame(height: 30).overlay(palette.border.color)
+                    metricColumn(label: "Direct", count: snapshot.directRouteCount, tint: palette.foreground.color)
+                    Divider().frame(height: 30).overlay(palette.border.color)
+                    metricColumn(
+                        label: "Attention",
+                        count: snapshot.attentionCount,
+                        tint: snapshot.attentionCount > 0 ? palette.warning.color : palette.foregroundMuted.color
+                    )
+                }
+            }
         }
         .padding(GoatTokens.Layout.cardPadding)
         .frame(maxWidth: .infinity)
@@ -38,8 +58,8 @@ public struct MachinesSummaryMetricsCard: View {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(palette.foregroundMuted.color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
@@ -47,12 +67,13 @@ public struct MachinesSummaryMetricsCard: View {
     }
 }
 
-/// Multi-host card obeying PHIL-01..05:
+/// Multi-host card obeying PHIL-01..05 and Dynamic Type accessibility:
 /// - Selected host is marked ONCE by tonal surface fill only (no fill+border+checkmark or "Active" pill).
 /// - Normal `.online` hosts stay silent (no green dot or "Online" badge); exceptions surface with icon + text.
-/// - Invariant 4-slot action bar keeps button coordinates stable across selection, Home, and reconnect state changes.
+/// - Invariant 4-slot action layout adapts cleanly to a 2x2 grid at accessibility Dynamic Type sizes with >= 44x44pt hit targets.
 public struct MachineHostCardView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     public let host: MachineHostItem
     public let isBusy: Bool
     public let onSelect: () -> Void
@@ -93,7 +114,8 @@ public struct MachineHostCardView: View {
                     Text("\(host.osLabel) · \(host.hostAddress)")
                         .font(.footnote)
                         .foregroundStyle(palette.foregroundMuted.color)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: 6)
@@ -111,64 +133,38 @@ public struct MachineHostCardView: View {
                 }
             }
 
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: host.routeKind.sfSymbol)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(palette.iconMuted.color)
-                        .accessibilityHidden(true)
-                    Text(routeSummaryText)
-                        .font(.footnote)
-                        .foregroundStyle(palette.foreground.color)
-                        .goatTabularDigits()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    routeLabelView
+                    Spacer(minLength: 6)
+                    workloadCountView
                 }
-                Spacer(minLength: 6)
-                Text("\(host.activeBotCount) bots · \(host.activeThreadCount) threads")
-                    .font(.footnote)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .goatTabularDigits()
+                VStack(alignment: .leading, spacing: 4) {
+                    routeLabelView
+                    workloadCountView
+                }
             }
 
             Divider().overlay(palette.border.color)
 
-            // PHIL-04 & PHIL-05: Invariant 4-slot monochrome action bar (unavailable actions dim in place)
-            HStack(spacing: 4) {
-                actionButton(
-                    title: "Select",
-                    systemImage: "arrow.right.circle",
-                    isDisabled: isBusy || host.isSelected,
-                    isDestructive: false,
-                    accessibilityLabel: "Select \(host.name)",
-                    accessibilityHint: host.isSelected ? "Already selected." : "Switch active machine to \(host.name).",
-                    action: onSelect
-                )
-                actionButton(
-                    title: "Home",
-                    systemImage: "house",
-                    isDisabled: isBusy || host.isHomeHost,
-                    isDestructive: false,
-                    accessibilityLabel: "Set \(host.name) as Home host",
-                    accessibilityHint: host.isHomeHost ? "Already designated as Home host." : "Designate \(host.name) as Home host.",
-                    action: onSetHome
-                )
-                actionButton(
-                    title: "Reconnect",
-                    systemImage: "arrow.triangle.2.circlepath",
-                    isDisabled: isBusy || host.status == .online,
-                    isDestructive: false,
-                    accessibilityLabel: "Reconnect \(host.name)",
-                    accessibilityHint: host.status == .online ? "Already connected." : "Attempt reconnection to \(host.name).",
-                    action: onReconnect
-                )
-                actionButton(
-                    title: "Forget",
-                    systemImage: "trash",
-                    isDisabled: isBusy,
-                    isDestructive: true,
-                    accessibilityLabel: "Forget \(host.name)",
-                    accessibilityHint: "Prompts for confirmation before detaching \(host.name).",
-                    action: onForget
-                )
+            // PHIL-04 & PHIL-05: Invariant 4-slot monochrome action controls (adapts cleanly to 2x2 grid at a11y sizes)
+            if dynamicTypeSize.isAccessibilitySize {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                    spacing: 8
+                ) {
+                    selectActionButton
+                    homeActionButton
+                    reconnectActionButton
+                    forgetActionButton
+                }
+            } else {
+                HStack(spacing: 4) {
+                    selectActionButton
+                    homeActionButton
+                    reconnectActionButton
+                    forgetActionButton
+                }
             }
         }
         .padding(GoatTokens.Layout.cardPadding)
@@ -182,6 +178,76 @@ public struct MachineHostCardView: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityLabel(cardAccessibilitySummary)
+    }
+
+    private var routeLabelView: some View {
+        HStack(spacing: 5) {
+            Image(systemName: host.routeKind.sfSymbol)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(palette.iconMuted.color)
+                .accessibilityHidden(true)
+            Text(routeSummaryText)
+                .font(.footnote)
+                .foregroundStyle(palette.foreground.color)
+                .goatTabularDigits()
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var workloadCountView: some View {
+        Text("\(host.activeBotCount) bots · \(host.activeThreadCount) threads")
+            .font(.footnote)
+            .foregroundStyle(palette.foregroundMuted.color)
+            .goatTabularDigits()
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var selectActionButton: some View {
+        actionButton(
+            title: "Select",
+            systemImage: "arrow.right.circle",
+            isDisabled: isBusy || host.isSelected,
+            isDestructive: false,
+            accessibilityLabel: "Select \(host.name)",
+            accessibilityHint: host.isSelected ? "Already selected." : "Switch active machine to \(host.name).",
+            action: onSelect
+        )
+    }
+
+    private var homeActionButton: some View {
+        actionButton(
+            title: "Home",
+            systemImage: "house",
+            isDisabled: isBusy || host.isHomeHost,
+            isDestructive: false,
+            accessibilityLabel: "Set \(host.name) as Home host",
+            accessibilityHint: host.isHomeHost ? "Already designated as Home host." : "Designate \(host.name) as Home host.",
+            action: onSetHome
+        )
+    }
+
+    private var reconnectActionButton: some View {
+        actionButton(
+            title: "Reconnect",
+            systemImage: "arrow.triangle.2.circlepath",
+            isDisabled: isBusy || host.status == .online,
+            isDestructive: false,
+            accessibilityLabel: "Reconnect \(host.name)",
+            accessibilityHint: host.status == .online ? "Already connected." : "Attempt reconnection to \(host.name).",
+            action: onReconnect
+        )
+    }
+
+    private var forgetActionButton: some View {
+        actionButton(
+            title: "Forget",
+            systemImage: "trash",
+            isDisabled: isBusy,
+            isDestructive: true,
+            accessibilityLabel: "Forget \(host.name)",
+            accessibilityHint: "Prompts for confirmation before detaching \(host.name).",
+            action: onForget
+        )
     }
 
     private func actionButton(
@@ -199,13 +265,16 @@ public struct MachineHostCardView: View {
                     .font(.footnote.weight(.medium))
                 Text(title)
                     .font(.caption.weight(.medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(isDestructive ? palette.danger.color : palette.foreground.color)
             .opacity(isDisabled ? 0.35 : 1.0)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+            .frame(
+                minWidth: GoatTokens.Layout.minTouchTarget,
+                maxWidth: .infinity,
+                minHeight: GoatTokens.Layout.minTouchTarget
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -285,7 +354,10 @@ public struct ForgottenMachineRowView: View {
                     .foregroundStyle(palette.foreground.color)
                     .opacity(isBusy ? 0.4 : 1.0)
                     .padding(.horizontal, 10)
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                    .frame(
+                        minWidth: GoatTokens.Layout.minTouchTarget,
+                        minHeight: GoatTokens.Layout.minTouchTarget
+                    )
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

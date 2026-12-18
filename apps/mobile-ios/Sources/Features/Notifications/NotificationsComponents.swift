@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// Compact notifications overview summary rendered BEFORE the inbox list (PHIL-07).
+/// Adapts vertically at accessibility Dynamic Type sizes without shrinking labels below floor.
 public struct NotificationsSummaryMetricsCard: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     public let snapshot: NotificationsSnapshot
 
     public init(snapshot: NotificationsSnapshot) {
@@ -10,24 +12,40 @@ public struct NotificationsSummaryMetricsCard: View {
     }
 
     public var body: some View {
-        HStack(spacing: 12) {
-            metricColumn(
-                label: "Unread",
-                count: snapshot.unreadCount,
-                tint: snapshot.unreadCount > 0 ? palette.focus.color : palette.foregroundMuted.color
-            )
-            Divider().frame(height: 30).overlay(palette.border.color)
-            metricColumn(
-                label: "Approvals",
-                count: snapshot.approvalsCount,
-                tint: palette.foreground.color
-            )
-            Divider().frame(height: 30).overlay(palette.border.color)
-            metricColumn(
-                label: "Muted",
-                count: snapshot.mutedCount,
-                tint: palette.foregroundMuted.color
-            )
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    metricRow(
+                        label: "Unread",
+                        count: snapshot.unreadCount,
+                        tint: snapshot.unreadCount > 0 ? palette.focus.color : palette.foregroundMuted.color
+                    )
+                    Divider().overlay(palette.border.color)
+                    metricRow(label: "Approvals", count: snapshot.approvalsCount, tint: palette.foreground.color)
+                    Divider().overlay(palette.border.color)
+                    metricRow(label: "Muted", count: snapshot.mutedCount, tint: palette.foregroundMuted.color)
+                }
+            } else {
+                HStack(spacing: 12) {
+                    metricColumn(
+                        label: "Unread",
+                        count: snapshot.unreadCount,
+                        tint: snapshot.unreadCount > 0 ? palette.focus.color : palette.foregroundMuted.color
+                    )
+                    Divider().frame(height: 30).overlay(palette.border.color)
+                    metricColumn(
+                        label: "Approvals",
+                        count: snapshot.approvalsCount,
+                        tint: palette.foreground.color
+                    )
+                    Divider().frame(height: 30).overlay(palette.border.color)
+                    metricColumn(
+                        label: "Muted",
+                        count: snapshot.mutedCount,
+                        tint: palette.foregroundMuted.color
+                    )
+                }
+            }
         }
         .padding(GoatTokens.Layout.cardPadding)
         .frame(maxWidth: .infinity)
@@ -43,21 +61,37 @@ public struct NotificationsSummaryMetricsCard: View {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(palette.foregroundMuted.color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(count) \(label)")
     }
+
+    private func metricRow(label: String, count: Int, tint: Color) -> some View {
+        HStack {
+            Text(label)
+                .font(.footnote)
+                .foregroundStyle(palette.foregroundMuted.color)
+            Spacer(minLength: 8)
+            Text("\(count)")
+                .font(.headline)
+                .foregroundStyle(tint)
+                .goatTabularDigits()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(count) \(label)")
+    }
 }
 
-/// Interactive notification row obeying PHIL-01..05:
+/// Interactive notification row obeying PHIL-01..05 and Dynamic Type accessibility:
 /// - Zero nested icon boxes or bordered capsule buttons inside the card.
 /// - Unread uses `--signal-needs` (`palette.focus`); read items stay silent.
-/// - Invariant 3-slot monochrome action bar (`Open`, `Read`/`Unread`, `Mute`/`Unmute`).
+/// - Invariant 3-slot monochrome action bar stacks cleanly at accessibility sizes with >= 44x44pt hit targets.
 public struct NotificationInboxCardView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     public let item: NotificationInboxItem
     public let isBusy: Bool
     public let onOpen: () -> Void
@@ -99,13 +133,13 @@ public struct NotificationInboxCardView: View {
                         Text(item.title)
                             .font(.body.weight(item.isRead ? .medium : .semibold))
                             .foregroundStyle(palette.foreground.color)
-                            .lineLimit(2)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Text(item.body)
                         .font(.footnote)
                         .foregroundStyle(palette.foregroundMuted.color)
-                        .lineLimit(3)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 5 : 3)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -121,7 +155,8 @@ public struct NotificationInboxCardView: View {
                 Text("\(item.category.rawValue) · \(item.sourceLabel) · \(item.machineName)")
                     .font(.footnote)
                     .foregroundStyle(palette.foregroundMuted.color)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
                 if item.requiresBiometricApproval {
                     Image(systemName: "faceid")
                         .font(.caption.weight(.semibold))
@@ -133,31 +168,23 @@ public struct NotificationInboxCardView: View {
 
             Divider().overlay(palette.border.color)
 
-            // PHIL-04 & PHIL-05: Invariant 3-slot flat monochrome action bar
-            HStack(spacing: 4) {
-                actionButton(
-                    title: "Open",
-                    systemImage: "arrow.up.right",
-                    isEmphasized: true,
-                    accessibilityLabel: "Open \(item.title)",
-                    action: onOpen
-                )
-                Divider().frame(height: 20).overlay(palette.border.color)
-                actionButton(
-                    title: item.isRead ? "Unread" : "Mark Read",
-                    systemImage: item.isRead ? "envelope.badge" : "envelope.open",
-                    isEmphasized: false,
-                    accessibilityLabel: item.isRead ? "Mark \(item.title) unread" : "Mark \(item.title) read",
-                    action: onToggleRead
-                )
-                Divider().frame(height: 20).overlay(palette.border.color)
-                actionButton(
-                    title: item.isMuted ? "Unmute" : "Mute",
-                    systemImage: item.isMuted ? "bell" : "bell.slash",
-                    isEmphasized: false,
-                    accessibilityLabel: item.isMuted ? "Unmute \(item.sourceLabel)" : "Mute \(item.sourceLabel)",
-                    action: onToggleMute
-                )
+            // PHIL-04 & PHIL-05: Invariant 3-slot flat monochrome action bar (adapts cleanly at a11y sizes)
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 4) {
+                    openButton
+                    Divider().overlay(palette.border.color)
+                    readButton
+                    Divider().overlay(palette.border.color)
+                    muteButton
+                }
+            } else {
+                HStack(spacing: 4) {
+                    openButton
+                    Divider().frame(height: 20).overlay(palette.border.color)
+                    readButton
+                    Divider().frame(height: 20).overlay(palette.border.color)
+                    muteButton
+                }
             }
         }
         .padding(GoatTokens.Layout.cardPadding)
@@ -166,6 +193,36 @@ public struct NotificationInboxCardView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             "\(item.isRead ? "" : "Unread, ")\(item.category.rawValue): \(item.title), from \(item.sourceLabel), \(item.ageLabel)"
+        )
+    }
+
+    private var openButton: some View {
+        actionButton(
+            title: "Open",
+            systemImage: "arrow.up.right",
+            isEmphasized: true,
+            accessibilityLabel: "Open \(item.title)",
+            action: onOpen
+        )
+    }
+
+    private var readButton: some View {
+        actionButton(
+            title: item.isRead ? "Unread" : "Mark Read",
+            systemImage: item.isRead ? "envelope.badge" : "envelope.open",
+            isEmphasized: false,
+            accessibilityLabel: item.isRead ? "Mark \(item.title) unread" : "Mark \(item.title) read",
+            action: onToggleRead
+        )
+    }
+
+    private var muteButton: some View {
+        actionButton(
+            title: item.isMuted ? "Unmute" : "Mute",
+            systemImage: item.isMuted ? "bell" : "bell.slash",
+            isEmphasized: false,
+            accessibilityLabel: item.isMuted ? "Unmute \(item.sourceLabel)" : "Mute \(item.sourceLabel)",
+            action: onToggleMute
         )
     }
 
@@ -182,13 +239,16 @@ public struct NotificationInboxCardView: View {
                     .font(.caption.weight(.semibold))
                 Text(title)
                     .font(.caption.weight(isEmphasized ? .semibold : .medium))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(palette.foreground.color)
             .opacity(isBusy ? 0.4 : 1.0)
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+            .frame(
+                minWidth: GoatTokens.Layout.minTouchTarget,
+                maxWidth: .infinity,
+                minHeight: GoatTokens.Layout.minTouchTarget
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

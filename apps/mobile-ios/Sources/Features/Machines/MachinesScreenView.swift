@@ -40,9 +40,9 @@ public struct MachinesScreenView: View {
         ) {
             if let pending = viewModel.pendingConfirmation {
                 Button(pending.confirmButtonTitle, role: .destructive) {
-                    let confirmed = pending
-                    viewModel.cancelConfirmation()
-                    Task { await viewModel.confirmForgetMachine(confirmed) }
+                    if let claimed = viewModel.claimPendingConfirmation(matching: pending) {
+                        Task { await viewModel.executeClaimedForget(claimed) }
+                    }
                 }
                 Button("Cancel", role: .cancel) {
                     viewModel.cancelConfirmation()

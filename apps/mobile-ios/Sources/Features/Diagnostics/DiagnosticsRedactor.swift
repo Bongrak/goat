@@ -5,13 +5,14 @@ import Foundation
 /// Guarantees that raw Authorization headers (Bearer, Basic, Token, Digest, ApiKey, DPoP, custom),
 /// JWTs, cookies, API keys, pair codes, signatures, passwords, single-token and user:pass URL
 /// userinfo, wrapped/percent-encoded pairing links, vendor/GOAT tokens (`tskey-`, `AIza`, `sk-`,
-/// `ghp_`, `goat_`), and full or truncated PEM private keys NEVER appear in displayed logs or
-/// copied/exported diagnostics bundles.
+/// `ghp_`, `goat_`), escaped JSON string secrets, and full or truncated PEM private keys NEVER
+/// appear in displayed logs or copied/exported diagnostics bundles.
 ///
 /// All regular expressions are pre-compiled once as static constants. If any pattern ever fails to
 /// compile, the engine fails closed rather than leaking raw text.
 public enum DiagnosticsRedactor {
     public static let redactionMarker = "[REDACTED]"
+    public static let privateKeyRedactionMarker = "[REDACTED_PRIVATE_KEY]"
     public static let failClosedRedactionMarker = "[REDACTED_REDACTION_ENGINE_FAILURE]"
     public static let defaultExportFilename = "goat2-diagnostics-redacted.txt"
 
@@ -55,7 +56,16 @@ public enum DiagnosticsRedactor {
     }
 
     private static let secretKeyAlternation =
-        "access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|pairing[_-]?token|pairing[_-]?code|pair[_-]?code|client[_-]?secret|api[_-]?key|x-api-key|x-auth-token|private[_-]?key|signing[_-]?key|session[_-]?id|password|passwd|secret|token|cookie|session|sid|credential|dpop|jwt|authorization|proxy-authorization|auth|pen|signature|sig|code|key"
+        "access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|pairing[_-]?token|pairing[_-]?code|pair[_-]?code|client[_-]?secret|api[_-]?key|x-api-key|x-auth-token|private[_-]?key|signing[_-]?key|session[_-]?id|password|passwd|secret|token|set-cookie|cookie|session|sid|credential|dpop|jwt|authorization|proxy-authorization|auth|pen|signature|sig|code|key"
+
+    private static let sensitiveNormalizedKeys: Set<String> = [
+        "accesstoken", "refreshtoken", "authtoken", "idtoken", "pairingtoken",
+        "pairingcode", "paircode", "pairingurl", "clientsecret", "apikey",
+        "xapikey", "xauthtoken", "privatekey", "signingkey", "sessionid",
+        "password", "passwd", "secret", "token", "cookie", "setcookie",
+        "session", "sid", "credential", "dpop", "jwt", "authorization",
+        "proxyauthorization", "auth", "pen", "signature", "sig", "code", "key",
+    ]
 
     private static let vendorTokenAlternation =
         #"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{12,}|sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|tskey-[A-Za-z0-9_-]{8,}|goat_(?:live|test|tok|pat|key|sec|auth|sess|pair)[A-Za-z0-9_-]{4,}|goat_[A-Za-z0-9_-]{12,}|xox[bpa]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"#
@@ -75,7 +85,7 @@ public enum DiagnosticsRedactor {
         ),
         // 2a. URL userinfo credentials with user:pass (scheme://user:pass@host)
         CompiledRedactionRule(
-            pattern: #"([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s:@]+):([^/\s@]+)@"#,
+            pattern: #"([a-zA-Z][a-zA-Z0-9+.-]*://)(?!\[REDACTED\]:\[REDACTED\]@)([^/\s:@]+):([^/\s@]+)@"#,
             replacement: "$1[REDACTED]:[REDACTED]@",
             options: []
         ),
@@ -87,19 +97,25 @@ public enum DiagnosticsRedactor {
         ),
         // 3. Wrapped pairingUrl at any percent-encoding depth (mirrors v1 fatal-error-log.ts)
         CompiledRedactionRule(
-            pattern: #"((?:\b|%(?:25)*(?:3F|26|23|3B|20))pairing[_-]?url(?:=|%(?:25)*3D))[^\s&"'`]+"#,
+            pattern: #"((?:\b|%(?:25)*(?:3F|26|23|3B|20))pairing[_-]?url(?:=|%(?:25)*3D))(?!\[REDACTED\])[^\s&"'`]+"#,
             replacement: "$1[REDACTED]",
             options: [.caseInsensitive]
         ),
-        // 4a. Quoted Authorization / Proxy-Authorization JSON or key-value fields (any scheme)
+        // 4a. Double-quoted Authorization / Proxy-Authorization JSON or key-value fields (escaped-quote safe)
         CompiledRedactionRule(
-            pattern: #"(["']?(?:proxy-)?authorization["']?\s*[:=]\s*)(["'])[^"'\r\n]*\2"#,
-            replacement: "$1$2[REDACTED]$2",
+            pattern: #"(["']?(?:proxy-)?authorization["']?\s*[:=]\s*")(?!\[REDACTED\]")(?:\\.|[^"\\\r\n])*""#,
+            replacement: #"$1[REDACTED]""#,
             options: [.caseInsensitive]
         ),
-        // 4b. Unquoted Authorization / Proxy-Authorization headers (Bearer, Basic, Token, Digest, ApiKey, AWS4, custom)
+        // 4b. Single-quoted Authorization / Proxy-Authorization fields (escaped-quote safe)
         CompiledRedactionRule(
-            pattern: #"(\b(?:proxy-)?authorization\s*[:=]\s*)[^\r\n]+"#,
+            pattern: #"(["']?(?:proxy-)?authorization["']?\s*[:=]\s*')(?!\[REDACTED\]')(?:\\.|[^'\\\r\n])*'"#,
+            replacement: "$1[REDACTED]'",
+            options: [.caseInsensitive]
+        ),
+        // 4c. Unquoted Authorization / Proxy-Authorization headers (Bearer, Basic, Token, Digest, ApiKey, AWS4, custom)
+        CompiledRedactionRule(
+            pattern: #"(\b(?:proxy-)?authorization[\t ]*+[:=][\t ]*+)(?!\[REDACTED\](?:[\t ]*$|\r|\n))[^\r\n]+"#,
             replacement: "$1[REDACTED]",
             options: [.caseInsensitive]
         ),
@@ -109,27 +125,39 @@ public enum DiagnosticsRedactor {
             replacement: "$1 [REDACTED]",
             options: [.caseInsensitive]
         ),
-        // 6a. Quoted Cookie / Set-Cookie fields
+        // 6a. Double-quoted Cookie / Set-Cookie fields (escaped-quote safe)
         CompiledRedactionRule(
-            pattern: #"(["']?(?:set-)?cookie["']?\s*[:=]\s*)(["'])[^"'\r\n]*\2"#,
-            replacement: "$1$2[REDACTED]$2",
+            pattern: #"(["']?(?:set-)?cookie["']?\s*[:=]\s*")(?!\[REDACTED\]")(?:\\.|[^"\\\r\n])*""#,
+            replacement: #"$1[REDACTED]""#,
             options: [.caseInsensitive]
         ),
-        // 6b. Unquoted Cookie / Set-Cookie headers
+        // 6b. Single-quoted Cookie / Set-Cookie fields (escaped-quote safe)
         CompiledRedactionRule(
-            pattern: #"\b((?:set-)?cookie\s*[:=]\s*)[^\r\n]+"#,
+            pattern: #"(["']?(?:set-)?cookie["']?\s*[:=]\s*')(?!\[REDACTED\]')(?:\\.|[^'\\\r\n])*'"#,
+            replacement: "$1[REDACTED]'",
+            options: [.caseInsensitive]
+        ),
+        // 6c. Unquoted Cookie / Set-Cookie headers
+        CompiledRedactionRule(
+            pattern: #"\b((?:set-)?cookie[\t ]*+[:=][\t ]*+)(?!\[REDACTED\](?:[\t ]*$|\r|\n))[^\r\n]+"#,
             replacement: "$1[REDACTED]",
             options: [.caseInsensitive]
         ),
-        // 7. Quoted JSON / key-value secret fields (includes code, pair_code, pairCode, sig, signature, key, etc.)
+        // 7a. Double-quoted JSON / key-value secret fields (escaped-quote safe; includes code, pair_code, pairCode, sig, signature, key)
         CompiledRedactionRule(
-            pattern: #"(["']?\b(?:\#(secretKeyAlternation))\b["']?\s*[:=]\s*)(["'])[^"'\r\n]*\2"#,
-            replacement: "$1$2[REDACTED]$2",
+            pattern: #"(["']?\b(?:\#(secretKeyAlternation))\b["']?\s*[:=]\s*")(?!\[REDACTED(?:_PRIVATE_KEY)?\]")(?:\\.|[^"\\\r\n])*""#,
+            replacement: #"$1[REDACTED]""#,
             options: [.caseInsensitive]
         ),
-        // 8. Unquoted key-value, JSON numbers, & URL query params including multi-depth %3F/%26/%23/%3B/%20 & %3D
+        // 7b. Single-quoted key-value secret fields (escaped-quote safe)
         CompiledRedactionRule(
-            pattern: #"((?:\b|["']|%(?:25)*(?:3F|26|23|3B|20))(?:\#(secretKeyAlternation))\b["']?(?:\s*[:=]\s*|%(?:25)*3D))(?:(?!%(?:25)*(?:26|23))[^\s&;,#"'\r\n\}\]])+"#,
+            pattern: #"(["']?\b(?:\#(secretKeyAlternation))\b["']?\s*[:=]\s*')(?!\[REDACTED(?:_PRIVATE_KEY)?\]')(?:\\.|[^'\\\r\n])*'"#,
+            replacement: "$1[REDACTED]'",
+            options: [.caseInsensitive]
+        ),
+        // 8. Unquoted key-value, JSON numbers, & URL query params including multi-depth %3F/%26/%23/%3B/%20 & %3D (idempotent)
+        CompiledRedactionRule(
+            pattern: #"((?:\b|["']|%(?:25)*(?:3F|26|23|3B|20))(?:\#(secretKeyAlternation))\b["']?(?:[\t ]*+[:=][\t ]*+|%(?:25)*3D))(?!\[REDACTED(?:_PRIVATE_KEY)?\])(?:(?!%(?:25)*(?:26|23))[^\s&;,#"'\r\n\}\]])+"#,
             replacement: "$1[REDACTED]",
             options: [.caseInsensitive]
         ),
@@ -151,7 +179,7 @@ public enum DiagnosticsRedactor {
         CompiledResidualPattern(pattern: #"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"#, options: [.caseInsensitive]),
         CompiledResidualPattern(pattern: #"eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}"#, options: []),
         CompiledResidualPattern(
-            pattern: #"\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?!\[REDACTED\])[^\s"'\r\n]+"#,
+            pattern: #"\b(?:proxy-)?authorization["']?[\t ]*+[:=][\t ]*+["']?(?!\[REDACTED\])[^\s"'\r\n]+"#,
             options: [.caseInsensitive]
         ),
         CompiledResidualPattern(
@@ -173,6 +201,20 @@ public enum DiagnosticsRedactor {
             pattern: #"[a-zA-Z][a-zA-Z0-9+.-]*://(?!\[REDACTED\](?::\[REDACTED\])?@)[^/\s@]+@"#,
             options: []
         ),
+        // Independent residual check for quoted sensitive JSON/KV fields (escaped-quote safe)
+        CompiledResidualPattern(
+            pattern: #"["']?\b(?:\#(secretKeyAlternation))\b["']?\s*[:=]\s*"(?!\[REDACTED(?:_PRIVATE_KEY)?\]")(?!")(?:\\.|[^"\\\r\n])+""#,
+            options: [.caseInsensitive]
+        ),
+        CompiledResidualPattern(
+            pattern: #"["']?\b(?:\#(secretKeyAlternation))\b["']?\s*[:=]\s*'(?!\[REDACTED(?:_PRIVATE_KEY)?\]')(?!')(?:\\.|[^'\\\r\n])+'"#,
+            options: [.caseInsensitive]
+        ),
+        // Independent residual check for unquoted sensitive KV, numeric JSON, & percent-encoded query params
+        CompiledResidualPattern(
+            pattern: #"(?:\b|["']|%(?:25)*(?:3F|26|23|3B|20))(?:\#(secretKeyAlternation))\b["']?(?:[\t ]*+[:=][\t ]*+|%(?:25)*3D)(?!\[REDACTED(?:_PRIVATE_KEY)?\])(?!(?:null|true|false)(?:\b|[,}\]\s]))[^\s&;,#"'\r\n\}\]]+"#,
+            options: [.caseInsensitive]
+        ),
     ]
 
     /// True if any pre-compiled static redaction or residual pattern failed to compile.
@@ -183,8 +225,8 @@ public enum DiagnosticsRedactor {
     public static var compiledRuleCount: Int { compiledRules.count }
     public static var compiledResidualPatternCount: Int { compiledResidualPatterns.count }
 
-    /// Deterministically scrubs all sensitive values from arbitrary text.
-    /// Fails closed if any pre-compiled pattern failed to compile.
+    /// Deterministically scrubs all sensitive values from arbitrary text (including structured JSON
+    /// and escaped JSON strings). Fails closed if any pre-compiled pattern failed to compile.
     public static func redact(_ rawText: String) -> String {
         redact(rawText, using: compiledRules)
     }
@@ -194,7 +236,7 @@ public enum DiagnosticsRedactor {
         guard !rules.contains(where: { !$0.isCompiled }) else {
             return failClosedRedactionMarker
         }
-        var current = rawText
+        var current = redactStructuredJSONIfApplicable(rawText) ?? rawText
         for rule in rules {
             guard let regex = rule.regex else {
                 return failClosedRedactionMarker
@@ -222,6 +264,9 @@ public enum DiagnosticsRedactor {
         using patterns: [CompiledResidualPattern]
     ) -> Bool {
         guard !patterns.contains(where: { !$0.isCompiled }) else {
+            return true
+        }
+        if structuredJSONContainsUnredactedSecret(text) {
             return true
         }
         for entry in patterns {
@@ -300,5 +345,88 @@ public enum DiagnosticsRedactor {
             return defaultExportFilename
         }
         return String(filtered.prefix(96))
+    }
+
+    // MARK: - Structured JSON Helpers
+
+    private static func isSensitiveKey(_ key: String) -> Bool {
+        let normalized = key
+            .lowercased()
+            .filter { $0.isLetter || $0.isNumber }
+        return sensitiveNormalizedKeys.contains(normalized)
+    }
+
+    private static func redactStructuredJSONIfApplicable(_ rawText: String) -> String? {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+            || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
+              let data = trimmed.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            return nil
+        }
+        let sanitized = scrubJSONObject(parsed)
+        guard JSONSerialization.isValidJSONObject(sanitized),
+              let outData = try? JSONSerialization.data(withJSONObject: sanitized, options: [.sortedKeys]),
+              let outString = String(data: outData, encoding: .utf8) else {
+            return nil
+        }
+        return outString
+    }
+
+    private static func scrubJSONObject(_ value: Any) -> Any {
+        if let dict = value as? [String: Any] {
+            var next: [String: Any] = [:]
+            next.reserveCapacity(dict.count)
+            for (k, v) in dict {
+                if isSensitiveKey(k) {
+                    if v is NSNull {
+                        next[k] = v
+                    } else {
+                        next[k] = redactionMarker
+                    }
+                } else {
+                    next[k] = scrubJSONObject(v)
+                }
+            }
+            return next
+        }
+        if let array = value as? [Any] {
+            return array.map { scrubJSONObject($0) }
+        }
+        return value
+    }
+
+    private static func structuredJSONContainsUnredactedSecret(_ rawText: String) -> Bool {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+            || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
+              let data = trimmed.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+            return false
+        }
+        return jsonObjectHasUnredactedSensitiveValue(parsed)
+    }
+
+    private static func jsonObjectHasUnredactedSensitiveValue(_ value: Any) -> Bool {
+        if let dict = value as? [String: Any] {
+            for (k, v) in dict {
+                if isSensitiveKey(k) {
+                    if v is NSNull { continue }
+                    if let s = v as? String,
+                       s.isEmpty || s == redactionMarker || s == privateKeyRedactionMarker {
+                        continue
+                    }
+                    return true
+                }
+                if jsonObjectHasUnredactedSensitiveValue(v) {
+                    return true
+                }
+            }
+            return false
+        }
+        if let array = value as? [Any] {
+            return array.contains(where: jsonObjectHasUnredactedSensitiveValue)
+        }
+        return false
     }
 }

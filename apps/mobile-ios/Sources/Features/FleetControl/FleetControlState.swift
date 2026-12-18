@@ -206,7 +206,7 @@ public enum PendingFleetConfirmation: Identifiable, Sendable, Equatable {
     public var message: String {
         switch self {
         case .triggerRoutineNow(_, let name, let botName, let machineName):
-            return "Triggers an immediate run of \(name) on \(botName) (\(machineName)) outside its scheduled cadence. You can pause the schedule anytime."
+            return "Triggers an immediate run of \(name) on \(botName) (\(machineName)) outside its scheduled cadence. Once started, this run cannot be cancelled from this dialog; pausing the schedule only stops future scheduled runs."
         case .drainAgent(_, let name, let machineName, let activeRunsCount):
             let runPhrase = activeRunsCount == 1 ? "1 active run" : "\(activeRunsCount) active runs"
             return "Pauses \(name) on \(machineName) and stops accepting new work (\(runPhrase) currently active). You can resume it in one tap."

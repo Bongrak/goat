@@ -1,9 +1,16 @@
 import Foundation
 import Observation
 
+/// Single-use confirmation ticket claimed synchronously when the user taps Confirm,
+/// distinguishing confirmed actions from genuine cancellation (`cancelConfirmation()`).
+public struct ClaimedSettingsConfirmation: Sendable, Equatable {
+    internal let token: UUID
+    public let confirmation: PendingSettingsConfirmation
+}
+
 /// Presentation ViewModel for the M4-C Settings surface managing appearance, notification
-/// preferences, privacy/security toggles (`showAgentCursor`, biometric lock, protected apps),
-/// and sign-out confirmation with sign-back-in reverse state.
+/// preferences, privacy/security toggles (`showAgentCursor`, biometric lock, biometric-gated
+/// protected apps), and sign-out confirmation with sign-back-in reverse state.
 @Observable
 @MainActor
 public final class SettingsViewModel {
@@ -16,12 +23,16 @@ public final class SettingsViewModel {
     public private(set) var statusBannerMessage: String?
     public private(set) var actionErrorMessage: String?
 
-    private var loadGeneration: UInt64 = 0
+    /// Snapshot-wide monotonic revision preventing delayed responses from overwriting newer state.
+    private var stateRevision: UInt64 = 0
     private var appearanceGeneration: UInt64 = 0
     private var privacyGeneration: UInt64 = 0
     private var pushGeneration: UInt64 = 0
     private var quietHoursGeneration: UInt64 = 0
     private var cursorGeneration: UInt64 = 0
+
+    /// Active single-use token for `pendingConfirmation`; cleared immediately on cancel or claim.
+    private var armedConfirmationToken: UUID?
 
     public init(
         service: any SettingsServiceProtocol,
@@ -37,8 +48,8 @@ public final class SettingsViewModel {
     }
 
     public func load(preserveBanner: Bool = false) async {
-        loadGeneration &+= 1
-        let gen = loadGeneration
+        stateRevision &+= 1
+        let rev = stateRevision
         loadState = .loading
         actionErrorMessage = nil
         if !preserveBanner {
@@ -46,31 +57,33 @@ public final class SettingsViewModel {
         }
         do {
             let loaded = try await service.loadSettings()
-            guard gen == loadGeneration else { return }
+            guard rev == stateRevision else { return }
             loadState = .loaded(loaded)
         } catch {
-            guard gen == loadGeneration else { return }
+            guard rev == stateRevision else { return }
             loadState = .failed(error.localizedDescription)
         }
     }
 
     /// Returns the persisted appearance preference only if this request was NOT superseded
-    /// by a newer appearance update, preventing stale callbacks on rapid taps.
+    /// by a newer appearance update, merging cleanly without clobbering concurrent mutations.
     @discardableResult
     public func updateAppearance(_ preference: AppearancePreference) async -> AppearancePreference? {
         appearanceGeneration &+= 1
-        let gen = appearanceGeneration
-        loadGeneration &+= 1
+        let fieldGen = appearanceGeneration
+        stateRevision &+= 1
+        let rev = stateRevision
         actionErrorMessage = nil
         do {
             let updated = try await service.updateAppearance(preference)
-            guard gen == appearanceGeneration else { return nil }
-            loadGeneration &+= 1
-            loadState = .loaded(updated)
+            guard fieldGen == appearanceGeneration else { return nil }
+            applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                current.updating(appearance: updated.appearance)
+            }
             statusBannerMessage = "Appearance set to \(preference.rawValue)."
             return updated.appearance
         } catch {
-            guard gen == appearanceGeneration else { return nil }
+            guard fieldGen == appearanceGeneration else { return nil }
             actionErrorMessage = error.localizedDescription
             return nil
         }
@@ -78,70 +91,78 @@ public final class SettingsViewModel {
 
     public func updateNotificationPrivacy(_ mode: NotificationPrivacyMode) async {
         privacyGeneration &+= 1
-        let gen = privacyGeneration
-        loadGeneration &+= 1
+        let fieldGen = privacyGeneration
+        stateRevision &+= 1
+        let rev = stateRevision
         actionErrorMessage = nil
         do {
             let updated = try await service.updateNotificationPrivacy(mode)
-            guard gen == privacyGeneration else { return }
-            loadGeneration &+= 1
-            loadState = .loaded(updated)
+            guard fieldGen == privacyGeneration else { return }
+            applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                current.updating(notificationPrivacy: updated.notificationPrivacy)
+            }
             statusBannerMessage = "Lock-screen privacy set to \(mode.displayTitle)."
         } catch {
-            guard gen == privacyGeneration else { return }
+            guard fieldGen == privacyGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
 
     public func setPushNotificationsEnabled(_ enabled: Bool) async {
         pushGeneration &+= 1
-        let gen = pushGeneration
-        loadGeneration &+= 1
+        let fieldGen = pushGeneration
+        stateRevision &+= 1
+        let rev = stateRevision
         actionErrorMessage = nil
         do {
             let updated = try await service.setPushNotificationsEnabled(enabled)
-            guard gen == pushGeneration else { return }
-            loadGeneration &+= 1
-            loadState = .loaded(updated)
+            guard fieldGen == pushGeneration else { return }
+            applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                current.updating(pushNotificationsEnabled: updated.pushNotificationsEnabled)
+            }
             statusBannerMessage = enabled ? "Push notifications enabled." : "Push notifications paused."
         } catch {
-            guard gen == pushGeneration else { return }
+            guard fieldGen == pushGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
 
     public func setQuietHoursEnabled(_ enabled: Bool) async {
         quietHoursGeneration &+= 1
-        let gen = quietHoursGeneration
-        loadGeneration &+= 1
+        let fieldGen = quietHoursGeneration
+        stateRevision &+= 1
+        let rev = stateRevision
         actionErrorMessage = nil
         do {
             let updated = try await service.setQuietHoursEnabled(enabled)
-            guard gen == quietHoursGeneration else { return }
-            loadGeneration &+= 1
-            loadState = .loaded(updated)
+            guard fieldGen == quietHoursGeneration else { return }
+            applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                current.updating(quietHoursEnabled: updated.quietHoursEnabled)
+            }
             statusBannerMessage = enabled ? "Quiet hours enabled." : "Quiet hours disabled."
         } catch {
-            guard gen == quietHoursGeneration else { return }
+            guard fieldGen == quietHoursGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
 
     public func setShowAgentCursor(_ enabled: Bool) async {
         cursorGeneration &+= 1
-        let gen = cursorGeneration
-        loadGeneration &+= 1
+        let fieldGen = cursorGeneration
+        stateRevision &+= 1
+        let rev = stateRevision
         actionErrorMessage = nil
         do {
             let updated = try await service.setShowAgentCursor(enabled)
-            guard gen == cursorGeneration else { return }
-            loadGeneration &+= 1
-            loadState = .loaded(updated)
+            guard fieldGen == cursorGeneration else { return }
+            applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                current.updating(showAgentCursor: updated.showAgentCursor)
+            }
             statusBannerMessage = enabled
                 ? "Agent cursor overlay enabled."
                 : "Agent cursor overlay hidden."
         } catch {
-            guard gen == cursorGeneration else { return }
+            guard fieldGen == cursorGeneration else { return }
             actionErrorMessage = error.localizedDescription
         }
     }
@@ -151,7 +172,8 @@ public final class SettingsViewModel {
         guard !isMutating else { return }
         actionErrorMessage = nil
         isMutating = true
-        loadGeneration &+= 1
+        stateRevision &+= 1
+        let rev = stateRevision
         defer { isMutating = false }
 
         let reason = enabled
@@ -162,8 +184,9 @@ public final class SettingsViewModel {
         case .authorized:
             do {
                 let updated = try await service.setRequireBiometricLock(enabled)
-                loadGeneration &+= 1
-                loadState = .loaded(updated)
+                applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                    current.updating(requireBiometricLock: updated.requireBiometricLock)
+                }
                 statusBannerMessage = enabled
                     ? "Biometric lock enabled."
                     : "Biometric lock disabled."
@@ -191,24 +214,27 @@ public final class SettingsViewModel {
         }
 
         isMutating = true
-        loadGeneration &+= 1
+        stateRevision &+= 1
+        let rev = stateRevision
         actionErrorMessage = nil
         defer { isMutating = false }
         do {
             let updated = try await service.setProtectedAppEnabled(appID: appID, isProtected: true)
-            loadGeneration &+= 1
-            loadState = .loaded(updated)
+            applyFieldScopedSnapshot(updated, startedAtRevision: rev) { existing in
+                existing.updating(protectedApps: updated.protectedApps)
+            }
             statusBannerMessage = "\(current.name) shielded from agent access."
         } catch {
             actionErrorMessage = error.localizedDescription
         }
     }
 
-    /// Explicitly requests confirmation before unshielding a Protected App.
+    /// Explicitly requests single-use confirmation before unshielding a Protected App.
     public func requestUnshieldProtectedAppConfirmation(appID: String) {
         guard let current = snapshot?.protectedApps.first(where: { $0.id == appID }),
               current.isProtected else { return }
         actionErrorMessage = nil
+        armedConfirmationToken = UUID()
         pendingConfirmation = .unshieldProtectedApp(
             appID: current.id,
             name: current.name,
@@ -219,45 +245,74 @@ public final class SettingsViewModel {
     public func requestSignOutConfirmation() {
         guard case .signedIn(_, let email, _, _) = snapshot?.account else { return }
         actionErrorMessage = nil
+        armedConfirmationToken = UUID()
         pendingConfirmation = .signOut(email: email)
     }
 
+    /// Cancels and invalidates the active confirmation so any previously captured value cannot be executed.
     public func cancelConfirmation() {
         pendingConfirmation = nil
+        armedConfirmationToken = nil
     }
 
-    /// Unified confirmation executor handling both Sign Out and biometric-gated Protected App unshielding.
-    /// Accepts an explicitly captured confirmation so SwiftUI `.confirmationDialog` dismissal
-    /// clearing `pendingConfirmation` never races or drops the action.
-    public func confirmPendingAction(_ confirmation: PendingSettingsConfirmation? = nil) async {
-        guard let pending = confirmation ?? pendingConfirmation, !isMutating else { return }
+    /// Synchronously claims the active confirmation for single-use execution (used by SwiftUI Confirm buttons
+    /// so dialog dismissal cannot race with async execution, while genuine cancellation invalidates it).
+    public func claimPendingConfirmation(
+        matching expected: PendingSettingsConfirmation? = nil
+    ) -> ClaimedSettingsConfirmation? {
+        guard let active = pendingConfirmation,
+              let token = armedConfirmationToken,
+              !isMutating else {
+            return nil
+        }
+        if let expected, expected != active {
+            return nil
+        }
         pendingConfirmation = nil
-        switch pending {
+        armedConfirmationToken = nil
+        return ClaimedSettingsConfirmation(token: token, confirmation: active)
+    }
+
+    /// Executes a synchronously claimed single-use confirmation ticket.
+    public func executeClaimedConfirmation(_ claimed: ClaimedSettingsConfirmation) async {
+        guard !isMutating else { return }
+        switch claimed.confirmation {
         case .signOut:
+            guard snapshot?.account.isSignedIn == true else { return }
             await executeSignOut()
         case .unshieldProtectedApp(let appID, let name, _):
+            guard let target = snapshot?.protectedApps.first(where: { $0.id == appID }),
+                  target.isProtected else { return }
             await executeBiometricGatedUnshield(appID: appID, name: name)
         }
     }
 
-    /// Backward-compatible wrapper executing a confirmed sign-out action.
+    /// Claims and executes the currently active confirmation. Fails closed (no-op) if the
+    /// confirmation was cancelled or does not match the active pending confirmation.
+    public func confirmPendingAction(_ confirmation: PendingSettingsConfirmation? = nil) async {
+        guard let claimed = claimPendingConfirmation(matching: confirmation) else { return }
+        await executeClaimedConfirmation(claimed)
+    }
+
+    /// Backward-compatible wrapper claiming and executing an active sign-out confirmation.
     public func confirmSignOut(_ confirmation: PendingSettingsConfirmation? = nil) async {
-        guard let pending = confirmation ?? pendingConfirmation, !isMutating else { return }
-        pendingConfirmation = nil
-        guard case .signOut = pending else { return }
-        await executeSignOut()
+        guard case .signOut = (confirmation ?? pendingConfirmation) else { return }
+        guard let claimed = claimPendingConfirmation(matching: confirmation) else { return }
+        await executeClaimedConfirmation(claimed)
     }
 
     private func executeSignOut() async {
         isMutating = true
         actionErrorMessage = nil
-        loadGeneration &+= 1
+        stateRevision &+= 1
+        let rev = stateRevision
         defer { isMutating = false }
 
         do {
             let updated = try await service.signOut()
-            loadGeneration &+= 1
-            loadState = .loaded(updated)
+            applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                current.updating(account: updated.account)
+            }
             statusBannerMessage = "Signed out of this device."
         } catch {
             actionErrorMessage = error.localizedDescription
@@ -267,7 +322,8 @@ public final class SettingsViewModel {
     private func executeBiometricGatedUnshield(appID: String, name: String) async {
         isMutating = true
         actionErrorMessage = nil
-        loadGeneration &+= 1
+        stateRevision &+= 1
+        let rev = stateRevision
         defer { isMutating = false }
 
         let outcome = await biometricAuthorizer.authorizeApproval(
@@ -277,8 +333,9 @@ public final class SettingsViewModel {
         case .authorized:
             do {
                 let updated = try await service.setProtectedAppEnabled(appID: appID, isProtected: false)
-                loadGeneration &+= 1
-                loadState = .loaded(updated)
+                applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                    current.updating(protectedApps: updated.protectedApps)
+                }
                 statusBannerMessage = "\(name) unshielded. Re-shield anytime under Protected Apps."
             } catch {
                 actionErrorMessage = error.localizedDescription
@@ -297,16 +354,34 @@ public final class SettingsViewModel {
         guard !isMutating else { return }
         isMutating = true
         actionErrorMessage = nil
-        loadGeneration &+= 1
+        stateRevision &+= 1
+        let rev = stateRevision
         defer { isMutating = false }
 
         do {
             let updated = try await service.signBackIn()
-            loadGeneration &+= 1
-            loadState = .loaded(updated)
+            applyFieldScopedSnapshot(updated, startedAtRevision: rev) { current in
+                current.updating(account: updated.account)
+            }
             statusBannerMessage = "Signed back in."
         } catch {
             actionErrorMessage = error.localizedDescription
+        }
+    }
+
+    /// Applies the full snapshot if no newer mutation landed in between; otherwise merges only
+    /// the updated field onto the newer snapshot so delayed responses never clobber newer state.
+    private func applyFieldScopedSnapshot(
+        _ updated: SettingsSnapshot,
+        startedAtRevision rev: UInt64,
+        merge: (SettingsSnapshot) -> SettingsSnapshot
+    ) {
+        if rev == stateRevision {
+            stateRevision &+= 1
+            loadState = .loaded(updated)
+        } else if case .loaded(let current) = loadState {
+            stateRevision &+= 1
+            loadState = .loaded(merge(current))
         }
     }
 }

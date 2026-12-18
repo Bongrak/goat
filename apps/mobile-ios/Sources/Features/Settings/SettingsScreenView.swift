@@ -40,9 +40,9 @@ public struct SettingsScreenView: View {
         ) {
             if let pending = viewModel.pendingConfirmation {
                 Button(pending.confirmButtonTitle, role: .destructive) {
-                    let confirmed = pending
-                    viewModel.cancelConfirmation()
-                    Task { await viewModel.confirmPendingAction(confirmed) }
+                    if let claimed = viewModel.claimPendingConfirmation(matching: pending) {
+                        Task { await viewModel.executeClaimedConfirmation(claimed) }
+                    }
                 }
                 Button("Cancel", role: .cancel) {
                     viewModel.cancelConfirmation()

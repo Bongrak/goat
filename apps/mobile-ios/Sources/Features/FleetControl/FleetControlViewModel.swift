@@ -1,9 +1,16 @@
 import Foundation
 import Observation
 
+/// Single-use confirmation ticket claimed synchronously when the user taps Confirm,
+/// distinguishing confirmed Fleet actions from genuine cancellation (`cancelConfirmation()`).
+public struct ClaimedFleetConfirmation: Sendable, Equatable {
+    internal let token: UUID
+    public let confirmation: PendingFleetConfirmation
+}
+
 /// Presentation ViewModel for the M4-C Bot & Fleet Control surface supporting pause/resume
-/// toggles on bots & scheduled routines, explicit confirmations for high-impact Run Now and
-/// active-agent drain actions, and the "Only my agents" fleet filter.
+/// toggles on bots & scheduled routines, explicit single-use confirmations for high-impact
+/// Run Now and active-agent drain actions, and the "Only my agents" fleet filter.
 @Observable
 @MainActor
 public final class FleetControlViewModel {
@@ -20,6 +27,7 @@ public final class FleetControlViewModel {
     public private(set) var actionErrorMessage: String?
 
     private var loadGeneration: UInt64 = 0
+    private var armedConfirmationToken: UUID?
 
     public init(service: any FleetControlServiceProtocol) {
         self.service = service
@@ -106,16 +114,19 @@ public final class FleetControlViewModel {
         searchQuery = ""
     }
 
+    /// Cancels and invalidates any pending confirmation so a previously captured value cannot execute.
     public func cancelConfirmation() {
         pendingConfirmation = nil
+        armedConfirmationToken = nil
     }
 
-    /// Stages explicit confirmation before draining an active running agent.
+    /// Stages explicit single-use confirmation before draining an active running agent.
     public func requestDrainAgentConfirmation(agentID: String) {
         guard busyItemID == nil,
               let agent = snapshot?.agents.first(where: { $0.id == agentID }),
               !agent.isPaused else { return }
         actionErrorMessage = nil
+        armedConfirmationToken = UUID()
         pendingConfirmation = .drainAgent(
             agentID: agent.id,
             name: agent.name,
@@ -124,10 +135,17 @@ public final class FleetControlViewModel {
         )
     }
 
-    /// Toggles agent pause/resume state (used directly for one-tap Resume reverse state and idle agents).
+    /// Toggles agent pause/resume state.
+    /// - Resuming a paused agent (reverse state) and pausing an idle agent (`activeRunsCount == 0`) execute immediately.
+    /// - Pausing an active agent with active runs (`!agent.isPaused && agent.activeRunsCount > 0`) MUST stage
+    ///   explicit `.drainAgent` confirmation rather than draining unconfirmed (P0-2).
     public func toggleAgentPaused(agentID: String) async {
         guard busyItemID == nil,
               let agent = snapshot?.agents.first(where: { $0.id == agentID }) else { return }
+        if !agent.isPaused && agent.activeRunsCount > 0 {
+            requestDrainAgentConfirmation(agentID: agentID)
+            return
+        }
         await setAgentPaused(agentID: agentID, name: agent.name, paused: !agent.isPaused)
     }
 
@@ -169,17 +187,18 @@ public final class FleetControlViewModel {
         }
     }
 
-    /// Stages explicit confirmation before triggering an immediate routine run.
+    /// Stages explicit single-use confirmation before triggering an immediate routine run.
     /// Fails closed immediately if the routine is paused rather than showing a misleading dialog.
     public func requestTriggerRoutineNowConfirmation(routineID: String) {
         guard busyItemID == nil,
               let routine = snapshot?.routines.first(where: { $0.id == routineID }) else { return }
         if routine.isPaused {
-            pendingConfirmation = nil
+            cancelConfirmation()
             actionErrorMessage = "Resume \(routine.name) before triggering an immediate run."
             return
         }
         actionErrorMessage = nil
+        armedConfirmationToken = UUID()
         pendingConfirmation = .triggerRoutineNow(
             routineID: routine.id,
             name: routine.name,
@@ -194,25 +213,53 @@ public final class FleetControlViewModel {
         requestTriggerRoutineNowConfirmation(routineID: routineID)
     }
 
-    /// Executes a confirmed high-impact Fleet action (`Run Now` or `Drain`), surviving SwiftUI
-    /// `.confirmationDialog` dismissal races via the explicitly captured confirmation value.
-    public func confirmPendingAction(_ confirmation: PendingFleetConfirmation? = nil) async {
-        guard let pending = confirmation ?? pendingConfirmation, busyItemID == nil else { return }
+    /// Synchronously claims the active single-use confirmation ticket before dialog dismissal.
+    public func claimPendingConfirmation(
+        matching expected: PendingFleetConfirmation? = nil
+    ) -> ClaimedFleetConfirmation? {
+        guard let active = pendingConfirmation,
+              let token = armedConfirmationToken,
+              busyItemID == nil else {
+            return nil
+        }
+        if let expected, expected != active {
+            return nil
+        }
         pendingConfirmation = nil
-        switch pending {
+        armedConfirmationToken = nil
+        return ClaimedFleetConfirmation(token: token, confirmation: active)
+    }
+
+    /// Executes a synchronously claimed single-use confirmation ticket after revalidating target state.
+    public func executeClaimedConfirmation(_ claimed: ClaimedFleetConfirmation) async {
+        guard busyItemID == nil else { return }
+        switch claimed.confirmation {
         case .triggerRoutineNow(let routineID, let name, _, _):
+            guard let routine = snapshot?.routines.first(where: { $0.id == routineID }) else { return }
+            if routine.isPaused {
+                actionErrorMessage = "Resume \(routine.name) before triggering an immediate run."
+                return
+            }
             await executeTriggerRoutineNow(routineID: routineID, name: name)
         case .drainAgent(let agentID, let name, _, _):
+            guard let agent = snapshot?.agents.first(where: { $0.id == agentID }),
+                  !agent.isPaused else { return }
             await setAgentPaused(agentID: agentID, name: name, paused: true)
         }
     }
 
-    /// Executes a confirmed routine Run Now action.
+    /// Claims and executes the currently active confirmation. Fails closed (no-op) if cancelled
+    /// or if `confirmation` does not match the active pending confirmation.
+    public func confirmPendingAction(_ confirmation: PendingFleetConfirmation? = nil) async {
+        guard let claimed = claimPendingConfirmation(matching: confirmation) else { return }
+        await executeClaimedConfirmation(claimed)
+    }
+
+    /// Claims and executes an active `.triggerRoutineNow` confirmation; fails closed if cancelled.
     public func confirmTriggerRoutineNow(_ confirmation: PendingFleetConfirmation? = nil) async {
-        guard let pending = confirmation ?? pendingConfirmation, busyItemID == nil else { return }
-        pendingConfirmation = nil
-        guard case .triggerRoutineNow(let routineID, let name, _, _) = pending else { return }
-        await executeTriggerRoutineNow(routineID: routineID, name: name)
+        guard case .triggerRoutineNow = (confirmation ?? pendingConfirmation) else { return }
+        guard let claimed = claimPendingConfirmation(matching: confirmation) else { return }
+        await executeClaimedConfirmation(claimed)
     }
 
     private func executeTriggerRoutineNow(routineID: String, name: String) async {
