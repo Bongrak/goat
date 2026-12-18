@@ -843,7 +843,10 @@ class Wave11FRemoteAndInteractiveTest {
 
         val switchClient = FakeRemoteBrowserClient()
         switchClient.openGate = CompletableDeferred()
-        val switchVm = leasedBrowser(switchClient)
+        val switchVm = RemoteBrowserViewModel(
+            switchClient,
+            browserControl(controller = RemoteBrowserController.YOU, canOperate = true, tabId = "a"),
+        )
         switchVm.onTabs(
             listOf(
                 RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT),

@@ -207,10 +207,9 @@ private fun RemoteBrowserStage(
     onScroll: (Double, Double, Double, Double, Double, Double, Double, Double) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val showBitmap = state.frame != null && state.unavailableReason == null
+    val frame = state.frame
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        val frame = state.frame
-        if (showBitmap && frame != null) {
+        if (frame != null && state.unavailableReason == null) {
             RemoteBrowserPicture(frame, state.control.surface, state.showsCursor, onTap, onScroll)
         } else {
             RemoteBrowserCurtain(state)

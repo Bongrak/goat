@@ -23,7 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -428,7 +428,7 @@ private fun ComposerBar(
             modifier = Modifier.size(GoatTokens.MinTouchTarget),
         ) {
             Icon(
-                imageVector = Icons.Rounded.Send,
+                imageVector = Icons.AutoMirrored.Rounded.Send,
                 contentDescription = "Post to board",
                 tint = if (canSend) colors.foreground else colors.foregroundTertiary,
             )

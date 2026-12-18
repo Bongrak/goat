@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 data class RemoteBrowserUiState(
     val control: RemoteBrowserControlState,
@@ -405,24 +406,28 @@ class RemoteBrowserViewModel(
             )
         }
         viewModelScope.launch {
-            val stopDeferred = async { client.emergencyStop(control.threadId, surface, reason) }
-            val releaseDeferred = async { client.releaseControl(control.threadId, surface, control.tabId) }
             var stopError: Throwable? = null
             var releaseError: Throwable? = null
-            try {
-                stopDeferred.await()
-            } catch (cancelled: CancellationException) {
-                releaseDeferred.cancel()
-                throw cancelled
-            } catch (error: Exception) {
-                stopError = error
-            }
-            try {
-                releaseDeferred.await()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                releaseError = error
+            // RN runs stop and release independently (BrowserPreviewRouteScreen.tsx:420-452): a failed
+            // stop must not cancel the release, so both run as supervised siblings.
+            supervisorScope {
+                val stopDeferred = async { client.emergencyStop(control.threadId, surface, reason) }
+                val releaseDeferred = async { client.releaseControl(control.threadId, surface, control.tabId) }
+                try {
+                    stopDeferred.await()
+                } catch (cancelled: CancellationException) {
+                    releaseDeferred.cancel()
+                    throw cancelled
+                } catch (error: Exception) {
+                    stopError = error
+                }
+                try {
+                    releaseDeferred.await()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    releaseError = error
+                }
             }
             _uiState.update { state ->
                 val idle = state.copy(stopInFlight = false)
