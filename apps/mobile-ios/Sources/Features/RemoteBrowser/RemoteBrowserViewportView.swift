@@ -54,9 +54,13 @@ public struct RemoteBrowserViewportView: View {
                     frameWidth: Double(frameWidth),
                     frameHeight: Double(frameHeight)
                 ) {
+                    // Pointer colors (black arrow, white edge) so the cursor reads on the remote page in both
+                    // app themes; the page itself is never themed by the app.
                     Image(systemName: "cursorarrow")
                         .font(.system(size: 16, weight: .regular))
-                        .foregroundStyle(palette.foreground.color)
+                        .foregroundStyle(.black)
+                        .shadow(color: .white, radius: 0.8)
+                        .shadow(color: .white, radius: 0.8)
                         .position(x: position.x + 5, y: position.y + 8)
                         .allowsHitTesting(false)
                         .accessibilityLabel("Agent cursor")

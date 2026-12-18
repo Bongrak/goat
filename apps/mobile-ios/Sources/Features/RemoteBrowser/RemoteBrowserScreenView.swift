@@ -1,20 +1,15 @@
 import SwiftUI
 
-/// Native port of the GOAT 2 live browser screen (Goat2LiveViewScreen in BrowserPreviewRouteScreen.tsx):
-/// header with Tabs and Close, the "You are controlling" strip, the live picture or its status, and the
-/// bottom dock with the address field, notices, Back / Forward / Reload, Stop browser control, Take or
-/// Release control and the text row.
+/// Native port of the GOAT 2 live browser screen (Goat2LiveViewScreen in BrowserPreviewRouteScreen.tsx),
+/// presented full screen like the RN ThreadBrowserPreview route (Stack.tsx fullScreenModal): Close, the
+/// centered title and the Tabs menu on top, the "You are controlling" strip, the live picture or its status,
+/// and the floating control dock.
 public struct RemoteBrowserScreenView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.scenePhase) private var scenePhase
     @Bindable private var viewModel: RemoteBrowserViewModel
     private let onClose: (() -> Void)?
     private let managesLifecycle: Bool
-
-    @State private var isEditingAddress = false
-    @State private var isEditingText = false
-    @FocusState private var addressFocused: Bool
-    @FocusState private var textFocused: Bool
 
     public init(viewModel: RemoteBrowserViewModel, onClose: (() -> Void)? = nil, managesLifecycle: Bool = true) {
         self.viewModel = viewModel
@@ -32,7 +27,9 @@ public struct RemoteBrowserScreenView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-            dock
+            RemoteBrowserControlDock(viewModel: viewModel)
+                .padding(.horizontal, 8)
+                .padding(.bottom, 8)
         }
         .background(palette.sheet.color)
         .task {
@@ -42,28 +39,33 @@ public struct RemoteBrowserScreenView: View {
             if managesLifecycle { viewModel.teardown() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if managesLifecycle { viewModel.setForeground(phase == .active) }
+            // RN useAppForeground: only background ends the live view; inactive keeps it.
+            if managesLifecycle { viewModel.setForeground(phase != .background) }
         }
     }
 
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 4) {
+        ZStack {
             Text("Browser")
-                .font(GoatTokens.Typography.headerTitle)
+                .font(.headline)
                 .foregroundStyle(palette.foreground.color)
+                .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            if viewModel.showsTabMenu {
-                tabsMenu
-            }
-            if let onClose {
-                iconButton("xmark", label: "Close browser", isEnabled: true, action: onClose)
+            RemoteBrowserGlassGroup(spacing: 8) {
+                HStack {
+                    if let onClose {
+                        RemoteBrowserIconButton(symbol: "xmark", label: "Close browser", floating: true, action: onClose)
+                    }
+                    Spacer(minLength: 8)
+                    if viewModel.showsTabMenu {
+                        tabsMenu
+                    }
+                }
             }
         }
-        .padding(.leading, GoatTokens.Layout.screenHorizontalPadding)
-        .padding(.trailing, 6)
+        .padding(.horizontal, 12)
         .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
     }
 
@@ -80,9 +82,10 @@ public struct RemoteBrowserScreenView: View {
             .pickerStyle(.inline)
         } label: {
             Image(systemName: "square.on.square")
-                .font(.system(size: GoatTokens.Layout.headerIconSize, weight: .regular))
+                .font(.body.weight(.medium))
                 .foregroundStyle(palette.icon.color)
-                .goatMinTouchTarget()
+                .frame(width: GoatTokens.Layout.minTouchTarget, height: GoatTokens.Layout.minTouchTarget)
+                .remoteBrowserFloatingChrome(Circle())
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
@@ -90,24 +93,36 @@ public struct RemoteBrowserScreenView: View {
     }
 
     private var controllingStrip: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "cursorarrow")
-                    .font(.system(size: 12, weight: .semibold))
-                Text("You are controlling")
-                    .font(GoatTokens.Typography.badge)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                controllingLabel
+                Spacer(minLength: 8)
+                controllingHint
             }
-            .foregroundStyle(palette.foreground.color)
-            Spacer(minLength: 8)
-            Text("Tap Release control when done.")
-                .font(.system(size: 12))
-                .foregroundStyle(palette.foregroundMuted.color)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                controllingLabel
+                controllingHint
+            }
         }
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
         .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.recessedTray.color)
         .accessibilityElement(children: .combine)
+    }
+
+    private var controllingLabel: some View {
+        Label("You are controlling", systemImage: "cursorarrow")
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(palette.foreground.color)
+            .lineLimit(1)
+    }
+
+    private var controllingHint: some View {
+        Text("Tap Release control when done.")
+            .font(.footnote)
+            .foregroundStyle(palette.foregroundMuted.color)
+            .lineLimit(1)
     }
 
     // MARK: Picture
@@ -116,9 +131,7 @@ public struct RemoteBrowserScreenView: View {
     private var content: some View {
         switch viewModel.loadState {
         case .idle, .loading:
-            ProgressView()
-                .tint(palette.icon.color)
-                .accessibilityLabel("Loading browser")
+            loadingIndicator
         case let .failed(message):
             statusView(symbol: "exclamationmark.triangle", message: message, offersReconnect: true)
         case .live:
@@ -137,287 +150,36 @@ public struct RemoteBrowserScreenView: View {
             } else if let reason = viewModel.unavailableReason {
                 statusView(symbol: reason.symbolName, message: reason.message, offersReconnect: reason.offersReconnect)
             } else {
-                ProgressView()
-                    .tint(palette.icon.color)
-                    .accessibilityLabel("Loading browser")
+                loadingIndicator
             }
         }
+    }
+
+    private var loadingIndicator: some View {
+        ProgressView()
+            .tint(palette.icon.color)
+            .accessibilityLabel("Loading browser")
     }
 
     private func statusView(symbol: String, message: String, offersReconnect: Bool) -> some View {
         VStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 22, weight: .regular))
+                .font(.title2)
                 .foregroundStyle(palette.iconMuted.color)
                 .accessibilityHidden(true)
             Text(message)
-                .font(GoatTokens.Typography.caption)
+                .font(.subheadline)
                 .foregroundStyle(palette.foregroundMuted.color)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 300)
+                .frame(maxWidth: 320)
             if offersReconnect {
                 GoatSecondaryButton("Reconnect") {
                     Task { await viewModel.retry() }
                 }
+                .fixedSize()
                 .padding(.top, 4)
             }
         }
         .padding(.horizontal, 24)
-    }
-
-    // MARK: Dock
-
-    private var dock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if viewModel.showsAddressBar {
-                addressBar
-            }
-            if let error = viewModel.errorMessage {
-                Text(error)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.danger.color)
-                    .accessibilityAddTraits(.isStaticText)
-            }
-            ForEach(notices, id: \.self) { notice in
-                Text(notice)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            // RN flex-wrap row: history on the left, Stop and Take/Release on the right, wrapping to a
-            // second line when the phone is too narrow for both groups.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    historyButtons
-                    Spacer(minLength: 0)
-                    controlButtons
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    historyButtons
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        controlButtons
-                    }
-                }
-            }
-            if viewModel.hasControlLease {
-                textRow
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 12)
-        .background(palette.card.color)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(palette.border.color)
-                .frame(height: GoatTokens.Layout.hairlineWidth)
-        }
-    }
-
-    private var historyButtons: some View {
-        HStack(spacing: 2) {
-            iconButton("chevron.left", label: "Back", isEnabled: viewModel.hasControlLease) { viewModel.goBack() }
-            iconButton("chevron.right", label: "Forward", isEnabled: viewModel.hasControlLease) { viewModel.goForward() }
-            iconButton("arrow.clockwise", label: "Reload page", isEnabled: viewModel.hasControlLease) { viewModel.reload() }
-        }
-    }
-
-    private var controlButtons: some View {
-        HStack(spacing: 8) {
-            if viewModel.showsStop {
-                GoatSecondaryButton(
-                    viewModel.isStopping ? "Stopping..." : "Stop browser control",
-                    systemImage: "stop.fill",
-                    isDestructive: true,
-                    isDisabled: viewModel.isStopping
-                ) {
-                    Task { await viewModel.emergencyStop() }
-                }
-                .fixedSize()
-            }
-            if viewModel.isInControl {
-                GoatSecondaryButton(
-                    "Release control",
-                    isDisabled: viewModel.isControlBusy || viewModel.isStopping
-                ) {
-                    Task { await viewModel.releaseControl() }
-                }
-                .fixedSize()
-            } else if viewModel.unavailableReason != .liveAccessViewOnly {
-                GoatSecondaryButton("Take control", isDisabled: !viewModel.canTakeControl) {
-                    Task { await viewModel.takeControl() }
-                }
-                .fixedSize()
-            }
-        }
-    }
-
-    private var notices: [String] {
-        [viewModel.statusNotice, viewModel.stopDisclosure, viewModel.browserStoppedNotice].compactMap { $0 }
-    }
-
-    private var addressBar: some View {
-        let enabled = viewModel.hasControlLease && !viewModel.isNavigating
-        let canSubmit = enabled && !viewModel.addressDraft.trimmingCharacters(in: .whitespaces).isEmpty
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Group {
-                    if isEditingAddress, enabled {
-                        TextField("Enter a URL", text: $viewModel.addressDraft)
-                            .textFieldStyle(.plain)
-                            .font(GoatTokens.Typography.body)
-                            .foregroundStyle(palette.foreground.color)
-                            .autocorrectionDisabled()
-                            .focused($addressFocused)
-                            .onSubmit { submitAddress() }
-                            .goatURLFieldTraits()
-                            .accessibilityLabel("Address")
-                    } else {
-                        Button {
-                            isEditingAddress = true
-                            addressFocused = true
-                        } label: {
-                            Text(viewModel.addressDraft.isEmpty ? "Enter a URL" : viewModel.addressDraft)
-                                .font(GoatTokens.Typography.body)
-                                .foregroundStyle(
-                                    viewModel.addressDraft.isEmpty ? palette.foregroundMuted.color : palette.foreground.color
-                                )
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!enabled)
-                        .accessibilityLabel("Address")
-                        .accessibilityValue(viewModel.addressDraft)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                .background(palette.groupedCard.color)
-                .clipShape(Capsule())
-                .opacity(enabled ? 1 : 0.45)
-
-                if viewModel.isNavigating {
-                    ProgressView()
-                        .tint(palette.icon.color)
-                        .frame(minWidth: 56, minHeight: GoatTokens.Layout.minTouchTarget)
-                } else {
-                    GoatSecondaryButton("Go", isDisabled: !canSubmit) { submitAddress() }
-                        .fixedSize()
-                }
-            }
-            if let addressError = viewModel.addressError {
-                Text(addressError)
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.danger.color)
-                    .padding(.horizontal, 16)
-            }
-        }
-        .onChange(of: addressFocused) { _, focused in
-            if !focused { isEditingAddress = false }
-        }
-        .onChange(of: viewModel.hasControlLease) { _, inControl in
-            if !inControl {
-                addressFocused = false
-                isEditingAddress = false
-            }
-        }
-    }
-
-    private var textRow: some View {
-        HStack(spacing: 8) {
-            Group {
-                if isEditingText {
-                    TextField("Type into the browser...", text: $viewModel.textDraft)
-                        .textFieldStyle(.plain)
-                        .font(GoatTokens.Typography.body)
-                        .foregroundStyle(palette.foreground.color)
-                        .autocorrectionDisabled()
-                        .goatPlainTextFieldTraits()
-                        .focused($textFocused)
-                        .onSubmit { viewModel.sendText() }
-                } else {
-                    Button {
-                        isEditingText = true
-                        textFocused = true
-                    } label: {
-                        Text(viewModel.textDraft.isEmpty ? "Type into the browser..." : viewModel.textDraft)
-                            .font(GoatTokens.Typography.body)
-                            .foregroundStyle(
-                                viewModel.textDraft.isEmpty ? palette.foregroundMuted.color : palette.foreground.color
-                            )
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-            .background(palette.groupedCard.color)
-            .clipShape(Capsule())
-            GoatSecondaryButton("Send", isDisabled: viewModel.textDraft.isEmpty) { viewModel.sendText() }
-                .fixedSize()
-        }
-        .onChange(of: textFocused) { _, focused in
-            if !focused { isEditingText = false }
-        }
-    }
-
-    private func submitAddress() {
-        Task {
-            await viewModel.navigate()
-            if viewModel.addressError == nil { addressFocused = false }
-        }
-    }
-
-    private func iconButton(
-        _ symbol: String,
-        label: String,
-        isEnabled: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(palette.icon.color)
-                .goatMinTouchTarget()
-        }
-        .buttonStyle(.plain)
-        .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.35)
-        .accessibilityLabel(label)
-    }
-}
-
-private extension View {
-    /// URL keyboard with no auto-capitalization and Go as the return key.
-    @ViewBuilder
-    func goatURLFieldTraits() -> some View {
-        #if os(iOS)
-        self
-            .textInputAutocapitalization(.never)
-            .keyboardType(.URL)
-            .textContentType(.URL)
-            .submitLabel(.go)
-        #else
-        self
-        #endif
-    }
-
-    /// No auto-capitalization and Send as the return key.
-    @ViewBuilder
-    func goatPlainTextFieldTraits() -> some View {
-        #if os(iOS)
-        self
-            .textInputAutocapitalization(.never)
-            .submitLabel(.send)
-        #else
-        self
-        #endif
     }
 }
