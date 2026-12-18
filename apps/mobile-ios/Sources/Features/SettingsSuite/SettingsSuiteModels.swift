@@ -910,6 +910,23 @@ public struct SettingsPendingToolApproval: Identifiable, Sendable, Equatable, Ha
         self.draftSubject = draftSubject
         self.draftBodyPreview = draftBodyPreview
     }
+
+    public var hasValidApprovalHash: Bool {
+        !approvalHash.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var hasCompleteDraftPreview: Bool {
+        guard isDraftToSend else { return true }
+        let hasRecipients = draftRecipients.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let hasSubject = !(draftSubject?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let hasBody = !(draftBodyPreview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        return hasRecipients && hasSubject && hasBody
+    }
+
+    /// Approve is fail-closed unless an immutable non-empty hash (and full draft preview for Draft-to-Send) is present.
+    public var canApprove: Bool {
+        hasValidApprovalHash && hasCompleteDraftPreview
+    }
 }
 
 public struct SettingsScheduledTaskItem: Identifiable, Sendable, Equatable, Hashable {
@@ -2105,12 +2122,19 @@ public actor PreviewSettingsSuiteService: SettingsSuiteServiceProtocol {
 
     public func resolveToolApproval(approvalID: String, approvalHash: String, approved: Bool) async throws -> SettingsSuiteSnapshot {
         try ensureNoInjectedError()
-        _ = approved
+        let trimmedHash = approvalHash.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let existing = state.pendingToolApprovals.first(where: { $0.id == approvalID }) else {
             throw SettingsSuiteError.validationFailed(message: "Tool approval request no longer exists.")
         }
-        guard existing.approvalHash == approvalHash else {
-            throw SettingsSuiteError.validationFailed(message: "Approval payload changed since preview. Refresh before approving.")
+        if approved {
+            guard !trimmedHash.isEmpty, existing.hasValidApprovalHash, existing.approvalHash == trimmedHash else {
+                throw SettingsSuiteError.validationFailed(message: "Approval payload hash is missing or changed since preview.")
+            }
+            guard existing.hasCompleteDraftPreview else {
+                throw SettingsSuiteError.validationFailed(message: "Draft-to-Send approval cannot be approved without recipients, subject, and preview.")
+            }
+        } else if existing.hasValidApprovalHash && existing.approvalHash != trimmedHash {
+            throw SettingsSuiteError.validationFailed(message: "Approval payload changed since preview. Refresh before denying.")
         }
         state.pendingToolApprovals.removeAll { $0.id == approvalID }
         return state

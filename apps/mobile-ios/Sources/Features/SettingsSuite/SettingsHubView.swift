@@ -598,7 +598,9 @@ public struct SettingsSuiteSubScreenContainer<Content: View>: View {
         ) {
             if let pending = viewModel.pendingConfirmation {
                 Button(pending.confirmButtonTitle, role: .destructive) {
-                    Task { await viewModel.executeConfirmedAction(pending) }
+                    if let authorized = viewModel.authorizeConfirmation(pending) {
+                        Task { await viewModel.runAuthorizedConfirmation(authorized) }
+                    }
                 }
                 Button("Cancel", role: .cancel) {
                     viewModel.cancelConfirmation()

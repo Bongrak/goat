@@ -340,6 +340,85 @@ final class Wave10GSettingsSuiteTests: XCTestCase {
         XCTAssertEqual(vm.snapshot?.locale, .ko, "Cancelled mutation must not overwrite snapshot")
     }
 
+    func testPreCancelledAccountDeletionNeverCallsServiceAndCancelledInitialLoadResetsToIdle() async {
+        // 1. Pre-cancelled submitAccountDeletion must never invoke deleteAccount on the service
+        let spy = DeletionInvocationSpyService()
+        let vm = SettingsSuiteViewModel(service: spy)
+        await vm.load()
+        vm.deletionForm.acknowledged = true
+        vm.deletionForm.typedEmail = "jun@goat.dev"
+        vm.deletionForm.typedPhrase = AccountDeletionFormState.requiredPhrase
+
+        let cancelledTask = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await vm.submitAccountDeletion()
+        }
+        let result = await cancelledTask.value
+        XCTAssertFalse(result)
+        let invocations = await spy.deleteInvocationCount
+        XCTAssertEqual(invocations, 0, "Pre-cancelled account deletion must never hit the backend")
+        XCTAssertEqual(vm.snapshot?.account.isSignedIn, true)
+
+        // 2. Cancelled initial load must return to .idle (never stranded in .loading)
+        let slowLoadService = CancellableLoadService()
+        let loadingVM = SettingsSuiteViewModel(service: slowLoadService)
+        let loadTask = Task { @MainActor in
+            await loadingVM.load()
+        }
+        await slowLoadService.waitUntilLoadStarted()
+        XCTAssertEqual(loadingVM.loadState, .loading)
+        loadTask.cancel()
+        await slowLoadService.resumeLoad()
+        await loadTask.value
+        XCTAssertEqual(loadingVM.loadState, .idle, "Cancelled initial load must reset to .idle so UI can retry")
+    }
+
+    func testSameTurnDialogDismissalPreservesAuthorizedConfirmationAndBlocksEmptyHashDraftApproval() async throws {
+        // 1. Simulate SwiftUI .confirmationDialog tapping Confirm followed synchronously by isPresented=false dismissal
+        let vm = SettingsSuiteViewModel(service: PreviewSettingsSuiteService())
+        await vm.load()
+        let confirmation = PendingSettingsSuiteConfirmation.revokeMeshDevice(
+            deviceID: "dev-ipad-pro",
+            deviceName: "Jun's iPad Pro"
+        )
+        vm.requestConfirmation(confirmation)
+        let authorized = try XCTUnwrap(vm.authorizeConfirmation(confirmation))
+        // SwiftUI dismissal binding runs synchronously on the same turn:
+        vm.cancelConfirmation()
+        // Queued async task executes on the next hop and MUST still succeed:
+        await vm.runAuthorizedConfirmation(authorized)
+        XCTAssertEqual(vm.snapshot?.meshDevices.first(where: { $0.id == "dev-ipad-pro" })?.isRevoked, true)
+
+        // 2. Empty-hash or preview-less Draft-to-Send approval is strictly rejected on Approve
+        var malformedSnapshot = SettingsSuiteSnapshot.sample()
+        malformedSnapshot.pendingToolApprovals = [
+            SettingsPendingToolApproval(
+                id: "appr-malformed",
+                approvalHash: "",
+                connectorName: "Gmail",
+                actionTitle: "Opaque draft",
+                summary: "Missing hash and preview",
+                requestedByLabel: "GOAT Bot",
+                isDraftToSend: true,
+                draftRecipients: [],
+                draftSubject: nil,
+                draftBodyPreview: nil
+            ),
+        ]
+        let malformedVM = SettingsSuiteViewModel(service: PreviewSettingsSuiteService(initial: malformedSnapshot))
+        await malformedVM.load()
+        let item = try XCTUnwrap(malformedVM.snapshot?.pendingToolApprovals.first)
+        XCTAssertFalse(item.canApprove)
+
+        await malformedVM.resolveToolApproval(approvalID: item.id, approvalHash: "", approved: true)
+        XCTAssertEqual(malformedVM.snapshot?.pendingToolApprovals.count, 1)
+        XCTAssertNotNil(malformedVM.actionErrorMessage)
+
+        // User can still Deny a malformed request to clear it safely
+        await malformedVM.resolveToolApproval(approvalID: item.id, approvalHash: "", approved: false)
+        XCTAssertTrue(malformedVM.snapshot?.pendingToolApprovals.isEmpty == true)
+    }
+
     func testMutationFailurePreservesCurrentSnapshotAndShowsErrorBanner() async {
         let service = PreviewSettingsSuiteService()
         let vm = SettingsSuiteViewModel(service: service)
@@ -854,6 +933,117 @@ private actor DelayedLocaleService: SettingsSuiteServiceProtocol {
     func updateAppearance(mode: AppearancePreference, palette: SettingsThemePaletteID) async throws -> SettingsSuiteSnapshot { try await base.updateAppearance(mode: mode, palette: palette) }
     func setSyncComputerTheme(_ enabled: Bool) async throws -> SettingsSuiteSnapshot { try await base.setSyncComputerTheme(enabled) }
     func setFontScale(_ scale: SettingsFontScalePreset) async throws -> SettingsSuiteSnapshot { try await base.setFontScale(scale) }
+    func moveNavigationTab(id: String, direction: Int) async throws -> SettingsSuiteSnapshot { try await base.moveNavigationTab(id: id, direction: direction) }
+    func toggleNavigationTabVisibility(id: String) async throws -> SettingsSuiteSnapshot { try await base.toggleNavigationTabVisibility(id: id) }
+    func setProjectGrouping(_ mode: SettingsProjectGroupingMode) async throws -> SettingsSuiteSnapshot { try await base.setProjectGrouping(mode) }
+    func setReturnKeyBehavior(_ behavior: SettingsReturnKeyBehavior) async throws -> SettingsSuiteSnapshot { try await base.setReturnKeyBehavior(behavior) }
+    func setHostPromptSuggestions(_ enabled: Bool) async throws -> SettingsSuiteSnapshot { try await base.setHostPromptSuggestions(enabled) }
+    func setVoiceSettings(mode: SettingsVoiceInputMode, bluetoothHandsFree: Bool) async throws -> SettingsSuiteSnapshot { try await base.setVoiceSettings(mode: mode, bluetoothHandsFree: bluetoothHandsFree) }
+    func setDecisionAndFollowUp(privacy: NotificationPrivacyMode, decisionPush: Bool, followUp: SettingsFollowUpBehavior, autoSettle: Bool, toolVisibility: SettingsToolCallVisibility) async throws -> SettingsSuiteSnapshot { try await base.setDecisionAndFollowUp(privacy: privacy, decisionPush: decisionPush, followUp: followUp, autoSettle: autoSettle, toolVisibility: toolVisibility) }
+    func signInProvider(_ provider: SettingsProviderKind) async throws -> SettingsSuiteSnapshot { try await base.signInProvider(provider) }
+    func moveBackupModel(id: String, direction: Int) async throws -> SettingsSuiteSnapshot { try await base.moveBackupModel(id: id, direction: direction) }
+    func updateGoatBot(homeHostID: String, proactiveCadence: SettingsBotProactiveCadence, alertLevel: SettingsBotAlertLevel) async throws -> SettingsSuiteSnapshot { try await base.updateGoatBot(homeHostID: homeHostID, proactiveCadence: proactiveCadence, alertLevel: alertLevel) }
+    func resetBotMemory() async throws -> SettingsSuiteSnapshot { try await base.resetBotMemory() }
+    func connectChannel(_ platform: SettingsChannelPlatform) async throws -> SettingsSuiteSnapshot { try await base.connectChannel(platform) }
+    func disconnectChannel(_ platform: SettingsChannelPlatform) async throws -> SettingsSuiteSnapshot { try await base.disconnectChannel(platform) }
+    func setConnectorAccess(connectorID: String, level: SettingsConnectorAccessLevel) async throws -> SettingsSuiteSnapshot { try await base.setConnectorAccess(connectorID: connectorID, level: level) }
+    func resolveToolApproval(approvalID: String, approvalHash: String, approved: Bool) async throws -> SettingsSuiteSnapshot { try await base.resolveToolApproval(approvalID: approvalID, approvalHash: approvalHash, approved: approved) }
+    func setScheduledTaskEnabled(taskID: String, enabled: Bool) async throws -> SettingsSuiteSnapshot { try await base.setScheduledTaskEnabled(taskID: taskID, enabled: enabled) }
+    func setScheduledTaskPaused(taskID: String, paused: Bool) async throws -> SettingsSuiteSnapshot { try await base.setScheduledTaskPaused(taskID: taskID, paused: paused) }
+    func runScheduledTaskNow(taskID: String) async throws -> SettingsSuiteSnapshot { try await base.runScheduledTaskNow(taskID: taskID) }
+    func updateMemoryV2(retention: SettingsMemoryRetentionPolicy, captureScope: SettingsMemoryCaptureScope, model: SettingsMemoryModelOption, conflictStrategy: SettingsMemoryConflictStrategy) async throws -> SettingsSuiteSnapshot { try await base.updateMemoryV2(retention: retention, captureScope: captureScope, model: model, conflictStrategy: conflictStrategy) }
+    func clearMemoryV2() async throws -> SettingsSuiteSnapshot { try await base.clearMemoryV2() }
+    func setDefaultExecutionHost(hostID: String) async throws -> SettingsSuiteSnapshot { try await base.setDefaultExecutionHost(hostID: hostID) }
+    func revokeMeshDevice(deviceID: String) async throws -> SettingsSuiteSnapshot { try await base.revokeMeshDevice(deviceID: deviceID) }
+    func restoreMeshDevice(deviceID: String) async throws -> SettingsSuiteSnapshot { try await base.restoreMeshDevice(deviceID: deviceID) }
+    func updateServerControls(workspaceMode: SettingsWorkspaceEnvMode, runtimeMode: SettingsDefaultRuntimeMode, autoPull: Bool, includeCoAuthors: Bool, streamingMode: SettingsResponseStreamingMode) async throws -> SettingsSuiteSnapshot { try await base.updateServerControls(workspaceMode: workspaceMode, runtimeMode: runtimeMode, autoPull: autoPull, includeCoAuthors: includeCoAuthors, streamingMode: streamingMode) }
+    func clearEnvironmentCache(environmentID: String) async throws -> SettingsSuiteSnapshot { try await base.clearEnvironmentCache(environmentID: environmentID) }
+    func clearAllClientCaches() async throws -> SettingsSuiteSnapshot { try await base.clearAllClientCaches() }
+    func checkForAppUpdate() async throws -> SettingsSuiteSnapshot { try await base.checkForAppUpdate() }
+    func revokeWebSession(sessionID: String) async throws -> SettingsSuiteSnapshot { try await base.revokeWebSession(sessionID: sessionID) }
+    func signOutAccount() async throws -> SettingsSuiteSnapshot { try await base.signOutAccount() }
+    func signBackInAccount() async throws -> SettingsSuiteSnapshot { try await base.signBackInAccount() }
+    func unbindMesh() async throws -> SettingsSuiteSnapshot { try await base.unbindMesh() }
+    func deleteAccount(confirmEmail: String, confirmPhrase: String) async throws -> SettingsSuiteSnapshot { try await base.deleteAccount(confirmEmail: confirmEmail, confirmPhrase: confirmPhrase) }
+}
+
+private actor DeletionInvocationSpyService: SettingsSuiteServiceProtocol {
+    private let base = PreviewSettingsSuiteService()
+    private(set) var deleteInvocationCount = 0
+
+    func loadSnapshot() async throws -> SettingsSuiteSnapshot { try await base.loadSnapshot() }
+    func updateAppearance(mode: AppearancePreference, palette: SettingsThemePaletteID) async throws -> SettingsSuiteSnapshot { try await base.updateAppearance(mode: mode, palette: palette) }
+    func setSyncComputerTheme(_ enabled: Bool) async throws -> SettingsSuiteSnapshot { try await base.setSyncComputerTheme(enabled) }
+    func setFontScale(_ scale: SettingsFontScalePreset) async throws -> SettingsSuiteSnapshot { try await base.setFontScale(scale) }
+    func setLocale(_ locale: SettingsLocaleOption) async throws -> SettingsSuiteSnapshot { try await base.setLocale(locale) }
+    func moveNavigationTab(id: String, direction: Int) async throws -> SettingsSuiteSnapshot { try await base.moveNavigationTab(id: id, direction: direction) }
+    func toggleNavigationTabVisibility(id: String) async throws -> SettingsSuiteSnapshot { try await base.toggleNavigationTabVisibility(id: id) }
+    func setProjectGrouping(_ mode: SettingsProjectGroupingMode) async throws -> SettingsSuiteSnapshot { try await base.setProjectGrouping(mode) }
+    func setReturnKeyBehavior(_ behavior: SettingsReturnKeyBehavior) async throws -> SettingsSuiteSnapshot { try await base.setReturnKeyBehavior(behavior) }
+    func setHostPromptSuggestions(_ enabled: Bool) async throws -> SettingsSuiteSnapshot { try await base.setHostPromptSuggestions(enabled) }
+    func setVoiceSettings(mode: SettingsVoiceInputMode, bluetoothHandsFree: Bool) async throws -> SettingsSuiteSnapshot { try await base.setVoiceSettings(mode: mode, bluetoothHandsFree: bluetoothHandsFree) }
+    func setDecisionAndFollowUp(privacy: NotificationPrivacyMode, decisionPush: Bool, followUp: SettingsFollowUpBehavior, autoSettle: Bool, toolVisibility: SettingsToolCallVisibility) async throws -> SettingsSuiteSnapshot { try await base.setDecisionAndFollowUp(privacy: privacy, decisionPush: decisionPush, followUp: followUp, autoSettle: autoSettle, toolVisibility: toolVisibility) }
+    func signInProvider(_ provider: SettingsProviderKind) async throws -> SettingsSuiteSnapshot { try await base.signInProvider(provider) }
+    func moveBackupModel(id: String, direction: Int) async throws -> SettingsSuiteSnapshot { try await base.moveBackupModel(id: id, direction: direction) }
+    func updateGoatBot(homeHostID: String, proactiveCadence: SettingsBotProactiveCadence, alertLevel: SettingsBotAlertLevel) async throws -> SettingsSuiteSnapshot { try await base.updateGoatBot(homeHostID: homeHostID, proactiveCadence: proactiveCadence, alertLevel: alertLevel) }
+    func resetBotMemory() async throws -> SettingsSuiteSnapshot { try await base.resetBotMemory() }
+    func connectChannel(_ platform: SettingsChannelPlatform) async throws -> SettingsSuiteSnapshot { try await base.connectChannel(platform) }
+    func disconnectChannel(_ platform: SettingsChannelPlatform) async throws -> SettingsSuiteSnapshot { try await base.disconnectChannel(platform) }
+    func setConnectorAccess(connectorID: String, level: SettingsConnectorAccessLevel) async throws -> SettingsSuiteSnapshot { try await base.setConnectorAccess(connectorID: connectorID, level: level) }
+    func resolveToolApproval(approvalID: String, approvalHash: String, approved: Bool) async throws -> SettingsSuiteSnapshot { try await base.resolveToolApproval(approvalID: approvalID, approvalHash: approvalHash, approved: approved) }
+    func setScheduledTaskEnabled(taskID: String, enabled: Bool) async throws -> SettingsSuiteSnapshot { try await base.setScheduledTaskEnabled(taskID: taskID, enabled: enabled) }
+    func setScheduledTaskPaused(taskID: String, paused: Bool) async throws -> SettingsSuiteSnapshot { try await base.setScheduledTaskPaused(taskID: taskID, paused: paused) }
+    func runScheduledTaskNow(taskID: String) async throws -> SettingsSuiteSnapshot { try await base.runScheduledTaskNow(taskID: taskID) }
+    func updateMemoryV2(retention: SettingsMemoryRetentionPolicy, captureScope: SettingsMemoryCaptureScope, model: SettingsMemoryModelOption, conflictStrategy: SettingsMemoryConflictStrategy) async throws -> SettingsSuiteSnapshot { try await base.updateMemoryV2(retention: retention, captureScope: captureScope, model: model, conflictStrategy: conflictStrategy) }
+    func clearMemoryV2() async throws -> SettingsSuiteSnapshot { try await base.clearMemoryV2() }
+    func setDefaultExecutionHost(hostID: String) async throws -> SettingsSuiteSnapshot { try await base.setDefaultExecutionHost(hostID: hostID) }
+    func revokeMeshDevice(deviceID: String) async throws -> SettingsSuiteSnapshot { try await base.revokeMeshDevice(deviceID: deviceID) }
+    func restoreMeshDevice(deviceID: String) async throws -> SettingsSuiteSnapshot { try await base.restoreMeshDevice(deviceID: deviceID) }
+    func updateServerControls(workspaceMode: SettingsWorkspaceEnvMode, runtimeMode: SettingsDefaultRuntimeMode, autoPull: Bool, includeCoAuthors: Bool, streamingMode: SettingsResponseStreamingMode) async throws -> SettingsSuiteSnapshot { try await base.updateServerControls(workspaceMode: workspaceMode, runtimeMode: runtimeMode, autoPull: autoPull, includeCoAuthors: includeCoAuthors, streamingMode: streamingMode) }
+    func clearEnvironmentCache(environmentID: String) async throws -> SettingsSuiteSnapshot { try await base.clearEnvironmentCache(environmentID: environmentID) }
+    func clearAllClientCaches() async throws -> SettingsSuiteSnapshot { try await base.clearAllClientCaches() }
+    func checkForAppUpdate() async throws -> SettingsSuiteSnapshot { try await base.checkForAppUpdate() }
+    func revokeWebSession(sessionID: String) async throws -> SettingsSuiteSnapshot { try await base.revokeWebSession(sessionID: sessionID) }
+    func signOutAccount() async throws -> SettingsSuiteSnapshot { try await base.signOutAccount() }
+    func signBackInAccount() async throws -> SettingsSuiteSnapshot { try await base.signBackInAccount() }
+    func unbindMesh() async throws -> SettingsSuiteSnapshot { try await base.unbindMesh() }
+    func deleteAccount(confirmEmail: String, confirmPhrase: String) async throws -> SettingsSuiteSnapshot {
+        deleteInvocationCount += 1
+        return try await base.deleteAccount(confirmEmail: confirmEmail, confirmPhrase: confirmPhrase)
+    }
+}
+
+private actor CancellableLoadService: SettingsSuiteServiceProtocol {
+    private let base = PreviewSettingsSuiteService()
+    private var loadStarted = false
+    private var startWaiter: CheckedContinuation<Void, Never>?
+    private var loadContinuation: CheckedContinuation<SettingsSuiteSnapshot, any Error>?
+
+    func waitUntilLoadStarted() async {
+        if loadStarted { return }
+        await withCheckedContinuation { continuation in
+            startWaiter = continuation
+        }
+    }
+
+    func resumeLoad() {
+        loadContinuation?.resume(throwing: CancellationError())
+        loadContinuation = nil
+    }
+
+    func loadSnapshot() async throws -> SettingsSuiteSnapshot {
+        loadStarted = true
+        startWaiter?.resume()
+        startWaiter = nil
+        return try await withCheckedThrowingContinuation { continuation in
+            loadContinuation = continuation
+        }
+    }
+
+    func updateAppearance(mode: AppearancePreference, palette: SettingsThemePaletteID) async throws -> SettingsSuiteSnapshot { try await base.updateAppearance(mode: mode, palette: palette) }
+    func setSyncComputerTheme(_ enabled: Bool) async throws -> SettingsSuiteSnapshot { try await base.setSyncComputerTheme(enabled) }
+    func setFontScale(_ scale: SettingsFontScalePreset) async throws -> SettingsSuiteSnapshot { try await base.setFontScale(scale) }
+    func setLocale(_ locale: SettingsLocaleOption) async throws -> SettingsSuiteSnapshot { try await base.setLocale(locale) }
     func moveNavigationTab(id: String, direction: Int) async throws -> SettingsSuiteSnapshot { try await base.moveNavigationTab(id: id, direction: direction) }
     func toggleNavigationTabVisibility(id: String) async throws -> SettingsSuiteSnapshot { try await base.toggleNavigationTabVisibility(id: id) }
     func setProjectGrouping(_ mode: SettingsProjectGroupingMode) async throws -> SettingsSuiteSnapshot { try await base.setProjectGrouping(mode) }

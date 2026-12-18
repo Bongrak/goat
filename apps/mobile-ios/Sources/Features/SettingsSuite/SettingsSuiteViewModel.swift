@@ -9,6 +9,16 @@ public enum SettingsSuiteLoadState: Sendable, Equatable {
     case failed(String)
 }
 
+/// One-time synchronous authorization token minted exclusively when the user confirms
+/// the currently active `pendingConfirmation`, immune to SwiftUI same-turn dialog dismissal.
+public struct AuthorizedSettingsSuiteConfirmation: Sendable, Equatable {
+    public let confirmation: PendingSettingsSuiteConfirmation
+
+    internal init(confirmation: PendingSettingsSuiteConfirmation) {
+        self.confirmation = confirmation
+    }
+}
+
 /// Protocol-backed `@Observable` ViewModel for the Wave 10G Settings Suite.
 /// Guarantees fail-closed error banners that preserve the current snapshot,
 /// strict destructive confirmations (including typed account deletion), and
@@ -56,9 +66,11 @@ public final class SettingsSuiteViewModel {
     // MARK: - Loading
 
     public func load(preserveStatus: Bool = false) async {
+        guard !Task.isCancelled else { return }
         loadGeneration &+= 1
         let gen = loadGeneration
-        if snapshot == nil {
+        let startedFromUnloaded = snapshot == nil
+        if startedFromUnloaded {
             loadState = .loading
         }
         actionErrorMessage = nil
@@ -68,12 +80,25 @@ public final class SettingsSuiteViewModel {
 
         do {
             let loaded = try await service.loadSnapshot()
-            guard !Task.isCancelled, gen == loadGeneration else { return }
+            guard !Task.isCancelled, gen == loadGeneration else {
+                if startedFromUnloaded, gen == loadGeneration, case .loading = loadState {
+                    loadState = .idle
+                }
+                return
+            }
             loadState = .loaded(loaded)
         } catch is CancellationError {
+            if startedFromUnloaded, gen == loadGeneration, case .loading = loadState {
+                loadState = .idle
+            }
             return
         } catch {
-            guard !Task.isCancelled, gen == loadGeneration else { return }
+            guard !Task.isCancelled, gen == loadGeneration else {
+                if startedFromUnloaded, gen == loadGeneration, case .loading = loadState {
+                    loadState = .idle
+                }
+                return
+            }
             if snapshot != nil {
                 // Fail-closed: preserve currently displayed settings snapshot on refresh error.
                 actionErrorMessage = error.localizedDescription
@@ -206,10 +231,22 @@ public final class SettingsSuiteViewModel {
     }
 
     public func resolveToolApproval(approvalID: String, approvalHash: String, approved: Bool) async {
+        let trimmedHash = approvalHash.trimmingCharacters(in: .whitespacesAndNewlines)
+        if approved {
+            guard !trimmedHash.isEmpty else {
+                actionErrorMessage = "Missing approval hash. Refresh pending approvals before approving."
+                return
+            }
+            if let existing = snapshot?.pendingToolApprovals.first(where: { $0.id == approvalID }),
+               !existing.canApprove {
+                actionErrorMessage = "Cannot approve an incomplete Draft-to-Send preview."
+                return
+            }
+        }
         await performMutation(status: approved ? "Tool action approved." : "Tool action denied.") {
             try await self.service.resolveToolApproval(
                 approvalID: approvalID,
-                approvalHash: approvalHash,
+                approvalHash: trimmedHash,
                 approved: approved
             )
         }
@@ -303,11 +340,24 @@ public final class SettingsSuiteViewModel {
         pendingConfirmation = nil
     }
 
-    public func executeConfirmedAction(_ confirmation: PendingSettingsSuiteConfirmation) async {
-        // Fail-closed: reject unrequested, stale, or cancelled confirmations.
-        guard pendingConfirmation == confirmation else { return }
+    /// Synchronously validates and consumes `pendingConfirmation` on the UI tap turn before
+    /// SwiftUI's `.confirmationDialog` dismissal binding clears it, preventing same-turn drops
+    /// while remaining fail-closed against cancelled or unrequested confirmations.
+    public func authorizeConfirmation(
+        _ confirmation: PendingSettingsSuiteConfirmation
+    ) -> AuthorizedSettingsSuiteConfirmation? {
+        guard pendingConfirmation == confirmation else { return nil }
         pendingConfirmation = nil
-        switch confirmation {
+        return AuthorizedSettingsSuiteConfirmation(confirmation: confirmation)
+    }
+
+    public func executeConfirmedAction(_ confirmation: PendingSettingsSuiteConfirmation) async {
+        guard let authorized = authorizeConfirmation(confirmation) else { return }
+        await runAuthorizedConfirmation(authorized)
+    }
+
+    public func runAuthorizedConfirmation(_ authorized: AuthorizedSettingsSuiteConfirmation) async {
+        switch authorized.confirmation {
         case .signOut:
             await performMutation(status: "Signed out of this device.") {
                 try await self.service.signOutAccount()
@@ -352,6 +402,7 @@ public final class SettingsSuiteViewModel {
     /// account status is actually de-authenticated and no longer pending before claiming completion.
     @discardableResult
     public func submitAccountDeletion() async -> Bool {
+        guard !Task.isCancelled else { return false }
         guard let current = snapshot else {
             actionErrorMessage = "Account state is not loaded."
             return false
@@ -413,6 +464,7 @@ public final class SettingsSuiteViewModel {
         status: String,
         operation: () async throws -> SettingsSuiteSnapshot
     ) async {
+        guard !Task.isCancelled else { return }
         mutationGeneration &+= 1
         let gen = mutationGeneration
         loadGeneration &+= 1

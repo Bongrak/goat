@@ -352,13 +352,19 @@ public struct SettingsSuiteConnectorsView: View {
                                 }
                                 .padding(.vertical, 4)
                             }
-                            Text("\(approval.requestedByLabel) · \(approval.approvalHash)")
+                            if !approval.canApprove {
+                                Text("Approval blocked: draft preview or approval hash is incomplete. Refresh or deny.")
+                                    .font(SettingsSuiteMetrics.rowCaptionFont)
+                                    .foregroundStyle(palette.danger.color)
+                            }
+
+                            Text("\(approval.requestedByLabel) · \(approval.hasValidApprovalHash ? approval.approvalHash : "missing hash")")
                                 .font(SettingsSuiteMetrics.rowCaptionFont)
                                 .foregroundStyle(palette.foregroundMuted.color)
                                 .lineLimit(1)
 
                             HStack(spacing: 10) {
-                                GoatPrimaryButton("Approve", isDisabled: viewModel.isMutating) {
+                                GoatPrimaryButton("Approve", isDisabled: viewModel.isMutating || !approval.canApprove) {
                                     Task {
                                         await viewModel.resolveToolApproval(
                                             approvalID: approval.id,
