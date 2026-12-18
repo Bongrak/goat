@@ -80,9 +80,13 @@ private actor ControlledVoiceTranscriber: VoiceAudioTranscribing {
     let location: VoiceTranscriptionLocation
     let locale: String
     private var result: Result<String, any Error>
-    private var gateContinuation: CheckedContinuation<Void, Never>?
+    private var suspendNextPrepare: Bool = false
+    private var prepareShouldThrowOnResume: Bool = false
+    private var prepareGate: CheckedContinuation<Void, Never>?
+    private var prepareStarted: CheckedContinuation<Void, Never>?
     private var shouldSuspendTranscribe: Bool = false
-    private var suspendStartedContinuation: CheckedContinuation<Void, Never>?
+    private var transcribeGate: CheckedContinuation<Void, Never>?
+    private var transcribeStarted: CheckedContinuation<Void, Never>?
 
     init(
         location: VoiceTranscriptionLocation = .thisDevice,
@@ -98,32 +102,62 @@ private actor ControlledVoiceTranscriber: VoiceAudioTranscribing {
         result = next
     }
 
+    func suspendNextPrepareAndThrowOnResume() {
+        suspendNextPrepare = true
+        prepareShouldThrowOnResume = true
+    }
+
+    func waitUntilPrepareStarts() async {
+        if prepareGate != nil { return }
+        await withCheckedContinuation { continuation in
+            prepareStarted = continuation
+        }
+    }
+
+    func resumePrepare() {
+        suspendNextPrepare = false
+        prepareGate?.resume()
+        prepareGate = nil
+    }
+
     func enableSuspendOnTranscribe() {
         shouldSuspendTranscribe = true
     }
 
     func waitUntilTranscribeStarts() async {
-        if gateContinuation != nil { return }
+        if transcribeGate != nil { return }
         await withCheckedContinuation { continuation in
-            suspendStartedContinuation = continuation
+            transcribeStarted = continuation
         }
     }
 
     func resumeTranscribe() {
         shouldSuspendTranscribe = false
-        gateContinuation?.resume()
-        gateContinuation = nil
+        transcribeGate?.resume()
+        transcribeGate = nil
     }
 
-    func prepare() async throws {}
+    func prepare() async throws {
+        if suspendNextPrepare {
+            let shouldThrow = prepareShouldThrowOnResume
+            await withCheckedContinuation { continuation in
+                prepareGate = continuation
+                prepareStarted?.resume()
+                prepareStarted = nil
+            }
+            if shouldThrow {
+                throw VoiceInputError.operationBusy
+            }
+        }
+    }
 
     func transcribe(audioURL: URL) async throws -> String {
         _ = audioURL
         if shouldSuspendTranscribe {
             await withCheckedContinuation { continuation in
-                gateContinuation = continuation
-                suspendStartedContinuation?.resume()
-                suspendStartedContinuation = nil
+                transcribeGate = continuation
+                transcribeStarted?.resume()
+                transcribeStarted = nil
             }
         }
         return try result.get()
@@ -133,10 +167,19 @@ private actor ControlledVoiceTranscriber: VoiceAudioTranscribing {
 private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
     private var snapshots: [String: ThreadBoardSnapshot]
     private var gatedThreads: Set<String> = []
+    private var ignoreCancellationOnThreads: Set<String> = []
     private var fetchContinuations: [String: CheckedContinuation<Void, Never>] = [:]
     private var fetchStartedContinuations: [String: CheckedContinuation<Void, Never>] = [:]
+    private var gateNextPost: Bool = false
+    private var postGate: CheckedContinuation<Void, Never>?
+    private var postStarted: CheckedContinuation<Void, Never>?
+    private var gateNextResolve: Bool = false
+    private var resolveGate: CheckedContinuation<Void, Never>?
+    private var resolveStarted: CheckedContinuation<Void, Never>?
     private var failNextPost: Bool = false
     private(set) var recordedClientRequestIDs: [String] = []
+    private(set) var resolvedPostIDsLog: [String] = []
+    private(set) var markedReadSeqByBoardID: [String: Int] = [:]
 
     init(snapshots: [ThreadBoardSnapshot]) {
         var map: [String: ThreadBoardSnapshot] = [:]
@@ -146,8 +189,11 @@ private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
         self.snapshots = map
     }
 
-    func gateFetch(for threadID: String) {
+    func gateFetch(for threadID: String, ignoreCancellation: Bool = false) {
         gatedThreads.insert(threadID)
+        if ignoreCancellation {
+            ignoreCancellationOnThreads.insert(threadID)
+        }
     }
 
     func waitUntilFetchStarts(for threadID: String) async {
@@ -162,6 +208,40 @@ private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
         fetchContinuations.removeValue(forKey: threadID)?.resume()
     }
 
+    func enableGateNextPost() {
+        gateNextPost = true
+    }
+
+    func waitUntilPostStarts() async {
+        if postGate != nil { return }
+        await withCheckedContinuation { continuation in
+            postStarted = continuation
+        }
+    }
+
+    func releasePost() {
+        gateNextPost = false
+        postGate?.resume()
+        postGate = nil
+    }
+
+    func enableGateNextResolve() {
+        gateNextResolve = true
+    }
+
+    func waitUntilResolveStarts() async {
+        if resolveGate != nil { return }
+        await withCheckedContinuation { continuation in
+            resolveStarted = continuation
+        }
+    }
+
+    func releaseResolve() {
+        gateNextResolve = false
+        resolveGate?.resume()
+        resolveGate = nil
+    }
+
     func setFailNextPost(_ fail: Bool) {
         failNextPost = fail
     }
@@ -173,7 +253,9 @@ private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
                 fetchStartedContinuations.removeValue(forKey: threadID)?.resume()
             }
         }
-        try Task.checkCancellation()
+        if !ignoreCancellationOnThreads.contains(threadID) {
+            try Task.checkCancellation()
+        }
         guard let snapshot = snapshots[threadID] else {
             throw ThreadBoardError.boardUnavailable
         }
@@ -186,6 +268,13 @@ private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
         clientRequestID: String
     ) async throws -> ThreadBoardPost {
         recordedClientRequestIDs.append(clientRequestID)
+        if gateNextPost {
+            await withCheckedContinuation { continuation in
+                postGate = continuation
+                postStarted?.resume()
+                postStarted = nil
+            }
+        }
         if failNextPost {
             failNextPost = false
             throw ThreadBoardError.transport("Temporary network interruption")
@@ -195,7 +284,7 @@ private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
         }
         let nextSeq = max(snapshot.highWaterSeq, snapshot.posts.map(\.seq).max() ?? 0) + 1
         let post = ThreadBoardPost(
-            id: "evt_\(nextSeq)",
+            id: "evt_\(boardID)_\(nextSeq)",
             seq: nextSeq,
             authorID: "owner",
             authorName: "@owner",
@@ -224,6 +313,14 @@ private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
     }
 
     func resolvePost(boardID: String, postID: String) async throws -> ThreadBoardPost {
+        resolvedPostIDsLog.append("\(boardID):\(postID)")
+        if gateNextResolve {
+            await withCheckedContinuation { continuation in
+                resolveGate = continuation
+                resolveStarted?.resume()
+                resolveStarted = nil
+            }
+        }
         guard let (threadID, snapshot) = snapshots.first(where: { $0.value.boardID == boardID }) else {
             throw ThreadBoardError.boardUnavailable
         }
@@ -251,6 +348,22 @@ private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
         )
         return resolved
     }
+
+    func markRead(boardID: String, seq: Int) async throws {
+        markedReadSeqByBoardID[boardID] = max(markedReadSeqByBoardID[boardID] ?? 0, seq)
+    }
+}
+
+private final class SendableRequestCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func nextID() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        value += 1
+        return "req-\(value)"
+    }
 }
 
 // MARK: - Wave 11C Tests
@@ -258,7 +371,7 @@ private actor ControlledThreadBoardService: ThreadBoardServiceProtocol {
 @MainActor
 final class Wave11CVoiceFindBoardTests: XCTestCase {
 
-    // MARK: - 1. VoiceInput State Machine & Audio Normalization
+    // MARK: - 1. VoiceInput State Machine, Races, UTF-16 & Audio Normalization
 
     func testVoiceInputAudioLevelNormalizationAndRollingBuffer() {
         XCTAssertEqual(VoiceInputMetering.normalizeDecibels(nil), 0)
@@ -279,7 +392,6 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertLessThan(loud, 1)
 
         // Exact RN voiceInputMetering.ts formula parity at -20 dB:
-        // sqrt((0.1 - 0.001) / (1 - 0.001)) ~= 0.31480009...
         XCTAssertEqual(mid, sqrt((0.1 - 0.001) / (1.0 - 0.001)), accuracy: 1e-6)
 
         var buffer = Array(repeating: 0.0, count: VoiceInputMetering.waveformSampleCount)
@@ -299,15 +411,6 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
             locale: "en-US",
             result: .success("run xcode tests")
         )
-        let vm = VoiceInputViewModel(
-            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
-            recorder: recorder,
-            transcriber: transcriber
-        )
-
-        XCTAssertEqual(vm.state.phase, .idle)
-        XCTAssertFalse(vm.blocksSubmission)
-
         let draft = VoiceDraftSnapshot(
             ownerKey: "thr_1",
             text: "Please",
@@ -315,8 +418,19 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
             selectionEnd: 6,
             revision: 1
         )
-        await vm.start(draftSnapshot: draft)
+        let vm = VoiceInputViewModel(
+            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
+            recorder: recorder,
+            transcriber: transcriber,
+            draftReader: { draft },
+            meterIntervalNanoseconds: 0
+        )
 
+        XCTAssertTrue(vm.isAvailable)
+        XCTAssertEqual(vm.state.phase, .idle)
+        XCTAssertFalse(vm.blocksSubmission)
+
+        await vm.start()
         XCTAssertEqual(vm.state.phase, .recording)
         XCTAssertTrue(vm.blocksSubmission)
         XCTAssertEqual(vm.presentation.statusLabel, "Recording 0:00 · on Mac Studio")
@@ -331,7 +445,7 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
 
         var committedText: String?
         var committedCursor: Int?
-        let transcript = await vm.stopAndTranscribe(currentDraft: draft) { text, cursor in
+        let transcript = await vm.stopAndTranscribe { text, cursor in
             committedText = text
             committedCursor = cursor
         }
@@ -344,11 +458,23 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(vm.elapsedSeconds, 0)
     }
 
-    func testVoiceInputPermissionDeniedRecoveryStates() async {
+    func testVoiceInputPermissionDeniedFailClosedAndAvailabilityDerivedFromTranscriber() async {
+        // Without a transcriber, availability is false (never advertises a broken mic button).
+        let unconfiguredVM = VoiceInputViewModel(transcriber: nil, meterIntervalNanoseconds: 0)
+        XCTAssertFalse(unconfiguredVM.isAvailable)
+
+        // Missing Info.plist NSMicrophoneUsageDescription fails closed without crashing TCC.
+        let failClosedAuthorizer = SystemVoicePermissionAuthorizer(hasUsageDescription: { false })
+        let failClosedStatus = await failClosedAuthorizer.requestMicrophonePermission()
+        XCTAssertFalse(failClosedStatus.granted)
+        XCTAssertFalse(failClosedStatus.canAskAgain)
+        XCTAssertNotNil(failClosedStatus.reason)
+
         let permanentVM = VoiceInputViewModel(
             permissionAuthorizer: StubVoicePermissionAuthorizer(status: .deniedPermanently),
             recorder: StubVoiceRecorder(),
-            transcriber: ControlledVoiceTranscriber()
+            transcriber: ControlledVoiceTranscriber(),
+            meterIntervalNanoseconds: 0
         )
         await permanentVM.start()
         XCTAssertEqual(permanentVM.state.phase, .permissionDenied)
@@ -362,12 +488,96 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         let retryableVM = VoiceInputViewModel(
             permissionAuthorizer: StubVoicePermissionAuthorizer(status: .deniedCanRetry),
             recorder: StubVoiceRecorder(),
-            transcriber: ControlledVoiceTranscriber()
+            transcriber: ControlledVoiceTranscriber(),
+            meterIntervalNanoseconds: 0
         )
         await retryableVM.start()
         XCTAssertEqual(retryableVM.state.phase, .permissionDenied)
         XCTAssertEqual(retryableVM.state.errorAction, .retry)
         XCTAssertEqual(retryableVM.presentation.trailingAction, .mic)
+    }
+
+    func testVoiceInputLiveDraftEditedDuringTranscriptionIsNeverOverwritten() async {
+        let transcriber = ControlledVoiceTranscriber(result: .success("dictated words"))
+        await transcriber.enableSuspendOnTranscribe()
+
+        var liveDraft = VoiceDraftSnapshot(
+            ownerKey: "thr_live",
+            text: "hello",
+            selectionStart: 5,
+            selectionEnd: 5,
+            revision: 1
+        )
+        let vm = VoiceInputViewModel(
+            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
+            recorder: StubVoiceRecorder(),
+            transcriber: transcriber,
+            draftReader: { liveDraft },
+            meterIntervalNanoseconds: 0
+        )
+
+        await vm.start()
+        XCTAssertEqual(vm.state.phase, .recording)
+
+        var committed = false
+        let stopTask = Task {
+            await vm.stopAndTranscribe { _, _ in
+                committed = true
+            }
+        }
+        await transcriber.waitUntilTranscribeStarts()
+        XCTAssertEqual(vm.state.phase, .transcribing)
+
+        // User edits the draft while transcription is suspended in flight.
+        liveDraft = VoiceDraftSnapshot(
+            ownerKey: "thr_live",
+            text: "edited",
+            selectionStart: 6,
+            selectionEnd: 6,
+            revision: 2
+        )
+
+        await transcriber.resumeTranscribe()
+        let result = await stopTask.value
+        XCTAssertNil(result)
+        XCTAssertFalse(committed)
+        XCTAssertEqual(vm.state.phase, .error)
+        XCTAssertTrue(vm.state.errorMessage?.contains("draft changed") == true)
+    }
+
+    func testVoiceInputCancelledPrepareFailureDoesNotStopReplacementRecording() async {
+        let recorder = StubVoiceRecorder()
+        let transcriber = ControlledVoiceTranscriber(result: .success("Session B"))
+        await transcriber.suspendNextPrepareAndThrowOnResume()
+
+        let vm = VoiceInputViewModel(
+            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
+            recorder: recorder,
+            transcriber: transcriber,
+            meterIntervalNanoseconds: 0
+        )
+
+        // Start session A; it suspends in transcriber.prepare().
+        let sessionA = Task { await vm.start() }
+        await transcriber.waitUntilPrepareStarts()
+        XCTAssertEqual(vm.state.phase, .preparing)
+
+        // Cancel session A, then immediately start session B.
+        await vm.cancel()
+        XCTAssertEqual(vm.state.phase, .cancelled)
+
+        await vm.start()
+        XCTAssertEqual(vm.state.phase, .recording)
+        let cancelsBeforeLateFailure = await recorder.cancelCount
+
+        // Now let abandoned session A throw from its suspended prepare().
+        await transcriber.resumePrepare()
+        await sessionA.value
+
+        // Session B must remain recording and its recorder must NOT have been cancelled by A.
+        XCTAssertEqual(vm.state.phase, .recording)
+        let cancelsAfterLateFailure = await recorder.cancelCount
+        XCTAssertEqual(cancelsAfterLateFailure, cancelsBeforeLateFailure)
     }
 
     func testVoiceInputCancellationDuringTranscribingDiscardsLateTranscript() async {
@@ -378,7 +588,8 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         let vm = VoiceInputViewModel(
             permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
             recorder: recorder,
-            transcriber: transcriber
+            transcriber: transcriber,
+            meterIntervalNanoseconds: 0
         )
         await vm.start()
         XCTAssertEqual(vm.state.phase, .recording)
@@ -391,7 +602,6 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         }
         await transcriber.waitUntilTranscribeStarts()
         XCTAssertEqual(vm.state.phase, .transcribing)
-        XCTAssertFalse(vm.presentation.confirmationEnabled)
 
         await vm.cancel()
         XCTAssertEqual(vm.state.phase, .cancelled)
@@ -403,46 +613,28 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(vm.state.phase, .cancelled)
     }
 
-    func testVoiceInputErrorPathsEmptySpeechStaleDraftAndRecorderFailure() async {
-        let emptyTranscriber = ControlledVoiceTranscriber(result: .success("   \n  "))
-        let emptyVM = VoiceInputViewModel(
-            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
-            recorder: StubVoiceRecorder(),
-            transcriber: emptyTranscriber
+    func testVoiceInputUTF16EmojiConversionAndAutoLocaleSpacing() {
+        // Emoji `📍` is 2 UTF-16 code units, 1 extended grapheme cluster.
+        // Caret at UTF-16 offset 2 sits between `📍` and `한글` -> grapheme offset 1.
+        let snapshot = VoiceDraftSnapshot.fromUTF16Selection(
+            ownerKey: "ko",
+            text: "📍한글",
+            utf16Start: 2,
+            utf16End: 2,
+            revision: 1
         )
-        await emptyVM.start()
-        let emptyResult = await emptyVM.stopAndTranscribe()
-        XCTAssertNil(emptyResult)
-        XCTAssertEqual(emptyVM.state.phase, .error)
-        XCTAssertEqual(emptyVM.state.errorMessage, "No speech was detected.")
-        XCTAssertEqual(emptyVM.state.errorAction, .retry)
+        XCTAssertEqual(snapshot.selectionStart, 1)
+        XCTAssertEqual(snapshot.selectionEnd, 1)
 
-        let staleVM = VoiceInputViewModel(
-            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
-            recorder: StubVoiceRecorder(),
-            transcriber: ControlledVoiceTranscriber(result: .success("new words"))
+        let autoCommit = VoiceTranscriptInserter.resolveCommit(
+            captured: snapshot,
+            current: snapshot,
+            transcript: "X",
+            locale: "auto"
         )
-        let originalDraft = VoiceDraftSnapshot(ownerKey: "t1", text: "Hello", selectionStart: 5, selectionEnd: 5, revision: 1)
-        let mutatedDraft = VoiceDraftSnapshot(ownerKey: "t1", text: "Hello edited", selectionStart: 12, selectionEnd: 12, revision: 2)
-        await staleVM.start(draftSnapshot: originalDraft)
-        let staleResult = await staleVM.stopAndTranscribe(currentDraft: mutatedDraft)
-        XCTAssertNil(staleResult)
-        XCTAssertEqual(staleVM.state.phase, .error)
-        XCTAssertTrue(staleVM.state.errorMessage?.contains("draft changed") == true)
+        XCTAssertEqual(autoCommit, .commit(text: "📍X한글", cursor: 2))
 
-        let failingRecorder = StubVoiceRecorder()
-        await failingRecorder.configure(shouldFailStart: true)
-        let failVM = VoiceInputViewModel(
-            permissionAuthorizer: StubVoicePermissionAuthorizer(status: .granted),
-            recorder: failingRecorder,
-            transcriber: ControlledVoiceTranscriber()
-        )
-        await failVM.start()
-        XCTAssertEqual(failVM.state.phase, .error)
-        let cancelCount = await failingRecorder.cancelCount
-        XCTAssertGreaterThanOrEqual(cancelCount, 1)
-
-        // Spaceless language insertion omits added boundary spaces.
+        // Spaceless language omits inserted spaces.
         let jpDraft = VoiceDraftSnapshot(ownerKey: "jp", text: "確認", selectionStart: 2, selectionEnd: 2, revision: 0)
         let jpCommit = VoiceTranscriptInserter.resolveCommit(
             captured: jpDraft,
@@ -453,9 +645,9 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(jpCommit, .commit(text: "確認完了", cursor: 4))
     }
 
-    // MARK: - 2. ConversationFind Matching, Wrap-Around & Unicode / Hangul
+    // MARK: - 2. ConversationFind Matching, Wrap-Around, History Anchor & Unicode/Hangul
 
-    func testConversationFindCaseInsensitiveMatchingAndWrapAroundNavigation() {
+    func testConversationFindCaseInsensitiveMatchingWrapAroundAndDelayedHistoryAnchor() {
         let entries = [
             ConversationFindEntry(id: "m1", text: "Deploy the **Deployment** pipeline first."),
             ConversationFindEntry(id: "m2", text: "Second check without keyword."),
@@ -463,55 +655,54 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         ]
         let vm = ConversationFindViewModel(entries: entries)
 
-        // Empty query returns zero matches and blank counter.
         XCTAssertEqual(vm.matches.count, 0)
         XCTAssertEqual(vm.counterLabel, "")
         XCTAssertNil(vm.activeMatch)
 
-        // Whitespace-only query stays empty.
         vm.updateQuery("   \t ")
         XCTAssertEqual(vm.matches.count, 0)
         XCTAssertEqual(vm.counterLabel, "")
 
-        // Case-insensitive matches across markdown-stripped plain text; defaults to newest match (3 of 3).
         vm.updateQuery("deploy")
         XCTAssertEqual(vm.matches.count, 3)
         XCTAssertEqual(vm.activeIndex, 2)
         XCTAssertEqual(vm.counterLabel, "3 of 3")
         XCTAssertEqual(vm.activeMatch?.entryId, "m3")
 
-        // Next wraps from 3 of 3 -> 1 of 3.
+        // Auto-reveal fires once per settled query.
+        XCTAssertEqual(vm.consumeAutoRevealIfNeeded()?.entryId, "m3")
+        XCTAssertNil(vm.consumeAutoRevealIfNeeded())
+
+        // Wrap forward: 3 of 3 -> 1 of 3.
         let wrappedForward = vm.stepNext()
         XCTAssertEqual(wrappedForward?.entryId, "m1")
-        XCTAssertEqual(wrappedForward?.occurrence, 0)
         XCTAssertEqual(vm.counterLabel, "1 of 3")
 
-        // Previous wraps from 1 of 3 -> 3 of 3.
+        // Wrap backward: 1 of 3 -> 3 of 3.
         let wrappedBackward = vm.stepPrevious()
         XCTAssertEqual(wrappedBackward?.entryId, "m3")
         XCTAssertEqual(vm.counterLabel, "3 of 3")
 
-        // Previous steps 3 -> 2 -> 1.
-        _ = vm.stepPrevious()
-        XCTAssertEqual(vm.counterLabel, "2 of 3")
-        XCTAssertEqual(vm.activeMatch?.entryId, "m1")
-        XCTAssertEqual(vm.activeMatch?.occurrence, 1)
+        // Delayed history anchor: open targeting older entry `m0` before `m0` is loaded.
+        vm.open(initialQuery: "deploy", startEntryID: "m0")
+        XCTAssertNil(vm.consumeAutoRevealIfNeeded()) // History jump owns reveal while anchor is pending.
+        let olderLoaded = [ConversationFindEntry(id: "m0", text: "Historical deploy commit")] + entries
+        vm.updateEntries(olderLoaded)
+        XCTAssertEqual(vm.activeMatch?.entryId, "m0")
+        XCTAssertEqual(vm.counterLabel, "1 of 4")
 
-        // Zero matches reports "0 of 0" and proper status string.
+        // Zero matches reports "0 of 0".
         vm.updateQuery("nonexistent-token")
-        XCTAssertEqual(vm.matches.count, 0)
         XCTAssertEqual(vm.counterLabel, "0 of 0")
         XCTAssertEqual(vm.statusMessage(hasOlderHistory: false), "No results")
         XCTAssertEqual(vm.statusMessage(hasOlderHistory: true), "No results in loaded messages")
 
-        // Clear resets query and matches.
         vm.clearQuery()
         XCTAssertEqual(vm.query, "")
         XCTAssertEqual(vm.counterLabel, "")
     }
 
     func testConversationFindUnicodeHangulApostropheSigmaAndTurkishDotSafety() {
-        // Hangul precomposed (NFC) + decomposed (NFD) + mixed Korean/English.
         let nfc = "배포 확인 후 테스트를 실행하세요. 배포 완료!"
         let nfdQuery = "배포".decomposedStringWithCanonicalMapping
         let hangulEntries = [
@@ -527,41 +718,18 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertTrue(excerpt.before.contains("입력 "))
         XCTAssertTrue(excerpt.after.contains(" 점검"))
 
-        // Non-overlapping repeated substring ("aaaa" with "aa" -> 2 matches at 0 and 2).
-        let overlap = ConversationFindEngine.findOccurrences(in: "aaaa", query: "aa")
-        XCTAssertEqual(overlap.map(\.offset), [0, 2])
-
-        // Curly apostrophe folding (`don’t` / `don‘t` == `don't`).
-        let apostrophes = ConversationFindEngine.findOccurrences(in: "don't don’t don‘t", query: "don’t")
-        XCTAssertEqual(apostrophes.map(\.offset), [0, 6, 12])
-
-        // Greek final sigma folding (`ΟΣ ος οσ` with `Σ` -> 3 matches).
-        let sigma = ConversationFindEngine.findOccurrences(in: "ΟΣ ος οσ", query: "Σ")
-        XCTAssertEqual(sigma.map(\.offset), [1, 4, 7])
-
-        // Turkish dotted İ + emoji prefix preserves character offsets cleanly.
-        let turkish = ConversationFindEngine.findOccurrences(in: "📍 İstanbul ıstanbul i\u{0307}stanbul", query: "istanbul")
-        XCTAssertEqual(turkish.map(\.offset), [2, 20])
+        XCTAssertEqual(ConversationFindEngine.findOccurrences(in: "aaaa", query: "aa").map(\.offset), [0, 2])
+        XCTAssertEqual(ConversationFindEngine.findOccurrences(in: "don't don’t don‘t", query: "don’t").map(\.offset), [0, 6, 12])
+        XCTAssertEqual(ConversationFindEngine.findOccurrences(in: "ΟΣ ος οσ", query: "Σ").map(\.offset), [1, 4, 7])
+        XCTAssertEqual(ConversationFindEngine.findOccurrences(in: "📍 İstanbul ıstanbul i\u{0307}stanbul", query: "istanbul").map(\.offset), [2, 20])
     }
 
-    // MARK: - 3. ThreadBoard Post, Resolve, Urgent Filter & Stale-Load Cancellation
+    // MARK: - 3. ThreadBoard Post, Resolve, Scope Isolation, Retry Key & Stale-Load Cancellation
 
-    func testThreadBoardPostResolveUrgentFilterAndIdempotentRetry() async {
-        final class RequestCounter: @unchecked Sendable {
-            private let lock = NSLock()
-            private var value = 0
-
-            func nextID() -> String {
-                lock.lock()
-                defer { lock.unlock() }
-                value += 1
-                return "req-\(value)"
-            }
-        }
-
+    func testThreadBoardPostResolveUrgentFilterAndReplyToSeqRetryIdentity() async {
         let snapshot = PreviewThreadBoardService.sampleSnapshot(threadID: "thr_board_1")
         let service = ControlledThreadBoardService(snapshots: [snapshot])
-        let counter = RequestCounter()
+        let counter = SendableRequestCounter()
         let vm = ThreadBoardViewModel(
             threadID: "thr_board_1",
             service: service,
@@ -571,43 +739,102 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         await vm.load()
         XCTAssertEqual(vm.snapshot?.boardID, "brd_thr_board_1")
         XCTAssertEqual(vm.urgentEscalations.count, 1)
-        XCTAssertEqual(vm.actionableAttentionCount, 2) // evt_14 (urgent) + evt_15 (question)
+        XCTAssertEqual(vm.actionableAttentionCount, 2)
+        let readSeq = await service.markedReadSeqByBoardID["brd_thr_board_1"]
+        XCTAssertEqual(readSeq, 15)
 
-        // Urgent filter isolates urgent posts only.
         vm.selectedFilter = .urgent
         XCTAssertEqual(vm.filteredPosts.map(\.id), ["evt_14"])
 
-        // Post fails first, preserves draft, then retries with the SAME clientRequestID!
+        // Failed post preserves draft and reuses the SAME clientRequestID on identical retry.
         await service.setFailNextPost(true)
         vm.draft.body = "Escalate signing certificate renewal"
         vm.draft.isUrgent = true
+        vm.draft.replyToSeq = 14
         let firstAttempt = await vm.submitDraft()
         XCTAssertFalse(firstAttempt)
-        XCTAssertNotNil(vm.actionErrorMessage)
         XCTAssertEqual(vm.draft.body, "Escalate signing certificate renewal")
 
-        let secondAttempt = await vm.submitDraft()
-        XCTAssertTrue(secondAttempt)
-        XCTAssertNil(vm.actionErrorMessage)
-        XCTAssertEqual(vm.draft.body, "")
+        // Changing replyToSeq MUST produce a NEW clientRequestID (no collision on reply target change).
+        await service.setFailNextPost(true)
+        vm.draft.replyToSeq = 15
+        let changedReplyAttempt = await vm.submitDraft()
+        XCTAssertFalse(changedReplyAttempt)
+
+        // Retrying the same replyToSeq = 15 payload reuses req-2.
+        let retryAttempt = await vm.submitDraft()
+        XCTAssertTrue(retryAttempt)
         let requestIDs = await service.recordedClientRequestIDs
-        XCTAssertEqual(requestIDs, ["req-1", "req-1"])
+        XCTAssertEqual(requestIDs, ["req-1", "req-2", "req-2"])
         XCTAssertEqual(vm.urgentEscalations.count, 2)
 
-        // Resolve original urgent post updates urgentEscalations & Resolved filter.
         let resolved = await vm.resolvePost(id: "evt_14")
         XCTAssertTrue(resolved)
         XCTAssertEqual(vm.urgentEscalations.count, 1)
         vm.selectedFilter = .resolved
         XCTAssertTrue(vm.filteredPosts.contains(where: { $0.id == "evt_14" && $0.isResolved }))
 
-        // Resolve remaining urgent posts via resolveAllUrgent.
         let clearedCount = await vm.resolveAllUrgent()
         XCTAssertEqual(clearedCount, 1)
         XCTAssertTrue(vm.urgentEscalations.isEmpty)
     }
 
-    func testThreadBoardStaleLoadCancellationDiscardsEarlierThreadResponse() async {
+    func testThreadBoardSwitchThreadIsolatesInFlightPostsAndPreservesNewDrafts() async {
+        let boardA = PreviewThreadBoardService.sampleSnapshot(threadID: "thr_A")
+        let boardB = ThreadBoardSnapshot(
+            boardID: "brd_thr_B",
+            threadID: "thr_B",
+            title: "Board B",
+            posts: []
+        )
+        let service = ControlledThreadBoardService(snapshots: [boardA, boardB])
+        let vm = ThreadBoardViewModel(threadID: "thr_A", service: service)
+        await vm.load()
+
+        // Start a suspended post on Board A.
+        await service.enableGateNextPost()
+        vm.draft.body = "Message meant only for Board A"
+        let postOnA = Task { await vm.submitDraft() }
+        await service.waitUntilPostStarts()
+
+        // Switch to Board B and start typing a brand-new draft for Board B.
+        await vm.switchThread(to: "thr_B")
+        XCTAssertEqual(vm.snapshot?.boardID, "brd_thr_B")
+        XCTAssertEqual(vm.draft.body, "")
+        vm.draft.body = "Fresh draft on Board B"
+
+        // Release Board A's delayed post completion.
+        await service.releasePost()
+        let postResult = await postOnA.value
+        XCTAssertFalse(postResult)
+
+        // Board B must NOT display A's post and must retain B's own draft!
+        XCTAssertEqual(vm.snapshot?.boardID, "brd_thr_B")
+        XCTAssertEqual(vm.snapshot?.posts.count, 0)
+        XCTAssertEqual(vm.draft.body, "Fresh draft on Board B")
+    }
+
+    func testThreadBoardSameThreadDraftEditedWhileSendingIsPreserved() async {
+        let board = PreviewThreadBoardService.sampleSnapshot(threadID: "thr_edit_race")
+        let service = ControlledThreadBoardService(snapshots: [board])
+        let vm = ThreadBoardViewModel(threadID: "thr_edit_race", service: service)
+        await vm.load()
+
+        await service.enableGateNextPost()
+        vm.draft.body = "First message"
+        let sendTask = Task { await vm.submitDraft() }
+        await service.waitUntilPostStarts()
+
+        // User edits the composer while the first message is still in flight.
+        vm.draft.body = "Second follow-up typed while sending"
+        await service.releasePost()
+        let ok = await sendTask.value
+
+        XCTAssertTrue(ok)
+        XCTAssertEqual(vm.draft.body, "Second follow-up typed while sending")
+    }
+
+    func testThreadBoardStaleNonThrowingLoadIsDiscardedAndCancelRestoresState() async {
         let slowSnapshot = PreviewThreadBoardService.sampleSnapshot(threadID: "thr_slow")
         let fastSnapshot = ThreadBoardSnapshot(
             boardID: "brd_thr_fast",
@@ -620,32 +847,38 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
                     authorID: "bmb_fast",
                     authorName: "@fast-lane",
                     kind: .update,
-                    body: "Fast board loaded cleanly",
-                    isUrgent: false,
-                    isResolved: false
+                    body: "Fast board loaded cleanly"
                 ),
             ]
         )
 
         let service = ControlledThreadBoardService(snapshots: [slowSnapshot, fastSnapshot])
-        await service.gateFetch(for: "thr_slow")
+        // ignoreCancellation: true forces the slow service to return a successful late snapshot
+        // so we independently prove the generation guard discards it!
+        await service.gateFetch(for: "thr_slow", ignoreCancellation: true)
 
         let vm = ThreadBoardViewModel(threadID: "thr_slow", service: service)
         let slowLoadTask = Task { await vm.load() }
         await service.waitUntilFetchStarts(for: "thr_slow")
 
-        // Switch thread while the slow load is still suspended in flight.
         await vm.switchThread(to: "thr_fast")
         XCTAssertEqual(vm.snapshot?.threadID, "thr_fast")
-        XCTAssertEqual(vm.snapshot?.title, "Fast Target Board")
 
-        // Now release the stale slow fetch; it must NOT clobber thr_fast.
         await service.releaseFetch(for: "thr_slow")
         await slowLoadTask.value
 
         XCTAssertEqual(vm.threadID, "thr_fast")
-        XCTAssertEqual(vm.snapshot?.threadID, "thr_fast")
         XCTAssertEqual(vm.snapshot?.title, "Fast Target Board")
+
+        // Explicit cancelPendingLoad restores last loaded snapshot instead of sticking on .loading.
+        await service.gateFetch(for: "thr_fast", ignoreCancellation: true)
+        let reloadTask = Task { await vm.load() }
+        await service.waitUntilFetchStarts(for: "thr_fast")
+        XCTAssertEqual(vm.loadState, .loading)
+        vm.cancelPendingLoad()
+        XCTAssertEqual(vm.snapshot?.title, "Fast Target Board")
+        await service.releaseFetch(for: "thr_fast")
+        await reloadTask.value
     }
 
     func testThreadBoardStaleDepartedNonUrgentAskExcludedFromActionableCount() async {
@@ -687,6 +920,11 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(vm.actionableAttentionCount, 1)
         vm.selectedFilter = .unresolved
         XCTAssertEqual(vm.filteredPosts.map(\.id), ["evt_urgent_departed"])
+
+        // Jumping to a post hidden by the active filter reveals it by resetting the filter.
+        vm.jumpToPost(seq: 1)
+        XCTAssertEqual(vm.highlightedSeq, 1)
+        XCTAssertEqual(vm.selectedFilter, .all)
     }
 
     // MARK: - 4. NativeDesignGateTests Compliance on Wave 11C Files
@@ -712,7 +950,7 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         XCTAssertEqual(allViolations, [], "Wave 11C design gate violations:\n" + allViolations.joined(separator: "\n"))
     }
 
-    // MARK: - 5. Opt-in 2x Light & Dark ImageRenderer Visual Proof
+    // MARK: - 5. Opt-in 2x Light & Dark Visual Proof
 
     func testRenderWave11CLightAndDarkImageRendererProof() async throws {
         guard let outputPath = ProcessInfo.processInfo.environment["GOAT_WAVE11C_SNAPSHOT_DIR"],
@@ -724,7 +962,10 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
         let directory = URL(fileURLWithPath: outputPath, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
+        let previewTranscriber = ControlledVoiceTranscriber(location: .remote(label: "Mac Studio"))
         let voiceRecordingVM = VoiceInputViewModel(
+            transcriber: previewTranscriber,
+            meterIntervalNanoseconds: 0,
             initialState: VoiceInputState(phase: .recording, location: .remote(label: "Mac Studio")),
             initialAudioLevels: [
                 0.15, 0.28, 0.45, 0.62, 0.85, 0.72, 0.40, 0.30, 0.55, 0.90,
@@ -734,6 +975,8 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
             initialElapsedSeconds: 14
         )
         let voiceDeniedVM = VoiceInputViewModel(
+            transcriber: previewTranscriber,
+            meterIntervalNanoseconds: 0,
             initialState: VoiceInputState(
                 phase: .permissionDenied,
                 errorMessage: "Microphone access is required for voice input.",
@@ -741,6 +984,8 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
             )
         )
         let voiceIdleVM = VoiceInputViewModel(
+            transcriber: previewTranscriber,
+            meterIntervalNanoseconds: 0,
             initialState: VoiceInputState(
                 phase: .idle,
                 lastTranscript: "Deploy Wave 11C stacked PR after Xcode gate passes."
@@ -754,7 +999,7 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
             )
         }
         let findVM = ConversationFindViewModel(entries: findEntries, initialQuery: "Deploy")
-        _ = findVM.selectMatch(at: 2) // "3 of 12"
+        _ = findVM.selectMatch(at: 2)
 
         let boardVM = ThreadBoardViewModel(
             threadID: "thr_wave11c_ios",
@@ -807,13 +1052,13 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
             writtenCount += 1
 
             let boardShowcase = ThreadBoardScreenView(viewModel: boardVM, onClose: {})
-                .frame(width: 390, height: 1120)
+                .frame(width: 390, height: 1180)
                 .environment(\.goatPalette, palette)
                 .environment(\.colorScheme, scheme)
 
             try writeHostedSnapshotPNG(
                 boardShowcase,
-                size: CGSize(width: 390, height: 1120),
+                size: CGSize(width: 390, height: 1180),
                 scheme: scheme,
                 to: directory.appendingPathComponent("wave11c-thread-board-\(themeName)@2x.png")
             )

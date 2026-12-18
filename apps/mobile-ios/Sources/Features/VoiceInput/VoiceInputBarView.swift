@@ -8,26 +8,30 @@ import UIKit
 ///
 /// Design invariants (`DESIGN.md` §1.3 `PHIL-01..06`, §10.2):
 /// - One flat opaque raised bar (`palette.card`, `16pt` continuous radius, `1pt` `palette.border` rim),
-///   zero nested pill boxes or gradients.
-/// - Pure monochrome ink waveform bars (`palette.foreground`, `2pt` wide capsules), tabular `M:SS`
+///   with borderless flat tonal inline actions inside the card (zero nested bordered boxes).
+/// - Pure monochrome ink waveform bars (`palette.foreground`, `2.5pt` capsules), tabular `M:SS`
 ///   timer (`>= 12pt` floor), and `>= 44x44pt` touch targets on every interactive control.
-/// - Explicit microphone permission-denied recovery with direct Settings CTA.
+/// - Connects `@Environment(\.scenePhase)` so moving to background stops active capture cleanly.
 public struct VoiceInputBarView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     @Bindable public var viewModel: VoiceInputViewModel
-    public let onCommitTranscript: ((String, Int) -> Void)?
-    public let onInsertLastTranscript: ((String) -> Void)?
+    public let readDraft: (@MainActor () -> VoiceDraftSnapshot?)?
+    public let onCommitTranscript: (@MainActor (String, Int) -> Void)?
+    public let onInsertLastTranscript: (@MainActor (String) -> Void)?
     public let onOpenSettings: (() -> Void)?
 
     public init(
         viewModel: VoiceInputViewModel,
-        onCommitTranscript: ((String, Int) -> Void)? = nil,
-        onInsertLastTranscript: ((String) -> Void)? = nil,
+        readDraft: (@MainActor () -> VoiceDraftSnapshot?)? = nil,
+        onCommitTranscript: (@MainActor (String, Int) -> Void)? = nil,
+        onInsertLastTranscript: (@MainActor (String) -> Void)? = nil,
         onOpenSettings: (() -> Void)? = nil
     ) {
         self.viewModel = viewModel
+        self.readDraft = readDraft
         self.onCommitTranscript = onCommitTranscript
         self.onInsertLastTranscript = onInsertLastTranscript
         self.onOpenSettings = onOpenSettings
@@ -57,6 +61,11 @@ public struct VoiceInputBarView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .goatCardStyle(palette, radius: GoatTokens.Radius.card)
+        .onChange(of: scenePhase) { _, nextPhase in
+            if nextPhase == .background {
+                Task { await viewModel.handleBackgroundTransition() }
+            }
+        }
     }
 
     // MARK: - Phase Rows
@@ -77,14 +86,13 @@ public struct VoiceInputBarView: View {
                 .layoutPriority(1)
 
                 if let onInsertLastTranscript {
-                    GoatSecondaryButton("Insert", systemImage: "text.insert") {
+                    flatTonalActionButton("Insert", systemImage: "text.insert") {
                         onInsertLastTranscript(transcript)
                         viewModel.resetToIdle()
                     }
-                    .fixedSize()
                 }
             } else {
-                Text("Dictate into composer")
+                Text(viewModel.isAvailable ? "Dictate into composer" : "Voice dictation unavailable")
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -97,7 +105,7 @@ public struct VoiceInputBarView: View {
                     accessibilityLabel: "Start dictation",
                     variant: .primary
                 ) {
-                    Task { await viewModel.start() }
+                    startDictation()
                 }
             }
         }
@@ -111,12 +119,14 @@ public struct VoiceInputBarView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 4)
 
-            voiceIconButton(
-                symbol: "mic.fill",
-                accessibilityLabel: "Start dictation",
-                variant: .primary
-            ) {
-                Task { await viewModel.start() }
+            if viewModel.isAvailable {
+                voiceIconButton(
+                    symbol: "mic.fill",
+                    accessibilityLabel: "Start dictation",
+                    variant: .primary
+                ) {
+                    startDictation()
+                }
             }
 
             voiceIconButton(
@@ -170,7 +180,10 @@ public struct VoiceInputBarView: View {
                 variant: .primary
             ) {
                 Task {
-                    _ = await viewModel.stopAndTranscribe(onCommit: onCommitTranscript)
+                    _ = await viewModel.stopAndTranscribe(
+                        readCurrentDraft: readDraft,
+                        onCommit: onCommitTranscript
+                    )
                 }
             }
         }
@@ -227,15 +240,13 @@ public struct VoiceInputBarView: View {
             .layoutPriority(1)
 
             if presentation.trailingAction == .openSettings {
-                GoatSecondaryButton("Settings") {
+                flatTonalActionButton("Settings") {
                     openSystemSettings()
                 }
-                .fixedSize()
             } else {
-                GoatSecondaryButton("Try Again") {
-                    Task { await viewModel.start() }
+                flatTonalActionButton("Try Again") {
+                    startDictation()
                 }
-                .fixedSize()
             }
 
             voiceIconButton(
@@ -263,10 +274,9 @@ public struct VoiceInputBarView: View {
                 .layoutPriority(1)
 
             if viewModel.state.errorAction == .retry {
-                GoatSecondaryButton("Retry") {
-                    Task { await viewModel.start() }
+                flatTonalActionButton("Retry") {
+                    startDictation()
                 }
-                .fixedSize()
             }
 
             voiceIconButton(
@@ -279,12 +289,38 @@ public struct VoiceInputBarView: View {
         }
     }
 
-    // MARK: - Controls
+    // MARK: - Controls (Zero nested bordered boxes)
 
     private enum VoiceButtonVariant {
         case plain
         case subtle
         case primary
+    }
+
+    private func flatTonalActionButton(
+        _ title: String,
+        systemImage: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 13, weight: .medium))
+                }
+                Text(title)
+                    .font(GoatTokens.Typography.pill)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(palette.foreground.color)
+            .padding(.horizontal, 12)
+            .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
+            .background(palette.groupedCard.color)
+            .clipShape(Capsule())
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 
     private func voiceIconButton(
@@ -322,6 +358,11 @@ public struct VoiceInputBarView: View {
         .accessibilityLabel(accessibilityLabel)
     }
 
+    private func startDictation() {
+        let snapshot = readDraft?()
+        Task { await viewModel.start(draftSnapshot: snapshot) }
+    }
+
     private func openSystemSettings() {
         viewModel.dismissError()
         if let onOpenSettings {
@@ -336,7 +377,7 @@ public struct VoiceInputBarView: View {
     }
 }
 
-/// Pure monochrome acoustic waveform bars matching RN `VoiceWaveform` (`2pt` capsules, `2pt..height`).
+/// Pure monochrome acoustic waveform bars matching RN `VoiceWaveform` (`2.5pt` capsules, `2pt..height`).
 public struct VoiceWaveformMeterView: View {
     @Environment(\.goatPalette) private var palette
     public let levels: [Double]

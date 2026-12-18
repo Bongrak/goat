@@ -43,10 +43,12 @@ public enum VoiceErrorAction: String, Sendable, Equatable, Codable {
 public struct VoicePermissionStatus: Sendable, Equatable {
     public let granted: Bool
     public let canAskAgain: Bool
+    public let reason: String?
 
-    public init(granted: Bool, canAskAgain: Bool) {
+    public init(granted: Bool, canAskAgain: Bool, reason: String? = nil) {
         self.granted = granted
         self.canAskAgain = canAskAgain
+        self.reason = reason
     }
 
     public static let granted = VoicePermissionStatus(granted: true, canAskAgain: true)
@@ -55,6 +57,10 @@ public struct VoicePermissionStatus: Sendable, Equatable {
 }
 
 /// Snapshot of the composer draft when voice dictation began, guarding against stale commits.
+///
+/// `selectionStart` and `selectionEnd` are extended grapheme cluster offsets (`String.count` units)
+/// within `text`. Use `fromUTF16Selection(...)` when bridging from `UITextView`/`NSRange` UTF-16
+/// offsets so emoji and combining scalars never split grapheme clusters.
 public struct VoiceDraftSnapshot: Sendable, Equatable {
     public let ownerKey: String
     public let text: String
@@ -74,6 +80,32 @@ public struct VoiceDraftSnapshot: Sendable, Equatable {
         self.selectionStart = selectionStart
         self.selectionEnd = selectionEnd
         self.revision = revision
+    }
+
+    /// Converts UTF-16 offsets (such as `NSRange` from `UITextView`) safely into grapheme offsets.
+    public static func fromUTF16Selection(
+        ownerKey: String,
+        text: String,
+        utf16Start: Int,
+        utf16End: Int,
+        revision: Int
+    ) -> VoiceDraftSnapshot {
+        let utf16 = text.utf16
+        let clampedStart = min(max(0, utf16Start), utf16.count)
+        let clampedEnd = min(max(clampedStart, utf16End), utf16.count)
+        let startUTF16Index = utf16.index(utf16.startIndex, offsetBy: clampedStart)
+        let endUTF16Index = utf16.index(utf16.startIndex, offsetBy: clampedEnd)
+        let startIndex = String.Index(startUTF16Index, within: text) ?? text.endIndex
+        let endIndex = String.Index(endUTF16Index, within: text) ?? text.endIndex
+        let graphemeStart = text.distance(from: text.startIndex, to: startIndex)
+        let graphemeEnd = text.distance(from: text.startIndex, to: endIndex)
+        return VoiceDraftSnapshot(
+            ownerKey: ownerKey,
+            text: text,
+            selectionStart: graphemeStart,
+            selectionEnd: max(graphemeStart, graphemeEnd),
+            revision: revision
+        )
     }
 }
 
@@ -295,11 +327,14 @@ public enum VoiceInputMetering {
     }
 }
 
-/// Pure transcript-into-draft insertion matching RN `resolveTranscriptCommit`.
+/// Pure transcript-into-draft insertion matching RN `resolveTranscriptCommit`
+/// (`packages/client-runtime/src/voice-input/controller.ts:74-126`).
 public enum VoiceTranscriptInserter {
     private static let spacelessLanguages: Set<String> = [
         "ja", "zh", "cmn", "yue", "th", "lo", "km", "my",
     ]
+    private static let leftPunctuation: Set<Character> = [".", "!", "?", ",", ":", ";", ")", "]", "}", "'", "\""]
+    private static let rightPunctuation: Set<Character> = ["(", "[", "{", "'", "\""]
 
     public static func resolveCommit(
         captured: VoiceDraftSnapshot,
@@ -331,13 +366,36 @@ public enum VoiceTranscriptInserter {
 
         var insertion = replacement
         if isEmptySelection && !spacelessLanguages.contains(language) {
+            let isAuto = language == "auto"
             let leftChar = start > 0 ? characters[start - 1] : nil
             let rightChar = start < characters.count ? characters[start] : nil
-            let needsLeadingSpace = leftChar.map { !$0.isWhitespace } ?? false
-                && (rightChar.map { $0.isWhitespace } ?? true)
-            let needsTrailingSpace = rightChar.map { !$0.isWhitespace } ?? false
-                && (leftChar.map { $0.isWhitespace } ?? true)
-            insertion = "\(needsLeadingSpace ? " " : "")\(replacement)\(needsTrailingSpace ? " " : "")"
+            let firstReplacement = replacement.first
+            let lastReplacement = replacement.last
+
+            let leftMatchesEdge: Bool = leftChar.map { char in
+                if isAuto {
+                    return isASCIILetterOrDigit(char) || leftPunctuation.contains(char)
+                }
+                return char.isLetter || char.isNumber || leftPunctuation.contains(char)
+            } ?? false
+
+            let rightMatchesEdge: Bool = rightChar.map { char in
+                if isAuto {
+                    return isASCIILetterOrDigit(char) || rightPunctuation.contains(char)
+                }
+                return char.isLetter || char.isNumber || rightPunctuation.contains(char)
+            } ?? false
+
+            let autoLeftAllows = !isAuto || firstReplacement.map(isLatinOrDigit) ?? false
+            let autoRightAllows = !isAuto || lastReplacement.map(isLatinOrDigit) ?? false
+
+            let leftNeedsBoundary = autoLeftAllows
+                && leftMatchesEdge
+                && (rightChar.map(\.isWhitespace) ?? true)
+            let rightNeedsBoundary = autoRightAllows
+                && rightMatchesEdge
+                && (leftChar.map(\.isWhitespace) ?? true)
+            insertion = "\(leftNeedsBoundary ? " " : "")\(replacement)\(rightNeedsBoundary ? " " : "")"
         }
 
         let prefix = String(characters[0..<start])
@@ -345,6 +403,29 @@ public enum VoiceTranscriptInserter {
         let merged = prefix + insertion + suffix
         let cursor = start + insertion.count
         return .commit(text: merged, cursor: cursor)
+    }
+
+    private static func isASCIILetterOrDigit(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first, character.unicodeScalars.count == 1 else {
+            return false
+        }
+        return (scalar >= "A" && scalar <= "Z")
+            || (scalar >= "a" && scalar <= "z")
+            || (scalar >= "0" && scalar <= "9")
+    }
+
+    private static func isLatinOrDigit(_ character: Character) -> Bool {
+        if character.isNumber { return true }
+        for scalar in character.unicodeScalars {
+            let v = scalar.value
+            if (0x0041...0x005A).contains(v)
+                || (0x0061...0x007A).contains(v)
+                || (0x00C0...0x024F).contains(v)
+                || (0x1E00...0x1EFF).contains(v) {
+                return true
+            }
+        }
+        return false
     }
 }
 
@@ -397,11 +478,30 @@ public protocol VoiceAudioTranscribing: Sendable {
     func transcribe(audioURL: URL) async throws -> String
 }
 
-/// System microphone permission adapter guarded by `#if canImport(AVFoundation)` for iOS + macOS SwiftPM.
+/// System microphone permission adapter guarded by `#if canImport(AVFoundation)`.
+///
+/// Fails closed if `NSMicrophoneUsageDescription` is absent from `Info.plist` so invoking
+/// microphone capture before integration wiring can never trigger an Apple TCC termination.
 public struct SystemVoicePermissionAuthorizer: VoicePermissionAuthorizing {
-    public init() {}
+    private let hasUsageDescription: @Sendable () -> Bool
+
+    public init(
+        hasUsageDescription: @escaping @Sendable () -> Bool = {
+            let value = Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String
+            return value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        }
+    ) {
+        self.hasUsageDescription = hasUsageDescription
+    }
 
     public func requestMicrophonePermission() async -> VoicePermissionStatus {
+        guard hasUsageDescription() else {
+            return VoicePermissionStatus(
+                granted: false,
+                canAskAgain: false,
+                reason: "Microphone usage description is not configured in this build."
+            )
+        }
         #if canImport(AVFoundation)
         let current = AVAudioApplication.shared.recordPermission
         switch current {

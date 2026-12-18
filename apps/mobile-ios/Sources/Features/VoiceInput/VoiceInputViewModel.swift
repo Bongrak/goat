@@ -4,23 +4,34 @@ import Observation
 /// `@Observable` state-machine coordinator for native iOS composer voice dictation.
 ///
 /// Mirrors `VoiceInputController` (`packages/client-runtime/src/voice-input/controller.ts`) and
-/// `useVoiceInputController.ts`: monotonic operation tokens prevent cancelled or stale async
-/// callbacks from corrupting active sessions, microphone denial surfaces explicit Settings recovery,
-/// and dBFS metering updates a fixed 64-sample monochrome waveform buffer.
+/// `VoiceInputProvider.tsx`:
+/// - Monotonic operation tokens + explicit recorder ownership serialization prevent a cancelled
+///   session's late failure or cleanup from terminating a replacement recording.
+/// - Live draft reads occur immediately before committing a transcript so edits made during
+///   transcription are never overwritten.
+/// - Owns a cancellable recording-session task for live dBFS metering, elapsed time updates,
+///   and automatic stop-and-transcribe at `maxDurationSeconds`.
 @Observable
 @MainActor
 public final class VoiceInputViewModel {
     private let permissionAuthorizer: any VoicePermissionAuthorizing
     private let recorder: any VoiceAudioRecording
     private let transcriber: (any VoiceAudioTranscribing)?
+    private let draftReader: (@MainActor () -> VoiceDraftSnapshot?)?
+    private let onCommitTranscript: (@MainActor (String, Int) -> Void)?
     private let maxDurationSeconds: Int
+    private let meterIntervalNanoseconds: UInt64
+    private let availabilityOverride: Bool
 
     public private(set) var state: VoiceInputState
     public private(set) var audioLevels: [Double]
     public private(set) var elapsedSeconds: Int
-    public private(set) var isAvailable: Bool
 
     private var operationToken: UInt64 = 0
+    private var recorderOwnerToken: UInt64?
+    private var pendingTeardownTask: Task<Void, Never>?
+    private var recordingSessionTask: Task<Void, Never>?
+    private var activeTranscriptionTask: Task<String, any Error>?
     private var capturedDraft: VoiceDraftSnapshot?
     private var isFinishing: Bool = false
 
@@ -28,7 +39,10 @@ public final class VoiceInputViewModel {
         permissionAuthorizer: any VoicePermissionAuthorizing = SystemVoicePermissionAuthorizer(),
         recorder: any VoiceAudioRecording = AVFoundationVoiceRecorder(),
         transcriber: (any VoiceAudioTranscribing)? = nil,
+        draftReader: (@MainActor () -> VoiceDraftSnapshot?)? = nil,
+        onCommitTranscript: (@MainActor (String, Int) -> Void)? = nil,
         maxDurationSeconds: Int = VoiceInputMetering.recordingLimitSeconds,
+        meterIntervalNanoseconds: UInt64 = 100_000_000,
         isAvailable: Bool = true,
         initialState: VoiceInputState = .idle,
         initialAudioLevels: [Double]? = nil,
@@ -37,8 +51,11 @@ public final class VoiceInputViewModel {
         self.permissionAuthorizer = permissionAuthorizer
         self.recorder = recorder
         self.transcriber = transcriber
+        self.draftReader = draftReader
+        self.onCommitTranscript = onCommitTranscript
         self.maxDurationSeconds = max(1, maxDurationSeconds)
-        self.isAvailable = isAvailable
+        self.meterIntervalNanoseconds = meterIntervalNanoseconds
+        self.availabilityOverride = isAvailable
         self.state = initialState
         if let initialAudioLevels {
             var padded = Array(initialAudioLevels.suffix(VoiceInputMetering.waveformSampleCount))
@@ -52,6 +69,11 @@ public final class VoiceInputViewModel {
         self.elapsedSeconds = max(0, initialElapsedSeconds)
     }
 
+    /// True only when explicitly enabled AND a real transcriber is wired.
+    public var isAvailable: Bool {
+        availabilityOverride && transcriber != nil
+    }
+
     public var presentation: VoiceComposerPresentation {
         VoiceComposerPresentation.resolve(state: state, elapsedSeconds: elapsedSeconds)
     }
@@ -62,8 +84,9 @@ public final class VoiceInputViewModel {
 
     // MARK: - Lifecycle Actions
 
-    /// Begins a voice dictation session: checks availability, requests microphone permission,
-    /// prepares transcriber and audio recorder, and transitions to `.recording`.
+    /// Begins a voice dictation session: verifies availability and draft presence, serializes behind
+    /// any abandoned recorder teardown, checks microphone permission, prepares transcriber and
+    /// recorder, and starts the live metering/timer session loop.
     public func start(draftSnapshot: VoiceDraftSnapshot? = nil) async {
         guard canStartFromCurrentPhase else { return }
         guard isAvailable, let transcriber else {
@@ -75,13 +98,36 @@ public final class VoiceInputViewModel {
             return
         }
 
+        let initialDraft: VoiceDraftSnapshot?
+        if let draftSnapshot {
+            initialDraft = draftSnapshot
+        } else if let draftReader {
+            guard let liveDraft = draftReader() else {
+                state = VoiceInputState(
+                    phase: .error,
+                    errorMessage: "This draft is no longer available.",
+                    errorAction: .retry
+                )
+                return
+            }
+            initialDraft = liveDraft
+        } else {
+            initialDraft = nil
+        }
+
         operationToken &+= 1
         let token = operationToken
         isFinishing = false
-        capturedDraft = draftSnapshot
+        capturedDraft = initialDraft
         elapsedSeconds = 0
         audioLevels = Array(repeating: 0.0, count: VoiceInputMetering.waveformSampleCount)
         state = VoiceInputState(phase: .preparing)
+
+        // Wait for any abandoned session's recorder cleanup before preparing a replacement capture.
+        if let teardown = pendingTeardownTask {
+            await teardown.value
+            guard isCurrent(token) else { return }
+        }
 
         let permission = await permissionAuthorizer.requestMicrophonePermission()
         guard isCurrent(token) else { return }
@@ -89,7 +135,7 @@ public final class VoiceInputViewModel {
             capturedDraft = nil
             state = VoiceInputState(
                 phase: .permissionDenied,
-                errorMessage: "Microphone access is required for voice input.",
+                errorMessage: permission.reason ?? "Microphone access is required for voice input.",
                 errorAction: permission.canAskAgain ? .retry : .openSettings
             )
             return
@@ -99,15 +145,40 @@ public final class VoiceInputViewModel {
             try await transcriber.prepare()
             guard isCurrent(token) else { return }
 
+            // Re-serialize if teardown started while transcriber prepared.
+            if let teardown = pendingTeardownTask {
+                await teardown.value
+                guard isCurrent(token) else { return }
+            }
+
+            recorderOwnerToken = token
             try await recorder.prepareToRecord()
             guard isCurrent(token) else {
-                await recorder.cancelRecording()
+                await releaseOwnedRecorderIfStillOwner(token)
                 return
+            }
+
+            // Re-validate live draft immediately before opening the mic.
+            if let draftReader {
+                guard let latestDraft = draftReader(),
+                      initialDraft == nil || latestDraft.ownerKey == initialDraft?.ownerKey
+                else {
+                    await releaseOwnedRecorderIfStillOwner(token)
+                    guard isCurrent(token) else { return }
+                    capturedDraft = nil
+                    state = VoiceInputState(
+                        phase: .error,
+                        errorMessage: "This draft is no longer available.",
+                        errorAction: .retry
+                    )
+                    return
+                }
+                capturedDraft = latestDraft
             }
 
             try await recorder.startRecording(maxDurationSeconds: maxDurationSeconds)
             guard isCurrent(token) else {
-                await recorder.cancelRecording()
+                await releaseOwnedRecorderIfStillOwner(token)
                 return
             }
 
@@ -115,8 +186,9 @@ public final class VoiceInputViewModel {
                 phase: .recording,
                 location: transcriber.location
             )
+            startRecordingSessionLoop(for: token)
         } catch let voiceError as VoiceInputError {
-            await recorder.cancelRecording()
+            await releaseOwnedRecorderIfStillOwner(token)
             guard isCurrent(token) else { return }
             capturedDraft = nil
             state = VoiceInputState(
@@ -125,7 +197,7 @@ public final class VoiceInputViewModel {
                 errorAction: voiceError == .transcriberUnavailable ? nil : .retry
             )
         } catch {
-            await recorder.cancelRecording()
+            await releaseOwnedRecorderIfStillOwner(token)
             guard isCurrent(token) else { return }
             capturedDraft = nil
             state = VoiceInputState(
@@ -136,123 +208,57 @@ public final class VoiceInputViewModel {
         }
     }
 
-    /// Stops recording, transcribes audio, validates draft revision if a draft snapshot was captured,
-    /// and delivers the committed text and caret position via `onCommit`.
+    /// Stops recording, transcribes audio, reads the LIVE draft immediately before committing,
+    /// and delivers merged text + caret index via `onCommit` (or the view-model's `onCommitTranscript`).
     @discardableResult
     public func stopAndTranscribe(
-        currentDraft: VoiceDraftSnapshot? = nil,
-        onCommit: ((String, Int) -> Void)? = nil
+        readCurrentDraft: (@MainActor () -> VoiceDraftSnapshot?)? = nil,
+        onCommit: (@MainActor (String, Int) -> Void)? = nil
     ) async -> String? {
-        guard state.phase == .recording, !isFinishing else { return nil }
-        guard let transcriber else {
-            await recorder.cancelRecording()
-            state = VoiceInputState(
-                phase: .error,
-                errorMessage: VoiceInputError.transcriberUnavailable.localizedDescription,
-                errorAction: nil
-            )
-            return nil
-        }
-
-        isFinishing = true
-        defer { isFinishing = false }
-
-        let token = operationToken
-        state = VoiceInputState(
-            phase: .transcribing,
-            location: transcriber.location
+        await finishRecording(
+            alreadyStoppedAudioURL: nil,
+            alreadyStopped: false,
+            readCurrentDraft: readCurrentDraft,
+            onCommit: onCommit
         )
+    }
 
-        do {
-            guard let audioURL = try await recorder.stopRecording() else {
-                guard isCurrent(token) else { return nil }
-                capturedDraft = nil
-                state = VoiceInputState(
-                    phase: .error,
-                    errorMessage: "Could not finish voice recording.",
-                    errorAction: .retry
-                )
-                return nil
-            }
-            defer {
-                try? FileManager.default.removeItem(at: audioURL)
-            }
-            guard isCurrent(token) else { return nil }
-
-            let rawTranscript = try await transcriber.transcribe(audioURL: audioURL)
-            guard isCurrent(token) else { return nil }
-
-            let trimmedTranscript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            if let captured = capturedDraft {
-                let commitResult = VoiceTranscriptInserter.resolveCommit(
-                    captured: captured,
-                    current: currentDraft ?? captured,
-                    transcript: rawTranscript,
-                    locale: transcriber.locale
-                )
-                capturedDraft = nil
-                switch commitResult {
-                case .stale:
-                    state = VoiceInputState(
-                        phase: .error,
-                        errorMessage: "The draft changed while voice input was running. The transcript was not added.",
-                        errorAction: .retry
-                    )
-                    return nil
-                case .empty:
-                    state = VoiceInputState(
-                        phase: .error,
-                        errorMessage: "No speech was detected.",
-                        errorAction: .retry
-                    )
-                    return nil
-                case .commit(let mergedText, let cursor):
-                    onCommit?(mergedText, cursor)
-                    resetMetering()
-                    state = VoiceInputState(
-                        phase: .idle,
-                        lastTranscript: trimmedTranscript
-                    )
-                    return trimmedTranscript
-                }
-            }
-
-            guard !trimmedTranscript.isEmpty else {
-                state = VoiceInputState(
-                    phase: .error,
-                    errorMessage: "No speech was detected.",
-                    errorAction: .retry
-                )
-                return nil
-            }
-
-            onCommit?(trimmedTranscript, trimmedTranscript.count)
-            resetMetering()
-            state = VoiceInputState(
-                phase: .idle,
-                lastTranscript: trimmedTranscript
-            )
-            return trimmedTranscript
-        } catch let voiceError as VoiceInputError {
-            guard isCurrent(token) else { return nil }
-            capturedDraft = nil
-            state = VoiceInputState(
-                phase: .error,
-                errorMessage: voiceError.localizedDescription,
-                errorAction: .retry
-            )
-            return nil
-        } catch {
-            guard isCurrent(token) else { return nil }
-            capturedDraft = nil
-            state = VoiceInputState(
-                phase: .error,
-                errorMessage: "Could not transcribe this recording.",
-                errorAction: .retry
-            )
+    /// Handles a recorder completion event (e.g., reaching `maxDurationSeconds` natively).
+    @discardableResult
+    public func handleRecorderDidFinish(
+        audioURL: URL?,
+        readCurrentDraft: (@MainActor () -> VoiceDraftSnapshot?)? = nil,
+        onCommit: (@MainActor (String, Int) -> Void)? = nil
+    ) async -> String? {
+        guard state.phase == .recording else { return nil }
+        guard let audioURL else {
+            await handleRecordingInterruption(message: "Voice recording was interrupted.")
             return nil
         }
+        return await finishRecording(
+            alreadyStoppedAudioURL: audioURL,
+            alreadyStopped: true,
+            readCurrentDraft: readCurrentDraft,
+            onCommit: onCommit
+        )
+    }
+
+    /// Handles an audio session interruption while recording.
+    public func handleRecordingInterruption(
+        message: String = "Voice recording was interrupted."
+    ) async {
+        guard state.phase == .recording else { return }
+        let previousToken = operationToken
+        operationToken &+= 1
+        stopRecordingSessionLoop()
+        capturedDraft = nil
+        resetMetering()
+        state = VoiceInputState(
+            phase: .error,
+            errorMessage: message,
+            errorAction: .retry
+        )
+        await releaseOwnedRecorderIfStillOwner(previousToken)
     }
 
     /// Explicitly inserts the last recorded transcript into the provided draft snapshot.
@@ -285,14 +291,15 @@ public final class VoiceInputViewModel {
             capturedDraft = nil
             state = .idle
         case .preparing, .recording, .transcribing:
-            let wasRecording = state.phase == .recording
+            let previousToken = operationToken
             operationToken &+= 1
+            stopRecordingSessionLoop()
+            activeTranscriptionTask?.cancel()
+            activeTranscriptionTask = nil
             capturedDraft = nil
             resetMetering()
             state = VoiceInputState(phase: .cancelled)
-            if wasRecording {
-                await recorder.cancelRecording()
-            }
+            await releaseOwnedRecorderIfStillOwner(previousToken)
         }
     }
 
@@ -317,7 +324,9 @@ public final class VoiceInputViewModel {
     public func handleBackgroundTransition() async {
         switch state.phase {
         case .preparing:
+            let previousToken = operationToken
             operationToken &+= 1
+            stopRecordingSessionLoop()
             capturedDraft = nil
             resetMetering()
             state = VoiceInputState(
@@ -325,16 +334,9 @@ public final class VoiceInputViewModel {
                 errorMessage: "Voice input stopped when the app moved to the background.",
                 errorAction: .retry
             )
+            await releaseOwnedRecorderIfStillOwner(previousToken)
         case .recording:
-            operationToken &+= 1
-            capturedDraft = nil
-            resetMetering()
-            state = VoiceInputState(
-                phase: .error,
-                errorMessage: "Voice recording was interrupted.",
-                errorAction: .retry
-            )
-            await recorder.cancelRecording()
+            await handleRecordingInterruption(message: "Voice recording was interrupted.")
         case .idle, .transcribing, .cancelled, .permissionDenied, .error:
             break
         }
@@ -342,10 +344,12 @@ public final class VoiceInputViewModel {
 
     // MARK: - Live Metering & Timer
 
-    /// Polls the audio recorder once and appends the normalized level to `audioLevels`.
+    /// Polls the audio recorder once and appends the normalized level if this session is still current.
     public func pollMeterSample() async {
         guard state.phase == .recording else { return }
+        let token = operationToken
         let decibels = await recorder.sampleDecibels()
+        guard isCurrent(token), state.phase == .recording else { return }
         recordMeterSample(decibels: decibels)
     }
 
@@ -358,17 +362,210 @@ public final class VoiceInputViewModel {
     /// Advances the recording timer; automatically triggers transcription at `maxDurationSeconds`.
     public func advanceElapsedSeconds(
         by delta: Int = 1,
-        currentDraft: VoiceDraftSnapshot? = nil,
-        onCommit: ((String, Int) -> Void)? = nil
+        readCurrentDraft: (@MainActor () -> VoiceDraftSnapshot?)? = nil,
+        onCommit: (@MainActor (String, Int) -> Void)? = nil
     ) async {
         guard state.phase == .recording, delta > 0 else { return }
         elapsedSeconds += delta
         if elapsedSeconds >= maxDurationSeconds {
-            _ = await stopAndTranscribe(currentDraft: currentDraft, onCommit: onCommit)
+            _ = await stopAndTranscribe(readCurrentDraft: readCurrentDraft, onCommit: onCommit)
         }
     }
 
-    // MARK: - Helpers
+    // MARK: - Private Implementation
+
+    private func finishRecording(
+        alreadyStoppedAudioURL: URL?,
+        alreadyStopped: Bool,
+        readCurrentDraft: (@MainActor () -> VoiceDraftSnapshot?)?,
+        onCommit: (@MainActor (String, Int) -> Void)?
+    ) async -> String? {
+        guard state.phase == .recording, !isFinishing else { return nil }
+        guard let transcriber else {
+            let previousToken = operationToken
+            operationToken &+= 1
+            stopRecordingSessionLoop()
+            await releaseOwnedRecorderIfStillOwner(previousToken)
+            state = VoiceInputState(
+                phase: .error,
+                errorMessage: VoiceInputError.transcriberUnavailable.localizedDescription,
+                errorAction: nil
+            )
+            return nil
+        }
+
+        isFinishing = true
+        defer { isFinishing = false }
+
+        let token = operationToken
+        stopRecordingSessionLoop()
+        state = VoiceInputState(
+            phase: .transcribing,
+            location: transcriber.location
+        )
+
+        do {
+            let audioURL: URL?
+            if alreadyStopped {
+                audioURL = alreadyStoppedAudioURL
+                if recorderOwnerToken == token {
+                    recorderOwnerToken = nil
+                }
+            } else {
+                audioURL = try await recorder.stopRecording()
+                if recorderOwnerToken == token {
+                    recorderOwnerToken = nil
+                }
+            }
+            guard let audioURL else {
+                guard isCurrent(token) else { return nil }
+                capturedDraft = nil
+                state = VoiceInputState(
+                    phase: .error,
+                    errorMessage: "Could not finish voice recording.",
+                    errorAction: .retry
+                )
+                return nil
+            }
+            defer {
+                try? FileManager.default.removeItem(at: audioURL)
+            }
+            guard isCurrent(token) else { return nil }
+
+            let transcriptionTask = Task<String, any Error> {
+                try await transcriber.transcribe(audioURL: audioURL)
+            }
+            activeTranscriptionTask = transcriptionTask
+            let rawTranscript = try await transcriptionTask.value
+            if activeTranscriptionTask == transcriptionTask {
+                activeTranscriptionTask = nil
+            }
+            guard isCurrent(token) else { return nil }
+
+            let trimmedTranscript = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let commitHandler = onCommit ?? onCommitTranscript
+
+            if let captured = capturedDraft {
+                // Read the live draft AFTER transcription finishes; a missing draft is stale.
+                let liveDraft = readCurrentDraft != nil ? readCurrentDraft?() : draftReader?()
+                let commitResult = VoiceTranscriptInserter.resolveCommit(
+                    captured: captured,
+                    current: liveDraft,
+                    transcript: rawTranscript,
+                    locale: transcriber.locale
+                )
+                capturedDraft = nil
+                switch commitResult {
+                case .stale:
+                    state = VoiceInputState(
+                        phase: .error,
+                        errorMessage: "The draft changed while voice input was running. The transcript was not added.",
+                        errorAction: .retry
+                    )
+                    return nil
+                case .empty:
+                    state = VoiceInputState(
+                        phase: .error,
+                        errorMessage: "No speech was detected.",
+                        errorAction: .retry
+                    )
+                    return nil
+                case .commit(let mergedText, let cursor):
+                    commitHandler?(mergedText, cursor)
+                    resetMetering()
+                    state = VoiceInputState(
+                        phase: .idle,
+                        lastTranscript: trimmedTranscript
+                    )
+                    return trimmedTranscript
+                }
+            }
+
+            guard !trimmedTranscript.isEmpty else {
+                state = VoiceInputState(
+                    phase: .error,
+                    errorMessage: "No speech was detected.",
+                    errorAction: .retry
+                )
+                return nil
+            }
+
+            commitHandler?(trimmedTranscript, trimmedTranscript.count)
+            resetMetering()
+            state = VoiceInputState(
+                phase: .idle,
+                lastTranscript: trimmedTranscript
+            )
+            return trimmedTranscript
+        } catch is CancellationError {
+            activeTranscriptionTask = nil
+            return nil
+        } catch let voiceError as VoiceInputError {
+            activeTranscriptionTask = nil
+            guard isCurrent(token) else { return nil }
+            capturedDraft = nil
+            state = VoiceInputState(
+                phase: .error,
+                errorMessage: voiceError.localizedDescription,
+                errorAction: voiceError == .transcriberUnavailable ? nil : .retry
+            )
+            return nil
+        } catch {
+            activeTranscriptionTask = nil
+            guard isCurrent(token) else { return nil }
+            capturedDraft = nil
+            state = VoiceInputState(
+                phase: .error,
+                errorMessage: "Could not transcribe this recording.",
+                errorAction: .retry
+            )
+            return nil
+        }
+    }
+
+    private func startRecordingSessionLoop(for token: UInt64) {
+        stopRecordingSessionLoop()
+        guard meterIntervalNanoseconds > 0 else { return }
+        let startTime = Date()
+        let interval = meterIntervalNanoseconds
+        let limit = maxDurationSeconds
+        recordingSessionTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: interval)
+                guard !Task.isCancelled, let self else { return }
+                guard self.isCurrent(token), self.state.phase == .recording else { return }
+                await self.pollMeterSample()
+                guard self.isCurrent(token), self.state.phase == .recording else { return }
+                let computedElapsed = max(0, Int(Date().timeIntervalSince(startTime)))
+                if computedElapsed != self.elapsedSeconds {
+                    self.elapsedSeconds = computedElapsed
+                }
+                if computedElapsed >= limit {
+                    _ = await self.stopAndTranscribe()
+                    return
+                }
+            }
+        }
+    }
+
+    private func stopRecordingSessionLoop() {
+        recordingSessionTask?.cancel()
+        recordingSessionTask = nil
+    }
+
+    private func releaseOwnedRecorderIfStillOwner(_ token: UInt64) async {
+        guard recorderOwnerToken == token else { return }
+        recorderOwnerToken = nil
+        let recorder = self.recorder
+        let task = Task {
+            await recorder.cancelRecording()
+        }
+        pendingTeardownTask = task
+        await task.value
+        if pendingTeardownTask == task {
+            pendingTeardownTask = nil
+        }
+    }
 
     private var canStartFromCurrentPhase: Bool {
         switch state.phase {

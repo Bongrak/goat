@@ -3,12 +3,12 @@ import Observation
 
 /// `@Observable` ViewModel for the multi-agent Thread Board surface.
 ///
-/// Mirrors RN `useMobileBoard.ts` + `boardPresentation.ts`:
-/// - Monotonic generation tokens + structured `Task` cancellation prevent stale board loads from
-///   overwriting newer thread switches or refreshes.
-/// - Retries reuse the same `clientRequestId` per unchanged draft payload so double-sends cannot
-///   duplicate board posts.
-/// - Urgent escalations stay surfaced above filters until explicitly resolved.
+/// Mirrors RN `useMobileBoard.ts`, `boardPresentation.ts`, and `boardSteerDraft.ts`:
+/// - Monotonic generation tokens + structured cancellation prevent stale loads, delayed posts,
+///   and delayed resolutions from crossing thread/board boundaries or erasing newer drafts.
+/// - Per-recipient typed idempotency keys (`ThreadBoardPostAttemptKey`, including `replyToSeq`)
+///   preserve the same `clientRequestId` across unchanged retries without colliding on edits.
+/// - Supports live subscription updates and read receipts (`markReadUpToHighWater`).
 @Observable
 @MainActor
 public final class ThreadBoardViewModel {
@@ -24,15 +24,19 @@ public final class ThreadBoardViewModel {
     public private(set) var resolvingPostIDs: Set<String> = []
     public private(set) var actionErrorMessage: String?
     public private(set) var highlightedSeq: Int?
+    public private(set) var lastMarkedReadSeq: Int = 0
     public var isOutcomesExpanded: Bool = false
 
     private var loadGeneration: UInt64 = 0
+    private var scopeGeneration: UInt64 = 0
     private var activeLoadTask: Task<Void, Never>?
-    private var pendingAttempt: (payloadKey: String, clientRequestID: String)?
+    private var liveUpdatesTask: Task<Void, Never>?
+    private var lastLoadedSnapshot: ThreadBoardSnapshot?
+    private var pendingAttemptsByRecipient: [String: (key: ThreadBoardPostAttemptKey, clientRequestID: String)] = [:]
 
     public init(
         threadID: String,
-        service: any ThreadBoardServiceProtocol = PreviewThreadBoardService(),
+        service: any ThreadBoardServiceProtocol,
         idGenerator: @escaping @Sendable () -> String = { UUID().uuidString.lowercased() }
     ) {
         self.threadID = threadID
@@ -99,9 +103,12 @@ public final class ThreadBoardViewModel {
     // MARK: - Loading & Stale-Load Cancellation
 
     /// Loads the board for `threadID`, cancelling any earlier in-flight load and discarding stale
-    /// completions whose generation no longer matches.
+    /// completions whose generation or thread identity no longer matches.
     public func load() async {
         let targetThreadID = threadID
+        let targetScope = scopeGeneration
+        let previousSnapshot = snapshot ?? lastLoadedSnapshot
+
         activeLoadTask?.cancel()
         loadGeneration &+= 1
         let generation = loadGeneration
@@ -111,47 +118,117 @@ public final class ThreadBoardViewModel {
         let task = Task { [service] in
             do {
                 let loaded = try await service.fetchBoard(threadID: targetThreadID)
-                guard !Task.isCancelled, self.loadGeneration == generation, self.threadID == targetThreadID else {
+                guard !Task.isCancelled,
+                      self.loadGeneration == generation,
+                      self.scopeGeneration == targetScope,
+                      self.threadID == targetThreadID
+                else {
                     return
                 }
+                self.lastLoadedSnapshot = loaded
                 self.loadState = .loaded(loaded)
                 if self.selectedChannel != "all", !loaded.channels.contains(self.selectedChannel) {
                     self.selectedChannel = "all"
                 }
+                self.startLiveUpdates(for: loaded.boardID, scope: targetScope)
+                await self.markReadUpToHighWater()
             } catch is CancellationError {
-                return
+                if self.loadGeneration == generation && self.scopeGeneration == targetScope {
+                    self.loadState = previousSnapshot.map { .loaded($0) } ?? .idle
+                }
             } catch {
-                guard !Task.isCancelled, self.loadGeneration == generation, self.threadID == targetThreadID else {
+                guard !Task.isCancelled,
+                      self.loadGeneration == generation,
+                      self.scopeGeneration == targetScope,
+                      self.threadID == targetThreadID
+                else {
                     return
                 }
                 self.loadState = .failed(error.localizedDescription)
             }
         }
         activeLoadTask = task
-        await task.value
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
 
-    /// Cancels any active load cleanly (e.g., when navigating away from the board).
+    /// Cancels any active load cleanly and restores the previous loaded snapshot or `.idle`.
     public func cancelPendingLoad() {
         loadGeneration &+= 1
         activeLoadTask?.cancel()
         activeLoadTask = nil
+        if case .loading = loadState {
+            loadState = lastLoadedSnapshot.map { .loaded($0) } ?? .idle
+        }
     }
 
-    /// Switches to a different thread's board, cancelling any stale load for the previous thread.
+    /// Stops any live subscription stream cleanly.
+    public func stopLiveUpdates() {
+        liveUpdatesTask?.cancel()
+        liveUpdatesTask = nil
+    }
+
+    /// Switches to a different thread's board, invalidating in-flight loads and mutations from
+    /// the prior thread so delayed completions cannot cross board boundaries or erase drafts.
     public func switchThread(to newThreadID: String) async {
+        scopeGeneration &+= 1
+        loadGeneration &+= 1
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+        stopLiveUpdates()
+
         threadID = newThreadID
+        lastLoadedSnapshot = nil
         selectedFilter = .all
         selectedChannel = "all"
+        draft = ThreadBoardPostDraft()
+        isPosting = false
+        resolvingPostIDs.removeAll()
+        actionErrorMessage = nil
         highlightedSeq = nil
-        pendingAttempt = nil
+        lastMarkedReadSeq = 0
+        pendingAttemptsByRecipient.removeAll()
+
         await load()
+    }
+
+    /// Marks the current board's `highWaterSeq` as read on the service.
+    public func markReadUpToHighWater() async {
+        guard let currentSnapshot = snapshot else { return }
+        let seq = currentSnapshot.highWaterSeq
+        guard seq > lastMarkedReadSeq else { return }
+        let targetScope = scopeGeneration
+        let targetBoardID = currentSnapshot.boardID
+        do {
+            try await service.markRead(boardID: targetBoardID, seq: seq)
+            guard scopeGeneration == targetScope, snapshot?.boardID == targetBoardID else { return }
+            lastMarkedReadSeq = max(lastMarkedReadSeq, seq)
+        } catch {
+            // Read-receipt persistence is best-effort and does not block reading the board.
+        }
+    }
+
+    /// Applies a live update if it belongs to the active board scope.
+    public func applyLiveUpdate(_ update: ThreadBoardLiveUpdate) {
+        switch update {
+        case .postUpserted(let post):
+            upsertPost(post)
+        case .snapshotReplaced(let replacement):
+            guard replacement.threadID == threadID else { return }
+            lastLoadedSnapshot = replacement
+            loadState = .loaded(replacement)
+        case .readReceipt(let seq):
+            lastMarkedReadSeq = max(lastMarkedReadSeq, seq)
+        }
     }
 
     // MARK: - Mutations (Post & Resolve)
 
-    /// Posts the current draft to the board, preserving a deterministic `clientRequestId` across
-    /// retries of the same payload.
+    /// Posts the current draft to the board, scoping completion strictly to the originating board
+    /// and preserving any newer text typed while the request was in flight.
     @discardableResult
     public func submitDraft() async -> Bool {
         guard let currentSnapshot = snapshot else { return false }
@@ -159,7 +236,8 @@ public final class ThreadBoardViewModel {
             actionErrorMessage = ThreadBoardError.readOnly.localizedDescription
             return false
         }
-        let trimmedBody = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawBodySnapshot = draft.body
+        let trimmedBody = rawBodySnapshot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedBody.isEmpty, !isPosting else { return false }
 
         var payloadDraft = draft
@@ -168,52 +246,66 @@ public final class ThreadBoardViewModel {
             payloadDraft.channel = selectedChannel
         }
 
-        let payloadKey = [
-            currentSnapshot.boardID,
-            payloadDraft.kind.rawValue,
-            payloadDraft.channel,
-            payloadDraft.targetMemberID ?? "",
-            payloadDraft.isUrgent ? "1" : "0",
-            payloadDraft.body,
-        ].joined(separator: "\u{1F}")
+        let targetBoardID = currentSnapshot.boardID
+        let targetThreadID = currentSnapshot.threadID
+        let targetScope = scopeGeneration
+        let recipientBucket = payloadDraft.targetMemberID ?? "*"
+        let attemptKey = ThreadBoardPostAttemptKey(boardID: targetBoardID, draft: payloadDraft)
 
-        let attempt: (payloadKey: String, clientRequestID: String)
-        if let existing = pendingAttempt, existing.payloadKey == payloadKey {
+        let attempt: (key: ThreadBoardPostAttemptKey, clientRequestID: String)
+        if let existing = pendingAttemptsByRecipient[recipientBucket], existing.key == attemptKey {
             attempt = existing
         } else {
-            attempt = (payloadKey: payloadKey, clientRequestID: idGenerator())
-            pendingAttempt = attempt
+            attempt = (key: attemptKey, clientRequestID: idGenerator())
+            pendingAttemptsByRecipient[recipientBucket] = attempt
         }
 
         isPosting = true
         actionErrorMessage = nil
-        defer { isPosting = false }
 
         do {
             let posted = try await service.postMessage(
-                boardID: currentSnapshot.boardID,
+                boardID: targetBoardID,
                 draft: payloadDraft,
                 clientRequestID: attempt.clientRequestID
             )
-            if pendingAttempt?.clientRequestID == attempt.clientRequestID {
-                pendingAttempt = nil
+            guard scopeGeneration == targetScope,
+                  threadID == targetThreadID,
+                  snapshot?.boardID == targetBoardID
+            else {
+                return false
+            }
+            isPosting = false
+            if pendingAttemptsByRecipient[recipientBucket]?.clientRequestID == attempt.clientRequestID {
+                pendingAttemptsByRecipient.removeValue(forKey: recipientBucket)
             }
             upsertPost(posted)
-            draft = ThreadBoardPostDraft(
-                body: "",
-                kind: .instruction,
-                targetMemberID: draft.targetMemberID,
-                channel: selectedChannel == "all" ? "main" : selectedChannel,
-                isUrgent: false
-            )
+            // Only clear the draft if the user did not edit it while the post was in flight.
+            if draft.body == rawBodySnapshot {
+                draft = ThreadBoardPostDraft(
+                    body: "",
+                    kind: .instruction,
+                    targetMemberID: draft.targetMemberID,
+                    channel: selectedChannel == "all" ? "main" : selectedChannel,
+                    isUrgent: false
+                )
+            }
             return true
         } catch {
+            guard scopeGeneration == targetScope,
+                  threadID == targetThreadID,
+                  snapshot?.boardID == targetBoardID
+            else {
+                return false
+            }
+            isPosting = false
             actionErrorMessage = error.localizedDescription
             return false
         }
     }
 
-    /// Resolves a single board post (urgent escalation or ask) and updates the snapshot in place.
+    /// Resolves a single board post (urgent escalation or ask) and updates the snapshot only if
+    /// the originating board scope is still active.
     @discardableResult
     public func resolvePost(id postID: String) async -> Bool {
         guard let currentSnapshot = snapshot else { return false }
@@ -223,28 +315,54 @@ public final class ThreadBoardViewModel {
         }
         guard !resolvingPostIDs.contains(postID) else { return false }
 
+        let targetBoardID = currentSnapshot.boardID
+        let targetThreadID = currentSnapshot.threadID
+        let targetScope = scopeGeneration
+
         resolvingPostIDs.insert(postID)
         actionErrorMessage = nil
-        defer { resolvingPostIDs.remove(postID) }
 
         do {
             let resolved = try await service.resolvePost(
-                boardID: currentSnapshot.boardID,
+                boardID: targetBoardID,
                 postID: postID
             )
+            guard scopeGeneration == targetScope,
+                  threadID == targetThreadID,
+                  snapshot?.boardID == targetBoardID
+            else {
+                return false
+            }
+            resolvingPostIDs.remove(postID)
             upsertPost(resolved)
             return true
         } catch {
+            guard scopeGeneration == targetScope,
+                  threadID == targetThreadID,
+                  snapshot?.boardID == targetBoardID
+            else {
+                return false
+            }
+            resolvingPostIDs.remove(postID)
             actionErrorMessage = error.localizedDescription
             return false
         }
     }
 
-    /// Resolves all currently open urgent escalations one by one, stopping on the first refusal.
+    /// Resolves all currently open urgent escalations one by one, stopping immediately on the
+    /// first refusal or if the active board scope changes.
     @discardableResult
     public func resolveAllUrgent() async -> Int {
+        guard let currentSnapshot = snapshot else { return 0 }
+        let targetScope = scopeGeneration
+        let targetBoardID = currentSnapshot.boardID
+        let targets = urgentEscalations
+
         var resolvedCount = 0
-        for item in urgentEscalations {
+        for item in targets {
+            guard scopeGeneration == targetScope, snapshot?.boardID == targetBoardID else {
+                break
+            }
             let ok = await resolvePost(id: item.id)
             if !ok { break }
             resolvedCount += 1
@@ -252,14 +370,21 @@ public final class ThreadBoardViewModel {
         return resolvedCount
     }
 
-    /// Jumps to a specific sequence number, switching channel to `"all"` if needed (RN `mobileChannelForJump`).
+    /// Jumps to a specific sequence number, revealing hidden channels or filters so the row is visible.
     public func jumpToPost(seq: Int) {
-        if let post = snapshot?.posts.first(where: { $0.seq == seq }),
-           selectedChannel != "all",
-           post.channel != selectedChannel {
-            selectedChannel = "all"
+        if let post = snapshot?.posts.first(where: { $0.seq == seq }) {
+            if selectedChannel != "all", post.channel != selectedChannel {
+                selectedChannel = "all"
+            }
+            if !matches(post, filter: selectedFilter) {
+                selectedFilter = .all
+            }
         }
         highlightedSeq = seq
+    }
+
+    public func clearHighlight() {
+        highlightedSeq = nil
     }
 
     public func clearFilters() {
@@ -272,6 +397,18 @@ public final class ThreadBoardViewModel {
     }
 
     // MARK: - Helpers
+
+    private func startLiveUpdates(for boardID: String, scope: UInt64) {
+        stopLiveUpdates()
+        liveUpdatesTask = Task { [weak self, service] in
+            let stream = await service.subscribeUpdates(boardID: boardID)
+            for await update in stream {
+                guard !Task.isCancelled, let self else { return }
+                guard self.scopeGeneration == scope, self.snapshot?.boardID == boardID else { return }
+                self.applyLiveUpdate(update)
+            }
+        }
+    }
 
     private var channelFilteredPosts: [ThreadBoardPost] {
         let posts = snapshot?.posts ?? []
@@ -300,20 +437,20 @@ public final class ThreadBoardViewModel {
         } else {
             posts.append(post)
         }
-        loadState = .loaded(
-            ThreadBoardSnapshot(
-                boardID: current.boardID,
-                threadID: current.threadID,
-                title: current.title,
-                goal: current.goal,
-                outcomes: current.outcomes,
-                members: current.members,
-                posts: posts,
-                channels: current.channels,
-                isReadOnly: current.isReadOnly,
-                canResolve: current.canResolve,
-                highWaterSeq: max(current.highWaterSeq, post.seq)
-            )
+        let updated = ThreadBoardSnapshot(
+            boardID: current.boardID,
+            threadID: current.threadID,
+            title: current.title,
+            goal: current.goal,
+            outcomes: current.outcomes,
+            members: current.members,
+            posts: posts,
+            channels: current.channels,
+            isReadOnly: current.isReadOnly,
+            canResolve: current.canResolve,
+            highWaterSeq: max(current.highWaterSeq, post.seq)
         )
+        lastLoadedSnapshot = updated
+        loadState = .loaded(updated)
     }
 }

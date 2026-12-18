@@ -4,12 +4,13 @@ import SwiftUI
 ///
 /// Design invariants (`DESIGN.md` §1.3 `PHIL-01..07`, §10.2):
 /// - Recessed floor (`palette.screen`) beneath clean flat `24pt` inset-grouped summary card and
-///   `16pt` sibling feed cards with `0.5pt` hairline internal dividers — ZERO nested boxes or
-///   pill-in-pill chrome (`PHIL-01`, `INV-03`).
+///   `16pt` sibling feed cards with `0.5pt` hairline internal dividers — ZERO nested bordered boxes
+///   or pill-in-pill chrome (`PHIL-01`, `INV-03`).
 /// - Data before lists (`PHIL-07`): Goal, active agent summary, and urgent escalations sit cleanly
 ///   above the filtered activity stream.
 /// - Pure monochrome chrome (`PHIL-03`), chromatic hue strictly restricted to semantic Urgent/Needs-you
-///   signals, and `>= 44x44pt` touch targets on every interactive control.
+///   signals, `External content` warning shown on untrusted posts, and `>= 44x44pt` touch targets on
+///   every interactive control.
 public struct ThreadBoardScreenView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: ThreadBoardViewModel
@@ -45,6 +46,9 @@ public struct ThreadBoardScreenView: View {
             if case .idle = viewModel.loadState {
                 await viewModel.load()
             }
+        }
+        .onDisappear {
+            viewModel.stopLiveUpdates()
         }
     }
 
@@ -153,24 +157,30 @@ public struct ThreadBoardScreenView: View {
                 onRetry: { Task { await viewModel.load() } }
             )
         case .loaded(let snapshot):
-            ScrollView {
-                VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
-                    if snapshot.goal != nil || !snapshot.outcomes.isEmpty || !viewModel.activeMembers.isEmpty {
-                        insetGroupedOverviewCard(snapshot: snapshot)
+            ScrollViewReader { scrollProxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
+                        if snapshot.goal != nil || !snapshot.outcomes.isEmpty || !viewModel.activeMembers.isEmpty {
+                            insetGroupedOverviewCard(snapshot: snapshot)
+                        }
+
+                        if !viewModel.urgentEscalations.isEmpty {
+                            urgentEscalationsCard(snapshot: snapshot)
+                        }
+
+                        filterStrip
+
+                        activityFeedSection(snapshot: snapshot)
                     }
-
-                    if !viewModel.urgentEscalations.isEmpty {
-                        urgentEscalationsCard(snapshot: snapshot)
-                    }
-
-                    filterStrip
-
-                    activityFeedSection(snapshot: snapshot)
+                    .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+                    .padding(.vertical, 12)
                 }
-                .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-                .padding(.vertical, 12)
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: viewModel.highlightedSeq) { _, targetSeq in
+                    guard let targetSeq else { return }
+                    scrollProxy.scrollTo(Self.postRowID(for: targetSeq), anchor: .center)
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
         }
     }
 
@@ -313,7 +323,7 @@ public struct ThreadBoardScreenView: View {
                             .font(GoatTokens.Typography.caption)
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.foreground.color)
-                            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                            .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -347,6 +357,11 @@ public struct ThreadBoardScreenView: View {
                         .font(GoatTokens.Typography.badge)
                         .foregroundStyle(palette.foregroundMuted.color)
                 }
+                if item.isExternalUntrusted {
+                    Text("External content")
+                        .font(GoatTokens.Typography.badge)
+                        .foregroundStyle(palette.warning.color)
+                }
                 Text(item.body)
                     .font(GoatTokens.Typography.body)
                     .foregroundStyle(palette.foreground.color)
@@ -354,12 +369,23 @@ public struct ThreadBoardScreenView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if canResolve {
-                GoatSecondaryButton(
-                    isResolving ? "Resolving…" : "Resolve",
-                    isDisabled: isResolving
-                ) {
+                // Borderless flat tonal capsule inside card (zero nested bordered boxes, PHIL-01).
+                Button {
                     Task { _ = await viewModel.resolvePost(id: item.id) }
+                } label: {
+                    Text(isResolving ? "Resolving…" : "Resolve")
+                        .font(GoatTokens.Typography.pill)
+                        .foregroundStyle(palette.foreground.color)
+                        .padding(.horizontal, 14)
+                        .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
+                        .background(palette.groupedCard.color)
+                        .clipShape(Capsule())
+                        .contentShape(Rectangle())
+                        .opacity(isResolving ? 0.45 : 1.0)
                 }
+                .buttonStyle(.plain)
+                .disabled(isResolving)
+                .fixedSize()
             }
         }
         .padding(GoatTokens.Layout.cardPadding)
@@ -398,7 +424,7 @@ public struct ThreadBoardScreenView: View {
                                         selected ? palette.foreground.color : palette.foregroundMuted.color
                                     )
                                     .padding(.horizontal, 10)
-                                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                                    .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                                     .background(selected ? palette.rowSelected.color : Color.clear)
                                     .clipShape(Capsule())
                                     .contentShape(Rectangle())
@@ -448,6 +474,7 @@ public struct ThreadBoardScreenView: View {
                 ForEach(posts) { post in
                     hairlineDivider
                     boardPostRow(post, canResolve: snapshot.canResolve && !snapshot.isReadOnly)
+                        .id(Self.postRowID(for: post.seq))
                 }
             }
             .goatCardStyle(palette, radius: GoatTokens.Radius.card)
@@ -483,6 +510,12 @@ public struct ThreadBoardScreenView: View {
                     .foregroundStyle(palette.foregroundMuted.color)
             }
 
+            if post.isExternalUntrusted {
+                Text("External content")
+                    .font(GoatTokens.Typography.badge)
+                    .foregroundStyle(palette.warning.color)
+            }
+
             Text(post.body)
                 .font(GoatTokens.Typography.body)
                 .foregroundStyle(
@@ -496,6 +529,10 @@ public struct ThreadBoardScreenView: View {
                         .foregroundStyle(palette.danger.color)
                 } else if post.isResolved {
                     Text("Resolved")
+                        .font(GoatTokens.Typography.badge)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                } else if post.isStaleAttention {
+                    Text("Left or finished")
                         .font(GoatTokens.Typography.badge)
                         .foregroundStyle(palette.foregroundMuted.color)
                 } else if post.kind == .question {
@@ -512,7 +549,7 @@ public struct ThreadBoardScreenView: View {
                             .font(GoatTokens.Typography.badge)
                             .foregroundStyle(palette.foregroundMuted.color)
                             .goatTabularDigits()
-                            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                            .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -530,7 +567,7 @@ public struct ThreadBoardScreenView: View {
                             .fontWeight(.semibold)
                             .foregroundStyle(palette.foreground.color)
                             .padding(.horizontal, 8)
-                            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                            .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -543,7 +580,7 @@ public struct ThreadBoardScreenView: View {
         .background(isHighlighted ? palette.rowSelected.color : Color.clear)
     }
 
-    // MARK: - Post Composer Footer
+    // MARK: - Post Composer Footer (Recipient Steering + Urgent Flag)
 
     private func composerFooter(isReadOnly: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -554,6 +591,17 @@ public struct ThreadBoardScreenView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
             } else {
+                if !viewModel.activeMembers.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            recipientButton(label: "All agents", memberID: nil)
+                            ForEach(viewModel.activeMembers) { member in
+                                recipientButton(label: member.displayName, memberID: member.id)
+                            }
+                        }
+                    }
+                }
+
                 HStack(spacing: 8) {
                     Button {
                         viewModel.draft.isUrgent.toggle()
@@ -568,7 +616,7 @@ public struct ThreadBoardScreenView: View {
                             viewModel.draft.isUrgent ? palette.danger.color : palette.foregroundMuted.color
                         )
                         .padding(.horizontal, 8)
-                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                        .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -619,7 +667,30 @@ public struct ThreadBoardScreenView: View {
         .background(palette.screen.color)
     }
 
+    private func recipientButton(label: String, memberID: String?) -> some View {
+        let selected = viewModel.draft.targetMemberID == memberID
+        return Button {
+            viewModel.draft.targetMemberID = memberID
+        } label: {
+            Text(label)
+                .font(GoatTokens.Typography.badge)
+                .fontWeight(selected ? .semibold : .regular)
+                .foregroundStyle(selected ? palette.foreground.color : palette.foregroundMuted.color)
+                .padding(.horizontal, 10)
+                .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
+                .background(selected ? palette.rowSelected.color : Color.clear)
+                .clipShape(Capsule())
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     // MARK: - Helpers
+
+    private static func postRowID(for seq: Int) -> String {
+        "board-post-\(seq)"
+    }
 
     private var hairlineDivider: some View {
         Rectangle()
@@ -635,15 +706,14 @@ public struct ThreadBoardScreenView: View {
         return parts.joined(separator: " · ")
     }
 
+    /// Pure monochrome working/done/waiting dots; chromatic hue strictly reserved for `needsYou` (`PHIL-03`).
     private func statusColor(for status: ThreadBoardMemberStatus) -> Color {
         switch status {
         case .working:
-            return palette.focus.color
+            return palette.foreground.color
         case .needsYou:
             return palette.attention.color
-        case .done:
-            return palette.iconMuted.color
-        case .waiting, .muted, .departed:
+        case .done, .waiting, .muted, .departed:
             return palette.iconMuted.color
         }
     }
@@ -655,7 +725,7 @@ public struct ThreadBoardScreenView: View {
         if post.isUrgent || post.kind == .urgent {
             return palette.danger.color
         }
-        if post.kind == .question {
+        if post.kind == .question && !post.isStaleAttention {
             return palette.attention.color
         }
         return palette.iconMuted.color

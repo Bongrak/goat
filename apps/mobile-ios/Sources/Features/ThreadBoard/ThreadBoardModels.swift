@@ -256,6 +256,13 @@ public struct ThreadBoardSnapshot: Sendable, Equatable {
     }
 }
 
+/// Real-time update delivered from a host board subscription (`useMobileBoard.ts`).
+public enum ThreadBoardLiveUpdate: Sendable, Equatable {
+    case postUpserted(ThreadBoardPost)
+    case snapshotReplaced(ThreadBoardSnapshot)
+    case readReceipt(seq: Int)
+}
+
 /// Load lifecycle state for `ThreadBoardViewModel`.
 public enum ThreadBoardLoadState: Sendable, Equatable {
     case idle
@@ -287,6 +294,27 @@ public struct ThreadBoardPostDraft: Sendable, Equatable {
         self.channel = channel.isEmpty ? "main" : channel
         self.isUrgent = isUrgent
         self.replyToSeq = replyToSeq
+    }
+}
+
+/// Typed idempotency payload key covering every mutable field including `replyToSeq`.
+public struct ThreadBoardPostAttemptKey: Sendable, Equatable, Hashable {
+    public let boardID: String
+    public let kind: ThreadBoardPostKind
+    public let channel: String
+    public let targetMemberID: String?
+    public let isUrgent: Bool
+    public let replyToSeq: Int?
+    public let body: String
+
+    public init(boardID: String, draft: ThreadBoardPostDraft) {
+        self.boardID = boardID
+        self.kind = draft.kind
+        self.channel = draft.channel
+        self.targetMemberID = draft.targetMemberID
+        self.isUrgent = draft.isUrgent
+        self.replyToSeq = draft.replyToSeq
+        self.body = draft.body
     }
 }
 
@@ -331,7 +359,7 @@ public enum ThreadBoardFormatting {
     }
 }
 
-/// Transport contract for loading, posting to, and resolving items on a Thread Board.
+/// Transport contract for loading, subscribing, marking read, posting to, and resolving items on a Thread Board.
 public protocol ThreadBoardServiceProtocol: Sendable {
     func fetchBoard(threadID: String) async throws -> ThreadBoardSnapshot
     func postMessage(
@@ -340,24 +368,57 @@ public protocol ThreadBoardServiceProtocol: Sendable {
         clientRequestID: String
     ) async throws -> ThreadBoardPost
     func resolvePost(boardID: String, postID: String) async throws -> ThreadBoardPost
+    func markRead(boardID: String, seq: Int) async throws
+    func subscribeUpdates(boardID: String) async -> AsyncStream<ThreadBoardLiveUpdate>
 }
 
-/// Deterministic actor-backed preview & test service seeded with realistic multi-agent board data.
+public extension ThreadBoardServiceProtocol {
+    func markRead(boardID: String, seq: Int) async throws {
+        _ = boardID
+        _ = seq
+    }
+
+    func subscribeUpdates(boardID: String) async -> AsyncStream<ThreadBoardLiveUpdate> {
+        _ = boardID
+        return AsyncStream { continuation in
+            continuation.finish()
+        }
+    }
+}
+
+/// Deterministic actor-backed preview & test service seeded with explicit board snapshots.
+///
+/// Throws `ThreadBoardError.boardUnavailable` for unknown thread IDs unless `allowGeneratedFallback`
+/// is explicitly enabled for Xcode previews.
 public actor PreviewThreadBoardService: ThreadBoardServiceProtocol {
     private var snapshotsByThreadID: [String: ThreadBoardSnapshot]
     private var requestLogByClientID: [String: ThreadBoardPost] = [:]
+    private var readSeqByBoardID: [String: Int] = [:]
+    private var subscribersByBoardID: [String: [UUID: AsyncStream<ThreadBoardLiveUpdate>.Continuation]] = [:]
+    private let allowGeneratedFallback: Bool
 
-    public init(snapshots: [ThreadBoardSnapshot] = [PreviewThreadBoardService.sampleSnapshot()]) {
+    public init(
+        snapshots: [ThreadBoardSnapshot] = [PreviewThreadBoardService.sampleSnapshot()],
+        allowGeneratedFallback: Bool = false
+    ) {
         var map: [String: ThreadBoardSnapshot] = [:]
         for snapshot in snapshots {
             map[snapshot.threadID] = snapshot
         }
         self.snapshotsByThreadID = map
+        self.allowGeneratedFallback = allowGeneratedFallback
+    }
+
+    public func lastReadSeq(for boardID: String) -> Int {
+        readSeqByBoardID[boardID] ?? 0
     }
 
     public func fetchBoard(threadID: String) async throws -> ThreadBoardSnapshot {
         if let existing = snapshotsByThreadID[threadID] {
             return existing
+        }
+        guard allowGeneratedFallback else {
+            throw ThreadBoardError.boardUnavailable
         }
         let generated = PreviewThreadBoardService.sampleSnapshot(threadID: threadID)
         snapshotsByThreadID[threadID] = generated
@@ -410,6 +471,7 @@ public actor PreviewThreadBoardService: ThreadBoardServiceProtocol {
             canResolve: snapshot.canResolve,
             highWaterSeq: nextSeq
         )
+        broadcast(.postUpserted(post), to: boardID)
         return post
     }
 
@@ -439,7 +501,40 @@ public actor PreviewThreadBoardService: ThreadBoardServiceProtocol {
             canResolve: snapshot.canResolve,
             highWaterSeq: snapshot.highWaterSeq
         )
+        broadcast(.postUpserted(resolved), to: boardID)
         return resolved
+    }
+
+    public func markRead(boardID: String, seq: Int) async throws {
+        guard snapshotsByThreadID.values.contains(where: { $0.boardID == boardID }) else {
+            throw ThreadBoardError.boardUnavailable
+        }
+        let next = max(readSeqByBoardID[boardID] ?? 0, seq)
+        readSeqByBoardID[boardID] = next
+        broadcast(.readReceipt(seq: next), to: boardID)
+    }
+
+    public func subscribeUpdates(boardID: String) async -> AsyncStream<ThreadBoardLiveUpdate> {
+        let token = UUID()
+        return AsyncStream { continuation in
+            var map = subscribersByBoardID[boardID] ?? [:]
+            map[token] = continuation
+            subscribersByBoardID[boardID] = map
+            continuation.onTermination = { [weak self] _ in
+                Task { await self?.removeSubscriber(token: token, boardID: boardID) }
+            }
+        }
+    }
+
+    private func removeSubscriber(token: UUID, boardID: String) {
+        subscribersByBoardID[boardID]?.removeValue(forKey: token)
+    }
+
+    private func broadcast(_ update: ThreadBoardLiveUpdate, to boardID: String) {
+        guard let listeners = subscribersByBoardID[boardID] else { return }
+        for continuation in listeners.values {
+            continuation.yield(update)
+        }
     }
 
     public static func sampleSnapshot(threadID: String = "thr_wave11c_ios") -> ThreadBoardSnapshot {

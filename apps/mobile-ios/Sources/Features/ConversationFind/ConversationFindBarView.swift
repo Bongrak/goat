@@ -6,9 +6,11 @@ import SwiftUI
 /// - Flat opaque `16pt` raised card (`palette.card`, `1pt` `palette.border` rim), zero nested boxes.
 /// - Plain `.textFieldStyle(.plain)` query field, `3 of 12` tabular match counter,
 ///   previous/next/clear/close controls all meeting the `>= 44x44pt` touch floor.
+/// - Refocuses on `openGeneration` changes and auto-reveals once per settled query.
 public struct ConversationFindBarView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: ConversationFindViewModel
+    @FocusState private var isQueryFocused: Bool
 
     public let placeholder: String
     public let olderHistory: ConversationFindOlderHistory?
@@ -52,6 +54,7 @@ public struct ConversationFindBarView: View {
                     .font(GoatTokens.Typography.body)
                     .foregroundStyle(palette.foreground.color)
                     .textFieldStyle(.plain)
+                    .focused($isQueryFocused)
                     .autocorrectionDisabled(true)
                     #if os(iOS)
                     .textInputAutocapitalization(.never)
@@ -181,6 +184,17 @@ public struct ConversationFindBarView: View {
             }
         }
         .goatCardStyle(palette, radius: GoatTokens.Radius.card)
+        .onChange(of: viewModel.openGeneration) { _, _ in
+            isQueryFocused = true
+        }
+        .task(id: "\(viewModel.query)#\(viewModel.matches.count)") {
+            guard viewModel.hasQuery else { return }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            if let match = viewModel.consumeAutoRevealIfNeeded() {
+                onReveal?(match)
+            }
+        }
     }
 
     @ViewBuilder

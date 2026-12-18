@@ -21,9 +21,9 @@ public struct ConversationFindEntry: Identifiable, Sendable, Equatable, Hashable
 public struct ConversationFindMatch: Identifiable, Sendable, Equatable, Hashable {
     public let entryId: String
     public let occurrence: Int
-    /// Character offset in `plain`.
+    /// Extended grapheme cluster offset in `plain`.
     public let offset: Int
-    /// Character length in `plain`.
+    /// Extended grapheme cluster length in `plain`.
     public let length: Int
     public let plain: String
 
@@ -68,20 +68,67 @@ public struct ConversationFindOlderHistory: Sendable, Equatable {
     }
 }
 
+/// Thread-safe bounded plain-text cache matching RN `PLAIN_CACHE_LIMIT = 2000`.
+private final class PlainTextBoundedCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private let capacity: Int
+    private var values: [String: String] = [:]
+    private var insertionOrder: [String] = []
+
+    init(capacity: Int) {
+        self.capacity = max(1, capacity)
+    }
+
+    func get(_ key: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return values[key]
+    }
+
+    func set(_ key: String, value: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if values[key] == nil {
+            insertionOrder.append(key)
+        }
+        values[key] = value
+        if insertionOrder.count > capacity {
+            let overflow = insertionOrder.count - capacity
+            for evicted in insertionOrder.prefix(overflow) {
+                values.removeValue(forKey: evicted)
+            }
+            insertionOrder.removeFirst(overflow)
+        }
+    }
+}
+
 /// Pure, deterministic conversation find engine matching RN `conversationFindMatches.ts`
 /// and `packages/goat2-client/src/shared/threadSearch.ts`.
 public enum ConversationFindEngine {
     public static let defaultExcerptRadius: Int = 32
+    public static let plainCacheLimit: Int = 2_000
 
-    /// Strips lightweight markdown chrome so search matches what the reader sees.
+    private static let plainCache = PlainTextBoundedCache(capacity: plainCacheLimit)
+    private static let fenceRegex = try? NSRegularExpression(pattern: #"(?m)^[ \t]*(?:```|~~~)[^\n]*(?:\n|$)"#)
+    private static let imageRegex = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\([^)]*\)"#)
+    private static let linkRegex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\([^)]*\)"#)
+    private static let headingQuoteRegex = try? NSRegularExpression(pattern: #"(?m)^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)"#)
+    private static let emphasisRegex = try? NSRegularExpression(pattern: #"\*\*|__|~~|`"#)
+    private static let whitespaceRegex = try? NSRegularExpression(pattern: #"\s+"#)
+
+    /// Strips lightweight markdown chrome so search matches what the reader sees (cached up to 2,000 messages).
     public static func plainFindText(_ markdown: String) -> String {
         guard !markdown.isEmpty else { return "" }
+        if let cached = plainCache.get(markdown) {
+            return cached
+        }
         var text = markdown
-        text = replacing(text, pattern: #"(?m)^[ \t]*(?:```|~~~)[^\n]*(?:\n|$)"#, with: "")
-        text = replacing(text, pattern: #"!\[([^\]]*)\]\([^)]*\)"#, with: "$1")
-        text = replacing(text, pattern: #"\[([^\]]+)\]\([^)]*\)"#, with: "$1")
-        text = replacing(text, pattern: #"(?m)^[ \t]{0,3}(?:#{1,6}[ \t]+|>[ \t]?)"#, with: "")
-        text = replacing(text, pattern: #"\*\*|__|~~|`"#, with: "")
+        text = replacing(text, regex: fenceRegex, with: "")
+        text = replacing(text, regex: imageRegex, with: "$1")
+        text = replacing(text, regex: linkRegex, with: "$1")
+        text = replacing(text, regex: headingQuoteRegex, with: "")
+        text = replacing(text, regex: emphasisRegex, with: "")
+        plainCache.set(markdown, value: text)
         return text
     }
 
@@ -185,7 +232,7 @@ public enum ConversationFindEngine {
 
         func flatten(_ slice: ArraySlice<Character>) -> String {
             let raw = String(slice)
-            return replacing(raw, pattern: #"\s+"#, with: " ")
+            return replacing(raw, regex: whitespaceRegex, with: " ")
         }
 
         let before = (start > 0 ? "…" : "") + flatten(characters[start..<matchStart])
@@ -194,15 +241,15 @@ public enum ConversationFindEngine {
         return ConversationFindExcerpt(before: before, match: highlighted, after: after)
     }
 
-    private static func replacing(_ input: String, pattern: String, with template: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return input }
+    private static func replacing(_ input: String, regex: NSRegularExpression?, with template: String) -> String {
+        guard let regex else { return input }
         let range = NSRange(input.startIndex..<input.endIndex, in: input)
         return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: template)
     }
 }
 
 /// `@Observable` ViewModel owning in-thread conversation search state, match navigation,
-/// wrap-around stepping, and history-start selection.
+/// wrap-around stepping, and deferred history-anchor resolution.
 @Observable
 @MainActor
 public final class ConversationFindViewModel {
@@ -211,8 +258,10 @@ public final class ConversationFindViewModel {
     public var query: String {
         didSet {
             if query != oldValue {
-                startEntryID = nil
-                recomputeMatches(preservingSelection: false)
+                pendingStartEntryID = nil
+                explicitSelection = nil
+                revealedQuery = nil
+                recomputeMatches()
             }
         }
     }
@@ -220,8 +269,9 @@ public final class ConversationFindViewModel {
     public private(set) var matches: [ConversationFindMatch] = []
     public private(set) var activeIndex: Int = 0
 
-    private var selectedAnchor: (query: String, entryId: String, occurrence: Int)?
-    private var startEntryID: String?
+    private var explicitSelection: (query: String, entryId: String, occurrence: Int)?
+    private var pendingStartEntryID: String?
+    private var revealedQuery: String?
 
     public init(
         entries: [ConversationFindEntry] = [],
@@ -231,7 +281,7 @@ public final class ConversationFindViewModel {
         self.entries = entries
         self.query = initialQuery
         self.isOpen = isOpen
-        recomputeMatches(preservingSelection: false)
+        recomputeMatches()
     }
 
     public convenience init(
@@ -278,26 +328,46 @@ public final class ConversationFindViewModel {
         return hasOlderHistory ? "No results in loaded messages" : "No results"
     }
 
+    /// Returns the active match once per settled query when the view should auto-reveal it
+    /// (skipped when a history-hit `startEntryID` owns the initial scroll jump).
+    public func consumeAutoRevealIfNeeded() -> ConversationFindMatch? {
+        guard hasQuery, let active = activeMatch else { return nil }
+        guard revealedQuery != query else { return nil }
+        revealedQuery = query
+        if pendingStartEntryID != nil {
+            return nil
+        }
+        return active
+    }
+
     // MARK: - Actions
 
     public func open(initialQuery: String? = nil, startEntryID: String? = nil) {
         isOpen = true
         openGeneration += 1
-        self.startEntryID = startEntryID
         if let initialQuery {
-            query = initialQuery
-            self.startEntryID = startEntryID
-            recomputeMatches(preservingSelection: false)
+            if initialQuery != query {
+                query = initialQuery
+            }
+            pendingStartEntryID = startEntryID
+            explicitSelection = nil
+            revealedQuery = nil
+            recomputeMatches()
         } else {
-            recomputeMatches(preservingSelection: true)
+            pendingStartEntryID = startEntryID
+            if startEntryID != nil {
+                explicitSelection = nil
+            }
+            recomputeMatches()
         }
     }
 
     public func close() {
         isOpen = false
         query = ""
-        selectedAnchor = nil
-        startEntryID = nil
+        explicitSelection = nil
+        pendingStartEntryID = nil
+        revealedQuery = nil
         matches = []
         activeIndex = 0
     }
@@ -310,9 +380,11 @@ public final class ConversationFindViewModel {
         query = nextQuery
     }
 
+    /// Updates searchable messages. Retains a pending `startEntryID` until that history hit
+    /// actually arrives in `nextEntries`, without letting default newest selection override it.
     public func updateEntries(_ nextEntries: [ConversationFindEntry]) {
         entries = nextEntries
-        recomputeMatches(preservingSelection: true)
+        recomputeMatches()
     }
 
     @discardableResult
@@ -328,9 +400,10 @@ public final class ConversationFindViewModel {
     @discardableResult
     public func selectMatch(at index: Int) -> ConversationFindMatch? {
         guard matches.indices.contains(index) else { return nil }
+        pendingStartEntryID = nil
         activeIndex = index
         let match = matches[index]
-        selectedAnchor = (query: query, entryId: match.entryId, occurrence: match.occurrence)
+        explicitSelection = (query: query, entryId: match.entryId, occurrence: match.occurrence)
         return match
     }
 
@@ -345,17 +418,15 @@ public final class ConversationFindViewModel {
         return selectMatch(at: nextIndex)
     }
 
-    private func recomputeMatches(preservingSelection: Bool) {
+    private func recomputeMatches() {
         let computed = ConversationFindEngine.findMatches(in: entries, query: query)
         matches = computed
         guard !computed.isEmpty else {
             activeIndex = 0
-            selectedAnchor = nil
             return
         }
 
-        if preservingSelection,
-           let anchor = selectedAnchor,
+        if let anchor = explicitSelection,
            anchor.query == query,
            let preserved = computed.firstIndex(where: {
                $0.entryId == anchor.entryId && $0.occurrence == anchor.occurrence
@@ -364,17 +435,17 @@ public final class ConversationFindViewModel {
             return
         }
 
-        if let startEntryID,
-           let startIndex = computed.firstIndex(where: { $0.entryId == startEntryID }) {
+        if let targetEntryID = pendingStartEntryID,
+           let startIndex = computed.firstIndex(where: { $0.entryId == targetEntryID }) {
             activeIndex = startIndex
             let match = computed[startIndex]
-            selectedAnchor = (query: query, entryId: match.entryId, occurrence: match.occurrence)
+            explicitSelection = (query: query, entryId: match.entryId, occurrence: match.occurrence)
+            pendingStartEntryID = nil
             return
         }
 
         // Default to the newest match (nearest the bottom of a conversation), matching RN.
+        // Do NOT set `explicitSelection` here so a pending history hit still wins when loaded.
         activeIndex = computed.count - 1
-        let newest = computed[activeIndex]
-        selectedAnchor = (query: query, entryId: newest.entryId, occurrence: newest.occurrence)
     }
 }
