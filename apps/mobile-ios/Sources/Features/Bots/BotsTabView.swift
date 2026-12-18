@@ -10,13 +10,21 @@ public struct BotsTabView: View {
     }
 
     public var body: some View {
+        let primaryAction = viewModel.resolvePrimaryHeaderAction(snapshot: workspace.snapshot)
         VStack(spacing: 0) {
             WorkspaceTabHeader(
                 accountInitials: workspace.accountInitials,
                 trailingSymbol: "plus",
-                trailingAccessibilityLabel: "Pair machine or launch bot",
+                trailingAccessibilityLabel: trailingHeaderLabel(for: primaryAction),
                 onAccountTap: { workspace.isMachinePickerPresented = true },
-                onTrailingTap: { workspace.presentPairing() }
+                onTrailingTap: {
+                    switch primaryAction {
+                    case .quickLaunch(let bot):
+                        viewModel.beginQuickLaunch(for: bot)
+                    case .pairMachine:
+                        workspace.presentPairing()
+                    }
+                }
             ) {
                 WorkspaceMachinePill(machine: workspace.snapshot?.activeMachine) {
                     workspace.isMachinePickerPresented = true
@@ -29,12 +37,25 @@ public struct BotsTabView: View {
             content
         }
         .background(palette.screen.color)
-        .sheet(item: $viewModel.launchingBot) { bot in
+        .sheet(
+            item: $viewModel.launchingBot,
+            onDismiss: { viewModel.cancelQuickLaunch() }
+        ) { bot in
             BotQuickPromptSheetView(bot: bot, viewModel: viewModel) {
                 Task {
+                    let expectedTab = workspace.selectedTab
+                    let expectedMachineID = workspace.snapshot?.activeMachine?.id
+                    let expectedThreadID = workspace.selectedThreadID
+                    let expectedThreadMachineID = workspace.selectedThreadMachineID
                     if let created = await viewModel.submitQuickLaunch(using: workspace.client) {
                         await workspace.refresh()
-                        workspace.openThread(id: created.id)
+                        workspace.openLaunchedThreadIfContextUnchanged(
+                            created,
+                            expectedTab: expectedTab,
+                            expectedActiveMachineID: expectedMachineID,
+                            expectedSelectedThreadID: expectedThreadID,
+                            expectedSelectedThreadMachineID: expectedThreadMachineID
+                        )
                     }
                 }
             }
@@ -53,12 +74,12 @@ public struct BotsTabView: View {
                 ) {
                     viewModel.ownedAgentsOnly.toggle()
                 }
-                if let bots = workspace.snapshot?.bots {
-                    Text("\(viewModel.activeWorkingCount(in: bots)) running · \(viewModel.scheduledCount(in: bots)) scheduled")
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .goatTabularDigits()
-                }
+                let bots = workspace.snapshot?.bots ?? []
+                Text("\(viewModel.activeWorkingCount(in: bots)) running · \(viewModel.scheduledCount(in: bots)) scheduled")
+                    .font(GoatTokens.Typography.caption)
+                    .foregroundStyle(palette.foregroundMuted.color)
+                    .goatTabularDigits()
+                    .opacity(workspace.snapshot == nil ? 0 : 1)
                 Spacer()
             }
         }
@@ -89,7 +110,7 @@ public struct BotsTabView: View {
                         : "No matching bots",
                     subtitle: viewModel.searchQuery.isEmpty && !viewModel.ownedAgentsOnly
                         ? "Pair a GOAT 2 host to see active bots, routines, and quick-launch prompts."
-                        : "Clear the search or OwnedAgentsOnly filter to see all bots.",
+                        : "Clear the search or \"Owned only\" filter to see all bots.",
                     actionTitle: viewModel.searchQuery.isEmpty && !viewModel.ownedAgentsOnly
                         ? "Pair a machine"
                         : "Clear filters",
@@ -110,7 +131,8 @@ public struct BotsTabView: View {
                                 bot: bot,
                                 onOpenThread: {
                                     if let threadID = bot.activeThreadID {
-                                        workspace.openThread(id: threadID, machineID: bot.machineName)
+                                        let machineID = workspace.resolvedMachineID(for: bot, threadID: threadID)
+                                        workspace.openThread(id: threadID, machineID: machineID)
                                     } else {
                                         viewModel.beginQuickLaunch(for: bot)
                                     }
@@ -128,6 +150,15 @@ public struct BotsTabView: View {
                     await workspace.refresh()
                 }
             }
+        }
+    }
+
+    private func trailingHeaderLabel(for action: BotsPrimaryHeaderAction) -> String {
+        switch action {
+        case .quickLaunch(let bot):
+            return "Quick prompt \(bot.name)"
+        case .pairMachine:
+            return "Pair a machine"
         }
     }
 }

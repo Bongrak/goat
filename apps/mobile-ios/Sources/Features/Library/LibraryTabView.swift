@@ -6,9 +6,14 @@ public struct LibraryTabView: View {
     @State private var viewModel = LibraryViewModel()
     @State private var activeDevSheet: ThreadDevSurfaceSheet?
     @State private var pendingSheetAfterDismiss: ThreadDevSurfaceSheet?
+    public let onOpenSection: ((LibrarySectionSummary) -> Void)?
 
-    public init(workspace: WorkspaceViewModel) {
+    public init(
+        workspace: WorkspaceViewModel,
+        onOpenSection: ((LibrarySectionSummary) -> Void)? = nil
+    ) {
         self.workspace = workspace
+        self.onOpenSection = onOpenSection
     }
 
     public var body: some View {
@@ -33,6 +38,43 @@ public struct LibraryTabView: View {
                         Text(error)
                             .font(GoatTokens.Typography.caption)
                             .foregroundStyle(palette.danger.color)
+                    }
+
+                    if let diffNotice = viewModel.pullRequestDiffNotice {
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "info.circle")
+                                    .foregroundStyle(palette.iconMuted.color)
+                                    .accessibilityHidden(true)
+                                Text(diffNotice.message)
+                                    .font(GoatTokens.Typography.caption)
+                                    .foregroundStyle(palette.foreground.color)
+                                Spacer(minLength: 4)
+                                GoatCardIconButton(
+                                    systemImage: "xmark",
+                                    accessibilityLabel: "Dismiss pull request diff notice"
+                                ) {
+                                    viewModel.dismissPullRequestDiffNotice()
+                                }
+                            }
+                            if let externalURL = diffNotice.externalURL {
+                                Link(destination: externalURL) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.up.right.square")
+                                            .font(.system(size: 14, weight: .medium))
+                                        Text("Open PR in browser")
+                                            .font(GoatTokens.Typography.pill)
+                                    }
+                                    .foregroundStyle(palette.foreground.color)
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                                    .background(palette.groupedCard.color)
+                                    .clipShape(Capsule())
+                                }
+                            }
+                        }
+                        .padding(GoatTokens.Layout.cardPadding)
+                        .goatCardStyle(palette)
                     }
 
                     ConnectedMachinesSettingsCard(
@@ -85,14 +127,24 @@ public struct LibraryTabView: View {
                 case .pullRequests(let vm):
                     PullRequestsView(
                         viewModel: vm,
-                        onJumpToDiff: { _ in
-                            pendingSheetAfterDismiss = .diff(
-                                DiffViewerViewModel(
-                                    threadID: workspace.selectedThreadID,
-                                    initialScope: .branchBase,
-                                    client: workspace.client
+                        onJumpToDiff: { prDetail in
+                            switch LibraryViewModel.resolveDiffTarget(for: prDetail, in: workspace.snapshot) {
+                            case .linkedThread(let threadID, let initialFilePath):
+                                viewModel.dismissPullRequestDiffNotice()
+                                pendingSheetAfterDismiss = .diff(
+                                    DiffViewerViewModel(
+                                        threadID: threadID,
+                                        initialScope: .branchBase,
+                                        initialFilePath: initialFilePath,
+                                        client: workspace.client
+                                    )
                                 )
-                            )
+                            case .unavailable(let message, let externalURL):
+                                viewModel.reportPullRequestDiffUnavailable(
+                                    message: message,
+                                    externalURL: externalURL
+                                )
+                            }
                         }
                     )
                 }
@@ -158,44 +210,85 @@ public struct LibraryTabView: View {
         }
     }
 
+    @ViewBuilder
     private func libraryRow(_ section: LibrarySectionSummary) -> some View {
-        Button {
-            if section.id == "pull-requests" {
-                activeDevSheet = .pullRequests(PullRequestsViewModel(client: workspace.client))
+        let destination = LibrarySectionDestination.resolve(sectionID: section.id)
+        if let destination {
+            Button {
+                openLibraryDestination(destination)
+            } label: {
+                libraryRowContent(section, showsDisclosure: true)
             }
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: section.sfSymbol)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(palette.icon.color)
-                    .frame(width: 36, height: 36)
-                    .background(palette.groupedCard.color)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(section.title), \(section.itemCount) items")
+            .accessibilityHint(section.subtitle)
+        } else if let onOpenSection {
+            Button {
+                onOpenSection(section)
+            } label: {
+                libraryRowContent(section, showsDisclosure: true)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(section.title), \(section.itemCount) items")
+            .accessibilityHint(section.subtitle)
+        } else {
+            libraryRowContent(section, showsDisclosure: false)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(section.title), \(section.subtitle), \(section.itemCount) items")
+        }
+    }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(section.title)
-                        .font(GoatTokens.Typography.rowTitle)
-                        .foregroundStyle(palette.foreground.color)
-                    Text(section.subtitle)
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                }
+    private func libraryRowContent(_ section: LibrarySectionSummary, showsDisclosure: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: section.sfSymbol)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(showsDisclosure ? palette.icon.color : palette.iconMuted.color)
+                .frame(width: 36, height: 36)
+                .background(palette.groupedCard.color)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityHidden(true)
 
-                Spacer(minLength: 8)
-
-                Text("\(section.itemCount)")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(section.title)
+                    .font(GoatTokens.Typography.rowTitle)
+                    .foregroundStyle(showsDisclosure ? palette.foreground.color : palette.foregroundMuted.color)
+                Text(section.subtitle)
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(palette.foregroundMuted.color)
-                    .goatTabularDigits()
+            }
 
+            Spacer(minLength: 8)
+
+            Text("\(section.itemCount)")
+                .font(GoatTokens.Typography.caption)
+                .foregroundStyle(palette.foregroundMuted.color)
+                .goatTabularDigits()
+
+            if showsDisclosure {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(palette.iconMuted.color)
+                    .accessibilityHidden(true)
             }
-            .padding(GoatTokens.Layout.cardPadding)
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-            .goatCardStyle(palette)
         }
-        .buttonStyle(.plain)
+        .padding(GoatTokens.Layout.cardPadding)
+        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+        .goatCardStyle(palette)
+        .contentShape(Rectangle())
+    }
+
+    private func openLibraryDestination(_ destination: LibrarySectionDestination) {
+        switch destination {
+        case .pullRequests:
+            activeDevSheet = .pullRequests(PullRequestsViewModel(client: workspace.client))
+        case .archivedThreads:
+            workspace.openArchivedThreads()
+        case .files:
+            activeDevSheet = .files(FilesBrowserViewModel(threadID: workspace.selectedThreadID, client: workspace.client))
+        case .diff:
+            activeDevSheet = .diff(DiffViewerViewModel(threadID: workspace.selectedThreadID, initialScope: .workingTree, client: workspace.client))
+        case .terminal:
+            activeDevSheet = .terminal(TerminalViewModel(threadID: workspace.selectedThreadID, client: workspace.client))
+        }
     }
 }

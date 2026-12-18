@@ -41,9 +41,7 @@ public struct InboxTabView: View {
                 }
             }
 
-            if let items = workspace.snapshot?.inboxItems {
-                bucketFilterBar(items: items)
-            }
+            bucketFilterBar(items: workspace.snapshot?.inboxItems ?? [])
             Divider().overlay(palette.border.color)
 
             if let error = viewModel.actionErrorMessage {
@@ -105,7 +103,7 @@ public struct InboxTabView: View {
             let sections = viewModel.sections(from: snapshot.inboxItems)
             if sections.isEmpty {
                 GoatEmptyStateView(
-                    symbolName: "checkmark.circle",
+                    symbolName: "tray",
                     title: "All caught up",
                     subtitle: "Approvals, questions, running updates, and snoozed items appear here by priority."
                 )

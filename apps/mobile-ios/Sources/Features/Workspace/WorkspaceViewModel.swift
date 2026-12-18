@@ -33,12 +33,24 @@ public final class WorkspaceViewModel {
     public var selectedTab: WorkspaceTab = .threads
     public var selectedThreadID: String?
     public var selectedThreadMachineID: String?
-    public var isPairingSheetPresented: Bool = false
+    public var pendingThreadsFilterScope: ThreadsFilterScope?
+    public private(set) var activePairingViewModel: PairingViewModel?
     public var isMachinePickerPresented: Bool = false
     public var appearancePreference: AppearancePreference = .system
     public private(set) var loadState: WorkspaceLoadState = .idle
     public private(set) var cutoverState: KeychainCutoverMigrationState = .idle
     public private(set) var connectionBannerMessage: String?
+
+    public var isPairingSheetPresented: Bool {
+        get { activePairingViewModel != nil }
+        set {
+            if newValue {
+                presentPairing()
+            } else {
+                dismissPairing()
+            }
+        }
+    }
 
     private var detailViewModels: [ThreadDetailKey: ThreadDetailViewModel] = [:]
     private var workspaceGeneration: UInt64 = 0
@@ -156,7 +168,11 @@ public final class WorkspaceViewModel {
             return
         } catch {
             guard requestGen == workspaceGeneration else { return }
-            loadState = .failed(error.localizedDescription)
+            if snapshot != nil {
+                connectionBannerMessage = error.localizedDescription
+            } else {
+                loadState = .failed(error.localizedDescription)
+            }
         }
     }
 
@@ -183,14 +199,20 @@ public final class WorkspaceViewModel {
             isMachinePickerPresented = false
         } catch let error as GoatCoreError {
             guard requestGen == workspaceGeneration else { return }
-            if case .authExpired = error {
+            if snapshot != nil {
+                connectionBannerMessage = error.localizedDescription
+            } else if case .authExpired = error {
                 connectionBannerMessage = error.localizedDescription
             } else {
                 loadState = .failed(error.localizedDescription)
             }
         } catch {
             guard requestGen == workspaceGeneration else { return }
-            loadState = .failed(error.localizedDescription)
+            if snapshot != nil {
+                connectionBannerMessage = error.localizedDescription
+            } else {
+                loadState = .failed(error.localizedDescription)
+            }
         }
     }
 
@@ -253,24 +275,124 @@ public final class WorkspaceViewModel {
             try await client.resolveDecision(decisionID: id, action: action)
             await refresh()
         } catch {
-            loadState = .failed(error.localizedDescription)
+            if snapshot != nil {
+                connectionBannerMessage = error.localizedDescription
+            } else {
+                loadState = .failed(error.localizedDescription)
+            }
         }
     }
 
+    /// Resolves the canonical machine ID for a bot or thread:
+    /// 1) Exact `(botHost, threadID)` match (disambiguates duplicate thread IDs across hosts).
+    /// 2) Unique known thread owner in `snapshot.threads` (e.g. a bot linking to a unique thread on another host).
+    /// 3) Canonical machine ID matching `bot.machineName`.
+    /// 4) Active machine fallback.
+    public func resolvedMachineID(for bot: BotRosterItem, threadID: String? = nil) -> String? {
+        let matchedBotMachineID = snapshot?.machines.first(where: { $0.id == bot.machineName })?.id
+            ?? snapshot?.machines.first(where: { $0.name == bot.machineName })?.id
+
+        if let threadID {
+            let matchingThreads = snapshot?.threads.filter { $0.id == threadID } ?? []
+            if let hostScoped = matchingThreads.first(where: { thread in
+                if let matchedBotMachineID, thread.machineID == matchedBotMachineID {
+                    return true
+                }
+                return thread.machineName == bot.machineName
+            }), !hostScoped.machineID.isEmpty {
+                return canonicalMachineID(for: hostScoped.machineID)
+            }
+            if matchingThreads.count == 1, !matchingThreads[0].machineID.isEmpty {
+                return canonicalMachineID(for: matchingThreads[0].machineID)
+            }
+        }
+        if let matchedBotMachineID {
+            return matchedBotMachineID
+        }
+        return snapshot?.activeMachine?.id
+    }
+
+    /// Opens a newly launched thread only if the user did not switch tabs, active machine,
+    /// or open another thread (including the same thread ID on a different host) while
+    /// post-launch refresh calls were awaiting.
+    @discardableResult
+    public func openLaunchedThreadIfContextUnchanged(
+        _ created: ThreadSummary,
+        expectedTab: WorkspaceTab,
+        expectedActiveMachineID: String?,
+        expectedSelectedThreadID: String?,
+        expectedSelectedThreadMachineID: String? = nil
+    ) -> Bool {
+        guard selectedTab == expectedTab,
+              snapshot?.activeMachine?.id == expectedActiveMachineID,
+              selectedThreadID == expectedSelectedThreadID,
+              selectedThreadMachineID == expectedSelectedThreadMachineID else {
+            return false
+        }
+        openThread(id: created.id, machineID: created.machineID)
+        return true
+    }
+
     public func openThread(id: String, machineID: String? = nil) {
-        selectedThreadMachineID = machineID
-            ?? snapshot?.threads.first(where: { $0.id == id })?.machineID
-            ?? snapshot?.activeMachine?.id
+        if let explicit = machineID, !explicit.isEmpty {
+            if let snapshot, !snapshot.machines.contains(where: { $0.id == explicit }) {
+                if let threadMachineID = snapshot.threads.first(where: { $0.id == id })?.machineID,
+                   snapshot.machines.contains(where: { $0.id == threadMachineID }) {
+                    selectedThreadMachineID = threadMachineID
+                } else if let byName = snapshot.machines.first(where: { $0.name == explicit }) {
+                    selectedThreadMachineID = byName.id
+                } else {
+                    selectedThreadMachineID = explicit
+                }
+            } else {
+                selectedThreadMachineID = explicit
+            }
+        } else {
+            let inferred = snapshot?.threads.first(where: { $0.id == id })?.machineID
+                ?? snapshot?.activeMachine?.id
+            selectedThreadMachineID = inferred.map(canonicalMachineID(for:))
+        }
         selectedThreadID = id
+    }
+
+    public func openArchivedThreads() {
+        pendingThreadsFilterScope = .archived
+        selectedTab = .threads
     }
 
     public func presentPairing() {
         guard !isBlockedByCutover else { return }
-        isPairingSheetPresented = true
+        if activePairingViewModel == nil {
+            activePairingViewModel = PairingViewModel(
+                client: client,
+                identity: identity,
+                cutoverGate: cutoverGate,
+                initialCutoverState: cutoverState
+            )
+        }
+    }
+
+    public func dismissPairing() {
+        activePairingViewModel = nil
+    }
+
+    public func dismissConnectionBanner() {
+        connectionBannerMessage = nil
     }
 
     public func applyAppearance(_ preference: AppearancePreference) {
         appearancePreference = preference
+    }
+
+    private func canonicalMachineID(for candidate: String) -> String {
+        guard let machines = snapshot?.machines else { return candidate }
+        if machines.contains(where: { $0.id == candidate }) {
+            return candidate
+        }
+        if let matchedByName = machines.first(where: { $0.name == candidate }) {
+            return matchedByName.id
+        }
+        return candidate
     }
 
     private func applySnapshot(_ next: WorkspaceSnapshot, previousMachineID: String?) {

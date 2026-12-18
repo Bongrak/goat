@@ -13,6 +13,7 @@ public final class BotsViewModel {
     public var quickPromptText: String = ""
     public var selectedModelID: String?
     public private(set) var quickLaunchState: BotQuickLaunchState = .idle
+    private var quickLaunchGeneration: UInt64 = 0
 
     public init() {}
 
@@ -36,20 +37,47 @@ public final class BotsViewModel {
         bots.filter { $0.scheduleSummary?.isEnabled == true }.count
     }
 
+    /// Selects the preferred bot for the Bots header `+` quick-launch action, falling back
+    /// to pairing only when no active host or bots exist.
+    public func resolvePrimaryHeaderAction(snapshot: WorkspaceSnapshot?) -> BotsPrimaryHeaderAction {
+        guard let snapshot, let activeMachine = snapshot.activeMachine, !snapshot.bots.isEmpty else {
+            return .pairMachine
+        }
+        let primary = snapshot.bots.first(where: {
+            $0.isOwnedAgent && ($0.machineName == activeMachine.name || $0.machineName == activeMachine.id)
+        })
+            ?? snapshot.bots.first(where: {
+                $0.machineName == activeMachine.name || $0.machineName == activeMachine.id
+            })
+            ?? snapshot.bots.first(where: \.isOwnedAgent)
+            ?? snapshot.bots[0]
+        return .quickLaunch(primary)
+    }
+
     public func beginQuickLaunch(for bot: BotRosterItem) {
+        quickLaunchGeneration &+= 1
         launchingBot = bot
         quickPromptText = ""
         selectedModelID = nil
         quickLaunchState = .idle
     }
 
+    public func cancelQuickLaunch() {
+        if quickLaunchState == .launching {
+            quickLaunchGeneration &+= 1
+            quickLaunchState = .idle
+        }
+    }
+
     public func submitQuickLaunch(using client: any GoatCoreClientProtocol) async -> ThreadSummary? {
-        guard let bot = launchingBot else { return nil }
+        guard quickLaunchState != .launching, let bot = launchingBot else { return nil }
         let trimmed = quickPromptText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             quickLaunchState = .failed("Enter a prompt to launch \(bot.name).")
             return nil
         }
+        quickLaunchGeneration &+= 1
+        let gen = quickLaunchGeneration
         quickLaunchState = .launching
         do {
             let thread = try await client.launchBotPrompt(
@@ -57,11 +85,13 @@ public final class BotsViewModel {
                 prompt: trimmed,
                 modelID: selectedModelID
             )
+            guard gen == quickLaunchGeneration else { return nil }
             quickLaunchState = .launched(thread)
             launchingBot = nil
             quickPromptText = ""
             return thread
         } catch {
+            guard gen == quickLaunchGeneration else { return nil }
             quickLaunchState = .failed(error.localizedDescription)
             return nil
         }

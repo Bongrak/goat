@@ -22,13 +22,10 @@ public struct BotRosterRowCard: View {
                 HStack(alignment: .top, spacing: 12) {
                     ZStack(alignment: .topTrailing) {
                         GoatBotGlyphView(
-                            size: 36,
+                            size: 40,
                             inkColor: palette.icon.color,
                             eyeColor: palette.card.color
                         )
-                        .padding(6)
-                        .background(palette.groupedCard.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                         if bot.needsYou {
                             Circle()
@@ -44,15 +41,18 @@ public struct BotRosterRowCard: View {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(bot.name)
-                                .font(GoatTokens.Typography.rowTitle)
+                                .font(.system(size: 16, weight: bot.unreadCount > 0 ? .semibold : .medium))
                                 .foregroundStyle(palette.foreground.color)
                                 .lineLimit(1)
-                            Circle()
-                                .fill(activityColor)
-                                .frame(width: 7, height: 7)
-                            Text(activityLabel)
-                                .font(GoatTokens.Typography.badge)
-                                .foregroundStyle(activityColor)
+                            if let activity = BotActivityPresentation.presentation(for: bot.activityState) {
+                                let tint = activityColor(for: activity.tone)
+                                Circle()
+                                    .fill(tint)
+                                    .frame(width: 7, height: 7)
+                                Text(activity.label)
+                                    .font(GoatTokens.Typography.badge)
+                                    .foregroundStyle(tint)
+                            }
                         }
                         Text(bot.roleSummary)
                             .font(GoatTokens.Typography.caption)
@@ -91,22 +91,27 @@ public struct BotRosterRowCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(rowAccessibilityLabel)
+            .accessibilityHint(bot.activeThreadID != nil ? "Opens active thread" : "Starts a quick prompt")
 
             if let schedule = bot.scheduleSummary {
                 HStack(spacing: 8) {
                     Image(systemName: schedule.isEnabled ? "clock" : "pause.circle")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(schedule.isEnabled ? palette.iconMuted.color : palette.warning.color)
+                        .foregroundStyle(palette.iconMuted.color)
+                        .accessibilityHidden(true)
                     Text("\(schedule.cadenceLabel) · \(schedule.nextRunLabel)")
                         .font(GoatTokens.Typography.caption)
                         .foregroundStyle(palette.foregroundMuted.color)
                         .goatTabularDigits()
                         .lineLimit(1)
                     Spacer()
-                    Text(schedule.lastOutcomeLabel)
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .lineLimit(1)
+                    if BotActivityPresentation.shouldDisplayScheduleOutcome(schedule.lastOutcomeLabel) {
+                        Text(schedule.lastOutcomeLabel)
+                            .font(GoatTokens.Typography.caption)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
@@ -115,9 +120,9 @@ public struct BotRosterRowCard: View {
             }
 
             HStack(spacing: 8) {
-                GoatSecondaryButton("Quick prompt", systemImage: "bolt.horizontal", action: onQuickPrompt)
+                GoatCardActionButton("Quick prompt", systemImage: "bolt.horizontal", action: onQuickPrompt)
                 if bot.activeThreadID != nil {
-                    GoatSecondaryButton("Open thread", systemImage: "arrow.up.right", action: onOpenThread)
+                    GoatCardActionButton("Open thread", systemImage: "arrow.up.right", action: onOpenThread)
                 }
                 Spacer()
             }
@@ -126,30 +131,28 @@ public struct BotRosterRowCard: View {
         .goatCardStyle(palette)
     }
 
-    private var activityColor: Color {
-        switch bot.activityState {
-        case .working:
-            return palette.statusOnline.color
-        case .needsAttention:
+    private func activityColor(for tone: BotActivityPresentation.Tone) -> Color {
+        switch tone {
+        case .neutral:
+            return palette.foreground.color
+        case .attention:
             return palette.attention.color
-        case .idle:
-            return palette.iconMuted.color
-        case .offline:
+        case .danger:
             return palette.danger.color
         }
     }
 
-    private var activityLabel: String {
-        switch bot.activityState {
-        case .working:
-            return "Working"
-        case .needsAttention:
-            return "Needs you"
-        case .idle:
-            return "Idle"
-        case .offline:
-            return "Offline"
+    private var rowAccessibilityLabel: String {
+        var parts = [bot.name]
+        if let activity = BotActivityPresentation.presentation(for: bot.activityState) {
+            parts.append(activity.label)
         }
+        parts.append(bot.machineName)
+        if bot.unreadCount > 0 {
+            parts.append("\(bot.unreadCount) unread")
+        }
+        parts.append(bot.roleSummary)
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -197,12 +200,10 @@ public struct BotQuickPromptSheetView: View {
                         .font(GoatTokens.Typography.body)
                         .foregroundStyle(palette.foreground.color)
                         .padding(12)
+                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                         .background(palette.groupedCard.color)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
-                        )
+                        .accessibilityLabel("Task prompt for \(bot.name)")
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Quick starters")
@@ -228,6 +229,7 @@ public struct BotQuickPromptSheetView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
+                            .accessibilityHint("Fills prompt text")
                         }
                     }
 

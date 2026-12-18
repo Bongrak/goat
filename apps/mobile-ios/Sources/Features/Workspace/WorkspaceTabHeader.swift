@@ -116,7 +116,9 @@ public struct WorkspaceMachinePill: View {
         }
         .buttonStyle(.plain)
         .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+        .contentShape(Rectangle())
         .accessibilityLabel(machine.map { "Active machine \($0.name), \($0.routeKind.rawValue)" } ?? "Pair a machine")
+        .accessibilityHint("Opens host switcher")
     }
 
     private var statusColor: Color {
