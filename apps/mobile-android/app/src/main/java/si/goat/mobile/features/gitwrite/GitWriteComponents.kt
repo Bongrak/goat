@@ -292,7 +292,7 @@ private fun BranchesSheetSection(
         Text("Create branch", style = MaterialTheme.typography.titleMedium, color = colors.foreground)
         GitOutlinedInput(picker.newBranchName, { v -> onUpdatePicker { it.copy(newBranchName = v) } }, "Branch name (e.g. feat/my-change)", monospace = true)
         GitOutlinedInput(picker.newBranchBaseRef, { v -> onUpdatePicker { it.copy(newBranchBaseRef = v) } }, "Base ref (optional)", monospace = true)
-        GitSwitchRow("Checkout after creating", picker.checkoutNewBranch) { c -> onUpdatePicker { it.copy(checkoutNewBranch = c) } }
+        GitSwitchRow("Checkout after creating", picker.checkoutNewBranch, onCheckedChange = { c -> onUpdatePicker { it.copy(checkoutNewBranch = c) } })
         GitPrimaryActionButton("Create branch", Icons.Rounded.Add, enabled = picker.newBranchName.trim().isNotEmpty() && !isBusy, onClick = onCreateBranch, modifier = Modifier.fillMaxWidth())
     }
 }
