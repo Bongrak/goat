@@ -188,7 +188,7 @@
     <string name="diff_binary_badge">二进制</string>
     <string name="diff_unified">统一视图</string>
     <string name="diff_split">分栏视图</string>
-    <string name="diff_files_changed_count">已更改 %1$d 个文件</string>
+    <string name="diff_files_changed_count">已更改文件：%1$d</string>
 
     <!-- Files Browser -->
     <string name="files_title">文件</string>

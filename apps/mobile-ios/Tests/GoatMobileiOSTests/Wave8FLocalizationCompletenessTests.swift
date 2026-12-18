@@ -304,10 +304,18 @@ final class Wave8FLocalizationCompletenessTests: XCTestCase {
 
         // Fallback-safe typed and raw lookups never return empty or raw key when bundle lacks table.
         XCTAssertEqual(GoatL10n.string(.tabBots, bundle: .main), "Bots")
+        XCTAssertEqual(GoatL10n.string(.tabBots, bundle: .main, fallback: "   "), "Bots")
+        XCTAssertEqual(GoatL10n.string(.tabBots, bundle: .main, fallback: ""), "Bots")
+        XCTAssertEqual(GoatL10n.string(.tabBots, bundle: .main, fallback: "tab_bots"), "Bots")
+        XCTAssertEqual(GoatL10n.string(.tabBots, bundle: .main, fallback: "Custom Bots"), "Custom Bots")
         XCTAssertEqual(GoatL10n.string(.actionOpenAccount, bundle: .main), "Account and connections")
         XCTAssertEqual(
             GoatL10n.string(forKey: "nonexistent_wave8f_probe_key", defaultValue: "Safe fallback", bundle: .main),
             "Safe fallback"
+        )
+        XCTAssertEqual(
+            GoatL10n.string(forKey: "nonexistent_wave8f_probe_key", defaultValue: "   ", bundle: .main),
+            "nonexistent_wave8f_probe_key"
         )
         XCTAssertEqual(
             GoatL10n.format(.threadsOnHost, locale: Locale(identifier: "en_US"), bundle: .main, "Mac Studio"),
@@ -351,5 +359,92 @@ final class Wave8FLocalizationCompletenessTests: XCTestCase {
             GoatL10n.format(.threadsOnHost, locale: Locale(identifier: "ko_KR"), bundle: bundle, "Mac Studio"),
             "Mac Studio의 스레드"
         )
+    }
+
+    func testCrossPlatformKeyAndFormatSignatureParityWithAndroidCatalog() throws {
+        let androidStringsURL = Self.xcstringsURL()
+            .deletingLastPathComponent() // Resources
+            .deletingLastPathComponent() // mobile-ios
+            .deletingLastPathComponent() // apps
+            .appendingPathComponent("mobile-android/app/src/main/res/values/strings.xml")
+
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: androidStringsURL.path),
+            "Expected sibling Android values/strings.xml at \(androidStringsURL.path)"
+        )
+
+        final class AndroidStringsXMLCollector: NSObject, XMLParserDelegate {
+            var entries: [String: String] = [:]
+            private var currentKey: String?
+            private var currentText = ""
+
+            func parser(
+                _ parser: XMLParser,
+                didStartElement elementName: String,
+                namespaceURI: String?,
+                qualifiedName qName: String?,
+                attributes attributeDict: [String: String] = [:]
+            ) {
+                if elementName == "string", let name = attributeDict["name"] {
+                    currentKey = name
+                    currentText = ""
+                }
+            }
+
+            func parser(_ parser: XMLParser, foundCharacters string: String) {
+                if currentKey != nil {
+                    currentText.append(string)
+                }
+            }
+
+            func parser(
+                _ parser: XMLParser,
+                didEndElement elementName: String,
+                namespaceURI: String?,
+                qualifiedName qName: String?
+            ) {
+                if elementName == "string", let key = currentKey {
+                    entries[key] = currentText
+                    currentKey = nil
+                    currentText = ""
+                }
+            }
+        }
+
+        let xmlData = try Data(contentsOf: androidStringsURL)
+        let collector = AndroidStringsXMLCollector()
+        let parser = XMLParser(data: xmlData)
+        parser.delegate = collector
+        XCTAssertTrue(parser.parse(), "Failed to parse Android values/strings.xml")
+
+        let catalog = try loadCatalog()
+        XCTAssertEqual(
+            Set(catalog.strings.keys),
+            Set(collector.entries.keys),
+            "iOS Localizable.xcstrings and Android values/strings.xml must have identical key sets"
+        )
+
+        let androidSpecRegex = try NSRegularExpression(pattern: #"%(\d+)\$([sd])"#)
+        for (key, entry) in catalog.strings.sorted(by: { $0.key < $1.key }) {
+            let iosEn = try XCTUnwrap(entry.localizations?["en"]?.stringUnit?.value)
+            let androidEn = try XCTUnwrap(collector.entries[key])
+
+            let iosSpecs = parseFormatSpecifiers(in: iosEn).specifiers.map { spec -> String in
+                spec.hasSuffix("@") ? "s" : "d"
+            }.sorted()
+
+            let cleanedAndroid = androidEn.replacingOccurrences(of: "%%", with: "")
+            let range = NSRange(cleanedAndroid.startIndex..<cleanedAndroid.endIndex, in: cleanedAndroid)
+            let androidSpecs = androidSpecRegex.matches(in: cleanedAndroid, range: range).compactMap { match -> String? in
+                guard let kindRange = Range(match.range(at: 2), in: cleanedAndroid) else { return nil }
+                return String(cleanedAndroid[kindRange])
+            }.sorted()
+
+            XCTAssertEqual(
+                iosSpecs,
+                androidSpecs,
+                "Cross-platform format signature mismatch for '\(key)': iOS=\(iosSpecs) Android=\(androidSpecs)"
+            )
+        }
     }
 }

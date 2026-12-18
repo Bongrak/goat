@@ -188,7 +188,7 @@
     <string name="diff_binary_badge">バイナリ</string>
     <string name="diff_unified">統合</string>
     <string name="diff_split">分割</string>
-    <string name="diff_files_changed_count">%1$d 件のファイルを変更</string>
+    <string name="diff_files_changed_count">変更されたファイル: %1$d</string>
 
     <!-- Files Browser -->
     <string name="files_title">ファイル</string>

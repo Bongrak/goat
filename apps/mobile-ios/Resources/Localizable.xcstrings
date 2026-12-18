@@ -4502,49 +4502,49 @@
       }
     },
     "diff_files_changed_count" : {
-      "comment" : "Summary: N files changed",
+      "comment" : "Summary: count-neutral files changed",
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld Dateien geändert"
+            "value" : "Geänderte Dateien: %lld"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld files changed"
+            "value" : "Files changed: %lld"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld archivos modificados"
+            "value" : "Archivos modificados: %lld"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld fichiers modifiés"
+            "value" : "Fichiers modifiés : %lld"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld 件のファイルを変更"
+            "value" : "変更されたファイル: %lld"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "변경된 파일 %lld개"
+            "value" : "변경된 파일: %lld"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld arquivos alterados"
+            "value" : "Arquivos alterados: %lld"
           }
         },
         "ru" : {
@@ -4556,7 +4556,7 @@
         "zh" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已更改 %lld 个文件"
+            "value" : "已更改文件：%lld"
           }
         }
       }

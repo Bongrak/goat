@@ -587,7 +587,7 @@ public enum GoatL10nKey: String, CaseIterable, Sendable, Hashable {
         case .diffBinaryBadge: return "Binary"
         case .diffUnified: return "Unified"
         case .diffSplit: return "Split"
-        case .diffFilesChangedCount: return "%lld files changed"
+        case .diffFilesChangedCount: return "Files changed: %lld"
         case .filesTitle: return "Files"
         case .filesRefresh: return "Refresh files"
         case .filesSearchPlaceholder: return "Search files"
@@ -745,13 +745,24 @@ public enum GoatL10n {
 
     /// Fallback-safe lookup for a strongly-typed `GoatL10nKey`.
     /// Never returns an empty string, internal sentinel, or raw key when a fallback is available.
+    /// Rejects blank/whitespace or raw-key custom `fallback` overrides in favor of `key.defaultValue`.
     public static func string(
         _ key: GoatL10nKey,
         bundle: Bundle = .main,
         tableName: String? = nil,
         fallback: String? = nil
     ) -> String {
-        let effectiveFallback = fallback ?? key.defaultValue
+        let effectiveFallback: String
+        if let fallback {
+            let trimmedFallback = fallback.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedFallback.isEmpty && trimmedFallback != key.rawValue {
+                effectiveFallback = fallback
+            } else {
+                effectiveFallback = key.defaultValue
+            }
+        } else {
+            effectiveFallback = key.defaultValue
+        }
         return string(
             forKey: key.rawValue,
             defaultValue: effectiveFallback,
@@ -770,7 +781,8 @@ public enum GoatL10n {
         let resolved = bundle.localizedString(forKey: key, value: missingKeySentinel, table: tableName)
         let trimmed = resolved.trimmingCharacters(in: .whitespacesAndNewlines)
         if resolved == missingKeySentinel || trimmed.isEmpty || (resolved == key && key != defaultValue) {
-            return defaultValue.isEmpty ? key : defaultValue
+            let trimmedDefault = defaultValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmedDefault.isEmpty ? key : defaultValue
         }
         return resolved
     }

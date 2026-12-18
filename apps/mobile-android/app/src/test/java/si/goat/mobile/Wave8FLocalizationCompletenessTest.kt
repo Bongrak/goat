@@ -308,4 +308,191 @@ class Wave8FLocalizationCompletenessTest {
             )
         }
     }
+
+    @Test
+    fun crossPlatformKeyAndFormatSignatureParityWithIosXcstrings() {
+        val resDir = resolveResDir()
+        val androidDefault = parseStringsXml(resDir, "values")
+        val iosCatalogFile = resDir.canonicalFile
+            .parentFile // main
+            .parentFile // src
+            .parentFile // app
+            .parentFile // mobile-android
+            .parentFile // apps
+            .resolve("mobile-ios/Resources/Localizable.xcstrings")
+        assertTrue(
+            "Expected sibling iOS Localizable.xcstrings at ${iosCatalogFile.path}",
+            iosCatalogFile.isFile,
+        )
+
+        val root = MinimalJsonParser(iosCatalogFile.readText(Charsets.UTF_8)).parseObject()
+        @Suppress("UNCHECKED_CAST")
+        val stringsObj = root["strings"] as Map<String, Any?>
+        assertEquals(
+            "Android values/strings.xml and iOS Localizable.xcstrings must have identical key sets",
+            androidDefault.entries.keys,
+            stringsObj.keys,
+        )
+
+        val iosSpecRegex = Regex("%(?:\\d+\\\$)?(@|lld)")
+        for ((key, androidEn) in androidDefault.entries) {
+            @Suppress("UNCHECKED_CAST")
+            val entry = stringsObj[key] as Map<String, Any?>
+            @Suppress("UNCHECKED_CAST")
+            val localizations = entry["localizations"] as Map<String, Any?>
+            @Suppress("UNCHECKED_CAST")
+            val enLoc = localizations["en"] as Map<String, Any?>
+            @Suppress("UNCHECKED_CAST")
+            val stringUnit = enLoc["stringUnit"] as Map<String, Any?>
+            val iosEn = stringUnit["value"] as String
+
+            val androidTypes = parseAndroidFormatSpecifiers(androidEn).specifiers
+                .map { if (it.endsWith("\$s")) "s" else "d" }
+                .sorted()
+            val iosTypes = iosSpecRegex.findAll(iosEn.replace("%%", ""))
+                .map { if (it.groupValues[1] == "@") "s" else "d" }
+                .toList()
+                .sorted()
+
+            assertEquals(
+                "Cross-platform format signature mismatch for '$key': Android=$androidTypes iOS=$iosTypes",
+                androidTypes,
+                iosTypes,
+            )
+        }
+    }
+
+    /// Dependency-free strict JSON parser so JVM unit tests never touch Android's stubbed org.json.
+    private class MinimalJsonParser(private val src: String) {
+        private var pos = 0
+
+        fun parseObject(): Map<String, Any?> {
+            skipWhitespace()
+            val result = readObject()
+            skipWhitespace()
+            check(pos == src.length) { "Unexpected trailing JSON token at index $pos" }
+            return result
+        }
+
+        private fun readValue(): Any? {
+            skipWhitespace()
+            check(pos < src.length) { "Unexpected end of JSON input" }
+            return when (src[pos]) {
+                '{' -> readObject()
+                '[' -> readArray()
+                '"' -> readString()
+                't' -> { expectLiteral("true"); true }
+                'f' -> { expectLiteral("false"); false }
+                'n' -> { expectLiteral("null"); null }
+                else -> readNumber()
+            }
+        }
+
+        private fun readObject(): Map<String, Any?> {
+            expectChar('{')
+            val map = LinkedHashMap<String, Any?>()
+            skipWhitespace()
+            if (pos < src.length && src[pos] == '}') {
+                pos += 1
+                return map
+            }
+            while (true) {
+                skipWhitespace()
+                val key = readString()
+                skipWhitespace()
+                expectChar(':')
+                map[key] = readValue()
+                skipWhitespace()
+                check(pos < src.length) { "Unterminated JSON object" }
+                when (src[pos]) {
+                    ',' -> pos += 1
+                    '}' -> {
+                        pos += 1
+                        return map
+                    }
+                    else -> error("Expected ',' or '}' at index $pos")
+                }
+            }
+        }
+
+        private fun readArray(): List<Any?> {
+            expectChar('[')
+            val list = mutableListOf<Any?>()
+            skipWhitespace()
+            if (pos < src.length && src[pos] == ']') {
+                pos += 1
+                return list
+            }
+            while (true) {
+                list.add(readValue())
+                skipWhitespace()
+                check(pos < src.length) { "Unterminated JSON array" }
+                when (src[pos]) {
+                    ',' -> pos += 1
+                    ']' -> {
+                        pos += 1
+                        return list
+                    }
+                    else -> error("Expected ',' or ']' at index $pos")
+                }
+            }
+        }
+
+        private fun readString(): String {
+            expectChar('"')
+            val sb = StringBuilder()
+            while (pos < src.length) {
+                val ch = src[pos++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> {
+                        check(pos < src.length) { "Unterminated escape in JSON string" }
+                        when (val esc = src[pos++]) {
+                            '"', '\\', '/' -> sb.append(esc)
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                val hex = src.substring(pos, pos + 4)
+                                sb.append(hex.toInt(16).toChar())
+                                pos += 4
+                            }
+                            else -> error("Invalid JSON escape \\$esc")
+                        }
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            error("Unterminated JSON string")
+        }
+
+        private fun readNumber(): Number {
+            val start = pos
+            while (pos < src.length && src[pos] in "-0123456789.eE+") {
+                pos += 1
+            }
+            val token = src.substring(start, pos)
+            return token.toLongOrNull() ?: token.toDouble()
+        }
+
+        private fun expectChar(expected: Char) {
+            check(pos < src.length && src[pos] == expected) {
+                "Expected '$expected' at index $pos"
+            }
+            pos += 1
+        }
+
+        private fun expectLiteral(literal: String) {
+            check(src.startsWith(literal, pos)) { "Expected '$literal' at index $pos" }
+            pos += literal.length
+        }
+
+        private fun skipWhitespace() {
+            while (pos < src.length && src[pos].isWhitespace()) {
+                pos += 1
+            }
+        }
+    }
 }

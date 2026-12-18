@@ -188,7 +188,7 @@
     <string name="diff_binary_badge">Binär</string>
     <string name="diff_unified">Zusammengeführt</string>
     <string name="diff_split">Geteilt</string>
-    <string name="diff_files_changed_count">%1$d Dateien geändert</string>
+    <string name="diff_files_changed_count">Geänderte Dateien: %1$d</string>
 
     <!-- Files Browser -->
     <string name="files_title">Dateien</string>

@@ -188,7 +188,7 @@
     <string name="diff_binary_badge">바이너리</string>
     <string name="diff_unified">통합 보기</string>
     <string name="diff_split">분할 보기</string>
-    <string name="diff_files_changed_count">변경된 파일 %1$d개</string>
+    <string name="diff_files_changed_count">변경된 파일: %1$d</string>
 
     <!-- Files Browser -->
     <string name="files_title">파일</string>
