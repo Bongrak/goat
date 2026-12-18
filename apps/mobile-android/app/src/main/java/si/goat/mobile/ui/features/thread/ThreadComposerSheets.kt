@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -75,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -279,10 +281,15 @@ internal data class ModelPickerState(
             return if (!speed && ComposerModeSemantics.isSilentMode(mode, model)) null else mode
         }
 
-        /** Rail step under a horizontal position: drag and tap share this mapping. */
-        fun effortIndexAt(x: Float, width: Float, count: Int): Int {
+        /**
+         * Rail step under a horizontal pointer position: tap, drag start and drag share this mapping.
+         * In right-to-left layouts the rail is mirrored (first step at the right), so [x] is measured
+         * from the right edge.
+         */
+        fun effortIndexAt(x: Float, width: Float, count: Int, rtl: Boolean = false): Int {
             if (count <= 0 || width <= 0f) return -1
-            return ((x / width) * count).toInt().coerceIn(0, count - 1)
+            val fromStart = if (rtl) width - x else x
+            return ((fromStart / width) * count).toInt().coerceIn(0, count - 1)
         }
 
         /** Rail step for an accessibility progress value (TalkBack adjust, setProgress). */
@@ -489,6 +496,7 @@ private fun EffortRail(
 ) {
     val colors = GoatTheme.colors
     val haptics = LocalHapticFeedback.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val railShape = RoundedCornerShape(24.dp)
     val selectedIndex = steps.indexOf(selected)
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
@@ -530,19 +538,19 @@ private fun EffortRail(
             .height(GoatTokens.MinTouchTarget)
             .background(colors.groupedCard, railShape)
             .then(railSemantics)
-            .pointerInput(steps) {
+            .pointerInput(steps, rtl) {
                 detectTapGestures { offset ->
-                    pick(ModelPickerState.effortIndexAt(offset.x, size.width.toFloat(), steps.size))
+                    pick(ModelPickerState.effortIndexAt(offset.x, size.width.toFloat(), steps.size, rtl))
                 }
             }
-            .pointerInput(steps) {
+            .pointerInput(steps, rtl) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
-                        pick(ModelPickerState.effortIndexAt(offset.x, size.width.toFloat(), steps.size))
+                        pick(ModelPickerState.effortIndexAt(offset.x, size.width.toFloat(), steps.size, rtl))
                     },
                 ) { change, _ ->
                     change.consume()
-                    pick(ModelPickerState.effortIndexAt(change.position.x, size.width.toFloat(), steps.size))
+                    pick(ModelPickerState.effortIndexAt(change.position.x, size.width.toFloat(), steps.size, rtl))
                 }
             },
     ) {

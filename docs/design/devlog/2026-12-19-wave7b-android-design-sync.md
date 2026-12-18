@@ -102,15 +102,19 @@ in parallel dex merging. No project file was changed for either.
     and `0xFF181818` hits).
   - `OptionAModelPickerTest` against the base composer files: does not compile (`ModelPickerState`,
     `ModelPickerStage`, `composerChipIndicators` are unresolved).
-- Green on the review-fix commit: `./gradlew :app:testDebugUnitTest :app:assembleDebug
-  :app:assembleRelease` runs 120 tests in each of the preview, dev and production flavors (360 in total) with 0
-  failures and builds all six APKs. Production release needs an explicit version code, so the release build used a
+- Green on the final head: `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` runs 121
+  tests in each of the preview, dev and production flavors (363 in total) with 0 failures and builds all six APKs. Production release needs an explicit version code, so the release build used a
   local `-PgoatMobileVersionCode=2099999999`. Release APKs are unsigned.
 - Independent review round 1 (Codex `gpt-6.3-astra`, high, read-only): FAIL with 0 P0 and 2 P1. The selected model
   fill was 1.28:1 (light) and 1.29:1 (dark) against the card, and the effort rail was tap-only per-step radio
   buttons. Both are fixed above, along with three P2s (failed commit stranding the sheet, Persistent reachability,
   Stage 1 overflow) and one P3 (aliased forbidden icon imports now fail the guard). The new tests do not compile
   against the round 1 code (`modelRowColors`, `effortIndexAt`, two-argument `chooseEffort` are missing).
+- Independent review round 2 (same reviewer, continued): both round 1 P1s resolved. One new P1: the slider mapped
+  pointer X left to right while Compose mirrors the rail in right-to-left layouts, so RTL taps and drags picked the
+  opposite step. Fixed by measuring X from the right edge in RTL (`effortIndexAt(..., rtl)`, keyed on
+  `LocalLayoutDirection`), with a mirrored-coordinate regression test that does not compile against the round 2
+  code. The repository allows at most two review rounds, so this fix has no third round.
 - Not done from the review, recorded for a follow-up: RN's Stage 2 provider dock, scrolling to the active model and
   pinned effort controls, and descriptor-driven speed and favorites. They need catalog fields that `core/` does not
   expose yet.

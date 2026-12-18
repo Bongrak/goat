@@ -226,6 +226,28 @@ class OptionAModelPickerTest {
     }
 
     @Test
+    fun effortRailMirrorsPointerMappingInRightToLeftLayouts() {
+        val width = 300f
+        // RTL draws the first step at the right edge, so the rightmost touch is the first step.
+        assertEquals(0, ModelPickerState.effortIndexAt(295f, width, 3, rtl = true))
+        assertEquals(1, ModelPickerState.effortIndexAt(150f, width, 3, rtl = true))
+        assertEquals(2, ModelPickerState.effortIndexAt(5f, width, 3, rtl = true))
+        assertEquals(2, ModelPickerState.effortIndexAt(-20f, width, 3, rtl = true))
+        assertEquals(0, ModelPickerState.effortIndexAt(340f, width, 3, rtl = true))
+        // A right-to-left drag in RTL crosses the stops in the same order as a left-to-right drag in LTR.
+        val visited = listOf(295f, 240f, 180f, 120f, 60f, 5f)
+            .map { ModelPickerState.effortIndexAt(it, width, 3, rtl = true) }
+            .fold(mutableListOf<Int>()) { acc, index -> if (acc.lastOrNull() != index) acc += index; acc }
+        assertEquals(listOf(0, 1, 2), visited)
+        listOf(5f, 150f, 295f).forEach { x ->
+            assertEquals(
+                ModelPickerState.effortIndexAt(width - x, width, 3),
+                ModelPickerState.effortIndexAt(x, width, 3, rtl = true),
+            )
+        }
+    }
+
+    @Test
     fun effortRailAccessibilityAdjustmentClampsToSteps() {
         assertEquals(1, ModelPickerState.effortIndexForProgress(1.4f, 3))
         assertEquals(2, ModelPickerState.effortIndexForProgress(1.6f, 3))
@@ -278,6 +300,7 @@ class OptionAModelPickerTest {
         val sheets = source("ThreadComposerSheets.kt")
         val rail = functionBody(sheets, "private fun EffortRail(")
         assertTrue("rail drags across stops", rail.contains("detectHorizontalDragGestures"))
+        assertTrue("rail maps pointers with the layout direction", rail.contains("LocalLayoutDirection.current") && Regex("""effortIndexAt\([^\n]*, rtl\)""").findAll(rail).count() == 3)
         assertTrue("rail is adjustable by TalkBack", rail.contains("setProgress") && rail.contains("progressBarRangeInfo"))
         assertFalse("rail is one slider, not per-step radio buttons", rail.contains("Role.RadioButton"))
         val sheet = functionBody(sheets, "internal fun ComposerModelPickerSheet(")
