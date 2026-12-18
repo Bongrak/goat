@@ -17,7 +17,6 @@ public struct DevicePreviewScreenView: View {
         self.onClose = onClose
     }
 
-    public static let barRadius = GoatTokens.Radius.floatingDock
     public static let barInset: CGFloat = 4
 
     public var body: some View {
@@ -138,7 +137,7 @@ public struct DevicePreviewScreenView: View {
                 barButton("chevron.down", label: "Show device controls", isEnabled: true) { viewModel.showControls() }
             }
             .padding(Self.barInset)
-            .modifier(DevicePreviewFloatingBarStyle(radius: Self.barRadius))
+            .modifier(DevicePreviewFloatingBarStyle())
             .padding(.top, 12)
             .transition(.opacity)
         }
@@ -157,7 +156,7 @@ public struct DevicePreviewScreenView: View {
             optionsMenu
         }
         .padding(Self.barInset)
-        .modifier(DevicePreviewFloatingBarStyle(radius: Self.barRadius))
+        .modifier(DevicePreviewFloatingBarStyle())
     }
 
     /// 44 pt round control. Disabled keeps its place and draws in iconMuted (>= 3:1 on the bar in both palettes).
@@ -230,28 +229,46 @@ public struct DevicePreviewScreenView: View {
                 .background(palette.groupedCard.color, in: Circle())
                 .contentShape(Circle())
         }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .accessibilityLabel("Device options")
     }
 }
 
-/// The one raised surface of the screen: opaque card fill, hairline rim, soft shadow (RN GlassSurface; DESIGN.md
-/// keeps overlays opaque by default).
+/// The one floating surface of the screen, like RN GlassSurface (DevicePreviewRouteScreen.tsx): native Liquid Glass
+/// on iOS 26 and later; elsewhere (older iOS, macOS SwiftPM) frosted material with a 0.5 pt specular rim and the
+/// RN floating shadow (radius 16, y 8), so it never reads as a flat opaque slab.
 struct DevicePreviewFloatingBarStyle: ViewModifier {
-    @Environment(\.goatPalette) private var palette
-    let radius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
 
-    init(radius: CGFloat) {
-        self.radius = radius
-    }
+    init() {}
 
     func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer {
+                content.glassEffect(.regular.interactive(), in: Capsule())
+            }
+        } else {
+            frosted(content)
+        }
+        #else
+        frosted(content)
+        #endif
+    }
+
+    private func frosted(_ content: Content) -> some View {
         content
-            .background(palette.card.color, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .background(.ultraThinMaterial, in: Capsule())
             .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
+                Capsule()
+                    .strokeBorder(
+                        Color.white.opacity(colorScheme == .dark ? 0.16 : 0.55),
+                        lineWidth: GoatTokens.Layout.hairlineWidth
+                    )
             )
-            .shadow(color: Color.black.opacity(0.12), radius: 16, x: 0, y: 6)
+            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.12), radius: 16, x: 0, y: 8)
     }
 }
 

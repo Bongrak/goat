@@ -5,6 +5,10 @@ import SwiftUI
 import XCTest
 @testable import GoatMobileiOSCore
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 // MARK: - Test doubles (no fixed sleeps, no wall clock)
 
 /// Bootstrap timer the test fires by hand.
@@ -616,8 +620,10 @@ final class Wave11BDevicePreviewViewModelTests: XCTestCase {
 
 // MARK: - Opt-in snapshot evidence
 
-/// Writes 2x PNGs of the screen with ImageRenderer when GOAT_SNAPSHOT_DIR is set (TEST_RUNNER_GOAT_SNAPSHOT_DIR on
-/// an iOS Simulator run). Without it the case skips and nothing is written.
+/// Writes 2x PNGs of the screen when GOAT_SNAPSHOT_DIR is set (TEST_RUNNER_GOAT_SNAPSHOT_DIR on an iOS Simulator
+/// run). macOS renders with ImageRenderer; iOS renders through UIHostingController and CALayer like
+/// ComposerPickerSnapshotTests, because iOS ImageRenderer draws UIKit-backed views such as Menu as placeholders.
+/// Without the variable the case skips and nothing is written.
 @MainActor
 final class Wave11BDevicePreviewSnapshotTests: XCTestCase {
     private func outputDirectory() throws -> URL {
@@ -686,19 +692,46 @@ final class Wave11BDevicePreviewSnapshotTests: XCTestCase {
                     .environment(\.goatPalette, palette)
                     .environment(\.colorScheme, scheme)
                     .frame(width: size.width, height: size.height)
-                let renderer = ImageRenderer(content: view)
-                renderer.scale = 2
-                renderer.proposedSize = ProposedViewSize(size)
-                let image = try XCTUnwrap(renderer.cgImage, "ImageRenderer produced no image for \(name)")
-                XCTAssertEqual(image.width, Int(size.width) * 2)
                 let file = directory.appendingPathComponent("wave11b-device-preview-\(name)-\(theme)@2x.png")
-                let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(file as CFURL, "public.png" as CFString, 1, nil))
-                CGImageDestinationAddImage(destination, image, nil)
-                XCTAssertTrue(CGImageDestinationFinalize(destination))
+                try render(view, size: size, scheme: scheme, to: file)
                 written.append(file.lastPathComponent)
             }
         }
         for (_, _, model) in shots { model.stop() }
         XCTAssertEqual(written.count, 14)
+    }
+
+    private func render<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, to url: URL) throws {
+        #if canImport(UIKit)
+        let controller = UIHostingController(rootView: view)
+        controller.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+        controller.safeAreaRegions = []
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.overrideUserInterfaceStyle = controller.overrideUserInterfaceStyle
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.frame = window.bounds
+        controller.view.layoutIfNeeded()
+        // Let SwiftUI finish its first layout pass (GeometryReader sizes) before drawing.
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.4))
+        controller.view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            controller.view.layer.render(in: context.cgContext)
+        }
+        try XCTUnwrap(image.pngData()).write(to: url)
+        window.isHidden = true
+        #else
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        renderer.proposedSize = ProposedViewSize(size)
+        let image = try XCTUnwrap(renderer.cgImage, "ImageRenderer produced no image for \(url.lastPathComponent)")
+        XCTAssertEqual(image.width, Int(size.width) * 2)
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        #endif
     }
 }
