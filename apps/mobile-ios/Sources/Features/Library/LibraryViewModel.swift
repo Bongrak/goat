@@ -51,9 +51,11 @@ public final class LibraryViewModel {
     }
 
     public func filteredSections(from sections: [LibrarySectionSummary]) -> [LibrarySectionSummary] {
+        // Shipping RN LibraryTabScreen dropped legacy GOAT 1 Notes in favor of Files | Memory | Artifacts.
+        let rnActiveSections = sections.filter { $0.id.lowercased() != "notes" }
         let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return sections }
-        return sections.filter {
+        guard !trimmed.isEmpty else { return rnActiveSections }
+        return rnActiveSections.filter {
             $0.title.localizedCaseInsensitiveContains(trimmed)
                 || $0.subtitle.localizedCaseInsensitiveContains(trimmed)
         }

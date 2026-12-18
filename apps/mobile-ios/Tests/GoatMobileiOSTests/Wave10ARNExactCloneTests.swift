@@ -205,8 +205,10 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         botsVM.togglePin(botID: "bot-main", in: bots)
         XCTAssertEqual(botsVM.pinnedBots(from: bots).first?.id, "bot-main")
 
-        // Library search toggle & filtering + RN segments & path label
+        // Library search toggle & filtering + RN segments & path label (dropped GOAT 1 Notes excluded)
         let libraryVM = LibraryViewModel()
+        let unfilteredLibrary = libraryVM.filteredSections(from: PreviewGoatCoreFixtures.sampleLibrarySections)
+        XCTAssertFalse(unfilteredLibrary.contains(where: { $0.id == "notes" }), "Shipping RN Library dropped legacy GOAT 1 Notes row")
         XCTAssertFalse(libraryVM.isSearchPresented)
         libraryVM.toggleSearch()
         XCTAssertTrue(libraryVM.isSearchPresented)

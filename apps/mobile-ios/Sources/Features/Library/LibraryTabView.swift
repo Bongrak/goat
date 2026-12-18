@@ -313,12 +313,13 @@ public struct LibraryTabView: View {
         surfaces: [DeveloperSurfaceRow],
         filteredMachines: [MachineSummary]
     ) -> some View {
-        // Group 1: Workspace library (RN inset-grouped ListSection, cornerRadius: 24)
-        if !filteredSections.isEmpty {
+        // Group 1: Workspace library (RN inset-grouped ListSection, cornerRadius: 24; omits Artifacts which lives in its own segment)
+        let filesSections = filteredSections.filter { $0.id != "artifacts" }
+        if !filesSections.isEmpty {
             RNInsetListSection(title: "Workspace library") {
-                ForEach(Array(filteredSections.enumerated()), id: \.element.id) { index, section in
+                ForEach(Array(filesSections.enumerated()), id: \.element.id) { index, section in
                     libraryRow(section)
-                    if index < filteredSections.count - 1 {
+                    if index < filesSections.count - 1 {
                         insetDivider(leadingInset: 50)
                     }
                 }
@@ -403,7 +404,7 @@ public struct LibraryTabView: View {
 
     @ViewBuilder
     private func memorySegmentContent(filteredSections: [LibrarySectionSummary]) -> some View {
-        let memorySections = filteredSections.filter { $0.id == "notes" || $0.id == "archive" }
+        let memorySections = filteredSections.filter { $0.id == "archive" }
         if !memorySections.isEmpty {
             RNInsetListSection(title: "Workspace library") {
                 ForEach(Array(memorySections.enumerated()), id: \.element.id) { index, section in
