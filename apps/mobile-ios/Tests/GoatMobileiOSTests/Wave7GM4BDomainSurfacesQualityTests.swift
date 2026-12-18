@@ -163,7 +163,7 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
         if case .keyPress(_, let down) = action, !down {
             if offlineNextKeyUp {
                 offlineNextKeyUp = false
-                throw LiveViewDomainError.offline("Transient disconnect before key-up")
+                throw LiveViewDomainError.offline(reason: "Transient disconnect before key-up")
             }
             if cancelKeyUpBeforeAcceptRemaining > 0 {
                 cancelKeyUpBeforeAcceptRemaining -= 1
