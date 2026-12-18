@@ -84,7 +84,7 @@ public struct DevicePreviewStreamViewport: View {
                 VStack(spacing: 16) {
                     ProgressView().tint(palette.icon.color)
                     Text("Connecting to device…")
-                        .font(GoatTokens.Typography.caption)
+                        .font(.footnote)
                         .foregroundStyle(palette.foregroundMuted.color)
                 }
                 .accessibilityElement(children: .combine)
@@ -94,7 +94,7 @@ public struct DevicePreviewStreamViewport: View {
                 palette.sheet.color
                 VStack(spacing: 16) {
                     Text(message)
-                        .font(GoatTokens.Typography.caption)
+                        .font(.footnote)
                         .foregroundStyle(palette.foregroundMuted.color)
                         .multilineTextAlignment(.center)
                         .textSelection(.enabled)
@@ -115,7 +115,7 @@ public struct DevicePreviewStreamViewport: View {
                 if image != nil, let stalledMessage {
                     HStack(spacing: 8) {
                         Text(stalledMessage)
-                            .font(GoatTokens.Typography.caption)
+                            .font(.footnote)
                             .foregroundStyle(palette.foregroundMuted.color)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         GoatSecondaryButton("Retry", action: onRetryStalled)
@@ -127,7 +127,7 @@ public struct DevicePreviewStreamViewport: View {
                 }
                 if showsActionError {
                     Text(DevicePreviewViewModel.actionErrorMessage)
-                        .font(GoatTokens.Typography.caption)
+                        .font(.footnote)
                         .foregroundStyle(palette.foreground.color)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
