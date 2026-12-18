@@ -308,6 +308,10 @@ public enum GoatBotChatCopy {
     public static let resetSession = "Reset session"
     public static let resetBotMemory = "Reset bot memory"
     public static let takePhotoFailed = "Could not take photo"
+    /// RN showComposerCameraRefusal, no camera (threads/composerCameraRefusal.ts:31-34).
+    public static let cameraUnavailableTitle = "Camera unavailable"
+    public static let cameraUnavailableMessage =
+        "This device has no camera to take a photo with. Choose one from your Photo Library instead."
     public static let attachFailed = "Could not attach file"
     public static let resetSessionFailed = "Could not reset the bot session"
     public static let resetMemoryDone = "Bot memory reset. Active sessions will start fresh without prior memory."

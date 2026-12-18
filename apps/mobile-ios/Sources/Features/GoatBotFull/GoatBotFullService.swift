@@ -29,7 +29,8 @@ public protocol GoatBotFullServicing: Sendable {
 public actor PreviewGoatBotFullService: GoatBotFullServicing {
     private var chats: [String: GoatBotChatSnapshot] = [:]
     private var homes: [String: GoatBotHomeSnapshot] = [:]
-    private var continuations: [String: AsyncThrowingStream<GoatBotStreamEvent, any Error>.Continuation] = [:]
+    private var continuations: [String: (id: Int, continuation: AsyncThrowingStream<GoatBotStreamEvent, any Error>.Continuation)] = [:]
+    private var nextStreamID = 0
     private var nextChatNumber = 1
 
     public init() {}
@@ -51,7 +52,7 @@ public actor PreviewGoatBotFullService: GoatBotFullServicing {
     }
 
     private func emit(_ botID: String, _ chatID: String, _ event: GoatBotStreamEvent) {
-        continuations[Self.key(botID, chatID)]?.yield(event)
+        continuations[Self.key(botID, chatID)]?.continuation.yield(event)
     }
 
     public func listBots() async throws -> [GoatBotFullBot] { GoatBotFullFixtures.bots }
@@ -63,21 +64,25 @@ public actor PreviewGoatBotFullService: GoatBotFullServicing {
     public nonisolated func chatEvents(botID: String, chatID: String) -> AsyncThrowingStream<GoatBotStreamEvent, any Error> {
         let (stream, continuation) = AsyncThrowingStream<GoatBotStreamEvent, any Error>.makeStream()
         let key = Self.key(botID, chatID)
-        continuation.onTermination = { [weak self] _ in
-            guard let self else { return }
-            Task { await self.dropContinuation(key) }
-        }
         Task { await self.register(key, continuation) }
         return stream
     }
 
+    /// Replaces the chat's stream; a finished stream later drops only its own slot, never its replacement.
     private func register(_ key: String, _ continuation: AsyncThrowingStream<GoatBotStreamEvent, any Error>.Continuation) {
-        continuations[key]?.finish()
-        continuations[key] = continuation
+        nextStreamID += 1
+        let id = nextStreamID
+        continuation.onTermination = { [weak self] _ in
+            guard let self else { return }
+            Task { await self.dropContinuation(key, id: id) }
+        }
+        let previous = continuations[key]
+        continuations[key] = (id, continuation)
+        previous?.continuation.finish()
     }
 
-    private func dropContinuation(_ key: String) {
-        continuations[key] = nil
+    private func dropContinuation(_ key: String, id: Int) {
+        if continuations[key]?.id == id { continuations[key] = nil }
     }
 
     public func send(

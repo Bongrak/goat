@@ -330,5 +330,54 @@ final class Wave12AGoatBotFullTests: XCTestCase {
         viewModel.stageData(big, fileName: "huge.png", mimeType: "image/png", failureTitle: GoatBotChatCopy.attachFailed)
         XCTAssertEqual(viewModel.attachmentAlert?.message, "'huge.png' exceeds the 10 MB attachment limit.")
     }
-}
+    // C-gate P1-1: RN drops the draft when the chat changes (useGoatBotDraftOwner.ts:40-66).
+    func testChatSwitchDropsDraftAndStagedFiles() async throws {
+        let service = ScriptedGoatBotService()
+        let viewModel = await GoatBotFullTestHarness.loaded(service)
+        viewModel.composerText = "for the main chat"
+        viewModel.stageData(Data("x".utf8), fileName: "a.txt", mimeType: "text/plain", failureTitle: GoatBotChatCopy.attachFailed)
+        let staged = try XCTUnwrap(viewModel.attachments.first)
+        viewModel.selectChat("chat-release")
+        XCTAssertEqual(viewModel.composerText, "")
+        XCTAssertTrue(viewModel.attachments.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(URL(string: staged.localURI)).path))
+        await viewModel.loadTask?.value
+    }
 
+    // C-gate P1-2: a reset result never lands on the chat the person switched to.
+    func testResetResultDoesNotAlertAnotherChat() async {
+        let service = ScriptedGoatBotService()
+        let viewModel = await GoatBotFullTestHarness.loaded(service)
+        await service.hold("resetBotMemory")
+        viewModel.requestResetBotMemory()
+        let reset = Task { await viewModel.confirmResetBotMemory() }
+        await service.arrived("resetBotMemory")
+        viewModel.selectChat("chat-release")
+        await service.release("resetBotMemory")
+        await reset.value
+        XCTAssertNil(viewModel.alert)
+        XCTAssertFalse(viewModel.resetBusy, "the new chat is not left busy")
+        await viewModel.loadTask?.value
+    }
+    // C-gate P1-1: a photo pick that started on another chat never lands here.
+    func testStalePickIsDropped() async {
+        let service = ScriptedGoatBotService()
+        let viewModel = await GoatBotFullTestHarness.loaded(service)
+        let pickedUnder = viewModel.generation
+        viewModel.selectChat("chat-release")
+        viewModel.stageData(
+            Data("x".utf8),
+            fileName: "late.jpg",
+            mimeType: "image/jpeg",
+            failureTitle: GoatBotChatCopy.attachFailed,
+            expectedGeneration: pickedUnder
+        )
+        XCTAssertTrue(viewModel.attachments.isEmpty)
+        XCTAssertEqual(GoatBotChatCopy.cameraUnavailableTitle, "Camera unavailable")
+        XCTAssertEqual(
+            GoatBotChatCopy.cameraUnavailableMessage,
+            "This device has no camera to take a photo with. Choose one from your Photo Library instead."
+        )
+        await viewModel.loadTask?.value
+    }
+}

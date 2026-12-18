@@ -182,8 +182,16 @@ extension GoatBotFullViewModel {
         }
     }
 
-    /// Stages one photo or file the pickers handed over as data.
-    public func stageData(_ data: Data, fileName: String, mimeType: String, failureTitle: String) {
+    /// Stages one photo or file the pickers handed over as data. A pick that started before a chat switch
+    /// (expectedGeneration no longer current) is dropped.
+    public func stageData(
+        _ data: Data,
+        fileName: String,
+        mimeType: String,
+        failureTitle: String,
+        expectedGeneration: Int? = nil
+    ) {
+        if let expectedGeneration, expectedGeneration != generation { return }
         guard attachments.count < GoatBotAttachmentLimits.maxCount else {
             attachmentAlert = GoatBotAlertMessage(
                 title: failureTitle,
@@ -224,6 +232,13 @@ extension GoatBotFullViewModel {
         if let url = URL(string: item.localURI) { try? FileManager.default.removeItem(at: url) }
     }
 
+    func discardStagedAttachments() {
+        for item in attachments {
+            if let url = URL(string: item.localURI) { try? FileManager.default.removeItem(at: url) }
+        }
+        attachments = []
+    }
+
     public func dismissAttachmentAlert() { attachmentAlert = nil }
 
     /// A pick that failed before staging (camera unavailable, unreadable photo).
@@ -245,10 +260,11 @@ extension GoatBotFullViewModel {
         guard chatCanSend, let bot, let chatID, !resetBusy else { return }
         resetBusy = true
         defer { resetBusy = false }
+        let captured = generation
         do {
             try await service.resetSession(botID: bot.id, chatID: chatID)
         } catch {
-            guard !(error is CancellationError) else { return }
+            guard captured == generation, !(error is CancellationError) else { return }
             alert = GoatBotAlertMessage(title: GoatBotChatCopy.resetSessionFailed, message: Self.message(for: error))
         }
     }
@@ -266,11 +282,13 @@ extension GoatBotFullViewModel {
         pendingMemoryReset = false
         resetBusy = true
         defer { resetBusy = false }
+        let captured = generation
         do {
             try await service.resetBotMemory(botID: bot.id)
+            guard captured == generation else { return }
             alert = GoatBotAlertMessage(title: GoatBotChatCopy.resetBotMemory, message: GoatBotChatCopy.resetMemoryDone)
         } catch {
-            guard !(error is CancellationError) else { return }
+            guard captured == generation, !(error is CancellationError) else { return }
             alert = GoatBotAlertMessage(title: GoatBotChatCopy.resetBotMemory, message: Self.message(for: error))
         }
     }

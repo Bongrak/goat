@@ -17,6 +17,7 @@ struct GoatBotComposerBar: View {
     @State private var photoSelection: [PhotosPickerItem] = []
     @State private var showsFiles = false
     @State private var showsCamera = false
+    @State private var cameraGeneration = 0
 
     private var title: String { viewModel.bot?.name ?? "" }
 
@@ -57,7 +58,13 @@ struct GoatBotComposerBar: View {
         .fullScreenCover(isPresented: $showsCamera) {
             GoatBotCameraPicker { data in
                 if let data {
-                    viewModel.stageData(data, fileName: "photo.jpg", mimeType: "image/jpeg", failureTitle: GoatBotChatCopy.takePhotoFailed)
+                    viewModel.stageData(
+                        data,
+                        fileName: "photo.jpg",
+                        mimeType: "image/jpeg",
+                        failureTitle: GoatBotChatCopy.takePhotoFailed,
+                        expectedGeneration: cameraGeneration
+                    )
                 }
             }
             .ignoresSafeArea()
@@ -137,9 +144,13 @@ struct GoatBotComposerBar: View {
     private func openCamera() {
         #if os(iOS)
         if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            cameraGeneration = viewModel.generation
             showsCamera = true
         } else {
-            viewModel.reportAttachmentFailure(title: GoatBotChatCopy.takePhotoFailed, message: "Could not take photo.")
+            viewModel.reportAttachmentFailure(
+                title: GoatBotChatCopy.cameraUnavailableTitle,
+                message: GoatBotChatCopy.cameraUnavailableMessage
+            )
         }
         #endif
     }
@@ -147,13 +158,20 @@ struct GoatBotComposerBar: View {
     private func stagePhotos(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
         photoSelection = []
+        let generation = viewModel.generation
         Task {
             for (index, item) in items.enumerated() {
                 let type = item.supportedContentTypes.first
                 let name = "photo-\(index + 1).\(type?.preferredFilenameExtension ?? "jpg")"
                 do {
                     guard let data = try await item.loadTransferable(type: Data.self) else { continue }
-                    viewModel.stageData(data, fileName: name, mimeType: type?.preferredMIMEType ?? "image/jpeg", failureTitle: GoatBotChatCopy.attachFailed)
+                    viewModel.stageData(
+                        data,
+                        fileName: name,
+                        mimeType: type?.preferredMIMEType ?? "image/jpeg",
+                        failureTitle: GoatBotChatCopy.attachFailed,
+                        expectedGeneration: generation
+                    )
                 } catch {
                     viewModel.reportAttachmentFailure(title: GoatBotChatCopy.attachFailed, message: "Failed to read '\(name)'.")
                 }

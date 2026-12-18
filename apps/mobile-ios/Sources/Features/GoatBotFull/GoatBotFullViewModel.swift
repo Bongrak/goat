@@ -210,6 +210,13 @@ public final class GoatBotFullViewModel {
         snoozeOpenKey = nil
         briefingShowsAllItems = false
         pendingCloseChatID = nil
+        // RN drops the draft when the chat changes (useGoatBotDraftOwner.ts:40-66); staged copies go with it.
+        composerText = ""
+        discardStagedAttachments()
+        sentAttachmentsByKey = [:]
+        attachmentAlert = nil
+        alert = nil
+        pendingMemoryReset = false
         guard id != nil else {
             loadPhase = .loaded
             return
