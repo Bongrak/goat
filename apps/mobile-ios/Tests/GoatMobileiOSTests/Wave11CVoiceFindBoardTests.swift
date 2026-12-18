@@ -445,10 +445,10 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
 
         var committedText: String?
         var committedCursor: Int?
-        let transcript = await vm.stopAndTranscribe { text, cursor in
+        let transcript = await vm.stopAndTranscribe(onCommit: { text, cursor in
             committedText = text
             committedCursor = cursor
-        }
+        })
 
         XCTAssertEqual(transcript, "run xcode tests")
         XCTAssertEqual(committedText, "Please run xcode tests")
@@ -521,9 +521,9 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
 
         var committed = false
         let stopTask = Task {
-            await vm.stopAndTranscribe { _, _ in
+            await vm.stopAndTranscribe(onCommit: { _, _ in
                 committed = true
-            }
+            })
         }
         await transcriber.waitUntilTranscribeStarts()
         XCTAssertEqual(vm.state.phase, .transcribing)
@@ -596,9 +596,9 @@ final class Wave11CVoiceFindBoardTests: XCTestCase {
 
         var commitCalled = false
         let stopTask = Task {
-            await vm.stopAndTranscribe { _, _ in
+            await vm.stopAndTranscribe(onCommit: { _, _ in
                 commitCalled = true
-            }
+            })
         }
         await transcriber.waitUntilTranscribeStarts()
         XCTAssertEqual(vm.state.phase, .transcribing)
