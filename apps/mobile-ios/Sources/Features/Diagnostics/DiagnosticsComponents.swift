@@ -1,10 +1,59 @@
+import Foundation
 import SwiftUI
 
-/// Runtime, connection, and cutover health overview card obeying PHIL-01..03:
-/// - Default `.healthy` state is silent (no green "Healthy" badge); `.degraded`/`.critical` surface with icon + label.
-/// - Clean inline route metadata without nested bordered pill badges inside the card.
+/// Sanitizes engineering milestone identifiers (such as `M1-INT`, `M2-A`, `M3-INT`, `M4-C`)
+/// before rendering diagnostics or error text in user-facing UI chrome.
+public enum DiagnosticsDisplayCopy {
+    private static let internalBridgeHintPattern = try! NSRegularExpression(
+        pattern: #"(?i)\bLink\s+M\d+-[A-Z0-9]+\s+UniFFI\s*\+\s*M\d+-[A-Z0-9]+\s+GoatMobileKit\s+to\s+connect\.?"#,
+        options: []
+    )
+    private static let internalMilestoneTokenPattern = try! NSRegularExpression(
+        pattern: #"(?i)\bM[1-9]-(?:INT|[A-Z])\b(?:\s*[:/\-–—]\s*)?"#,
+        options: []
+    )
+    private static let emptyParensPattern = try! NSRegularExpression(
+        pattern: #"\(\s*\)"#,
+        options: []
+    )
+    private static let multiSpacePattern = try! NSRegularExpression(
+        pattern: #"[ \t]{2,}"#,
+        options: []
+    )
+
+    public static func sanitizeUserFacingText(_ raw: String) -> String {
+        var result = raw
+        result = replacing(
+            internalBridgeHintPattern,
+            in: result,
+            with: "Connect the native core bridge to continue."
+        )
+        result = replacing(internalMilestoneTokenPattern, in: result, with: "")
+        result = replacing(emptyParensPattern, in: result, with: "")
+        result = replacing(multiSpacePattern, in: result, with: " ")
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func replacing(
+        _ regex: NSRegularExpression,
+        in input: String,
+        with template: String
+    ) -> String {
+        let range = NSRange(input.startIndex..<input.endIndex, in: input)
+        return regex.stringByReplacingMatches(in: input, options: [], range: range, withTemplate: template)
+    }
+}
+
+/// Runtime, connection, and cutover health inset-grouped section (`24pt` continuous, borderless):
+/// - Obeys `PHIL-02` (default `.healthy` state is silent; `.degraded`/`.critical` surface with icon + label).
+/// - Uses WCAG AA `>= 4.5:1` verified ink (`#0F6D43` Light / `#6EE7B7` Dark for healthy route icon; monochrome metrics).
+/// - Applies generous `>= 20pt` key-value gap on Cutover Gate and SQLite Quiesce rows with zero nested pills.
 public struct DiagnosticsRuntimeCardView: View {
     @Environment(\.goatPalette) private var palette
+    @ScaledMetric(relativeTo: .footnote) private var headerStatusFontSize: CGFloat = RNInsetGroupedMetrics.sectionHeaderFontSize
+    @ScaledMetric(relativeTo: .body) private var rowTitleFontSize: CGFloat = RNInsetGroupedMetrics.rowTitleFontSize
+    @ScaledMetric(relativeTo: .subheadline) private var rowValueFontSize: CGFloat = RNInsetGroupedMetrics.rowSubtitleFontSize
+
     public let snapshot: DiagnosticsBundleSnapshot
 
     public init(snapshot: DiagnosticsBundleSnapshot) {
@@ -12,67 +61,119 @@ public struct DiagnosticsRuntimeCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Runtime & Connection Health")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.foreground.color)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 6)
-                // PHIL-02: Healthy stays silent; only Degraded and Critical surface exception indicators
-                if snapshot.connectionHealth.showsExceptionBadge {
-                    HStack(spacing: 4) {
-                        Image(systemName: snapshot.connectionHealth == .critical ? "xmark.octagon" : "exclamationmark.triangle")
-                            .font(.caption.weight(.semibold))
-                            .accessibilityHidden(true)
-                        Text(snapshot.connectionHealth.rawValue)
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(exceptionColor)
+        let chrome = RNInsetGroupedPalette.resolved(for: palette)
+        let cutoverValue = DiagnosticsDisplayCopy.sanitizeUserFacingText(snapshot.cutoverPhaseLabel)
+        let sqliteValue = DiagnosticsDisplayCopy.sanitizeUserFacingText(snapshot.runtime.sqliteSuspensionSummary)
+        let channelValue = DiagnosticsDisplayCopy.sanitizeUserFacingText(
+            "\(snapshot.runtime.flavorLabel) · \(snapshot.runtime.penChannelLabel)"
+        )
+        let bundleIDValue = DiagnosticsDisplayCopy.sanitizeUserFacingText(snapshot.runtime.bundleIdentifier)
+
+        RNInsetGroupedSection(
+            chrome: chrome,
+            title: "Runtime & Connection"
+        ) {
+            // PHIL-02: Healthy stays silent; only Degraded and Critical surface exception indicators
+            if snapshot.connectionHealth.showsExceptionBadge {
+                HStack(spacing: 4) {
+                    Image(
+                        systemName: snapshot.connectionHealth == .critical
+                            ? "xmark.octagon"
+                            : "exclamationmark.triangle"
+                    )
+                    .font(.system(size: headerStatusFontSize, weight: .semibold))
+                    .accessibilityHidden(true)
+                    Text(snapshot.connectionHealth.rawValue)
+                        .font(.system(size: headerStatusFontSize, weight: .semibold))
                 }
+                .foregroundStyle(exceptionColor(chrome: chrome))
             }
-
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: snapshot.activeRouteKind.sfSymbol)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(palette.iconMuted.color)
-                        .accessibilityHidden(true)
-                    Text(routeSummaryText)
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(palette.foreground.color)
-                        .goatTabularDigits()
-                }
-                Spacer(minLength: 6)
-                Text("v\(snapshot.runtime.appVersion) (\(snapshot.runtime.buildNumber))")
-                    .font(.footnote)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .goatTabularDigits()
-            }
-
-            Divider().overlay(palette.border.color)
-
-            detailRow("Channel", value: "\(snapshot.runtime.flavorLabel) · \(snapshot.runtime.penChannelLabel)")
-            detailRow("Bundle ID", value: snapshot.runtime.bundleIdentifier)
-            detailRow("Cutover Gate", value: snapshot.cutoverPhaseLabel)
-            detailRow("SQLite Quiesce", value: snapshot.runtime.sqliteSuspensionSummary)
+        } content: {
+            routeRow(chrome: chrome)
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            detailRow(
+                "Version",
+                value: "v\(snapshot.runtime.appVersion) (\(snapshot.runtime.buildNumber))",
+                chrome: chrome,
+                tabular: true
+            )
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            detailRow("Channel", value: channelValue, chrome: chrome)
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            detailRow("Bundle ID", value: bundleIDValue, chrome: chrome, lineLimit: 1)
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            detailRow("Cutover Gate", value: cutoverValue, chrome: chrome)
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            detailRow("SQLite Quiesce", value: sqliteValue, chrome: chrome)
         }
-        .padding(GoatTokens.Layout.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .goatCardStyle(palette)
     }
 
-    private func detailRow(_ label: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label)
-                .font(.footnote)
-                .foregroundStyle(palette.foregroundMuted.color)
-            Spacer(minLength: 8)
-            Text(value)
-                .font(.footnote)
-                .foregroundStyle(palette.foreground.color)
-                .multilineTextAlignment(.trailing)
+    private func routeRow(chrome: RNInsetGroupedPalette) -> some View {
+        HStack(alignment: .center, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
+            Text("Route")
+                .font(.system(size: rowTitleFontSize, weight: .regular))
+                .foregroundStyle(chrome.foreground.color)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+
+            Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
+
+            HStack(spacing: 6) {
+                Image(systemName: snapshot.activeRouteKind.sfSymbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(routeIconColor(chrome: chrome))
+                    .accessibilityHidden(true)
+                Text(routeSummaryText)
+                    .font(.system(size: rowValueFontSize, weight: .medium))
+                    .foregroundStyle(chrome.foregroundSecondary.color)
+                    .goatTabularDigits()
+                    .multilineTextAlignment(.trailing)
+            }
         }
+        .padding(.horizontal, RNInsetGroupedMetrics.rowHorizontalPadding)
+        .padding(.vertical, RNInsetGroupedMetrics.rowVerticalPadding)
+        .frame(maxWidth: .infinity, minHeight: RNInsetGroupedMetrics.rowMinHeight, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func detailRow(
+        _ label: String,
+        value: String,
+        chrome: RNInsetGroupedPalette,
+        tabular: Bool = false,
+        lineLimit: Int? = nil
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
+            Text(label)
+                .font(.system(size: rowTitleFontSize, weight: .regular))
+                .foregroundStyle(chrome.foreground.color)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
+
+            Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
+
+            if tabular {
+                Text(value)
+                    .font(.system(size: rowValueFontSize, weight: .regular))
+                    .foregroundStyle(chrome.foregroundMuted.color)
+                    .goatTabularDigits()
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(lineLimit)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(value)
+                    .font(.system(size: rowValueFontSize, weight: .regular))
+                    .foregroundStyle(chrome.foregroundMuted.color)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(lineLimit)
+                    .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, RNInsetGroupedMetrics.rowHorizontalPadding)
+        .padding(.vertical, RNInsetGroupedMetrics.rowVerticalPadding)
+        .frame(maxWidth: .infinity, minHeight: RNInsetGroupedMetrics.rowMinHeight, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
@@ -83,21 +184,36 @@ public struct DiagnosticsRuntimeCardView: View {
         return snapshot.activeRouteKind.rawValue
     }
 
-    private var exceptionColor: Color {
+    private func routeIconColor(chrome: RNInsetGroupedPalette) -> Color {
         switch snapshot.connectionHealth {
         case .healthy:
-            return palette.foregroundMuted.color
+            return chrome.healthyInk.color
         case .degraded:
-            return palette.warning.color
+            return chrome.warningInk.color
         case .critical:
-            return palette.danger.color
+            return chrome.dangerInk.color
+        }
+    }
+
+    private func exceptionColor(chrome: RNInsetGroupedPalette) -> Color {
+        switch snapshot.connectionHealth {
+        case .healthy:
+            return chrome.foregroundMuted.color
+        case .degraded:
+            return chrome.warningInk.color
+        case .critical:
+            return chrome.dangerInk.color
         }
     }
 }
 
-/// Cache breakdown card showing volatile vs durable counts and confirmed clear action.
+/// Cache breakdown inset-grouped section showing volatile vs preserved counts and flat confirmed clear row.
 public struct DiagnosticsCacheHealthCardView: View {
     @Environment(\.goatPalette) private var palette
+    @ScaledMetric(relativeTo: .footnote) private var headerTotalFontSize: CGFloat = RNInsetGroupedMetrics.sectionHeaderFontSize
+    @ScaledMetric(relativeTo: .body) private var rowTitleFontSize: CGFloat = RNInsetGroupedMetrics.rowTitleFontSize
+    @ScaledMetric(relativeTo: .subheadline) private var rowValueFontSize: CGFloat = RNInsetGroupedMetrics.rowSubtitleFontSize
+
     public let storage: StorageCacheBreakdown
     public let isBusy: Bool
     public let onRequestClearCache: () -> Void
@@ -113,69 +229,80 @@ public struct DiagnosticsCacheHealthCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Volatile Cache & Storage")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.foreground.color)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text(storage.formattedTotalVolatile)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(palette.foreground.color)
-                    .goatTabularDigits()
-            }
+        let chrome = RNInsetGroupedPalette.resolved(for: palette)
+        RNInsetGroupedSection(
+            chrome: chrome,
+            title: "Volatile Cache & Storage",
+            footer: "Clearing volatile cache preserves paired host credentials and durable workspace metadata."
+        ) {
+            Text(storage.formattedTotalVolatile)
+                .font(.system(size: headerTotalFontSize, weight: .semibold))
+                .foregroundStyle(chrome.foregroundSecondary.color)
+                .goatTabularDigits()
+        } content: {
+            metricRow("Render cache", StorageCacheBreakdown.formatBytes(storage.volatileRenderCacheBytes), chrome: chrome)
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            metricRow("Media thumbnails", StorageCacheBreakdown.formatBytes(storage.volatileMediaThumbnailBytes), chrome: chrome)
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            metricRow("Offline threads", StorageCacheBreakdown.formatBytes(storage.volatileOfflineThreadsBytes), chrome: chrome)
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            metricRow("Preserved durable metadata", "\(storage.durableMetadataCount) records", chrome: chrome)
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+            metricRow("Preserved paired credentials", "\(storage.pairedMachineCredentialsCount) hosts", chrome: chrome)
 
-            metricRow("Render cache", StorageCacheBreakdown.formatBytes(storage.volatileRenderCacheBytes))
-            metricRow("Media thumbnails", StorageCacheBreakdown.formatBytes(storage.volatileMediaThumbnailBytes))
-            metricRow("Offline threads", StorageCacheBreakdown.formatBytes(storage.volatileOfflineThreadsBytes))
-
-            Divider().overlay(palette.border.color)
-
-            metricRow("Preserved durable metadata", "\(storage.durableMetadataCount) records")
-            metricRow("Preserved paired credentials", "\(storage.pairedMachineCredentialsCount) hosts")
             if let lastCleared = storage.lastClearedLabel {
-                metricRow("Last cleared", lastCleared)
+                RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+                metricRow("Last cleared", DiagnosticsDisplayCopy.sanitizeUserFacingText(lastCleared), chrome: chrome)
             }
 
-            GoatSecondaryButton(
-                "Clear Volatile Cache",
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+
+            RNGroupedActionRow(
+                chrome: chrome,
+                title: "Clear Volatile Cache",
                 systemImage: "trash",
                 isDestructive: true,
-                isFullWidth: true,
                 isDisabled: isBusy || storage.totalVolatileBytes == 0,
+                accessibilityHintText: storage.totalVolatileBytes == 0
+                    ? "Volatile cache is already empty."
+                    : "Prompts for confirmation before deleting volatile cache while preserving paired credentials.",
                 action: onRequestClearCache
             )
-            .accessibilityHint(
-                storage.totalVolatileBytes == 0
-                    ? "Volatile cache is already empty."
-                    : "Prompts for confirmation before deleting volatile cache while preserving paired credentials."
-            )
         }
-        .padding(GoatTokens.Layout.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .goatCardStyle(palette)
     }
 
-    private func metricRow(_ title: String, _ value: String) -> some View {
-        HStack {
+    private func metricRow(
+        _ title: String,
+        _ value: String,
+        chrome: RNInsetGroupedPalette
+    ) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
             Text(title)
-                .font(.footnote)
-                .foregroundStyle(palette.foregroundMuted.color)
-            Spacer(minLength: 8)
+                .font(.system(size: rowTitleFontSize, weight: .regular))
+                .foregroundStyle(chrome.foreground.color)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
             Text(value)
-                .font(.footnote)
-                .foregroundStyle(palette.foreground.color)
+                .font(.system(size: rowValueFontSize, weight: .regular))
+                .foregroundStyle(chrome.foregroundMuted.color)
                 .goatTabularDigits()
+                .fixedSize(horizontal: true, vertical: false)
+                .multilineTextAlignment(.trailing)
         }
+        .padding(.horizontal, RNInsetGroupedMetrics.rowHorizontalPadding)
+        .padding(.vertical, RNInsetGroupedMetrics.rowVerticalPadding)
+        .frame(maxWidth: .infinity, minHeight: RNInsetGroupedMetrics.rowMinHeight, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// Redacted log preview + copy/export bundle actions obeying PHIL-01 (no nested log box inside card)
-/// and PHIL-03 (monochrome lock shield).
+/// Redacted log preview + flat RN copy/export action rows obeying `PHIL-01` (zero nested boxes or pill buttons)
+/// and `PHIL-03` (monochrome lock shield).
 public struct DiagnosticsExportCardView: View {
     @Environment(\.goatPalette) private var palette
+    @ScaledMetric(relativeTo: .subheadline) private var rowSubtitleFontSize: CGFloat = RNInsetGroupedMetrics.rowSubtitleFontSize
+    @ScaledMetric(relativeTo: .caption) private var monoLogFontSize: CGFloat = RNInsetGroupedMetrics.monoLogFontSize
+
     public let logs: [DiagnosticsLogEntry]
     public let lastExport: RedactedDiagnosticsExport?
     public let isBusy: Bool
@@ -197,70 +324,65 @@ public struct DiagnosticsExportCardView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Redacted Diagnostics Bundle")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(palette.foreground.color)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Image(systemName: "lock.shield")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(palette.iconMuted.color)
-                    .accessibilityHidden(true)
-            }
-            Text("All Authorization headers, pair codes, signatures, cookies, API keys, URL credentials, and private keys are scrubbed fail-closed before copy or export.")
-                .font(.footnote)
-                .foregroundStyle(palette.foregroundMuted.color)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Divider().overlay(palette.border.color)
-
-            VStack(alignment: .leading, spacing: 6) {
+        let chrome = RNInsetGroupedPalette.resolved(for: palette)
+        RNInsetGroupedSection(
+            chrome: chrome,
+            title: "Redacted Diagnostics Bundle",
+            titleSymbol: "lock.shield",
+            footer: "All Authorization headers, pair codes, signatures, cookies, API keys, URL credentials, and private keys are scrubbed fail-closed before copy or export."
+        ) {
+            VStack(alignment: .leading, spacing: 8) {
                 if logs.isEmpty {
                     Text("No recent diagnostic log entries.")
-                        .font(.footnote)
-                        .foregroundStyle(palette.foregroundMuted.color)
+                        .font(.system(size: rowSubtitleFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foregroundMuted.color)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     ForEach(logs) { entry in
-                        Text("[\(entry.timestampLabel)] [\(entry.subsystem)] \(entry.message)")
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(palette.foreground.color)
+                        let cleanMessage = DiagnosticsDisplayCopy.sanitizeUserFacingText(entry.message)
+                        Text("[\(entry.timestampLabel)] [\(entry.subsystem)] \(cleanMessage)")
+                            .font(.system(size: monoLogFontSize, weight: .regular, design: .monospaced))
+                            .foregroundStyle(chrome.foregroundSecondary.color)
+                            .goatTabularDigits()
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-            }
 
-            if let lastExport {
-                Text("Ready: \(lastExport.filename) (\(lastExport.lineCount) lines)")
-                    .font(.footnote)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .goatTabularDigits()
+                if let lastExport {
+                    Text("Ready: \(lastExport.filename) (\(lastExport.lineCount) lines)")
+                        .font(.system(size: rowSubtitleFontSize, weight: .medium))
+                        .foregroundStyle(chrome.healthyInk.color)
+                        .goatTabularDigits()
+                        .padding(.top, 2)
+                }
             }
+            .padding(.horizontal, RNInsetGroupedMetrics.rowHorizontalPadding)
+            .padding(.vertical, 14)
 
-            HStack(spacing: 8) {
-                GoatPrimaryButton(
-                    "Copy Redacted",
-                    systemImage: "doc.on.doc",
-                    isFullWidth: true,
-                    isDisabled: isBusy,
-                    action: onCopyBundle
-                )
-                .accessibilityHint("Copies the verified redacted diagnostics bundle to the clipboard.")
-                GoatSecondaryButton(
-                    "Export Bundle",
-                    systemImage: "square.and.arrow.up",
-                    isFullWidth: true,
-                    isDisabled: isBusy,
-                    action: onExportBundle
-                )
-                .accessibilityHint("Prepares a sanitized redacted diagnostics file for sharing.")
-            }
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
+
+            RNGroupedActionRow(
+                chrome: chrome,
+                title: "Copy Redacted",
+                systemImage: "doc.on.doc",
+                isDestructive: false,
+                isDisabled: isBusy,
+                accessibilityHintText: "Copies the verified redacted diagnostics bundle to the clipboard.",
+                action: onCopyBundle
+            )
+
+            RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.iconHairlineLeadingInset)
+
+            RNGroupedActionRow(
+                chrome: chrome,
+                title: "Export Bundle",
+                systemImage: "square.and.arrow.up",
+                isDestructive: false,
+                isDisabled: isBusy,
+                accessibilityHintText: "Prepares a sanitized redacted diagnostics file for sharing.",
+                action: onExportBundle
+            )
         }
-        .padding(GoatTokens.Layout.cardPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .goatCardStyle(palette)
     }
 }
