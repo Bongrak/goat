@@ -64,6 +64,7 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     private var telemetryGate: AsyncGate?
     private var emergencyStopGate: AsyncGate?
     private var keyDownGate: AsyncGate?
+    private var keyUpArrivedGate: AsyncGate?
     private var cancelNextLoad = false
     private var cancelNextTakeControl = false
 
@@ -75,6 +76,7 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     func setTelemetryGate(_ gate: AsyncGate?) { telemetryGate = gate }
     func setEmergencyStopGate(_ gate: AsyncGate?) { emergencyStopGate = gate }
     func setKeyDownGate(_ gate: AsyncGate?) { keyDownGate = gate }
+    func setKeyUpArrivedGate(_ gate: AsyncGate?) { keyUpArrivedGate = gate }
     func setCancelNextLoad(_ cancel: Bool) { cancelNextLoad = cancel }
     func setCancelNextTakeControl(_ cancel: Bool) { cancelNextTakeControl = cancel }
 
@@ -133,9 +135,14 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     func dispatchInput(sessionId: String, action: LiveViewInputAction, nowMs: UInt64) async throws -> ValidatedLiveViewInput {
         dispatchedActions.append(action)
         let validated = try await inner.dispatchInput(sessionId: sessionId, action: action, nowMs: nowMs)
-        if case .keyPress(_, let down) = action, down, let gate = keyDownGate {
-            keyDownGate = nil
-            await gate.arriveAndWait()
+        if case .keyPress(_, let down) = action {
+            if down, let gate = keyDownGate {
+                keyDownGate = nil
+                await gate.arriveAndWait()
+            } else if !down, let gate = keyUpArrivedGate {
+                keyUpArrivedGate = nil
+                await gate.release()
+            }
         }
         return validated
     }
@@ -1086,7 +1093,9 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         // Switch back to lv-browser-01 and cancel sendRedactedKeyTap AFTER server accepted key-down.
         vm.selectSession("lv-browser-01")
         let keyDownGate = AsyncGate()
+        let keyUpGate = AsyncGate()
         await client.setKeyDownGate(keyDownGate)
+        await client.setKeyUpArrivedGate(keyUpGate)
 
         let tapTask = Task { @MainActor in
             _ = await vm.sendRedactedKeyTap(key: "Control")
@@ -1096,9 +1105,8 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         await keyDownGate.release()
         await tapTask.value
 
-        // Give the scheduled uncancelled key-up task a moment to complete on MainActor.
-        await Task.yield()
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        // Deterministically await the scheduled uncancelled key-up dispatch without any fixed sleep.
+        await keyUpGate.arriveAndWait()
 
         let actions = await client.dispatchedActions
         XCTAssertEqual(actions, [
