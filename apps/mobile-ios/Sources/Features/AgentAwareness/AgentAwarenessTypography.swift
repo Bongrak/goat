@@ -8,7 +8,7 @@ struct AgentText: ViewModifier {
     init(size: CGFloat, weight: Font.Weight, relativeTo style: Font.TextStyle, digits: Bool) {
         self.weight = weight
         self.digits = digits
-        self._size = ScaledMetric(wrappedValue: max(size, 12), relativeTo: style)
+        self._size = ScaledMetric(wrappedValue: size, relativeTo: style)
     }
 
     func body(content: Content) -> some View {

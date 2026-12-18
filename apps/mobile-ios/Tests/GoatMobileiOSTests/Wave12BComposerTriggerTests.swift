@@ -16,6 +16,8 @@ final class Wave12BComposerTriggerTests: XCTestCase {
         offersClear: Bool = false,
         offersBoard: Bool = false,
         allowInteractionMode: Bool = false,
+        providerShowsInteractionModeToggle: Bool = true,
+        planModeEnabled: Bool = true,
         providerDriver: String? = nil,
         providerCommands: [(name: String, description: String?)] = []
     ) -> [ComposerTriggerCandidate] {
@@ -31,6 +33,8 @@ final class Wave12BComposerTriggerTests: XCTestCase {
             offersClear: offersClear,
             offersBoard: offersBoard,
             allowInteractionMode: allowInteractionMode,
+            providerShowsInteractionModeToggle: providerShowsInteractionModeToggle,
+            planModeEnabled: planModeEnabled,
             providerDriver: providerDriver,
             providerCommands: providerCommands
         )
@@ -185,5 +189,15 @@ final class Wave12BComposerTriggerTests: XCTestCase {
     /// Bare-@ category glyphs follow RN ComposerCommandPopover.tsx:167-177 itemIcon.
     func testBareMentionCategorySymbolsMatchRN() {
         XCTAssertEqual(composerBareMentionCategories.map(\.symbol), ["cube", "desktopcomputer", "folder", "text.bubble"])
+    }
+
+    /// RN shows /plan and /default only when allowInteractionMode && providerOffersPlan (use-composer-command-menu.ts:156-157),
+    /// and providerOffersPlan = PLAN_MODE_ENABLED && showInteractionModeToggle (legacy-plan-mode.ts:20-21).
+    func testPlanCommandsNeedPlanModeAndProviderToggle() {
+        XCTAssertFalse(composerPlanModeEnabled)
+        let shipping = composerSlashCommandCandidates(query: "", atMessageStart: true, hasThread: true, allowInteractionMode: true, providerShowsInteractionModeToggle: true)
+        XCTAssertEqual(titles(shipping), ["/model", "/status"])
+        XCTAssertEqual(titles(slash("", allowInteractionMode: true, providerShowsInteractionModeToggle: false)), ["/model", "/status"])
+        XCTAssertEqual(titles(slash("", allowInteractionMode: true)), ["/model", "/status", "/plan", "/default"])
     }
 }

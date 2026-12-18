@@ -254,6 +254,9 @@ public func composerTriggerEmptyMessage(kind: ComposerTriggerKind?, isLoading: B
 }
 
 
+/// RN PLAN_MODE_ENABLED (packages/goat2-client/src/planMode.ts:7): plan mode is off in shipping RN.
+public let composerPlanModeEnabled = false
+
 public func composerSlashCommandCandidates(
     query: String,
     atMessageStart: Bool,
@@ -266,6 +269,8 @@ public func composerSlashCommandCandidates(
     offersClear: Bool = false,
     offersBoard: Bool = false,
     allowInteractionMode: Bool = false,
+    providerShowsInteractionModeToggle: Bool = false,
+    planModeEnabled: Bool = composerPlanModeEnabled,
     providerDriver: String? = nil,
     providerCommands: [(name: String, description: String?)] = []
 ) -> [ComposerTriggerCandidate] {
@@ -277,7 +282,8 @@ public func composerSlashCommandCandidates(
     add("model", "Switch model")
     add("status", "Show session status")
     if offersBoard { add("board", "Open the board") }
-    if allowInteractionMode {
+    // RN use-composer-command-menu.ts:156-157 with providerOffersPlan (legacy-plan-mode.ts:20-21).
+    if allowInteractionMode, planModeEnabled, providerShowsInteractionModeToggle {
         add("plan", "Switch to plan mode")
         add("default", "Switch to default mode")
     }

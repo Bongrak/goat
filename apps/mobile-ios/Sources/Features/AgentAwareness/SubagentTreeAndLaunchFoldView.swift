@@ -27,10 +27,13 @@ public struct AgentStatusDot: View {
 
 public struct SubagentRowStop {
     public var confirmation: AgentStopConfirmation
+    /// The stop request is in flight: RN disables the control and announces "Stopping" (SubagentStopButton.tsx:30-57).
+    public var stopping: Bool
     public var perform: () -> Void
 
-    public init(confirmation: AgentStopConfirmation, perform: @escaping () -> Void) {
+    public init(confirmation: AgentStopConfirmation, stopping: Bool = false, perform: @escaping () -> Void) {
         self.confirmation = confirmation
+        self.stopping = stopping
         self.perform = perform
     }
 }
@@ -74,7 +77,8 @@ public struct SubagentRowView: View {
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(stop.confirmation.accessibilityLabel(stopping: false))
+                .disabled(stop.stopping)
+                .accessibilityLabel(stop.confirmation.accessibilityLabel(stopping: stop.stopping))
                 .confirmationDialog(stop.confirmation.title, isPresented: $confirming, titleVisibility: .visible) {
                     Button(stop.confirmation.confirmLabel, role: .destructive) { stop.perform() }
                     Button("Cancel", role: .cancel) {}
@@ -164,14 +168,17 @@ public struct ThreadAgentsSheetView: View {
     private let onClose: () -> Void
     private let onOpen: (AgentOpenTarget) -> Void
     private let onStop: (AgentStopTarget) -> Void
+    private let stoppingAgentIDs: Set<String>
 
     public init(
         rows: [AgentSheetRow],
+        stoppingAgentIDs: Set<String> = [],
         onClose: @escaping () -> Void,
         onOpen: @escaping (AgentOpenTarget) -> Void = { _ in },
         onStop: @escaping (AgentStopTarget) -> Void = { _ in }
     ) {
         self.rows = rows
+        self.stoppingAgentIDs = stoppingAgentIDs
         self.onClose = onClose
         self.onOpen = onOpen
         self.onStop = onStop
@@ -212,7 +219,7 @@ public struct ThreadAgentsSheetView: View {
                                 openHint: row.openHint,
                                 onOpen: row.openTarget.map { target in { onOpen(target) } },
                                 stop: zip2(row.stop, row.stopConfirmation).map { target, confirmation in
-                                    SubagentRowStop(confirmation: confirmation) { onStop(target) }
+                                    SubagentRowStop(confirmation: confirmation, stopping: stoppingAgentIDs.contains(target.subagentID)) { onStop(target) }
                                 }
                             )
                             Rectangle()
@@ -236,6 +243,15 @@ public struct ThreadAgentsSheetView: View {
         #else
         content()
         #endif
+    }
+}
+
+extension AgentStopTarget {
+    /// The subagent a stop request names (threadAgentsPresentation.ts:237-258).
+    var subagentID: String {
+        switch self {
+        case .workflow(_, let id), .agent(_, let id): id
+        }
     }
 }
 
@@ -317,6 +333,7 @@ public struct ThreadLaunchGroupRowView: View {
         .disabled(disabled)
         .opacity(disabled ? 0.5 : 1)
         .accessibilityLabel("Launched threads: \(label)")
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
         .accessibilityHint(
             expanded
                 ? "Collapses the threads this thread launched."
