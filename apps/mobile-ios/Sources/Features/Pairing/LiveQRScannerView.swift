@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import SwiftUI
 #if canImport(AVFoundation)
-import AVFoundation
+@preconcurrency import AVFoundation
 #endif
 #if canImport(UIKit) && !os(macOS)
 import UIKit
@@ -16,7 +16,7 @@ public struct ValidatedQRPairingPayload: Sendable, Equatable, Hashable, CustomSt
     public let routePreview: PairingRoutePreview
     /// SHA-256 hex digest of the canonical invite key (never contains raw token bytes).
     public let deduplicationKey: String
-    /// Safe diagnostic summary with zero raw token, query value, or fragment bytes.
+    /// Safe diagnostic summary built strictly from fixed schema tokens (zero user-controlled strings).
     public let redactedSummary: String
 
     public init(
@@ -55,12 +55,17 @@ public enum QRPairingValidationResult: Sendable, Equatable {
 /// Fail-closed QR pairing payload validator and secret-free diagnostic summarizer.
 ///
 /// Security invariants:
+/// - Bounds raw UTF-8 byte length BEFORE trimming or parsing (rejects oversized padded inputs).
 /// - Accepts only allowlisted `goat*://` pairing links and trusted `https://` pairing links.
-/// - Rejects `http://`, `javascript:`, `file:`, `data:`, embedded userinfo credentials, control chars,
-///   oversized payloads, arbitrary domains, and missing/malformed pairing parameters.
-/// - NEVER echoes raw scanned payloads or tokens into error messages, summaries, or deduplication keys.
+/// - Rejects `http://`, `javascript:`, `file:`, `data:`, embedded userinfo credentials, raw or
+///   percent-encoded control chars, duplicate credential params, whitespace-only tokens,
+///   malformed Pen invites, arbitrary domains, and missing/empty pairing parameters.
+/// - NEVER echoes raw scanned payloads, query names, query values, or fragments into error
+///   messages, summaries, descriptions, or deduplication keys.
 public enum QRPairingPayloadValidator {
     public static let maxPayloadUTF8Bytes: Int = 4_096
+    public static let minPenPayloadLength: Int = 8
+    public static let maxPenPayloadLength: Int = 512
 
     public static let defaultAllowedSchemes: Set<String> = [
         "goat",
@@ -85,8 +90,22 @@ public enum QRPairingPayloadValidator {
         "pairing_token",
     ]
 
+    private static let knownDiagnosticQueryKeys: Set<String> = [
+        "pen",
+        "host",
+        "token",
+        "code",
+        "pairing_token",
+        "relay",
+        "channel",
+    ]
+
     private static let base64URLCharacters = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+    )
+
+    private static let hostCharacters = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-:[]"
     )
 
     public static func validate(
@@ -94,14 +113,16 @@ public enum QRPairingPayloadValidator {
         additionalAllowedSchemes: Set<String> = [],
         additionalAllowedHTTPSHosts: Set<String> = []
     ) -> QRPairingValidationResult {
+        // Bound raw input BEFORE trimming so huge whitespace-padded strings fail closed in O(1).
+        guard rawInput.utf8.count <= maxPayloadUTF8Bytes else {
+            return .invalid(reason: "QR payload exceeds the maximum allowed size.")
+        }
+
         let trimmed = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return .invalid(reason: "QR code is empty.")
         }
-        guard trimmed.utf8.count <= maxPayloadUTF8Bytes else {
-            return .invalid(reason: "QR payload exceeds the maximum allowed size.")
-        }
-        guard !containsControlCharacters(trimmed) else {
+        guard !containsControlCharacters(trimmed), !containsPercentEncodedControlCharacters(trimmed) else {
             return .invalid(reason: "QR payload contains unsupported control characters.")
         }
         guard let components = URLComponents(string: trimmed),
@@ -117,6 +138,10 @@ public enum QRPairingPayloadValidator {
             additionalAllowedSchemes.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
         )
         let queryItems = components.queryItems ?? []
+
+        if let decodedControlError = validateDecodedQuerySafety(queryItems) {
+            return .invalid(reason: decodedControlError)
+        }
 
         if allowedSchemes.contains(rawScheme) {
             return validateGoatScheme(
@@ -161,28 +186,59 @@ public enum QRPairingPayloadValidator {
             return .invalid(reason: paramError)
         }
 
-        let penValue = queryItemValue(named: "pen", in: queryItems)
+        let penItems = queryItems.filter { $0.name.lowercased() == "pen" }
+        let penValue = penItems.first?.value
+
+        // Strict Pen QR contract (matching packages/pen-protocol/src/client/pairing.ts):
+        // when `?pen=` is used on a GOAT custom scheme, forbid extra query params, extra path segments, or fragments.
+        if penValue != nil {
+            let normalizedPath = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let validPenPath = (host == "pair" && normalizedPath.isEmpty)
+                || (host.isEmpty && normalizedPath.lowercased() == "pair")
+            guard validPenPath, queryItems.count == 1, components.fragment == nil else {
+                return .invalid(reason: "Pen pairing QR link contains unexpected extra parameters or path segments.")
+            }
+        }
+
         let hostParam = queryItemValue(named: "host", in: queryItems)
+        if let hostParam {
+            guard isValidPairingEndpointHost(hostParam) else {
+                return .invalid(reason: "Pairing QR link contains an invalid host parameter.")
+            }
+        }
+
         let hasCredentialParam = queryItems.contains { item in
             let name = item.name.lowercased()
             guard pairingCredentialKeys.contains(name) else { return false }
-            guard let value = item.value, !value.isEmpty else { return false }
+            guard let value = item.value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return false
+            }
             return true
         }
+
         let pathSegments = path.split(separator: "/").map(String.init)
-        let hasHostPathTarget: Bool
+        let pathHostTarget: String?
         if host == "pair" {
-            hasHostPathTarget = !pathSegments.isEmpty
+            pathHostTarget = pathSegments.count == 1 ? pathSegments[0] : nil
+            if pathSegments.count > 1 {
+                return .invalid(reason: "Pairing QR link contains an unexpected path.")
+            }
+        } else if pathSegments.count == 2 && pathSegments[0].lowercased() == "pair" {
+            pathHostTarget = pathSegments[1]
         } else {
-            hasHostPathTarget = pathSegments.count >= 2 && pathSegments[0].lowercased() == "pair"
+            pathHostTarget = nil
         }
 
-        guard hasCredentialParam || (hostParam?.isEmpty == false) || hasHostPathTarget else {
+        if let pathHostTarget, !isValidPairingEndpointHost(pathHostTarget) {
+            return .invalid(reason: "Pairing QR link contains an invalid target host.")
+        }
+
+        guard hasCredentialParam || (hostParam != nil) || (pathHostTarget != nil) else {
             return .invalid(reason: "Pairing QR link is missing pairing details.")
         }
 
-        let routeHint = hostParam ?? pathSegments.last ?? ""
-        let routePreview = PairingRoutePreview.infer(from: routeHint)
+        let routeHost = hostParam ?? pathHostTarget
+        let routePreview = inferStrictRoute(forEndpointHost: routeHost)
         let canonicalKey = penValue.map { "pen:\($0)" } ?? trimmed
 
         return .valid(
@@ -224,7 +280,9 @@ public enum QRPairingPayloadValidator {
         let hasCredentialParam = queryItems.contains { item in
             let name = item.name.lowercased()
             guard pairingCredentialKeys.contains(name) else { return false }
-            guard let value = item.value, !value.isEmpty else { return false }
+            guard let value = item.value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return false
+            }
             return true
         }
         guard hasCredentialParam else {
@@ -233,7 +291,7 @@ public enum QRPairingPayloadValidator {
 
         let penValue = queryItemValue(named: "pen", in: queryItems)
         let routeHostHint = components.port.map { "\(host):\($0)" } ?? host
-        let routePreview = PairingRoutePreview.infer(from: routeHostHint)
+        let routePreview = inferStrictRoute(forEndpointHost: routeHostHint)
         let canonicalKey = penValue.map { "pen:\($0)" } ?? trimmed
 
         return .valid(
@@ -247,17 +305,38 @@ public enum QRPairingPayloadValidator {
         )
     }
 
+    private static func validateDecodedQuerySafety(_ queryItems: [URLQueryItem]) -> String? {
+        for item in queryItems {
+            if containsControlCharacters(item.name) {
+                return "QR payload contains unsupported control characters."
+            }
+            if let value = item.value, containsControlCharacters(value) {
+                return "QR payload contains unsupported control characters."
+            }
+        }
+        return nil
+    }
+
     private static func validateExplicitCredentialParams(_ queryItems: [URLQueryItem]) -> String? {
+        var seenCredentialKeys: Set<String> = []
         for item in queryItems {
             let key = item.name.lowercased()
             guard pairingCredentialKeys.contains(key) else { continue }
-            guard let value = item.value, !value.isEmpty else {
-                return "Pairing QR link contains an empty credential parameter."
+            guard seenCredentialKeys.insert(key).inserted else {
+                return "Pairing QR link contains duplicate credential parameters."
+            }
+            guard let value = item.value,
+                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !value.contains(where: { $0.isWhitespace }) else {
+                return "Pairing QR link contains an empty or malformed credential parameter."
             }
             if key == "pen" {
                 let isBase64URL = value.unicodeScalars.allSatisfy { base64URLCharacters.contains($0) }
-                if !isBase64URL {
-                    return "Pairing QR payload contains invalid Pen invite characters."
+                let validLength = value.count >= minPenPayloadLength
+                    && value.count <= maxPenPayloadLength
+                    && (value.count % 4 != 1)
+                if !isBase64URL || !validLength {
+                    return "Pairing QR payload contains an invalid Pen invite payload."
                 }
             }
         }
@@ -273,9 +352,14 @@ public enum QRPairingPayloadValidator {
     ) -> ValidatedQRPairingPayload {
         let digest = SHA256.hash(data: Data(canonicalDeduplicationInput.utf8))
         let fingerprint = digest.prefix(16).map { String(format: "%02x", $0) }.joined()
-        let paramNames = Array(Set(queryItems.map { $0.name.lowercased() })).sorted()
-        let paramsDescriptor = paramNames.isEmpty ? "none" : paramNames.joined(separator: ",")
-        let rawSummary = "scheme=\(scheme) route=\(routePreview.routeKind.rawValue) params=[\(paramsDescriptor)] payload=\(DiagnosticsRedactor.redactionMarker)"
+
+        // Strictly allowlist fixed schema key names only — NEVER echo arbitrary query names!
+        let knownKeys = Array(
+            Set(queryItems.map { $0.name.lowercased() }.filter { knownDiagnosticQueryKeys.contains($0) })
+        ).sorted()
+        let unrecognizedCount = queryItems.filter { !knownDiagnosticQueryKeys.contains($0.name.lowercased()) }.count
+        let knownDescriptor = knownKeys.isEmpty ? "none" : knownKeys.joined(separator: ",")
+        let rawSummary = "scheme=\(scheme) route=\(routePreview.routeKind.rawValue) knownKeys=[\(knownDescriptor)] extraParams=\(unrecognizedCount) payload=\(DiagnosticsRedactor.redactionMarker)"
         let safeSummary = DiagnosticsRedactor.redact(rawSummary)
 
         return ValidatedQRPairingPayload(
@@ -297,6 +381,97 @@ public enum QRPairingPayloadValidator {
         }
     }
 
+    private static func containsPercentEncodedControlCharacters(_ value: String) -> Bool {
+        let utf8 = Array(value.utf8)
+        var i = 0
+        while i + 2 < utf8.count {
+            if utf8[i] == UInt8(ascii: "%"),
+               let hi = hexNibble(utf8[i + 1]),
+               let lo = hexNibble(utf8[i + 2]) {
+                let decoded = (hi << 4) | lo
+                if decoded < 0x20 || decoded == 0x7F {
+                    return true
+                }
+                i += 3
+                continue
+            }
+            i += 1
+        }
+        return false
+    }
+
+    private static func hexNibble(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): return byte - UInt8(ascii: "0")
+        case UInt8(ascii: "a")...UInt8(ascii: "f"): return byte - UInt8(ascii: "a") + 10
+        case UInt8(ascii: "A")...UInt8(ascii: "F"): return byte - UInt8(ascii: "A") + 10
+        default: return nil
+        }
+    }
+
+    private static func isValidPairingEndpointHost(_ rawHost: String) -> Bool {
+        let trimmed = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 255 else { return false }
+        guard trimmed.unicodeScalars.allSatisfy({ hostCharacters.contains($0) }) else { return false }
+        let hostOnly = stripPort(from: trimmed)
+        guard !hostOnly.isEmpty, !hostOnly.hasPrefix("."), !hostOnly.hasSuffix("."), !hostOnly.contains("..") else {
+            return false
+        }
+        if let port = extractPort(from: trimmed) {
+            guard (1...65535).contains(port) else { return false }
+        }
+        return true
+    }
+
+    private static func stripPort(from endpoint: String) -> String {
+        if endpoint.hasPrefix("["), let close = endpoint.firstIndex(of: "]") {
+            return String(endpoint[endpoint.index(after: endpoint.startIndex)..<close]).lowercased()
+        }
+        if let colon = endpoint.lastIndex(of: ":"), endpoint.firstIndex(of: ":") == colon {
+            return String(endpoint[..<colon]).lowercased()
+        }
+        return endpoint.lowercased()
+    }
+
+    private static func extractPort(from endpoint: String) -> Int? {
+        if endpoint.hasPrefix("["), let close = endpoint.firstIndex(of: "]") {
+            let remainder = endpoint[endpoint.index(after: close)...]
+            guard remainder.hasPrefix(":") else { return nil }
+            return Int(remainder.dropFirst()) ?? -1
+        }
+        if let colon = endpoint.lastIndex(of: ":"), endpoint.firstIndex(of: ":") == colon {
+            return Int(endpoint[endpoint.index(after: colon)...]) ?? -1
+        }
+        return nil
+    }
+
+    /// Strict host/IP-based route inference so substring spoofing (e.g. `100.attacker.com`) never misclassifies.
+    private static func inferStrictRoute(forEndpointHost rawEndpoint: String?) -> PairingRoutePreview {
+        guard let rawEndpoint, !rawEndpoint.isEmpty else {
+            return PairingRoutePreview(
+                routeKind: .penRelay,
+                detailText: "End-to-end encrypted Pen 2 relay fallback"
+            )
+        }
+        let host = stripPort(from: rawEndpoint)
+        if host.hasSuffix(".ts.net") || isTailscaleIPv4(host) {
+            return PairingRoutePreview(
+                routeKind: .tailscaleDirect,
+                detailText: "Direct encrypted peer route over Tailscale"
+            )
+        }
+        if host == "localhost" || host.hasSuffix(".local") || isPrivateLANIPv4(host) {
+            return PairingRoutePreview(
+                routeKind: .directLAN,
+                detailText: "Low-latency local network route"
+            )
+        }
+        return PairingRoutePreview(
+            routeKind: .penRelay,
+            detailText: "End-to-end encrypted Pen 2 relay fallback"
+        )
+    }
+
     private static func isTrustedPairingHost(_ host: String, additionalAllowedHTTPSHosts: Set<String>) -> Bool {
         if additionalAllowedHTTPSHosts.contains(host) {
             return true
@@ -309,20 +484,35 @@ public enum QRPairingPayloadValidator {
         if host == "localhost" || host.hasSuffix(".local") || host.hasSuffix(".ts.net") {
             return true
         }
-        return isPrivateOrTailnetIPv4(host)
+        return isPrivateLANIPv4(host) || isTailscaleIPv4(host)
     }
 
-    private static func isPrivateOrTailnetIPv4(_ host: String) -> Bool {
-        let parts = host.split(separator: ".")
-        guard parts.count == 4 else { return false }
-        let octets = parts.compactMap { Int($0) }
-        guard octets.count == 4, octets.allSatisfy({ (0...255).contains($0) }) else { return false }
+    private static func parseIPv4Octets(_ host: String) -> [Int]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var octets: [Int] = []
+        octets.reserveCapacity(4)
+        for part in parts {
+            guard !part.isEmpty, part.allSatisfy(\.isNumber), let value = Int(part), (0...255).contains(value) else {
+                return nil
+            }
+            octets.append(value)
+        }
+        return octets
+    }
+
+    private static func isPrivateLANIPv4(_ host: String) -> Bool {
+        guard let octets = parseIPv4Octets(host) else { return false }
         if octets[0] == 10 { return true }
         if octets[0] == 192 && octets[1] == 168 { return true }
         if octets[0] == 172 && (16...31).contains(octets[1]) { return true }
-        if octets[0] == 100 && (64...127).contains(octets[1]) { return true }
         if octets[0] == 127 { return true }
         return false
+    }
+
+    private static func isTailscaleIPv4(_ host: String) -> Bool {
+        guard let octets = parseIPv4Octets(host) else { return false }
+        return octets[0] == 100 && (64...127).contains(octets[1])
     }
 }
 
@@ -424,6 +614,7 @@ public struct LiveQRScannerState: Sendable, Equatable {
 /// Native iOS `AVCaptureSession` + `AVCaptureMetadataOutput` QR pairing scanner with:
 /// - Fail-closed pairing URL validation & zero token logging
 /// - Single-fire scan deduplication
+/// - Info.plist `NSCameraUsageDescription` TCC crash guard (falls back gracefully when key is absent)
 /// - Camera permission denied state with Settings deep-link
 /// - Graceful Simulator / macOS fallback to paste/manual entry
 /// - Crisp Recessed Precision monochrome corner brackets (`PHIL-01..07`)
@@ -460,6 +651,17 @@ public struct LiveQRScannerView: View {
         self._permissionState = State(
             initialValue: initialPermissionState ?? Self.resolveHardwarePermissionState()
         )
+    }
+
+    /// Checks whether `NSCameraUsageDescription` is present and non-empty in the app Info.plist.
+    /// Prevents iOS TCC SIGABRT crashes when the host bundle has not yet declared camera usage.
+    public nonisolated static func hasCameraUsageDescription(
+        in infoDictionary: [String: Any]? = Bundle.main.infoDictionary
+    ) -> Bool {
+        guard let raw = infoDictionary?["NSCameraUsageDescription"] as? String else {
+            return false
+        }
+        return !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     public var body: some View {
@@ -657,6 +859,12 @@ public struct LiveQRScannerView: View {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
                 )
+                .onChange(of: manualFallbackInput) { _, _ in
+                    manualFallbackError = nil
+                    if scannerState.isLatched {
+                        scannerState.armForRescan()
+                    }
+                }
                 .accessibilityLabel("Pairing link input")
 
             if let manualFallbackError {
@@ -667,10 +875,10 @@ public struct LiveQRScannerView: View {
 
             HStack(spacing: 10) {
                 GoatPrimaryButton(
-                    "Verify pairing link",
+                    scannerState.isLatched ? "Pairing link captured" : "Verify pairing link",
                     systemImage: "checkmark",
                     isFullWidth: true,
-                    isDisabled: manualFallbackInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    isDisabled: scannerState.isLatched || manualFallbackInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ) {
                     submitManualFallback()
                 }
@@ -698,7 +906,6 @@ public struct LiveQRScannerView: View {
     }
 
     private func submitManualFallback() {
-        scannerState.armForRescan(clearHistory: true)
         switch scannerState.processScannedString(manualFallbackInput) {
         case .accepted(let payload):
             manualFallbackError = nil
@@ -715,7 +922,8 @@ public struct LiveQRScannerView: View {
         #if targetEnvironment(simulator)
         permissionState = .unavailable
         #else
-        guard AVCaptureDevice.default(for: .video) != nil else {
+        guard Self.hasCameraUsageDescription(),
+              AVCaptureDevice.default(for: .video) != nil else {
             permissionState = .unavailable
             return
         }
@@ -734,12 +942,15 @@ public struct LiveQRScannerView: View {
         #endif
     }
 
-    public static func resolveHardwarePermissionState() -> QRCameraPermissionState {
+    public nonisolated static func resolveHardwarePermissionState(
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary
+    ) -> QRCameraPermissionState {
         #if canImport(UIKit) && canImport(AVFoundation) && !os(macOS)
         #if targetEnvironment(simulator)
         return .unavailable
         #else
-        guard AVCaptureDevice.default(for: .video) != nil else {
+        guard hasCameraUsageDescription(in: infoDictionary),
+              AVCaptureDevice.default(for: .video) != nil else {
             return .unavailable
         }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
@@ -858,7 +1069,8 @@ private struct QRCapturePreviewRepresentable: UIViewRepresentable {
 
     func makeUIView(context: Context) -> QRCaptureContainerView {
         let view = QRCaptureContainerView()
-        context.coordinator.configureSession(in: view)
+        context.coordinator.attachPreview(to: view)
+        context.coordinator.configureSession()
         context.coordinator.setRunning(isRunning)
         return view
     }
@@ -886,75 +1098,90 @@ private struct QRCapturePreviewRepresentable: UIViewRepresentable {
             set { lock.withLock { _onDetectedQRCode = newValue } }
         }
 
+        private var isStillActive: Bool {
+            lock.withLock { isActive }
+        }
+
         init(onDetectedQRCode: @escaping @MainActor (String) -> Void) {
             self._onDetectedQRCode = onDetectedQRCode
             super.init()
         }
 
         @MainActor
-        func configureSession(in container: QRCaptureContainerView) {
+        func attachPreview(to container: QRCaptureContainerView) {
             container.attachSession(session)
-            let captureSession = session
+        }
+
+        func configureSession() {
             sessionQueue.async { [weak self] in
-                guard let self else { return }
-                let alreadyConfigured = self.lock.withLock { () -> Bool in
-                    if self.isConfigured || !self.isActive { return true }
-                    self.isConfigured = true
-                    return false
-                }
-                guard !alreadyConfigured else { return }
+                self?.configureSessionOnQueue()
+            }
+        }
 
-                captureSession.beginConfiguration()
-                defer { captureSession.commitConfiguration() }
+        private func configureSessionOnQueue() {
+            let shouldConfigure = lock.withLock { () -> Bool in
+                guard !isConfigured, isActive else { return false }
+                isConfigured = true
+                return true
+            }
+            guard shouldConfigure else { return }
 
-                guard let device = AVCaptureDevice.default(for: .video),
-                      let input = try? AVCaptureDeviceInput(device: device),
-                      captureSession.canAddInput(input) else {
-                    return
-                }
-                captureSession.addInput(input)
+            session.beginConfiguration()
+            defer { session.commitConfiguration() }
 
-                let output = AVCaptureMetadataOutput()
-                guard captureSession.canAddOutput(output) else { return }
-                captureSession.addOutput(output)
-                output.setMetadataObjectsDelegate(self, queue: self.sessionQueue)
-                if output.availableMetadataObjectTypes.contains(.qr) {
-                    output.metadataObjectTypes = [.qr]
-                }
-                self.lock.withLock {
-                    self.metadataOutput = output
-                }
+            guard let device = AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: device),
+                  session.canAddInput(input) else {
+                return
+            }
+            session.addInput(input)
+
+            let output = AVCaptureMetadataOutput()
+            guard session.canAddOutput(output) else { return }
+            session.addOutput(output)
+            output.setMetadataObjectsDelegate(self, queue: sessionQueue)
+            if output.availableMetadataObjectTypes.contains(.qr) {
+                output.metadataObjectTypes = [.qr]
+            }
+            lock.withLock {
+                metadataOutput = output
             }
         }
 
         func setRunning(_ shouldRun: Bool) {
-            let captureSession = session
             sessionQueue.async { [weak self] in
-                guard let self else { return }
-                let active = self.lock.withLock { self.isActive }
-                if shouldRun && active {
-                    if !captureSession.isRunning {
-                        captureSession.startRunning()
-                    }
-                } else if captureSession.isRunning {
-                    captureSession.stopRunning()
+                self?.setRunningOnQueue(shouldRun)
+            }
+        }
+
+        private func setRunningOnQueue(_ shouldRun: Bool) {
+            if shouldRun && isStillActive {
+                if !session.isRunning {
+                    session.startRunning()
                 }
+            } else if session.isRunning {
+                session.stopRunning()
             }
         }
 
         func stopAndTearDown() {
-            let captureSession = session
-            let output = lock.withLock { () -> AVCaptureMetadataOutput? in
+            lock.withLock {
                 isActive = false
+            }
+            sessionQueue.async {
+                self.performTeardownOnQueue()
+            }
+        }
+
+        private func performTeardownOnQueue() {
+            let output = lock.withLock { () -> AVCaptureMetadataOutput? in
                 let current = metadataOutput
                 metadataOutput = nil
                 return current
             }
-            sessionQueue.async {
-                output?.setMetadataObjectsDelegate(nil, queue: nil)
-                if captureSession.isRunning {
-                    captureSession.stopRunning()
-                }
+            output?.setMetadataObjectsDelegate(nil, queue: nil)
+            if session.isRunning {
+                session.stopRunning()
             }
         }
 
@@ -963,16 +1190,16 @@ private struct QRCapturePreviewRepresentable: UIViewRepresentable {
             didOutput metadataObjects: [AVMetadataObject],
             from connection: AVCaptureConnection
         ) {
-            guard lock.withLock({ isActive }) else { return }
+            guard isStillActive else { return }
             guard let readable = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
                   readable.type == .qr,
                   let stringValue = readable.stringValue,
                   !stringValue.isEmpty else {
                 return
             }
-            let callback = onDetectedQRCode
-            Task { @MainActor in
-                callback(stringValue)
+            Task { @MainActor [weak self] in
+                guard let self, self.isStillActive else { return }
+                self.onDetectedQRCode(stringValue)
             }
         }
     }

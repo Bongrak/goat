@@ -124,6 +124,35 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         XCTAssertEqual(state.zoomScale, 1.6, accuracy: 0.001)
         state.toggleDoubleTapZoom()
         XCTAssertEqual(state.zoomScale, 1.0)
+
+        // Zooming out from 4.0x to 1.2x must re-clamp stale pan offset to the 1.2x viewport bounds
+        let viewport = CGSize(width: 390, height: 844)
+        state.applyMagnification(4.0, baseScale: 1.0, viewportSize: viewport)
+        state.updatePan(translation: CGSize(width: 900, height: 2000), baseOffset: .zero, viewportSize: viewport)
+        XCTAssertEqual(state.panOffset.height, 1266, accuracy: 0.5)
+
+        state.applyMagnification(0.3, baseScale: 4.0, viewportSize: viewport)
+        XCTAssertEqual(state.zoomScale, 1.2, accuracy: 0.001)
+        let maxHeightAt12x = viewport.height * (1.2 - 1.0) * 0.5
+        XCTAssertLessThanOrEqual(abs(state.panOffset.height), maxHeightAt12x + 0.01)
+
+        // Share URL resolution prefers explicit shareURL, then local imageData over internal imageURL
+        let dataBacked = LightboxMediaItem(
+            id: "local-img",
+            accessibilityDescription: "Local image",
+            imageURL: URL(string: "https://internal.host/private/img.png"),
+            imageData: Data([0x89, 0x50, 0x4E, 0x47])
+        )
+        XCTAssertNil(dataBacked.effectiveShareURL)
+
+        let explicitShare = LightboxMediaItem(
+            id: "shared-img",
+            accessibilityDescription: "Shared image",
+            imageURL: URL(string: "https://internal.host/private/img.png"),
+            imageData: Data([0x89, 0x50, 0x4E, 0x47]),
+            shareURL: URL(string: "https://share.goat.si/img.png")
+        )
+        XCTAssertEqual(explicitShare.effectiveShareURL?.absoluteString, "https://share.goat.si/img.png")
     }
 
     func testLightboxVerticalDragDismissThresholdRubberBandAndZoomLock() {
@@ -252,12 +281,23 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
             "goat://settings?open=1",
             "goat2://pair",
             "goat2://pair?pen=",
+            "goat2://pair?pen=short",
+            "goat2://pair?pen=abcde",
             "goat2://pair?pen=abc+def=",
+            "goat2://pair?pen=AbCdEfGh123456_-&extra=1",
+            "goat2://pair?pen=AbCdEfGh123456_-#frag",
+            "goat2://pair?pen=AbCdEfGh123456_-&pen=ZyXwVuTs987654_-",
             "goat2://pair?token=",
+            "goat2://pair?host=192.168.1.42&token=%20%20",
+            "https://pair.goat.si/pair?token=aaa&token=bbb",
+            "https://pair.goat.si/pair?token=%20",
+            "goat2://pair?host=192.168.1.42%0a&token=abc",
+            "https://pair.goat.si/pair?token=abc%0d%0a",
             "t3code://pair?pen=legacy_scheme_rejected",
             "goat2-beta://pair?pen=unknown_scheme",
             "goat2://pair?pen=abc\ninjected",
             "goat2://pair?pen=" + String(repeating: "a", count: 5000),
+            String(repeating: " ", count: 5000) + "goat2://pair?pen=AbCdEfGh123456_-",
         ]
 
         for raw in invalidPayloads {
@@ -266,16 +306,33 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
                 XCTFail("Validator MUST reject malicious/invalid QR payload: \(raw.prefix(64))")
             }
         }
+
+        // Strict host-based route inference must not be fooled by substring spoofing
+        if case .valid(let spoofedTS) = QRPairingPayloadValidator.validate(
+            "goat2-native://pair?host=100.attacker.example&token=tok_test_123"
+        ) {
+            XCTAssertEqual(spoofedTS.routePreview.routeKind, .penRelay)
+        } else {
+            XCTFail("Expected valid custom scheme payload with hostname")
+        }
+        if case .valid(let spoofedLAN) = QRPairingPayloadValidator.validate(
+            "goat2-native://pair?host=my-10.attacker.example&token=tok_test_123"
+        ) {
+            XCTAssertEqual(spoofedLAN.routePreview.routeKind, .penRelay)
+        } else {
+            XCTFail("Expected valid custom scheme payload with hostname")
+        }
     }
 
     func testQRPairingDiagnosticsAndDescriptionsNeverLeakTokens() {
         let secretToken = "tok_live_SUPERSECRET_99887766"
-        let secretPen = "penInviteSecretPayload_XYZ_987654"
+        let secretPen = "penInviteSecretPayload_XYZ_9876540"
         let secretJWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzIn0.signature_secret_777"
         let secretFragment = "frag_secret_445566"
+        let secretInParamName = "syntheticSecretKeyName_884422"
 
         let samples = [
-            "goat2-native://pair?host=192.168.1.42:47021&token=\(secretToken)#\(secretFragment)",
+            "goat2-native://pair?host=192.168.1.42:47021&token=\(secretToken)&\(secretInParamName)=1#\(secretFragment)",
             "goat2://pair?pen=\(secretPen)",
             "https://pair.goat.si/pair?token=\(secretJWT)&code=998877#\(secretFragment)",
         ]
@@ -297,6 +354,7 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
                 XCTAssertFalse(surface.contains(secretPen), "Pen payload leaked in: \(surface)")
                 XCTAssertFalse(surface.contains(secretJWT), "JWT leaked in: \(surface)")
                 XCTAssertFalse(surface.contains(secretFragment), "Fragment leaked in: \(surface)")
+                XCTAssertFalse(surface.contains(secretInParamName), "Arbitrary query key leaked in: \(surface)")
                 XCTAssertFalse(surface.contains("998877"), "Code leaked in: \(surface)")
                 XCTAssertFalse(
                     DiagnosticsRedactor.containsResidualSecret(surface),
@@ -370,6 +428,7 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testCameraPermissionStateFallbackAndSettingsGuidance() {
         XCTAssertTrue(QRCameraPermissionState.denied.requiresSettingsDeepLink)
         XCTAssertTrue(QRCameraPermissionState.restricted.requiresSettingsDeepLink)
@@ -380,6 +439,18 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         XCTAssertTrue(QRCameraPermissionState.unavailable.prefersManualFallback)
         XCTAssertTrue(QRCameraPermissionState.denied.prefersManualFallback)
         XCTAssertFalse(QRCameraPermissionState.authorized.prefersManualFallback)
+
+        // Info.plist NSCameraUsageDescription guard fails closed when absent or blank
+        XCTAssertFalse(LiveQRScannerView.hasCameraUsageDescription(in: nil))
+        XCTAssertFalse(LiveQRScannerView.hasCameraUsageDescription(in: [:]))
+        XCTAssertFalse(LiveQRScannerView.hasCameraUsageDescription(in: ["NSCameraUsageDescription": "   \n"]))
+        XCTAssertTrue(
+            LiveQRScannerView.hasCameraUsageDescription(
+                in: ["NSCameraUsageDescription": "Allow GOAT 2 to scan pairing QR codes."]
+            )
+        )
+        XCTAssertEqual(LiveQRScannerView.resolveHardwarePermissionState(infoDictionary: [:]), .unavailable)
+        XCTAssertFalse(PhotoAttachmentPickerView.isCameraCaptureSupported(infoDictionary: [:]))
     }
 
     // MARK: - 3. Photo Attachment Strip & Off-Main-Actor Processor Tests
@@ -471,6 +542,19 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         XCTAssertEqual(composerItem.fileName, "shot-1.jpg")
         XCTAssertEqual(composerItem.mimeType, "image/jpeg")
         XCTAssertEqual(composerItem.localURI, "file:///tmp/img-1.jpg")
+
+        // Initializer must enforce limits, duplicates, and size budget by construction
+        let boundedInit = PhotoAttachmentStripState(
+            limits: PhotoAttachmentLimits(maxAttachments: 1, maxBytesPerAttachment: 3_000, maxTotalBytes: 3_000),
+            items: [
+                first,
+                sameContent,
+                makeDraft(id: "img-overflow", byteCount: 1_000, contentDigest: "sha-ccc"),
+            ]
+        )
+        XCTAssertEqual(boundedInit.items.count, 1)
+        XCTAssertEqual(boundedInit.items.first?.id, "img-1")
+        XCTAssertNotNil(boundedInit.lastError)
     }
 
     func testOffMainActorPhotoAttachmentProcessorResizesCompressesAndRejectsCorruptData() async throws {
@@ -529,5 +613,17 @@ final class Wave8EMediaViewerAndQRTests: XCTestCase {
         XCTAssertLessThanOrEqual(rotatedDraft.pixelWidth, 320)
         XCTAssertLessThanOrEqual(rotatedDraft.pixelHeight, 320)
         XCTAssertGreaterThan(rotatedDraft.pixelHeight, rotatedDraft.pixelWidth, "90-degree EXIF orientation applied")
+
+        // Staging writes a real readable file:// URL and cleans up cleanly on removal
+        let stagingDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("wave8e-staging-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: stagingDir) }
+
+        let persisted = try await processor.persistToStaging(rotatedDraft, directory: stagingDir)
+        let persistedURL = try XCTUnwrap(URL(string: persisted.localURI))
+        XCTAssertTrue(persistedURL.isFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: persistedURL.path))
+        await processor.removeStagedFile(atURI: persisted.localURI)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: persistedURL.path))
     }
 }

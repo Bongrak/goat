@@ -155,12 +155,21 @@ public struct PhotoAttachmentStripState: Sendable, Equatable {
     public private(set) var items: [PhotoAttachmentDraft]
     public private(set) var lastError: PhotoAttachmentValidationError?
 
+    /// Validates all `initialItems` through `append(_:)` so cap, size, MIME, and duplicate bounds hold by construction.
     public init(
         limits: PhotoAttachmentLimits = .default,
         items: [PhotoAttachmentDraft] = []
     ) {
         self.limits = limits
-        self.items = items
+        self.items = []
+        self.lastError = nil
+        var firstFailure: PhotoAttachmentValidationError?
+        for draft in items {
+            if case .failure(let error) = self.append(draft), firstFailure == nil {
+                firstFailure = error
+            }
+        }
+        self.lastError = firstFailure
     }
 
     public var totalBytes: Int {
@@ -260,8 +269,18 @@ public struct PhotoAttachmentStripState: Sendable, Equatable {
 public actor PhotoAttachmentProcessor {
     public init() {}
 
+    /// Default app-owned cache staging folder matching `ThreadDetailViewModel`'s `t3-composer-attachments` convention.
+    public static func defaultStagingDirectory() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("t3-composer-attachments", isDirectory: true)
+    }
+
     /// Resizes, EXIF-normalizes, and JPEG-compresses raw photo bytes off the main actor,
     /// returning a bounded `PhotoAttachmentDraft` with a lightweight strip thumbnail.
+    ///
+    /// Pass `stagingDirectory: nil` to process purely in memory (then call `persistToStaging(_:directory:)`
+    /// only after `PhotoAttachmentStripState.append(_:)` admits the draft so rejected photos leave zero files).
     public func processImageData(
         _ rawData: Data,
         fileName: String,
@@ -336,6 +355,34 @@ public actor PhotoAttachmentProcessor {
         )
     }
 
+    /// Writes an admitted draft's compressed bytes to a real `file://` URL inside `directory`.
+    public func persistToStaging(
+        _ draft: PhotoAttachmentDraft,
+        directory: URL
+    ) throws -> PhotoAttachmentDraft {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent("\(draft.id)-\(draft.fileName)")
+        try draft.compressedData.write(to: destination, options: .atomic)
+        return PhotoAttachmentDraft(
+            id: draft.id,
+            fileName: draft.fileName,
+            mimeType: draft.mimeType,
+            byteCount: draft.byteCount,
+            pixelWidth: draft.pixelWidth,
+            pixelHeight: draft.pixelHeight,
+            contentDigest: draft.contentDigest,
+            thumbnailData: draft.thumbnailData,
+            compressedData: draft.compressedData,
+            localURI: destination.absoluteString
+        )
+    }
+
+    /// Removes a staged file created inside `directory` when a draft is dismissed or removed.
+    public func removeStagedFile(atURI localURI: String) {
+        guard let url = URL(string: localURI), url.isFileURL else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     private func buildDraft(
         resizedImage: CGImage,
         thumbnailSource: CGImageSource,
@@ -399,7 +446,9 @@ public actor PhotoAttachmentProcessor {
             try finalData.write(to: destination, options: .atomic)
             localURI = destination.absoluteString
         } else {
-            localURI = "goat-draft://photo/\(attachmentID)/\(safeFileName)"
+            localURI = Self.defaultStagingDirectory()
+                .appendingPathComponent("\(attachmentID)-\(safeFileName)")
+                .absoluteString
         }
 
         return PhotoAttachmentDraft(
@@ -444,7 +493,7 @@ public actor PhotoAttachmentProcessor {
     }
 }
 
-/// Horizontal bounded draft strip displaying photo thumbnails, tabular sizes, and `>= 44pt` remove buttons.
+/// Horizontal bounded draft strip displaying photo thumbnails, tabular sizes, and unclipped `>= 44pt` remove buttons.
 public struct PhotoAttachmentDraftStripView: View {
     @Environment(\.goatPalette) private var palette
     public let state: PhotoAttachmentStripState
@@ -477,7 +526,7 @@ public struct PhotoAttachmentDraftStripView: View {
 
             if !state.items.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         ForEach(state.items) { draft in
                             draftTile(draft)
                         }
@@ -490,6 +539,7 @@ public struct PhotoAttachmentDraftStripView: View {
 
     private func draftTile(_ draft: PhotoAttachmentDraft) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            // Keep the full 44x44pt remove hit target inside the tile bounds so ScrollView never clips it.
             ZStack(alignment: .topTrailing) {
                 Button {
                     onPreview?(draft)
@@ -504,6 +554,8 @@ public struct PhotoAttachmentDraftStripView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .padding(.top, 10)
+                .padding(.trailing, 10)
                 .accessibilityLabel("Preview \(draft.fileName)")
 
                 Button {
@@ -516,7 +568,6 @@ public struct PhotoAttachmentDraftStripView: View {
                         .goatMinTouchTarget()
                 }
                 .buttonStyle(.plain)
-                .offset(x: 10, y: -10)
                 .accessibilityLabel("Remove \(draft.fileName)")
             }
 
@@ -526,7 +577,7 @@ public struct PhotoAttachmentDraftStripView: View {
                 .goatTabularDigits()
                 .lineLimit(1)
         }
-        .frame(width: 72)
+        .frame(width: 82, alignment: .leading)
     }
 
     @ViewBuilder
@@ -562,13 +613,14 @@ public struct PhotoAttachmentPickerView: View {
     @Environment(\.dismiss) private var dismiss
 
     public let limits: PhotoAttachmentLimits
-    public let stagingDirectory: URL?
+    public let stagingDirectory: URL
     public let onCommit: ([PhotoAttachmentDraft]) -> Void
     public let onPreview: ((PhotoAttachmentDraft) -> Void)?
 
     @State private var stripState: PhotoAttachmentStripState
     @State private var isProcessing: Bool = false
     @State private var isCameraPresented: Bool = false
+    @State private var ownedStagedURIs: Set<String> = []
     #if canImport(PhotosUI)
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     #endif
@@ -583,18 +635,28 @@ public struct PhotoAttachmentPickerView: View {
         onPreview: ((PhotoAttachmentDraft) -> Void)? = nil
     ) {
         self.limits = limits
-        self.stagingDirectory = stagingDirectory
+        self.stagingDirectory = stagingDirectory ?? PhotoAttachmentProcessor.defaultStagingDirectory()
         self.onCommit = onCommit
         self.onPreview = onPreview
         self._stripState = State(initialValue: PhotoAttachmentStripState(limits: limits, items: initialDrafts))
     }
 
-    private var isCameraHardwareAvailable: Bool {
+    /// Checks whether camera capture is safe to invoke (hardware present AND `NSCameraUsageDescription` configured).
+    public static func isCameraCaptureSupported(
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary
+    ) -> Bool {
         #if canImport(UIKit) && !os(macOS)
+        guard LiveQRScannerView.hasCameraUsageDescription(in: infoDictionary) else {
+            return false
+        }
         return UIImagePickerController.isSourceTypeAvailable(.camera)
         #else
         return false
         #endif
+    }
+
+    private var isCameraHardwareAvailable: Bool {
+        Self.isCameraCaptureSupported()
     }
 
     public var body: some View {
@@ -604,7 +666,7 @@ public struct PhotoAttachmentPickerView: View {
             if !stripState.isEmpty || stripState.lastError != nil {
                 PhotoAttachmentDraftStripView(
                     state: stripState,
-                    onRemove: { id in stripState.remove(id: id) },
+                    onRemove: { id in removeDraft(id: id) },
                     onPreview: onPreview
                 )
             }
@@ -723,6 +785,7 @@ public struct PhotoAttachmentPickerView: View {
             Divider().overlay(palette.hairlineColor)
 
             Button {
+                guard isCameraHardwareAvailable else { return }
                 isCameraPresented = true
             } label: {
                 PhotoAttachmentSourceRowView(
@@ -748,6 +811,32 @@ public struct PhotoAttachmentPickerView: View {
         return count == 1 ? "Attach 1 photo" : "Attach \(count) photos"
     }
 
+    private func removeDraft(id: String) {
+        guard let removed = stripState.remove(id: id) else { return }
+        if ownedStagedURIs.remove(removed.localURI) != nil {
+            let uri = removed.localURI
+            let currentProcessor = processor
+            Task {
+                await currentProcessor.removeStagedFile(atURI: uri)
+            }
+        }
+    }
+
+    private func admitAndPersist(_ processedDraft: PhotoAttachmentDraft) async {
+        // Validate admission BEFORE writing anything to disk so rejected/duplicate drafts leave zero orphan files.
+        guard case .success = stripState.append(processedDraft) else {
+            return
+        }
+        do {
+            let persisted = try await processor.persistToStaging(processedDraft, directory: stagingDirectory)
+            ownedStagedURIs.insert(persisted.localURI)
+            stripState.replaceURI(id: persisted.id, localURI: persisted.localURI)
+        } catch {
+            _ = stripState.remove(id: processedDraft.id)
+            stripState.recordExternalError(.unsupportedImageData(fileName: processedDraft.fileName))
+        }
+    }
+
     #if canImport(PhotosUI)
     private func ingestPickedPhotoItems(_ items: [PhotosPickerItem]) async {
         isProcessing = true
@@ -767,9 +856,9 @@ public struct PhotoAttachmentPickerView: View {
                     rawData,
                     fileName: fileName,
                     limits: limits,
-                    stagingDirectory: stagingDirectory
+                    stagingDirectory: nil
                 )
-                _ = stripState.append(draft)
+                await admitAndPersist(draft)
             } catch let error as PhotoAttachmentValidationError {
                 stripState.recordExternalError(error)
             } catch {
@@ -792,9 +881,9 @@ public struct PhotoAttachmentPickerView: View {
                 orientation: orientation,
                 fileName: "camera-capture.jpg",
                 limits: limits,
-                stagingDirectory: stagingDirectory
+                stagingDirectory: nil
             )
-            _ = stripState.append(draft)
+            await admitAndPersist(draft)
         } catch let error as PhotoAttachmentValidationError {
             stripState.recordExternalError(error)
         } catch {
@@ -849,12 +938,30 @@ private struct PhotoAttachmentSourceRowView: View {
 
 private extension PhotoAttachmentStripState {
     mutating func recordExternalError(_ error: PhotoAttachmentValidationError) {
-        // Re-run through a zero-allocation setter by replacing lastError via a helper.
-        self = PhotoAttachmentStripState(limits: limits, items: items, lastError: error)
+        self = PhotoAttachmentStripState(validatedLimits: limits, items: items, lastError: error)
     }
 
-    init(limits: PhotoAttachmentLimits, items: [PhotoAttachmentDraft], lastError: PhotoAttachmentValidationError?) {
-        self.limits = limits
+    mutating func replaceURI(id: String, localURI: String) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        let existing = items[index]
+        var updated = items
+        updated[index] = PhotoAttachmentDraft(
+            id: existing.id,
+            fileName: existing.fileName,
+            mimeType: existing.mimeType,
+            byteCount: existing.byteCount,
+            pixelWidth: existing.pixelWidth,
+            pixelHeight: existing.pixelHeight,
+            contentDigest: existing.contentDigest,
+            thumbnailData: existing.thumbnailData,
+            compressedData: existing.compressedData,
+            localURI: localURI
+        )
+        self = PhotoAttachmentStripState(validatedLimits: limits, items: updated, lastError: lastError)
+    }
+
+    init(validatedLimits: PhotoAttachmentLimits, items: [PhotoAttachmentDraft], lastError: PhotoAttachmentValidationError?) {
+        self.limits = validatedLimits
         self.items = items
         self.lastError = lastError
     }
@@ -890,8 +997,9 @@ private struct CameraImagePickerRepresentable: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            let callback = onFinish
             Task { @MainActor in
-                onFinish(nil)
+                callback(nil)
             }
         }
 
@@ -908,8 +1016,9 @@ private struct CameraImagePickerRepresentable: UIViewControllerRepresentable {
             } else {
                 captured = nil
             }
+            let callback = onFinish
             Task { @MainActor in
-                onFinish(captured)
+                callback(captured)
             }
         }
 

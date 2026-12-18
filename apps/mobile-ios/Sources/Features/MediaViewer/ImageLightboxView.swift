@@ -32,9 +32,21 @@ public struct LightboxMediaItem: Identifiable, Sendable, Equatable, Hashable {
         self.shareURL = shareURL
     }
 
-    /// Preferred URL used by the single-bar top chrome Share action.
+    /// Shareable URL used by the single-bar top chrome Share action.
+    /// Prefers an explicit `shareURL`. When `imageData` is present without an explicit `shareURL`,
+    /// returns `nil` so the viewer shares the decoded local image bytes rather than a potentially
+    /// internal or authenticated `imageURL`.
     public var effectiveShareURL: URL? {
-        shareURL ?? imageURL
+        if let shareURL {
+            return shareURL
+        }
+        guard imageData == nil, let imageURL else {
+            return nil
+        }
+        guard let scheme = imageURL.scheme?.lowercased(), scheme == "https" || scheme == "file" else {
+            return nil
+        }
+        return imageURL
     }
 }
 
@@ -191,7 +203,12 @@ public struct ImageLightboxState: Sendable, Equatable {
         selectIndex(currentIndex - 1)
     }
 
-    public mutating func applyMagnification(_ magnification: CGFloat, baseScale: CGFloat) {
+    /// Applies pinch magnification and re-clamps `panOffset` to the new zoom scale when `viewportSize` is known.
+    public mutating func applyMagnification(
+        _ magnification: CGFloat,
+        baseScale: CGFloat,
+        viewportSize: CGSize? = nil
+    ) {
         guard magnification.isFinite, baseScale.isFinite else {
             resetZoom()
             return
@@ -200,6 +217,12 @@ public struct ImageLightboxState: Sendable, Equatable {
         zoomScale = next
         if !isZoomed {
             panOffset = .zero
+        } else if let viewportSize {
+            panOffset = ImageLightboxPhysics.clampedPanOffset(
+                panOffset,
+                zoomScale: next,
+                viewportSize: viewportSize
+            )
         }
         dragDismissOffset = 0
     }
@@ -285,6 +308,7 @@ public struct GoatMediaViewer: View {
     @State private var isPinching: Bool = false
     @State private var isPanning: Bool = false
     @State private var isVerticalDismissDragging: Bool = false
+    @GestureState private var isPinchGestureActive: Bool = false
     @GestureState private var isDragGestureActive: Bool = false
     @State private var retryNonce: Int = 0
 
@@ -326,6 +350,17 @@ public struct GoatMediaViewer: View {
         .onChange(of: items) { _, next in
             state.replaceItems(next)
         }
+        .onChange(of: isPinchGestureActive) { _, active in
+            if !active && isPinching {
+                isPinching = false
+                gestureBaseScale = state.zoomScale
+                if !state.isZoomed {
+                    withAnimation(settleAnimation) {
+                        state.resetZoom()
+                    }
+                }
+            }
+        }
         .onChange(of: isDragGestureActive) { _, active in
             if !active && isVerticalDismissDragging {
                 isVerticalDismissDragging = false
@@ -335,6 +370,7 @@ public struct GoatMediaViewer: View {
             }
             if !active && isPanning {
                 isPanning = false
+                gestureBasePan = state.panOffset
             }
         }
         .accessibilityAction(.escape) {
@@ -540,16 +576,24 @@ public struct GoatMediaViewer: View {
             .contentShape(Rectangle())
             .gesture(
                 MagnifyGesture()
+                    .updating($isPinchGestureActive) { _, active, _ in
+                        active = true
+                    }
                     .onChanged { value in
                         if !isPinching {
                             isPinching = true
                             gestureBaseScale = state.zoomScale
                         }
-                        state.applyMagnification(value.magnification, baseScale: gestureBaseScale)
+                        state.applyMagnification(
+                            value.magnification,
+                            baseScale: gestureBaseScale,
+                            viewportSize: viewportSize
+                        )
                     }
                     .onEnded { _ in
                         isPinching = false
                         gestureBaseScale = state.zoomScale
+                        gestureBasePan = state.panOffset
                         if !state.isZoomed {
                             withAnimation(settleAnimation) {
                                 state.resetZoom()
@@ -564,6 +608,10 @@ public struct GoatMediaViewer: View {
                     }
                     .onChanged { value in
                         if state.isZoomed {
+                            if isVerticalDismissDragging {
+                                isVerticalDismissDragging = false
+                                state.updateVerticalDrag(0)
+                            }
                             if !isPanning {
                                 isPanning = true
                                 gestureBasePan = state.panOffset
@@ -584,15 +632,19 @@ public struct GoatMediaViewer: View {
                             gestureBasePan = state.panOffset
                         } else if isVerticalDismissDragging {
                             isVerticalDismissDragging = false
-                            let shouldClose = state.finishVerticalDrag(
-                                value.translation.height,
-                                predictedEnd: value.predictedEndTranslation.height
+                            let shouldClose = ImageLightboxPhysics.shouldDismiss(
+                                verticalTranslation: value.translation.height,
+                                predictedEndTranslation: value.predictedEndTranslation.height,
+                                zoomScale: state.zoomScale
                             )
                             if shouldClose {
                                 onDismiss()
                             } else {
                                 withAnimation(settleAnimation) {
-                                    state.updateVerticalDrag(0)
+                                    _ = state.finishVerticalDrag(
+                                        value.translation.height,
+                                        predictedEnd: value.predictedEndTranslation.height
+                                    )
                                 }
                             }
                         }
@@ -601,6 +653,8 @@ public struct GoatMediaViewer: View {
             .onTapGesture(count: 2) {
                 withAnimation(settleAnimation) {
                     state.toggleDoubleTapZoom()
+                    gestureBaseScale = state.zoomScale
+                    gestureBasePan = state.panOffset
                 }
             }
             .onTapGesture(count: 1) {
@@ -608,23 +662,17 @@ public struct GoatMediaViewer: View {
                     state.isChromeVisible.toggle()
                 }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isImage)
-            .accessibilityLabel(item.title.map { "\($0), \(item.accessibilityDescription)" } ?? item.accessibilityDescription)
-            .accessibilityValue(accessibilityValue(for: item))
+            .modifier(
+                LightboxPagingAccessibilityModifier(
+                    canStepPrevious: state.canStepPrevious,
+                    canStepNext: state.canStepNext,
+                    onStepPrevious: { state.stepPrevious() },
+                    onStepNext: { state.stepNext() }
+                )
+            )
             .accessibilityAction(named: Text(state.isZoomed ? "Reset zoom" : "Zoom in")) {
                 withAnimation(settleAnimation) {
                     state.toggleDoubleTapZoom()
-                }
-            }
-            .accessibilityAction(named: Text("Next image")) {
-                if state.canStepNext {
-                    state.stepNext()
-                }
-            }
-            .accessibilityAction(named: Text("Previous image")) {
-                if state.canStepPrevious {
-                    state.stepPrevious()
                 }
             }
             .accessibilityAction(named: Text("Close viewer")) {
@@ -642,10 +690,17 @@ public struct GoatMediaViewer: View {
 
     @ViewBuilder
     private func renderedMedia(item: LightboxMediaItem) -> some View {
+        let imageLabel = item.title.map { "\($0), \(item.accessibilityDescription)" } ?? item.accessibilityDescription
+        let imageValue = accessibilityValue(for: item)
+
         if let data = item.imageData, let decoded = decodedImage(from: data) {
             decoded
                 .resizable()
                 .scaledToFit()
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isImage)
+                .accessibilityLabel(imageLabel)
+                .accessibilityValue(imageValue)
         } else if let url = item.imageURL {
             AsyncImage(url: url) { phase in
                 switch phase {
@@ -657,11 +712,16 @@ public struct GoatMediaViewer: View {
                     image
                         .resizable()
                         .scaledToFit()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityAddTraits(.isImage)
+                        .accessibilityLabel(imageLabel)
+                        .accessibilityValue(imageValue)
                 case .failure:
                     VStack(spacing: 12) {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.system(size: 26, weight: .regular))
                             .foregroundStyle(obsidian.warning.color)
+                            .accessibilityHidden(true)
                         Text("Could not load image")
                             .font(GoatTokens.Typography.body)
                             .foregroundStyle(obsidian.foreground.color)
@@ -680,6 +740,7 @@ public struct GoatMediaViewer: View {
                 Image(systemName: "photo")
                     .font(.system(size: 28, weight: .regular))
                     .foregroundStyle(obsidian.iconMuted.color)
+                    .accessibilityHidden(true)
                 Text(item.title ?? "Image unavailable")
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(obsidian.foregroundMuted.color)
@@ -701,6 +762,34 @@ public struct GoatMediaViewer: View {
 }
 
 public typealias ImageLightboxView = GoatMediaViewer
+
+private struct LightboxPagingAccessibilityModifier: ViewModifier {
+    let canStepPrevious: Bool
+    let canStepNext: Bool
+    let onStepPrevious: () -> Void
+    let onStepNext: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(OptionalAccessibilityAction(enabled: canStepNext, name: "Next image", action: onStepNext))
+            .modifier(OptionalAccessibilityAction(enabled: canStepPrevious, name: "Previous image", action: onStepPrevious))
+    }
+}
+
+private struct OptionalAccessibilityAction: ViewModifier {
+    let enabled: Bool
+    let name: String
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: Text(name), action)
+        } else {
+            content
+        }
+    }
+}
 
 private struct LightboxShareImageData: Transferable, Sendable {
     let data: Data
