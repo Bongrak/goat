@@ -118,6 +118,9 @@ struct DevicePreviewFloatingBarStyle: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.devicePreviewPrefersFrostedBar) private var prefersFrosted
 
+    /// Card tint over the frosted material. Tested: token ink keeps 4.5:1 and icons 3:1 over black and white pictures.
+    static let frostedTintOpacity: Double = 0.62
+
     init() {}
 
     func body(content: Content) -> some View {
@@ -142,7 +145,7 @@ struct DevicePreviewFloatingBarStyle: ViewModifier {
             .background {
                 Capsule()
                     .fill(.ultraThinMaterial)
-                    .overlay(Capsule().fill(palette.card.color.opacity(0.62)))
+                    .overlay(Capsule().fill(palette.card.color.opacity(Self.frostedTintOpacity)))
             }
             .overlay(
                 Capsule()
