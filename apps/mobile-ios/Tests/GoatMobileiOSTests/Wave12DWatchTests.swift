@@ -236,14 +236,26 @@ private final class FakeWatchDriver: WatchSessionDriving {
     var pushed: [String] = []
     var acks: [String] = []
     var listener: (@MainActor (WatchIncomingReply) -> Void)?
+    private(set) var invalidateCount = 0
+    private var invalidated = false
 
     func sessionState() async -> WatchSessionState { state }
     func updateApplicationContext(_ json: String) async -> Bool { pushed.append(json); return true }
-    func setApprovalReplyListener(_ listener: (@MainActor (WatchIncomingReply) -> Void)?) { self.listener = listener }
+    func setApprovalReplyListener(_ listener: (@MainActor (WatchIncomingReply) -> Void)?) {
+        guard !invalidated else {
+            self.listener = nil
+            return
+        }
+        self.listener = listener
+    }
     func acknowledgeApprovalReply(replyID: String, accepted: Bool, status: String) async {
         acks.append("\(replyID):\(accepted):\(status)")
     }
-    func invalidate() {}
+    func invalidate() {
+        invalidateCount += 1
+        invalidated = true
+        listener = nil
+    }
 }
 
 @MainActor
@@ -311,6 +323,21 @@ final class Wave12DWatchSyncTests: XCTestCase {
         XCTAssertEqual(driver.acks, ["r1:true:applied", "r2:false:rejected_expired"])
         XCTAssertEqual(outcomes.count, 2)
         bridge.dispose()
+        XCTAssertNil(driver.listener)
+    }
+
+    func testDisposeClearsListenerWithoutInvalidatingDriver() {
+        let driver = FakeWatchDriver()
+        let bridge = GoatWatchCompanionBridge(
+            driver: driver,
+            scheduler: ManualScheduler(),
+            now: { [unowned self] in self.clock },
+            isLowPowerMode: { false }
+        )
+        let handler = WatchApprovalReplyHandler(now: { Int64(t0.timeIntervalSince1970 * 1000) }) { _ in }
+        bridge.startListening(handler: handler) { _ in }
+        bridge.dispose()
+        XCTAssertEqual(driver.invalidateCount, 0)
         XCTAssertNil(driver.listener)
     }
 }
@@ -385,6 +412,59 @@ final class Wave12DWatchCoordinatorSubscriptionTests: XCTestCase {
 
         coordinator.stop()
         XCTAssertNil(driver.listener)
+    }
+
+    func testSecondCoordinatorReceivesApprovalReplyAfterFirstStop() async throws {
+        let driver = FakeWatchDriver()
+        let responded = WatchDecisionLog()
+        var tokens = 0
+        func makeBridge() -> GoatWatchCompanionBridge {
+            GoatWatchCompanionBridge(
+                driver: driver,
+                scheduler: ManualScheduler(),
+                now: { t0 },
+                isLowPowerMode: { false }
+            )
+        }
+        func makeCoordinator(_ watch: GoatWatchCompanionBridge) -> LocalAgentActivityCoordinator {
+            LocalAgentActivityCoordinator(
+                liveActivity: WatchCoordinatorCardSink(),
+                watch: watch,
+                liveActivitySupported: { true },
+                hasLiveActivity: { false },
+                now: { t0 },
+                newToken: { tokens += 1; return "tok-\(tokens)" },
+                respondToApproval: { ref, decision in
+                    responded.items.append("\(ref.requestID):\(decision)")
+                }
+            )
+        }
+        makeCoordinator(makeBridge()).stop()
+        let secondBridge = makeBridge()
+        let second = makeCoordinator(secondBridge)
+        XCTAssertNotNil(driver.listener, "a later coordinator installs the listener again")
+        await second.publish(
+            LocalAgentActivityInput(
+                threads: [thread("a", approvals: true)],
+                approvals: [LocalApprovalRef(environmentID: "env-1", threadID: "a", requestID: "r1")],
+                liveActivitiesEnabled: true
+            )
+        )
+        let token = try XCTUnwrap(second.lastWatchSnapshot?.items.first?.actionToken)
+        driver.listener?(WatchIncomingReply(payload: [
+            "v": 1,
+            "approvalId": "r1",
+            "actionToken": token,
+            "decision": "approve",
+            "environmentId": "env-1",
+            "threadId": "a",
+            "nonce": "n-next",
+            "issuedAtMs": Int64(t0.timeIntervalSince1970 * 1000),
+            "replyId": "r-next",
+        ]))
+        await secondBridge.waitForPendingReplies()
+        XCTAssertEqual(responded.items, ["r1:accept"])
+        XCTAssertEqual(driver.acks, ["r-next:true:applied"])
     }
 }
 
@@ -495,5 +575,19 @@ final class Wave12DWatchReplyMailboxTests: XCTestCase {
         }
         XCTAssertEqual(destroyed.all.first?["status"] as? String, "module_destroyed")
         XCTAssertEqual(destroyed.all.first?["retryable"] as? Bool, true)
+    }
+
+    func testNilListenerBuffersUserInfoForTheNextListenerInOrder() {
+        let mailbox = WatchApprovalReplyMailbox()
+        var seen: [Int] = []
+        mailbox.setListener { seen.append($0.payload["n"] as! Int) }
+        mailbox.setListener(nil)
+        mailbox.receiveUserInfo(["n": 1])
+        mailbox.receiveUserInfo(["n": 2])
+        XCTAssertEqual(seen, [])
+        XCTAssertEqual(mailbox.bufferedCount, 2)
+        mailbox.setListener { seen.append($0.payload["n"] as! Int) }
+        XCTAssertEqual(seen, [1, 2])
+        XCTAssertEqual(mailbox.bufferedCount, 0)
     }
 }

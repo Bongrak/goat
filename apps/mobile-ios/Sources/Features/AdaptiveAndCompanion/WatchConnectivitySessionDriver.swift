@@ -169,6 +169,10 @@ public final class WatchConnectivitySessionDriver: WatchSessionDriving {
         _ = mailbox.acknowledge(replyID: replyID, accepted: accepted, status: status)
     }
 
+    isolated deinit {
+        invalidate()
+    }
+
     public func invalidate() {
         mailbox.invalidate()
     }

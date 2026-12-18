@@ -128,7 +128,6 @@ public final class GoatWatchCompanionBridge {
         pendingSnapshot = nil
         onOutcome = nil
         driver.setApprovalReplyListener(nil)
-        driver.invalidate()
     }
 
     private func receive(_ reply: WatchIncomingReply, handler: WatchApprovalReplyHandler) {
