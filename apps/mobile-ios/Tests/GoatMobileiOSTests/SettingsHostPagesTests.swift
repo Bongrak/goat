@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import GoatMobileiOSCore
 
@@ -224,7 +225,7 @@ struct SettingsMachinesPageTests {
         ))
         routing.fail = false
         await view.selectRouting(environmentID: "studio", permission: .readWrite)
-        #expect(routing.saved == [("studio", .readWrite)])
+        #expect(routing.saved.count == 1 && routing.saved.first?.0 == "studio" && routing.saved.first?.1 == .readWrite)
         #expect(view.routingSaveAlert == nil)
         #expect(view.pullRequestRouting?.rows.first?.valueLabel == "Read and act")
     }
@@ -508,7 +509,7 @@ struct SettingsAccountPageTests {
         #expect(!view.canSubmit)
         view.typedPhrase = "DELETE ACCOUNT"
         await view.submit()
-        #expect(service.deleteCalls == [("DELETE ACCOUNT", "Ada@Trygoat.ai")])
+        #expect(service.deleteCalls.count == 1 && service.deleteCalls.first?.0 == "DELETE ACCOUNT" && service.deleteCalls.first?.1 == "Ada@Trygoat.ai")
         #expect(view.finishedNotice != nil)
     }
 }
