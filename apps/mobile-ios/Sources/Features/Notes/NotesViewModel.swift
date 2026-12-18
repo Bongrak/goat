@@ -117,22 +117,22 @@ public final class NotesViewModel {
         do {
             let loaded = try await client.loadCatalog()
             guard !Task.isCancelled, expectedEpoch == catalogEpoch else {
-                if expectedEpoch == catalogEpoch {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = records.isEmpty ? previousLoadState : .loaded
                 }
                 return
             }
             records = loaded
             loadState = .loaded
         } catch is CancellationError {
-            if expectedEpoch == catalogEpoch {
-                loadState = previousLoadState
+            if case .loading = loadState {
+                loadState = records.isEmpty ? previousLoadState : .loaded
             }
             return
         } catch let error as NotesDomainError {
             guard !Task.isCancelled, expectedEpoch == catalogEpoch else {
-                if expectedEpoch == catalogEpoch {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = records.isEmpty ? previousLoadState : .loaded
                 }
                 return
             }
@@ -143,8 +143,8 @@ public final class NotesViewModel {
             }
         } catch {
             guard !Task.isCancelled, expectedEpoch == catalogEpoch else {
-                if expectedEpoch == catalogEpoch {
-                    loadState = previousLoadState
+                if case .loading = loadState {
+                    loadState = records.isEmpty ? previousLoadState : .loaded
                 }
                 return
             }
@@ -308,7 +308,7 @@ public final class NotesViewModel {
             bannerMessage = err.localizedDescription
             return false
         }
-        return await deleteNote(noteId: target.noteId)
+        return await deleteNote(noteId: target.noteId, expectedVersion: target.version)
     }
 
     public func setEditorMode(_ mode: NoteEditorMode) {
@@ -599,9 +599,9 @@ public final class NotesViewModel {
     }
 
     @discardableResult
-    public func deleteNote(noteId: String) async -> Bool {
+    public func deleteNote(noteId: String, expectedVersion: UInt64? = nil) async -> Bool {
         do {
-            try await client.deleteNote(noteId: noteId)
+            try await client.deleteNote(noteId: noteId, expectedVersion: expectedVersion)
             guard !Task.isCancelled else { return false }
             catalogEpoch &+= 1
             records.removeAll { $0.noteId == noteId }
@@ -623,9 +623,11 @@ public final class NotesViewModel {
                 loadState = .offline(error.localizedDescription)
             }
             editorState?.validationError = error.localizedDescription
+            bannerMessage = error.localizedDescription
             return false
         } catch {
             editorState?.validationError = error.localizedDescription
+            bannerMessage = error.localizedDescription
             return false
         }
     }

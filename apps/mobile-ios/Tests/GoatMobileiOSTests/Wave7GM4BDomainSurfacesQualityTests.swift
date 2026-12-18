@@ -60,13 +60,16 @@ private actor AsyncGate {
 private actor SpyLiveViewClient: LiveViewClientProtocol {
     private let inner: PreviewLiveViewClient
     private(set) var dispatchedActions: [LiveViewInputAction] = []
+    private(set) var dispatchedEvents: [(sessionId: String, action: LiveViewInputAction)] = []
     private var takeControlGate: AsyncGate?
     private var telemetryGate: AsyncGate?
     private var emergencyStopGate: AsyncGate?
     private var keyDownGate: AsyncGate?
+    private var keyUpGate: AsyncGate?
     private var keyUpArrivedGate: AsyncGate?
     private var cancelNextLoad = false
     private var cancelNextTakeControl = false
+    private var dropSessionIdOnNextList: String?
 
     init(sessions: [LiveViewSession] = LiveViewSession.previewSessions) {
         self.inner = PreviewLiveViewClient(sessions: sessions)
@@ -76,16 +79,23 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
     func setTelemetryGate(_ gate: AsyncGate?) { telemetryGate = gate }
     func setEmergencyStopGate(_ gate: AsyncGate?) { emergencyStopGate = gate }
     func setKeyDownGate(_ gate: AsyncGate?) { keyDownGate = gate }
+    func setKeyUpGate(_ gate: AsyncGate?) { keyUpGate = gate }
     func setKeyUpArrivedGate(_ gate: AsyncGate?) { keyUpArrivedGate = gate }
     func setCancelNextLoad(_ cancel: Bool) { cancelNextLoad = cancel }
     func setCancelNextTakeControl(_ cancel: Bool) { cancelNextTakeControl = cancel }
+    func setDropSessionIdOnNextList(_ id: String?) { dropSessionIdOnNextList = id }
 
     func listSessions() async throws -> [LiveViewSession] {
         if cancelNextLoad {
             cancelNextLoad = false
             throw CancellationError()
         }
-        return try await inner.listSessions()
+        let all = try await inner.listSessions()
+        if let dropId = dropSessionIdOnNextList {
+            dropSessionIdOnNextList = nil
+            return all.filter { $0.sessionId != dropId }
+        }
+        return all
     }
 
     func openSession(
@@ -134,14 +144,22 @@ private actor SpyLiveViewClient: LiveViewClientProtocol {
 
     func dispatchInput(sessionId: String, action: LiveViewInputAction, nowMs: UInt64) async throws -> ValidatedLiveViewInput {
         dispatchedActions.append(action)
+        dispatchedEvents.append((sessionId: sessionId, action: action))
         let validated = try await inner.dispatchInput(sessionId: sessionId, action: action, nowMs: nowMs)
         if case .keyPress(_, let down) = action {
             if down, let gate = keyDownGate {
                 keyDownGate = nil
                 await gate.arriveAndWait()
-            } else if !down, let gate = keyUpArrivedGate {
-                keyUpArrivedGate = nil
-                await gate.release()
+            } else if !down {
+                if let upGate = keyUpGate {
+                    keyUpGate = nil
+                    await upGate.arriveAndWait()
+                    throw CancellationError()
+                }
+                if let gate = keyUpArrivedGate {
+                    keyUpArrivedGate = nil
+                    await gate.release()
+                }
             }
         }
         return validated
@@ -300,6 +318,10 @@ private actor SpyNotesClient: NotesClientProtocol {
 
     func deleteNote(noteId: String) async throws {
         try await inner.deleteNote(noteId: noteId)
+    }
+
+    func deleteNote(noteId: String, expectedVersion: UInt64?) async throws {
+        try await inner.deleteNote(noteId: noteId, expectedVersion: expectedVersion)
     }
 }
 
@@ -1000,14 +1022,18 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
         }
         await slowQueryGate.waitUntilArrived()
 
-        // Newer query "telemetry" runs and finishes first.
+        // Newer query "telemetry" runs and finishes first (matches asset-studio-02 & asset-studio-03, unlike "a" which matches all 4).
         await vm.setSearchQuery("telemetry")
-        XCTAssertEqual(vm.assets.map(\.assetId), ["asset-studio-03"])
+        XCTAssertEqual(vm.assets.map(\.assetId), ["asset-studio-02", "asset-studio-03"])
 
         // Resume older slow query "a" -> its stale snapshot MUST be dropped!
         await slowQueryGate.release()
         await staleSearchTask.value
-        XCTAssertEqual(vm.assets.map(\.assetId), ["asset-studio-03"], "Stale search load must not overwrite newer filter results")
+        XCTAssertEqual(
+            vm.assets.map(\.assetId),
+            ["asset-studio-02", "asset-studio-03"],
+            "Stale search load must not overwrite newer filter results"
+        )
     }
 
     @MainActor
@@ -1282,5 +1308,197 @@ final class Wave7GM4BDomainSurfacesQualityTests: XCTestCase {
             confirmationEpoch: capturedEpoch
         )
         XCTAssertEqual(plan?.assetId, asset.assetId)
+    }
+
+    // MARK: - C-Gate R2 Hardening Regression Proofs
+
+    @MainActor
+    func testLiveViewTelemetryDuringPendingEmergencyStopAndAutomaticRefreshFallbackSafety() async {
+        let clock = Wave7GClock()
+        let client = SpyLiveViewClient()
+        let vm = LiveViewViewModel(client: client, nowProvider: { clock.now() })
+        await vm.load()
+
+        await vm.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 2, frameWidth: 1440, frameHeight: 900, viewportWidth: 1440, viewportHeight: 900,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        await vm.takeControl(ttlMs: 60_000)
+
+        // 1. Delay emergencyStop RPC, refresh, and attempt clear telemetry -> must NEVER re-enable control.
+        let stopGate = AsyncGate()
+        await client.setEmergencyStopGate(stopGate)
+        let stopTask = Task { @MainActor in
+            await vm.emergencyStop()
+        }
+        await stopGate.waitUntilArrived()
+
+        await vm.load()
+        await vm.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 3, frameWidth: 1440, frameHeight: 900, viewportWidth: 1440, viewportHeight: 900,
+                capturedAtMs: clock.now() + 16, ageMs: 8, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        XCTAssertEqual(vm.selectedSession?.accessMode, .off)
+        XCTAssertTrue(vm.isCurtainOverlayVisible)
+        let blockedTap = await vm.dispatchTap(x: 100, y: 100)
+        XCTAssertNil(blockedTap, "Telemetry during pending Emergency Stop must never permit taps")
+
+        await stopGate.release()
+        await stopTask.value
+
+        // 2. Refresh fallback when selected session A disappears MUST wipe buffered secure text before adopting B.
+        vm.selectSession("lv-phone-01")
+        await vm.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 5, frameWidth: 393, frameHeight: 852, viewportWidth: 393, viewportHeight: 852,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        vm.pendingSecureText = "phone-only-secret"
+        await client.setDropSessionIdOnNextList("lv-phone-01")
+        await vm.load()
+        XCTAssertNotEqual(vm.selectedSession?.sessionId, "lv-phone-01")
+        XCTAssertEqual(vm.pendingSecureText, "", "Automatic fallback to another session during load() must wipe pendingSecureText")
+    }
+
+    @MainActor
+    func testLiveViewKeyUpCancellationRecoversAndNeverCrossesSessions() async {
+        let clock = Wave7GClock()
+        let client = SpyLiveViewClient()
+        let vm = LiveViewViewModel(client: client, nowProvider: { clock.now() })
+        await vm.load()
+
+        // Make both browser and phone sessions clear and controllable.
+        await vm.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 2, frameWidth: 1440, frameHeight: 900, viewportWidth: 1440, viewportHeight: 900,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        await vm.takeControl(ttlMs: 60_000)
+
+        vm.selectSession("lv-phone-01")
+        await vm.ingestTelemetry(
+            LiveViewFrameTelemetryInput(
+                seq: 5, frameWidth: 393, frameHeight: 852, viewportWidth: 393, viewportHeight: 852,
+                capturedAtMs: clock.now(), ageMs: 10, curtainEngaged: false, curtainReason: nil
+            )
+        )
+        await vm.takeControl(ttlMs: 60_000)
+
+        // 1. Switch from browser to phone while browser key-down is paused -> key-up MUST go to browser, NOT phone.
+        vm.selectSession("lv-browser-01")
+        let keyDownGate = AsyncGate()
+        let keyUpArrived = AsyncGate()
+        await client.setKeyDownGate(keyDownGate)
+        await client.setKeyUpArrivedGate(keyUpArrived)
+
+        let tapTask = Task { @MainActor in
+            _ = await vm.sendRedactedKeyTap(key: "Meta")
+        }
+        await keyDownGate.waitUntilArrived()
+        vm.selectSession("lv-phone-01")
+        await keyDownGate.release()
+        await tapTask.value
+        await keyUpArrived.arriveAndWait()
+
+        let events = await client.dispatchedEvents
+        let phoneMetaEvents = events.filter { $0.sessionId == "lv-phone-01" }
+        XCTAssertTrue(phoneMetaEvents.isEmpty, "Key-up from session A must NEVER be dispatched to newly selected session B")
+        XCTAssertTrue(events.contains(where: { $0.sessionId == "lv-browser-01" && $0.action == .keyPress(key: "Meta", down: false) }))
+
+        // 2. Cancellation during key-up itself still schedules recovery key-up.
+        vm.selectSession("lv-phone-01")
+        let cancelKeyUpGate = AsyncGate()
+        let recoveryKeyUpArrived = AsyncGate()
+        await client.setKeyUpGate(cancelKeyUpGate)
+        await client.setKeyUpArrivedGate(recoveryKeyUpArrived)
+
+        let tapPhone = Task { @MainActor in
+            _ = await vm.sendRedactedKeyTap(key: "Alt")
+        }
+        await cancelKeyUpGate.waitUntilArrived()
+        await cancelKeyUpGate.release()
+        await tapPhone.value
+        await recoveryKeyUpArrived.arriveAndWait()
+
+        let finalEvents = await client.dispatchedEvents
+        let phoneAltUps = finalEvents.filter { $0.sessionId == "lv-phone-01" && $0.action == .keyPress(key: "Alt", down: false) }
+        XCTAssertGreaterThanOrEqual(phoneAltUps.count, 2, "Cancelled key-up must trigger best-effort recovery key-up")
+    }
+
+    @MainActor
+    func testGitWriteExternalBranchAndFileChangesRejectConfirmationAuthoritatively() async throws {
+        let clock = Wave7GClock()
+        let client = PreviewGitWriteClient(snapshot: .previewDefault)
+        let vm = GitWriteViewModel(client: client, nowProvider: { clock.now() })
+        await vm.load()
+
+        // Request discard on feat/m4b-git-write, then change branch externally directly on client!
+        let targetFile = "crates/goat2-client-core/src/domains/git_write/store.rs"
+        await vm.requestDiscardConfirmation(paths: [targetFile])
+        vm.setConfirmationArmed(true)
+        _ = try await client.checkoutBranch(name: "goat2")
+
+        await vm.confirmPendingChallenge(requireArmed: true)
+        XCTAssertEqual(vm.lastError, .invalidConfirmationToken, "External branch switch must invalidate cached confirmation")
+        let liveAfterBranch = try await client.loadSnapshot()
+        XCTAssertTrue(liveAfterBranch.files.contains(where: { $0.path == targetFile }))
+
+        // Request stash (tracked only), then externally stage untracked file directly on client!
+        await vm.load()
+        await vm.requestStashConfirmation(message: "wip", includeUntracked: false)
+        vm.setConfirmationArmed(true)
+        _ = try await client.stage(paths: ["apps/mobile-ios/Tests/GoatMobileiOSTests/M4BGitWriteTests.swift"])
+
+        await vm.confirmPendingChallenge(requireArmed: true)
+        XCTAssertEqual(vm.lastError, .invalidConfirmationToken, "Externally staged unlisted file must invalidate stash confirmation")
+    }
+
+    @MainActor
+    func testNotesAtomicDeleteRejectsRevisionMismatchAndMediaStudioFilterRejectsCapturedDelete() async {
+        // 1. Notes atomic client delete rejects deleting v2 when expectedVersion == 1.
+        let noteV1 = NoteRecord(noteId: "note-atomic", kind: .note, title: "V1", body: "body", version: 1, updatedAtMs: 1_000)
+        let noteV2 = NoteRecord(noteId: "note-atomic", kind: .note, title: "V2", body: "body2", version: 2, updatedAtMs: 2_000)
+        let notesClient = PreviewNotesClient(records: [noteV1])
+        let notesVM = NotesViewModel(client: notesClient)
+        await notesVM.load()
+        _ = try? await notesClient.upsertRemoteNote(noteV2)
+
+        // VM still thinks local cache has v1, but authoritative client has v2 -> atomic delete MUST fail!
+        notesVM.requestDeleteConfirmation(for: "note-atomic")
+        let deletedAtomic = await notesVM.confirmPendingDelete()
+        XCTAssertFalse(deletedAtomic, "Atomic delete must reject when authoritative revision advanced to v2")
+        let catalogAfter = (try? await notesClient.loadCatalog()) ?? []
+        XCTAssertEqual(catalogAfter.first?.version, 2)
+
+        // 2. MediaStudio: after dialog dismissal clears .pending, a filter change MUST still invalidate captured delete!
+        let mediaClient = SpyMediaStudioClient()
+        let mediaVM = MediaStudioViewModel(client: mediaClient)
+        await mediaVM.load()
+        guard let imageAsset = mediaVM.assets.first(where: { $0.kind == .image }) else {
+            return XCTFail("Expected image asset")
+        }
+        mediaVM.openPreview(for: imageAsset)
+        mediaVM.requestDeleteConfirmation(for: imageAsset)
+        let capturedAsset = mediaVM.deleteConfirmation.pendingAsset
+        let capturedEpoch = mediaVM.deleteConfirmationEpoch
+        // Dialog dismissal clears .pending first, then user filters to .video (excluding imageAsset).
+        mediaVM.cancelDeleteConfirmation()
+        mediaVM.filter.kind = .video
+        mediaVM.scheduleFilterLoad()
+
+        let deletedExcluded = await mediaVM.confirmDeleteAsset(
+            expectedAssetId: imageAsset.assetId,
+            capturedAsset: capturedAsset,
+            confirmationEpoch: capturedEpoch
+        )
+        XCTAssertNil(deletedExcluded, "Captured confirmation must fail closed once filter excludes the asset")
+        mediaVM.cancelPendingLoads()
+        XCTAssertEqual(mediaVM.loadState, .loaded, "cancelPendingLoads must restore stable .loaded state")
     }
 }

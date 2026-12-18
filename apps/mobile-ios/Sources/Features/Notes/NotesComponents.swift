@@ -331,7 +331,7 @@ public struct NoteEditorPaneView: View {
             Button("Save Draft") {
                 viewModel.cancelDiscardDraftPrompt()
                 Task {
-                    if await viewModel.saveActiveDraft() {
+                    if await viewModel.saveActiveDraft(), !viewModel.hasUnsavedDraftChanges {
                         viewModel.closeEditor()
                     }
                 }

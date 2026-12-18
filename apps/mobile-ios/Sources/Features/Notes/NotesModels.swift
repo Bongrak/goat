@@ -341,10 +341,15 @@ public protocol NotesClientProtocol: Sendable {
         nowMs: UInt64
     ) async throws -> NoteConflictOutcome
     func deleteNote(noteId: String) async throws
+    func deleteNote(noteId: String, expectedVersion: UInt64?) async throws
     func recordRemoteConflict(_ conflict: NoteConflict) async
 }
 
 public extension NotesClientProtocol {
+    func deleteNote(noteId: String, expectedVersion: UInt64?) async throws {
+        try await deleteNote(noteId: noteId)
+    }
+
     func recordRemoteConflict(_ conflict: NoteConflict) async {}
 }
 
@@ -559,12 +564,24 @@ public actor PreviewNotesClient: NotesClientProtocol {
     }
 
     public func deleteNote(noteId: String) async throws {
+        try await deleteNote(noteId: noteId, expectedVersion: nil)
+    }
+
+    public func deleteNote(noteId: String, expectedVersion: UInt64?) async throws {
         if isOffline {
             throw NotesDomainError.offline
         }
-        guard recordsById.removeValue(forKey: noteId) != nil else {
+        guard let existing = recordsById[noteId] else {
             throw NotesDomainError.notFound(noteId: noteId)
         }
+        if let expectedVersion, existing.version != expectedVersion {
+            throw NotesDomainError.revisionConflict(
+                noteId: noteId,
+                expectedVersion: expectedVersion,
+                actualVersion: existing.version
+            )
+        }
+        recordsById.removeValue(forKey: noteId)
         conflictsById.removeValue(forKey: noteId)
     }
 

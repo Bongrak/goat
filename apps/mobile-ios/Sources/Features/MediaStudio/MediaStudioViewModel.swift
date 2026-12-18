@@ -28,6 +28,7 @@ public final class MediaStudioViewModel {
 
     private var loadGeneration: UInt64 = 0
     private var activeLoadTask: Task<Void, Never>?
+    private var stableLoadStateBeforeLoading: MediaStudioLoadState = .idle
     /// Monotonic epoch incremented on preview switches, filter changes, and catalog invalidations
     /// so SwiftUI confirmationDialog dismissal never races a confirmed delete while stale targets fail closed.
     public private(set) var deleteConfirmationEpoch: UInt64 = 0
@@ -64,11 +65,14 @@ public final class MediaStudioViewModel {
         }
     }
 
-    /// Cancels any in-flight load task so stale responses are dropped.
+    /// Cancels any in-flight load task so stale responses are dropped and restores a stable loadState.
     public func cancelPendingLoads() {
         loadGeneration &+= 1
         activeLoadTask?.cancel()
         activeLoadTask = nil
+        if case .loading = loadState {
+            loadState = stableLoadStateBeforeLoading
+        }
     }
 
     public func load() async {
@@ -76,14 +80,18 @@ public final class MediaStudioViewModel {
         loadGeneration &+= 1
         let expectedGen = loadGeneration
         let requestedFilter = filter
-        let previousLoadState = loadState
+        if case .loading = loadState {
+            // Preserve the last non-loading state captured before overlapping loads started.
+        } else {
+            stableLoadStateBeforeLoading = loadState
+        }
         loadState = .loading
         lastError = nil
         do {
             let snapshot = try await client.loadSnapshot(filter: requestedFilter)
             guard !Task.isCancelled, expectedGen == loadGeneration else {
-                if expectedGen == loadGeneration {
-                    loadState = previousLoadState
+                if expectedGen == loadGeneration, case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
@@ -102,28 +110,31 @@ public final class MediaStudioViewModel {
                     deleteConfirmation = .none
                 }
             }
+            stableLoadStateBeforeLoading = .loaded
             loadState = .loaded
         } catch is CancellationError {
-            if expectedGen == loadGeneration {
-                loadState = previousLoadState
+            if expectedGen == loadGeneration, case .loading = loadState {
+                loadState = stableLoadStateBeforeLoading
             }
             return
         } catch let error as MediaStudioDomainError {
             guard !Task.isCancelled, expectedGen == loadGeneration else {
-                if expectedGen == loadGeneration {
-                    loadState = previousLoadState
+                if expectedGen == loadGeneration, case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
             handleDomainError(error, updateLoadState: true)
+            stableLoadStateBeforeLoading = loadState
         } catch {
             guard !Task.isCancelled, expectedGen == loadGeneration else {
-                if expectedGen == loadGeneration {
-                    loadState = previousLoadState
+                if expectedGen == loadGeneration, case .loading = loadState {
+                    loadState = stableLoadStateBeforeLoading
                 }
                 return
             }
             loadState = .failed(error.localizedDescription)
+            stableLoadStateBeforeLoading = loadState
         }
     }
 
@@ -388,12 +399,13 @@ public final class MediaStudioViewModel {
             return nil
         }
         let stillInCatalog = assets.contains(where: { $0.assetId == targetId })
+        let stillMatchesFilter = filter.matches(asset)
         let previewMatches = selectedAssetForPreview == nil || selectedAssetForPreview?.assetId == targetId
-        guard stillInCatalog, previewMatches else {
+        guard stillInCatalog, stillMatchesFilter, previewMatches else {
             deleteConfirmationEpoch &+= 1
             deleteConfirmation = .none
             actionBanner = MediaStudioActionBanner(
-                message: "Delete cancelled because the gallery selection changed.",
+                message: "Delete cancelled because the gallery selection or active filter changed.",
                 tone: .warning
             )
             return nil
@@ -436,8 +448,9 @@ public final class MediaStudioViewModel {
     }
 
     private func cancelStalePendingDeleteConfirmation() {
+        // Always bump epoch on filter changes even if dialog dismissal already cleared `.pending`.
+        deleteConfirmationEpoch &+= 1
         if case .pending = deleteConfirmation {
-            deleteConfirmationEpoch &+= 1
             deleteConfirmation = .none
         }
     }

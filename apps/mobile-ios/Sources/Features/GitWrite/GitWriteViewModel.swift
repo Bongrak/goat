@@ -408,6 +408,42 @@ public final class GitWriteViewModel {
 
         let nowMs = nowProvider()
         do {
+            // Re-fetch authoritative snapshot before executing a destructive mutation so external branch/file changes fail closed.
+            let liveSnap = try await client.loadSnapshot()
+            let liveRepoMismatch = !pending.repoPath.isEmpty && liveSnap.repoPath != pending.repoPath
+            let liveEnvMismatch = !pending.environmentId.isEmpty && liveSnap.environmentId != pending.environmentId
+            let liveBranchMismatch = !pending.branchName.isEmpty && liveSnap.currentBranch != pending.branchName
+            if liveRepoMismatch || liveEnvMismatch || liveBranchMismatch {
+                consumedConfirmationTokens.insert(token)
+                activeConfirmation = nil
+                applyLoadedSnapshot(liveSnap)
+                recordError(GitWriteDomainError.invalidConfirmationToken)
+                return
+            }
+            switch pending.intent {
+            case .discard(let paths):
+                let livePaths = Set(liveSnap.files.map(\.path))
+                if !paths.allSatisfy({ livePaths.contains($0) }) {
+                    consumedConfirmationTokens.insert(token)
+                    activeConfirmation = nil
+                    applyLoadedSnapshot(liveSnap)
+                    recordError(GitWriteDomainError.invalidConfirmationToken)
+                    return
+                }
+            case .stash(_, let includeUntracked):
+                let liveStashPaths = liveSnap.files
+                    .filter { includeUntracked || $0.staged || $0.unstaged || !$0.untracked }
+                    .map(\.path)
+                    .sorted()
+                if liveStashPaths != pending.affectedPaths {
+                    consumedConfirmationTokens.insert(token)
+                    activeConfirmation = nil
+                    applyLoadedSnapshot(liveSnap)
+                    recordError(GitWriteDomainError.invalidConfirmationToken)
+                    return
+                }
+            }
+
             let updated: GitRepoSnapshot
             let message: String
             switch pending.intent {
