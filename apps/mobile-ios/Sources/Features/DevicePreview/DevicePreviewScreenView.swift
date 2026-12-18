@@ -248,15 +248,18 @@ public struct DevicePreviewScreenView: View {
 /// on iOS 26 and later; elsewhere (older iOS, macOS SwiftPM) frosted material with a 0.5 pt specular rim and the
 /// RN floating shadow (radius 16, y 8), so it never reads as a flat opaque slab.
 struct DevicePreviewFloatingBarStyle: ViewModifier {
+    @Environment(\.goatPalette) private var palette
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.devicePreviewPrefersFrostedBar) private var prefersFrosted
 
     init() {}
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, *), !prefersFrosted {
             GlassEffectContainer {
-                content.glassEffect(.regular.interactive(), in: Capsule())
+                // Tinted toward the card surface so the token ink keeps its contrast over any device picture.
+                content.glassEffect(.regular.tint(palette.card.color.opacity(0.55)).interactive(), in: Capsule())
             }
         } else {
             frosted(content)
@@ -277,6 +280,19 @@ struct DevicePreviewFloatingBarStyle: ViewModifier {
                     )
             )
             .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.12), radius: 16, x: 0, y: 8)
+    }
+}
+
+private struct DevicePreviewPrefersFrostedBarKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Draws the floating bar with the frosted fallback even where Liquid Glass exists. Only headless snapshot
+    /// rendering sets it, because CALayer rendering cannot draw Liquid Glass.
+    var devicePreviewPrefersFrostedBar: Bool {
+        get { self[DevicePreviewPrefersFrostedBarKey.self] }
+        set { self[DevicePreviewPrefersFrostedBarKey.self] = newValue }
     }
 }
 

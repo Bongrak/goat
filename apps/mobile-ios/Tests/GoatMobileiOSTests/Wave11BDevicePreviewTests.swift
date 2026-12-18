@@ -781,6 +781,7 @@ final class Wave11BDevicePreviewSnapshotTests: XCTestCase {
                 let view = DevicePreviewScreenView(viewModel: model, onClose: {})
                     .environment(\.goatPalette, palette)
                     .environment(\.colorScheme, scheme)
+                    .environment(\.devicePreviewPrefersFrostedBar, true)
                     .frame(width: size.width, height: size.height)
                 let file = directory.appendingPathComponent("wave11b-device-preview-\(name)-\(theme)@2x.png")
                 try render(view, size: size, scheme: scheme, to: file)
