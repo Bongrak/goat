@@ -341,6 +341,11 @@ public protocol NotesClientProtocol: Sendable {
         nowMs: UInt64
     ) async throws -> NoteConflictOutcome
     func deleteNote(noteId: String) async throws
+    func recordRemoteConflict(_ conflict: NoteConflict) async
+}
+
+public extension NotesClientProtocol {
+    func recordRemoteConflict(_ conflict: NoteConflict) async {}
 }
 
 /// Deterministic in-memory actor implementing `NotesClientProtocol` with `expected_version` conflict detection.
@@ -463,6 +468,10 @@ public actor PreviewNotesClient: NotesClientProtocol {
         let normalized = Self.normalizedRecord(record)
         recordsById[normalized.noteId] = normalized
         return normalized
+    }
+
+    public func recordRemoteConflict(_ conflict: NoteConflict) async {
+        conflictsById[conflict.noteId] = conflict
     }
 
     public func resolveConflict(

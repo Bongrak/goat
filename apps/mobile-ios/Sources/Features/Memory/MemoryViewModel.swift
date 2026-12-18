@@ -21,6 +21,11 @@ public final class MemoryViewModel {
     public private(set) var undoToast: MemoryUndoToastState?
     public private(set) var actionErrorMessage: String?
     public private(set) var isFlushingQueue: Bool = false
+    public private(set) var pendingDeleteConfirmation: MemoryDeleteConfirmationTarget?
+    public private(set) var pendingFlushConfirmation: MemoryFlushConfirmationSummary?
+
+    private var loadGeneration: UInt64 = 0
+    private var inFlightMutationEntryIds: Set<String> = []
 
     public init(
         client: any MemoryClientProtocol,
@@ -136,19 +141,26 @@ public final class MemoryViewModel {
     // MARK: - Loading & Filtering
 
     public func load() async {
+        loadGeneration &+= 1
+        let expectedGen = loadGeneration
         loadState = .loading
         actionErrorMessage = nil
         do {
             let snapshot = try await client.loadSnapshot()
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             applySnapshot(snapshot)
             loadState = .loaded
+        } catch is CancellationError {
+            return
         } catch let error as MemoryDomainError {
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             if case .offline = error {
                 loadState = .offline(error.localizedDescription)
             } else {
                 loadState = .failed(error.localizedDescription)
             }
         } catch {
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             loadState = .failed(error.localizedDescription)
         }
     }
@@ -261,6 +273,73 @@ public final class MemoryViewModel {
         }
     }
 
+    // MARK: - Destructive Confirmation Gates
+
+    public func requestDeleteConfirmation(for entry: MemoryEntry) {
+        if entry.readOnly {
+            actionErrorMessage = MemoryDomainError.readOnlyEntry(entryId: entry.entryId).localizedDescription
+            return
+        }
+        actionErrorMessage = nil
+        pendingDeleteConfirmation = MemoryDeleteConfirmationTarget(
+            entryId: entry.entryId,
+            title: entry.title,
+            expectedRevision: entry.revision,
+            bucket: entry.bucket,
+            scope: entry.scope
+        )
+    }
+
+    public func cancelDeleteConfirmation() {
+        pendingDeleteConfirmation = nil
+    }
+
+    @discardableResult
+    public func confirmPendingDelete(reason: String? = nil) async -> PendingMemoryMutation? {
+        guard let target = pendingDeleteConfirmation else { return nil }
+        pendingDeleteConfirmation = nil
+        guard let currentEntry = entries.first(where: { $0.entryId == target.entryId }) else {
+            actionErrorMessage = MemoryDomainError.notFound(entryId: target.entryId).localizedDescription
+            return nil
+        }
+        guard currentEntry.revision == target.expectedRevision else {
+            actionErrorMessage = MemoryDomainError.revisionMismatch(
+                entryId: target.entryId,
+                expectedRevision: target.expectedRevision,
+                actualRevision: currentEntry.revision
+            ).localizedDescription
+            return nil
+        }
+        return await queueDelete(for: currentEntry, reason: reason)
+    }
+
+    public func requestFlushConfirmation() {
+        guard !pendingMutations.isEmpty, !isFlushingQueue else { return }
+        var editCount = 0
+        var deleteCount = 0
+        for mutation in pendingMutations {
+            switch mutation.kind {
+            case .edit: editCount += 1
+            case .delete: deleteCount += 1
+            }
+        }
+        pendingFlushConfirmation = MemoryFlushConfirmationSummary(
+            editCount: editCount,
+            deleteCount: deleteCount
+        )
+    }
+
+    public func cancelFlushConfirmation() {
+        pendingFlushConfirmation = nil
+    }
+
+    @discardableResult
+    public func confirmFlushPendingMutations() async -> Int {
+        guard pendingFlushConfirmation != nil else { return 0 }
+        pendingFlushConfirmation = nil
+        return await flushPendingMutations()
+    }
+
     @discardableResult
     public func queueEdit(
         entryId: String,
@@ -269,8 +348,14 @@ public final class MemoryViewModel {
         content: String,
         tags: [String]
     ) async -> PendingMemoryMutation? {
+        guard !inFlightMutationEntryIds.contains(entryId) else { return nil }
+        inFlightMutationEntryIds.insert(entryId)
+        defer { inFlightMutationEntryIds.remove(entryId) }
+
         actionErrorMessage = nil
         do {
+            // Supersede any existing queued mutation for the same entryId to prevent duplicate mutation corruption.
+            await cancelSupersededMutations(for: entryId)
             let mutation = try await client.queueEdit(
                 entryId: entryId,
                 expectedRevision: expectedRevision,
@@ -279,7 +364,8 @@ public final class MemoryViewModel {
                 tags: tags,
                 nowMs: nowProvider()
             )
-            pendingMutations.append(mutation)
+            guard !Task.isCancelled else { return nil }
+            upsertPendingMutation(mutation)
             let displayName = title.trimmingCharacters(in: .whitespacesAndNewlines)
             undoToast = MemoryUndoToastState(
                 mutationId: mutation.mutationId,
@@ -288,6 +374,8 @@ public final class MemoryViewModel {
                 isDelete: false
             )
             return mutation
+        } catch is CancellationError {
+            return nil
         } catch let error as MemoryDomainError {
             if case .offline = error {
                 loadState = .offline(error.localizedDescription)
@@ -305,15 +393,22 @@ public final class MemoryViewModel {
         for entry: MemoryEntry,
         reason: String? = nil
     ) async -> PendingMemoryMutation? {
+        guard !inFlightMutationEntryIds.contains(entry.entryId) else { return nil }
+        inFlightMutationEntryIds.insert(entry.entryId)
+        defer { inFlightMutationEntryIds.remove(entry.entryId) }
+
         actionErrorMessage = nil
         do {
+            // Supersede any existing queued mutation for the same entryId to prevent duplicate mutation corruption.
+            await cancelSupersededMutations(for: entry.entryId)
             let mutation = try await client.queueDelete(
                 entryId: entry.entryId,
                 expectedRevision: entry.revision,
                 reason: reason,
                 nowMs: nowProvider()
             )
-            pendingMutations.append(mutation)
+            guard !Task.isCancelled else { return nil }
+            upsertPendingMutation(mutation)
             undoToast = MemoryUndoToastState(
                 mutationId: mutation.mutationId,
                 entryId: entry.entryId,
@@ -321,6 +416,8 @@ public final class MemoryViewModel {
                 isDelete: true
             )
             return mutation
+        } catch is CancellationError {
+            return nil
         } catch let error as MemoryDomainError {
             if case .offline = error {
                 loadState = .offline(error.localizedDescription)
@@ -345,12 +442,15 @@ public final class MemoryViewModel {
         actionErrorMessage = nil
         do {
             try await client.cancelMutation(mutationId: mutationId)
+            guard !Task.isCancelled else { return false }
             pendingMutations.removeAll { $0.mutationId == mutationId }
             conflictedMutations.removeAll { $0.mutationId == mutationId }
             if undoToast?.mutationId == mutationId {
                 undoToast = nil
             }
             return true
+        } catch is CancellationError {
+            return false
         } catch let error as MemoryDomainError {
             actionErrorMessage = error.localizedDescription
             return false
@@ -375,20 +475,26 @@ public final class MemoryViewModel {
         isFlushingQueue = true
         defer { isFlushingQueue = false }
 
-        let toFlush = pendingMutations
+        let toFlush = deduplicatedPendingMutations(pendingMutations)
         var committedCount = 0
 
         for mutation in toFlush {
+            if Task.isCancelled {
+                return committedCount
+            }
             do {
                 let snapshot = try await client.commitMutation(
                     mutationId: mutation.mutationId,
                     nowMs: nowProvider()
                 )
+                guard !Task.isCancelled else { return committedCount }
                 applySnapshot(snapshot)
                 if undoToast?.mutationId == mutation.mutationId {
                     undoToast = nil
                 }
                 committedCount += 1
+            } catch is CancellationError {
+                return committedCount
             } catch let error as MemoryDomainError {
                 switch error {
                 case .revisionMismatch(_, _, let actualRevision):
@@ -401,8 +507,15 @@ public final class MemoryViewModel {
                         undoToast = nil
                     }
                     actionErrorMessage = error.localizedDescription
-                    if let refreshed = try? await client.loadSnapshot() {
-                        applySnapshot(refreshed)
+                    do {
+                        let refreshed = try await client.loadSnapshot()
+                        if !Task.isCancelled {
+                            applySnapshot(refreshed)
+                        }
+                    } catch is CancellationError {
+                        return committedCount
+                    } catch {
+                        // Keep conflict state visible even if refresh fails.
                     }
                 case .offline:
                     loadState = .offline(error.localizedDescription)
@@ -411,8 +524,15 @@ public final class MemoryViewModel {
                 default:
                     pendingMutations.removeAll { $0.mutationId == mutation.mutationId }
                     actionErrorMessage = error.localizedDescription
-                    if let refreshed = try? await client.loadSnapshot() {
-                        applySnapshot(refreshed)
+                    do {
+                        let refreshed = try await client.loadSnapshot()
+                        if !Task.isCancelled {
+                            applySnapshot(refreshed)
+                        }
+                    } catch is CancellationError {
+                        return committedCount
+                    } catch {
+                        // Ignore refresh error after surfacing primary error.
                     }
                 }
             } catch {
@@ -422,10 +542,48 @@ public final class MemoryViewModel {
         return committedCount
     }
 
+    private func cancelSupersededMutations(for entryId: String) async {
+        let existing = pendingMutations.filter { $0.entryId == entryId && $0.status == .queued }
+        for prior in existing {
+            _ = try? await client.cancelMutation(mutationId: prior.mutationId)
+            pendingMutations.removeAll { $0.mutationId == prior.mutationId }
+            if undoToast?.mutationId == prior.mutationId {
+                undoToast = nil
+            }
+        }
+    }
+
+    private func upsertPendingMutation(_ mutation: PendingMemoryMutation) {
+        pendingMutations.removeAll { $0.entryId == mutation.entryId || $0.mutationId == mutation.mutationId }
+        conflictedMutations.removeAll { $0.entryId == mutation.entryId }
+        pendingMutations.append(mutation)
+    }
+
+    private func deduplicatedPendingMutations(_ mutations: [PendingMemoryMutation]) -> [PendingMemoryMutation] {
+        var latestByEntry: [String: PendingMemoryMutation] = [:]
+        for mutation in mutations {
+            latestByEntry[mutation.entryId] = mutation
+        }
+        return latestByEntry.values.sorted { lhs, rhs in
+            if lhs.queuedAtMs != rhs.queuedAtMs {
+                return lhs.queuedAtMs < rhs.queuedAtMs
+            }
+            return lhs.mutationId < rhs.mutationId
+        }
+    }
+
     private func applySnapshot(_ snapshot: MemorySnapshot) {
         entries = snapshot.entries
-        pendingMutations = snapshot.pendingMutations
+        pendingMutations = deduplicatedPendingMutations(snapshot.pendingMutations)
         searchState.incomplete = snapshot.incomplete
         searchState.incompleteReason = snapshot.incompleteReason
+        if let pending = pendingDeleteConfirmation,
+           !snapshot.entries.contains(where: { $0.entryId == pending.entryId && $0.revision == pending.expectedRevision })
+        {
+            pendingDeleteConfirmation = nil
+        }
+        if pendingMutations.isEmpty {
+            pendingFlushConfirmation = nil
+        }
     }
 }

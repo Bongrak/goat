@@ -19,6 +19,18 @@ public final class LiveViewViewModel {
     public private(set) var lastValidatedInput: ValidatedLiveViewInput?
     public private(set) var feedback: LiveViewActionFeedback?
     public private(set) var lastError: LiveViewDomainError?
+    /// Non-sensitive last clamped viewport interaction point for visual reticle feedback (never stores text/keys).
+    public private(set) var lastViewportInteractionPoint: (x: Double, y: Double)?
+    /// Currently held remote keys tracked locally so key-down always pairs with key-up on release or stop.
+    public private(set) var activePressedKeys: Set<String> = []
+
+    /// Monotonic fence incremented synchronously by `emergencyStop()` so in-flight async calls can never overwrite it.
+    private var emergencyStopGeneration: UInt64 = 0
+    /// Per-session mutation epoch incremented on emergency stop and explicit local control transitions.
+    private var sessionMutationEpoch: [String: UInt64] = [:]
+    /// Sessions currently locked by an explicit local emergency stop until a new post-stop session/control update runs.
+    private var emergencyStoppedSessionIds: Set<String> = []
+    private var loadGeneration: UInt64 = 0
 
     public init(
         client: any LiveViewClientProtocol,
@@ -67,29 +79,54 @@ public final class LiveViewViewModel {
     }
 
     public func load() async {
+        loadGeneration &+= 1
+        let expectedLoadGen = loadGeneration
+        let startStopGen = emergencyStopGeneration
         loadState = .loading
         lastError = nil
         do {
             let loaded = try await client.listSessions()
-            sessions = loaded
-            if let currentId = selectedSessionId, loaded.contains(where: { $0.sessionId == currentId }) {
+            guard !Task.isCancelled, expectedLoadGen == loadGeneration else { return }
+            if emergencyStopGeneration != startStopGen {
+                // Preserve locally locked emergency-stopped sessions so a stale load cannot resurrect control.
+                let merged = loaded.map { remote -> LiveViewSession in
+                    if emergencyStoppedSessionIds.contains(remote.sessionId),
+                       let locked = sessions.first(where: { $0.sessionId == remote.sessionId })
+                    {
+                        return locked
+                    }
+                    return remote
+                }
+                sessions = merged
+            } else {
+                sessions = loaded
+            }
+            if let currentId = selectedSessionId, sessions.contains(where: { $0.sessionId == currentId }) {
                 selectedSessionId = currentId
             } else {
-                selectedSessionId = loaded.first?.sessionId
+                selectedSessionId = sessions.first?.sessionId
             }
             if isCurtainOverlayVisible {
                 wipePendingSecureText()
             }
             loadState = .loaded
+        } catch is CancellationError {
+            return
         } catch let error as LiveViewDomainError {
+            guard !Task.isCancelled, expectedLoadGen == loadGeneration else { return }
             handleDomainError(error, updateLoadState: true)
         } catch {
+            guard !Task.isCancelled, expectedLoadGen == loadGeneration else { return }
             loadState = .failed(error.localizedDescription)
         }
     }
 
     public func selectSession(_ sessionId: String) {
         guard sessions.contains(where: { $0.sessionId == sessionId }) else { return }
+        if selectedSessionId != sessionId {
+            activePressedKeys.removeAll()
+            lastViewportInteractionPoint = nil
+        }
         selectedSessionId = sessionId
         lastValidatedInput = nil
         lastError = nil
@@ -100,6 +137,8 @@ public final class LiveViewViewModel {
 
     public func takeControl(ttlMs: UInt64 = 60_000) async {
         guard let sessionId = selectedSession?.sessionId else { return }
+        let startStopGen = emergencyStopGeneration
+        let startEpoch = sessionMutationEpoch[sessionId, default: 0]
         lastError = nil
         do {
             let updated = try await client.acquireControl(
@@ -107,37 +146,79 @@ public final class LiveViewViewModel {
                 nowMs: nowProvider(),
                 ttlMs: ttlMs
             )
+            guard !Task.isCancelled,
+                  emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             replaceLocalSession(updated)
             feedback = LiveViewActionFeedback(message: "Control lease granted.", tone: .success)
+        } catch is CancellationError {
+            return
         } catch let error as LiveViewDomainError {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             handleDomainError(error, updateLoadState: isOfflineError(error))
         } catch {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
         }
     }
 
     public func releaseControl() async {
         guard let sessionId = selectedSession?.sessionId else { return }
+        let startStopGen = emergencyStopGeneration
+        let startEpoch = sessionMutationEpoch[sessionId, default: 0]
         lastError = nil
+
+        // Release any locally tracked held keys before releasing the control lease so remote keys never stick.
+        await releaseHeldKeysIfNeeded(sessionId: sessionId)
+        guard emergencyStopGeneration == startStopGen,
+              sessionMutationEpoch[sessionId, default: 0] == startEpoch
+        else { return }
+
         do {
             let updated = try await client.releaseControl(sessionId: sessionId)
+            guard !Task.isCancelled,
+                  emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             replaceLocalSession(updated)
+            lastViewportInteractionPoint = nil
             feedback = LiveViewActionFeedback(message: "Control lease released.", tone: .neutral)
+        } catch is CancellationError {
+            return
         } catch let error as LiveViewDomainError {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             handleDomainError(error, updateLoadState: isOfflineError(error))
         } catch {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
         }
     }
 
     /// Immediately wipes ephemeral input, revokes control, disables live access, and engages `.accessOff` curtain.
+    /// Increments monotonic emergency-stop epochs synchronously so any in-flight async response is deterministically dropped.
     public func emergencyStop() async {
         wipePendingSecureText()
         lastValidatedInput = nil
+        lastViewportInteractionPoint = nil
+        activePressedKeys.removeAll()
         guard let sessionId = selectedSession?.sessionId else { return }
         lastError = nil
 
-        // Fail closed locally first so UI blocks immediately even if transport fails.
+        emergencyStopGeneration &+= 1
+        sessionMutationEpoch[sessionId, default: 0] &+= 1
+        let stopEpoch = sessionMutationEpoch[sessionId, default: 0]
+        emergencyStoppedSessionIds.insert(sessionId)
+
+        // Fail closed locally first so UI blocks immediately even if transport fails or races.
         if var local = selectedSession {
             local.controlLease = .none
             local.accessMode = .off
@@ -145,14 +226,22 @@ public final class LiveViewViewModel {
             local.telemetry.frameRedacted = true
             replaceLocalSession(local)
         }
+        feedback = LiveViewActionFeedback(
+            message: "Emergency Stop engaged. Control revoked and live access turned off.",
+            tone: .danger
+        )
 
         do {
             let updated = try await client.emergencyStop(sessionId: sessionId)
-            replaceLocalSession(updated)
-            feedback = LiveViewActionFeedback(
-                message: "Emergency Stop engaged. Control revoked and live access turned off.",
-                tone: .danger
-            )
+            guard sessionMutationEpoch[sessionId, default: 0] == stopEpoch else { return }
+            var enforced = updated
+            enforced.controlLease = .none
+            enforced.accessMode = .off
+            enforced.privacyCurtain = .engaged(reason: .accessOff)
+            enforced.telemetry.frameRedacted = true
+            replaceLocalSession(enforced)
+        } catch is CancellationError {
+            return
         } catch let error as LiveViewDomainError {
             handleDomainError(error, updateLoadState: false)
         } catch {
@@ -162,15 +251,23 @@ public final class LiveViewViewModel {
 
     @discardableResult
     public func dispatchTap(x: Double, y: Double) async -> ValidatedLiveViewInput? {
-        await dispatchAction(.tap(x: x, y: y), successLabel: "Dispatched tap.")
+        let validated = await dispatchAction(.tap(x: x, y: y), successLabel: "Dispatched tap.")
+        if case .tap(let cx, let cy)? = validated?.clampedAction {
+            lastViewportInteractionPoint = (cx, cy)
+        }
+        return validated
     }
 
     @discardableResult
     public func dispatchScroll(x: Double, y: Double, deltaX: Double, deltaY: Double) async -> ValidatedLiveViewInput? {
-        await dispatchAction(
+        let validated = await dispatchAction(
             .scroll(x: x, y: y, deltaX: deltaX, deltaY: deltaY),
             successLabel: "Dispatched scroll."
         )
+        if case .scroll(let cx, let cy, _, _)? = validated?.clampedAction {
+            lastViewportInteractionPoint = (cx, cy)
+        }
+        return validated
     }
 
     @discardableResult
@@ -191,6 +288,30 @@ public final class LiveViewViewModel {
         return validated
     }
 
+    /// Sends a paired key-down followed by a guaranteed key-up so remote modifier/action keys can never stick.
+    @discardableResult
+    public func sendRedactedKeyTap(key: String) async -> ValidatedLiveViewInput? {
+        guard let sessionId = selectedSession?.sessionId else { return nil }
+        guard let downResult = await sendRedactedKeyPress(key: key, down: true) else {
+            return nil
+        }
+        if Task.isCancelled {
+            activePressedKeys.remove(key)
+            let client = self.client
+            let nowMs = self.nowProvider()
+            Task { @MainActor in
+                _ = try? await client.dispatchInput(
+                    sessionId: sessionId,
+                    action: .keyPress(key: key, down: false),
+                    nowMs: nowMs
+                )
+            }
+            return downResult
+        }
+        let upResult = await sendRedactedKeyPress(key: key, down: false)
+        return upResult ?? downResult
+    }
+
     @discardableResult
     public func sendRedactedKeyPress(key: String, down: Bool = true) async -> ValidatedLiveViewInput? {
         let byteCount = key.utf8.count
@@ -199,6 +320,11 @@ public final class LiveViewViewModel {
             successLabel: "Sent \(byteCount) bytes redacted"
         )
         if validated != nil {
+            if down {
+                activePressedKeys.insert(key)
+            } else {
+                activePressedKeys.remove(key)
+            }
             keystrokeState.dispatchedCount += 1
             keystrokeState.lastPayloadByteCount = byteCount
             keystrokeState.lastDispatchedAtMs = nowProvider()
@@ -219,18 +345,33 @@ public final class LiveViewViewModel {
         if !state.isClear {
             wipePendingSecureText()
             lastValidatedInput = nil
+            activePressedKeys.removeAll()
         }
         guard let sessionId = selectedSession?.sessionId else { return }
+        let startStopGen = emergencyStopGeneration
+        let startEpoch = sessionMutationEpoch[sessionId, default: 0]
         lastError = nil
         do {
             let updated = try await client.setPrivacyCurtain(sessionId: sessionId, state: state)
+            guard !Task.isCancelled,
+                  emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             replaceLocalSession(updated)
             if !updated.privacyCurtain.isClear || updated.telemetry.frameRedacted {
                 wipePendingSecureText()
             }
+        } catch is CancellationError {
+            return
         } catch let error as LiveViewDomainError {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             handleDomainError(error, updateLoadState: isOfflineError(error))
         } catch {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
         }
     }
@@ -239,35 +380,82 @@ public final class LiveViewViewModel {
         if mode == .off {
             wipePendingSecureText()
             lastValidatedInput = nil
+            activePressedKeys.removeAll()
         }
         guard let sessionId = selectedSession?.sessionId else { return }
+        let startStopGen = emergencyStopGeneration
+        let startEpoch = sessionMutationEpoch[sessionId, default: 0]
         lastError = nil
         do {
             let updated = try await client.setAccessMode(sessionId: sessionId, mode: mode)
+            guard !Task.isCancelled,
+                  emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
+            if updated.accessMode != .off {
+                emergencyStoppedSessionIds.remove(sessionId)
+            }
             replaceLocalSession(updated)
             if !updated.privacyCurtain.isClear || updated.telemetry.frameRedacted {
                 wipePendingSecureText()
             }
+        } catch is CancellationError {
+            return
         } catch let error as LiveViewDomainError {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             handleDomainError(error, updateLoadState: isOfflineError(error))
         } catch {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
         }
     }
 
     public func ingestTelemetry(_ frame: LiveViewFrameTelemetryInput) async {
         guard let sessionId = selectedSession?.sessionId else { return }
+        let startStopGen = emergencyStopGeneration
+        let startEpoch = sessionMutationEpoch[sessionId, default: 0]
         lastError = nil
         do {
             let updated = try await client.ingestFrameTelemetry(sessionId: sessionId, frame: frame)
+            guard !Task.isCancelled,
+                  emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             replaceLocalSession(updated)
             if !updated.privacyCurtain.isClear || updated.telemetry.frameRedacted {
                 wipePendingSecureText()
+                activePressedKeys.removeAll()
             }
+        } catch is CancellationError {
+            return
         } catch let error as LiveViewDomainError {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             handleDomainError(error, updateLoadState: isOfflineError(error))
         } catch {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return }
             feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
+        }
+    }
+
+    private func releaseHeldKeysIfNeeded(sessionId: String) async {
+        guard !activePressedKeys.isEmpty else { return }
+        let held = Array(activePressedKeys).sorted()
+        activePressedKeys.removeAll()
+        guard hasActiveLocalControlLease else { return }
+        for key in held {
+            _ = try? await client.dispatchInput(
+                sessionId: sessionId,
+                action: .keyPress(key: key, down: false),
+                nowMs: nowProvider()
+            )
         }
     }
 
@@ -275,25 +463,75 @@ public final class LiveViewViewModel {
         _ action: LiveViewInputAction,
         successLabel: String
     ) async -> ValidatedLiveViewInput? {
-        guard let sessionId = selectedSession?.sessionId else { return nil }
+        guard let session = selectedSession else { return nil }
+        let sessionId = session.sessionId
+        let nowMs = nowProvider()
+
+        // Enforce fail-closed local safety & lease gates BEFORE dispatching any pointer/keyboard RPC.
+        if session.status != .streaming {
+            handleDomainError(.sessionInactive(sessionId: sessionId), updateLoadState: false)
+            return nil
+        }
+        if session.accessMode != .control {
+            handleDomainError(.accessModeDenied(sessionId: sessionId, mode: session.accessMode), updateLoadState: false)
+            return nil
+        }
+        if isCurtainOverlayVisible {
+            handleDomainError(.privacyCurtainActive(sessionId: sessionId, reason: activeCurtainReason), updateLoadState: false)
+            return nil
+        }
+        guard session.controlLease.holder == .localOperator else {
+            handleDomainError(.controlLeaseRequired(sessionId: sessionId, holder: session.controlLease.holder), updateLoadState: false)
+            return nil
+        }
+        guard let leaseId = session.controlLease.leaseId,
+              !leaseId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            handleDomainError(.controlLeaseRequired(sessionId: sessionId, holder: .none), updateLoadState: false)
+            return nil
+        }
+        if !session.controlLease.isActive(at: nowMs) {
+            var expiredSession = session
+            expiredSession.controlLease = .none
+            replaceLocalSession(expiredSession)
+            activePressedKeys.removeAll()
+            handleDomainError(.leaseExpired(sessionId: sessionId), updateLoadState: false)
+            return nil
+        }
+
+        let startStopGen = emergencyStopGeneration
+        let startEpoch = sessionMutationEpoch[sessionId, default: 0]
         lastError = nil
         do {
             let validated = try await client.dispatchInput(
                 sessionId: sessionId,
                 action: action,
-                nowMs: nowProvider()
+                nowMs: nowMs
             )
+            guard !Task.isCancelled,
+                  emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return nil }
             lastValidatedInput = isSensitiveInput(action) ? nil : validated
             feedback = LiveViewActionFeedback(message: successLabel, tone: .success)
             return validated
+        } catch is CancellationError {
+            return nil
         } catch let error as LiveViewDomainError {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return nil }
             if case .leaseExpired = error, var local = selectedSession {
                 local.controlLease = .none
                 replaceLocalSession(local)
+                activePressedKeys.removeAll()
             }
             handleDomainError(error, updateLoadState: isOfflineError(error))
             return nil
         } catch {
+            guard emergencyStopGeneration == startStopGen,
+                  sessionMutationEpoch[sessionId, default: 0] == startEpoch
+            else { return nil }
             feedback = LiveViewActionFeedback(message: error.localizedDescription, tone: .danger)
             return nil
         }

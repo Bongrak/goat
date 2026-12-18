@@ -26,6 +26,9 @@ public final class MediaStudioViewModel {
     public private(set) var actionBanner: MediaStudioActionBanner?
     public private(set) var lastError: MediaStudioDomainError?
 
+    private var loadGeneration: UInt64 = 0
+    private var activeLoadTask: Task<Void, Never>?
+
     public init(
         client: any MediaStudioClientProtocol,
         nowProvider: @escaping @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }
@@ -49,21 +52,53 @@ public final class MediaStudioViewModel {
         return false
     }
 
+    /// Cancels any in-flight search/filter load task and schedules a fresh load for the current filter.
+    public func scheduleFilterLoad() {
+        cancelStalePendingDeleteConfirmation()
+        activeLoadTask?.cancel()
+        activeLoadTask = Task { [weak self] in
+            await self?.load()
+        }
+    }
+
+    /// Cancels any in-flight load task so stale responses are dropped.
+    public func cancelPendingLoads() {
+        loadGeneration &+= 1
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
+    }
+
     public func load() async {
+        loadGeneration &+= 1
+        let expectedGen = loadGeneration
+        let requestedFilter = filter
         loadState = .loading
         lastError = nil
         do {
-            let snapshot = try await client.loadSnapshot(filter: filter)
+            let snapshot = try await client.loadSnapshot(filter: requestedFilter)
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             assets = snapshot.assets
             jobs = snapshot.jobs
             cacheStats = snapshot.cacheStats
             if let openId = selectedAssetForPreview?.assetId {
                 selectedAssetForPreview = snapshot.assets.first(where: { $0.assetId == openId })
             }
+            if case .pending(let pending) = deleteConfirmation {
+                let stillPresent = snapshot.assets.contains(where: { $0.assetId == pending.assetId })
+                let previewStillMatches = selectedAssetForPreview == nil
+                    || selectedAssetForPreview?.assetId == pending.assetId
+                if !stillPresent || !previewStillMatches {
+                    deleteConfirmation = .none
+                }
+            }
             loadState = .loaded
+        } catch is CancellationError {
+            return
         } catch let error as MediaStudioDomainError {
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             handleDomainError(error, updateLoadState: true)
         } catch {
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             loadState = .failed(error.localizedDescription)
         }
     }
@@ -72,33 +107,53 @@ public final class MediaStudioViewModel {
         if let nextFilter {
             filter = nextFilter
         }
+        cancelStalePendingDeleteConfirmation()
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         await load()
     }
 
     public func setKindFilter(_ kind: MediaAssetKind?) async {
         filter.kind = kind
+        cancelStalePendingDeleteConfirmation()
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         await load()
     }
 
     public func setSourceFilter(_ source: MediaAssetSource?) async {
         filter.source = source
+        cancelStalePendingDeleteConfirmation()
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         await load()
     }
 
     public func setSearchQuery(_ query: String) async {
         filter.query = query
+        cancelStalePendingDeleteConfirmation()
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         await load()
     }
 
     public func clearFilters() async {
         filter = MediaGalleryFilter()
+        cancelStalePendingDeleteConfirmation()
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         await load()
     }
 
     public func openPreview(for asset: MediaAsset) {
         selectedAssetForPreview = asset
-        if case .deleted = deleteConfirmation {
+        switch deleteConfirmation {
+        case .deleted:
             deleteConfirmation = .none
+        case .pending(let pending) where pending.assetId != asset.assetId:
+            deleteConfirmation = .none
+        case .none, .pending, .deleting:
+            break
         }
     }
 
@@ -143,6 +198,8 @@ public final class MediaStudioViewModel {
                 tone: .success
             )
             return job
+        } catch is CancellationError {
+            return nil
         } catch let error as MediaStudioDomainError {
             generationErrorMessage = error.localizedDescription
             handleDomainError(error, updateLoadState: isOfflineError(error))
@@ -172,6 +229,7 @@ public final class MediaStudioViewModel {
                 errorMessage: errorMessage,
                 nowMs: nowProvider()
             )
+            guard !Task.isCancelled else { return nil }
             upsertLocalJob(updated)
             if updated.status == .completed {
                 actionBanner = MediaStudioActionBanner(
@@ -190,6 +248,8 @@ public final class MediaStudioViewModel {
                 )
             }
             return updated
+        } catch is CancellationError {
+            return nil
         } catch let error as MediaStudioDomainError {
             handleDomainError(error, updateLoadState: isOfflineError(error))
             return nil
@@ -220,6 +280,7 @@ public final class MediaStudioViewModel {
         }
         do {
             let updated = try await client.exportAsset(assetId: assetId, destination: destination)
+            guard !Task.isCancelled else { return nil }
             replaceLocalAsset(updated)
             switch updated.exportState {
             case .exported(let dest):
@@ -232,6 +293,8 @@ public final class MediaStudioViewModel {
                 break
             }
             return updated
+        } catch is CancellationError {
+            return nil
         } catch let error as MediaStudioDomainError {
             updateLocalAssetExportState(assetId: assetId, state: .failed(reason: error.localizedDescription))
             handleDomainError(error, updateLoadState: isOfflineError(error))
@@ -244,6 +307,18 @@ public final class MediaStudioViewModel {
     }
 
     public func requestDeleteConfirmation(for asset: MediaAsset) {
+        guard assets.contains(where: { $0.assetId == asset.assetId }) else {
+            deleteConfirmation = .none
+            actionBanner = MediaStudioActionBanner(
+                message: "Asset \(asset.assetId) is no longer available in the current gallery.",
+                tone: .warning
+            )
+            return
+        }
+        if let preview = selectedAssetForPreview, preview.assetId != asset.assetId {
+            deleteConfirmation = .none
+            return
+        }
         deleteConfirmation = .pending(asset)
     }
 
@@ -253,17 +328,43 @@ public final class MediaStudioViewModel {
         }
     }
 
+    /// Confirms deletion bound strictly to the pending asset's immutable ID (and optional `expectedAssetId`).
+    /// Refuses and clears stale confirmations if the gallery/filter or active preview changed.
     @discardableResult
-    public func confirmDeleteAsset() async -> MediaDeletePlan? {
+    public func confirmDeleteAsset(expectedAssetId: String? = nil) async -> MediaDeletePlan? {
         guard case .pending(let asset) = deleteConfirmation else {
             return nil
         }
+        let targetId = asset.assetId
+        if let expectedAssetId, expectedAssetId != targetId {
+            deleteConfirmation = .none
+            actionBanner = MediaStudioActionBanner(
+                message: "Delete cancelled because the selected asset changed.",
+                tone: .warning
+            )
+            return nil
+        }
+        let stillInCatalog = assets.contains(where: { $0.assetId == targetId })
+        let previewMatches = selectedAssetForPreview == nil || selectedAssetForPreview?.assetId == targetId
+        guard stillInCatalog, previewMatches else {
+            deleteConfirmation = .none
+            actionBanner = MediaStudioActionBanner(
+                message: "Delete cancelled because the gallery selection changed.",
+                tone: .warning
+            )
+            return nil
+        }
+
         lastError = nil
-        deleteConfirmation = .deleting(assetId: asset.assetId)
+        deleteConfirmation = .deleting(assetId: targetId)
         do {
-            let plan = try await client.deleteAsset(assetId: asset.assetId)
-            assets.removeAll { $0.assetId == asset.assetId }
-            if selectedAssetForPreview?.assetId == asset.assetId {
+            let plan = try await client.deleteAsset(assetId: targetId)
+            guard !Task.isCancelled else {
+                deleteConfirmation = .none
+                return nil
+            }
+            assets.removeAll { $0.assetId == targetId }
+            if selectedAssetForPreview?.assetId == targetId {
                 selectedAssetForPreview = nil
             }
             cacheStats = try await client.previewCacheStats()
@@ -271,10 +372,13 @@ public final class MediaStudioViewModel {
             deleteConfirmation = .deleted(plan)
             let suffix = plan.evictedLocalPath != nil ? " and cleared local preview cache." : "."
             actionBanner = MediaStudioActionBanner(
-                message: "Deleted asset \(asset.assetId)\(suffix)",
+                message: "Deleted asset \(targetId)\(suffix)",
                 tone: .neutral
             )
             return plan
+        } catch is CancellationError {
+            deleteConfirmation = .none
+            return nil
         } catch let error as MediaStudioDomainError {
             deleteConfirmation = .none
             handleDomainError(error, updateLoadState: isOfflineError(error))
@@ -283,6 +387,12 @@ public final class MediaStudioViewModel {
             deleteConfirmation = .none
             actionBanner = MediaStudioActionBanner(message: error.localizedDescription, tone: .danger)
             return nil
+        }
+    }
+
+    private func cancelStalePendingDeleteConfirmation() {
+        if case .pending = deleteConfirmation {
+            deleteConfirmation = .none
         }
     }
 

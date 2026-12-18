@@ -18,6 +18,15 @@ public final class NotesViewModel {
     public private(set) var lastConflictOutcome: NoteConflictOutcome?
     public private(set) var bannerMessage: String?
     public private(set) var isResolvingConflict: Bool = false
+    public private(set) var pendingDeleteConfirmation: PendingNoteDeleteConfirmation?
+    public private(set) var isDiscardDraftPromptPresented: Bool = false
+
+    private var loadGeneration: UInt64 = 0
+    private var activeLoadTask: Task<Void, Never>?
+
+    public var hasUnsavedDraftChanges: Bool {
+        editorState?.draft.dirty == true
+    }
 
     public init(
         client: any NotesClientProtocol,
@@ -91,20 +100,34 @@ public final class NotesViewModel {
 
     // MARK: - Loading & Filtering
 
+    public func scheduleLoad() {
+        activeLoadTask?.cancel()
+        activeLoadTask = Task { [weak self] in
+            await self?.load()
+        }
+    }
+
     public func load() async {
+        loadGeneration &+= 1
+        let expectedGen = loadGeneration
         loadState = .loading
         bannerMessage = nil
         do {
             let loaded = try await client.loadCatalog()
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             records = loaded
             loadState = .loaded
+        } catch is CancellationError {
+            return
         } catch let error as NotesDomainError {
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             if case .offline = error {
                 loadState = .offline(error.localizedDescription)
             } else {
                 loadState = .failed(error.localizedDescription)
             }
         } catch {
+            guard !Task.isCancelled, expectedGen == loadGeneration else { return }
             loadState = .failed(error.localizedDescription)
         }
     }
@@ -144,6 +167,8 @@ public final class NotesViewModel {
 
     public func openNewNote(kind: NoteItemKind = .note) {
         activeConflict = nil
+        pendingDeleteConfirmation = nil
+        isDiscardDraftPromptPresented = false
         let draft = NoteDraft(
             noteId: "",
             baseVersion: 0,
@@ -165,6 +190,8 @@ public final class NotesViewModel {
         if activeConflict?.noteId != record.noteId {
             activeConflict = nil
         }
+        pendingDeleteConfirmation = nil
+        isDiscardDraftPromptPresented = false
         let draft = NoteDraft(
             noteId: record.noteId,
             baseVersion: record.version,
@@ -182,9 +209,61 @@ public final class NotesViewModel {
         )
     }
 
+    /// Requests closing the editor; prompts before discarding if the active draft has unsaved changes.
+    /// Returns `true` when closed immediately, or `false` when blocked by the unsaved-draft guard.
+    @discardableResult
+    public func requestCloseEditor() -> Bool {
+        if hasUnsavedDraftChanges {
+            isDiscardDraftPromptPresented = true
+            return false
+        }
+        closeEditor()
+        return true
+    }
+
+    public func cancelDiscardDraftPrompt() {
+        isDiscardDraftPromptPresented = false
+    }
+
+    public func confirmDiscardDraftAndClose() {
+        isDiscardDraftPromptPresented = false
+        closeEditor()
+    }
+
     public func closeEditor() {
         editorState = nil
         activeConflict = nil
+        pendingDeleteConfirmation = nil
+        isDiscardDraftPromptPresented = false
+    }
+
+    public func requestDeleteConfirmation(for noteId: String) {
+        let trimmed = noteId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let record = records.first(where: { $0.noteId == trimmed }) {
+            pendingDeleteConfirmation = PendingNoteDeleteConfirmation(
+                noteId: record.noteId,
+                title: record.title,
+                version: record.version
+            )
+        } else if let draft = editorState?.draft, draft.noteId == trimmed {
+            pendingDeleteConfirmation = PendingNoteDeleteConfirmation(
+                noteId: draft.noteId,
+                title: draft.title.isEmpty ? trimmed : draft.title,
+                version: draft.baseVersion
+            )
+        }
+    }
+
+    public func cancelDeleteConfirmation() {
+        pendingDeleteConfirmation = nil
+    }
+
+    @discardableResult
+    public func confirmPendingDelete() async -> Bool {
+        guard let target = pendingDeleteConfirmation else { return false }
+        pendingDeleteConfirmation = nil
+        return await deleteNote(noteId: target.noteId)
     }
 
     public func setEditorMode(_ mode: NoteEditorMode) {
@@ -323,12 +402,21 @@ public final class NotesViewModel {
                 bannerMessage = "Saved v\(saved.version)."
                 return true
             }
+        } catch is CancellationError {
+            editorState?.isSaving = false
+            return false
         } catch let error as NotesDomainError {
             editorState?.isSaving = false
             switch error {
             case .revisionConflict(let noteId, let expectedVersion, let actualVersion):
-                if let latestCatalog = try? await client.loadCatalog() {
+                do {
+                    let latestCatalog = try await client.loadCatalog()
+                    guard !Task.isCancelled else { return false }
                     records = latestCatalog
+                } catch is CancellationError {
+                    return false
+                } catch {
+                    // Fall back to already loaded records if refresh fails.
                 }
                 let remote = records.first(where: { $0.noteId == noteId })
                 activeConflict = NoteConflict(
@@ -455,6 +543,8 @@ public final class NotesViewModel {
                 bannerMessage = "Saved local draft as \"\(outcome.copyTitle ?? "Copy")\"."
             }
             return outcome
+        } catch is CancellationError {
+            return nil
         } catch let error as NotesDomainError {
             if case .offline = error {
                 loadState = .offline(error.localizedDescription)
@@ -471,6 +561,7 @@ public final class NotesViewModel {
     public func deleteNote(noteId: String) async -> Bool {
         do {
             try await client.deleteNote(noteId: noteId)
+            guard !Task.isCancelled else { return false }
             records.removeAll { $0.noteId == noteId }
             if editorState?.draft.noteId == noteId {
                 editorState = nil
@@ -478,8 +569,13 @@ public final class NotesViewModel {
             if activeConflict?.noteId == noteId {
                 activeConflict = nil
             }
+            if pendingDeleteConfirmation?.noteId == noteId {
+                pendingDeleteConfirmation = nil
+            }
             bannerMessage = "Deleted note."
             return true
+        } catch is CancellationError {
+            return false
         } catch let error as NotesDomainError {
             if case .offline = error {
                 loadState = .offline(error.localizedDescription)
@@ -492,17 +588,45 @@ public final class NotesViewModel {
         }
     }
 
-    /// Applies an incoming remote note update and flags conflict immediately if a dirty draft diverged.
+    /// Applies an incoming remote note update and flags conflict immediately if a dirty draft diverged,
+    /// without ever invoking a destructive `saveNote` overwrite RPC.
     public func receiveRemoteNote(_ record: NoteRecord) async {
-        let persisted = (try? await client.upsertRemoteNote(record)) ?? record
+        let persisted: NoteRecord
+        do {
+            persisted = try await client.upsertRemoteNote(record)
+            guard !Task.isCancelled else { return }
+        } catch is CancellationError {
+            return
+        } catch {
+            bannerMessage = error.localizedDescription
+            return
+        }
         upsertLocalRecord(persisted)
 
         guard let current = editorState,
               !current.isNewNote,
               current.draft.noteId == persisted.noteId,
-              current.draft.dirty,
               persisted.version > current.draft.baseVersion
         else {
+            return
+        }
+
+        // If the open draft is clean, fast-forward it to the latest remote revision.
+        if !current.draft.dirty {
+            editorState = NotesEditorSheetState(
+                isNewNote: false,
+                kind: persisted.kind,
+                draft: NoteDraft(
+                    noteId: persisted.noteId,
+                    baseVersion: persisted.version,
+                    title: persisted.title,
+                    body: persisted.body,
+                    tags: persisted.tags,
+                    updatedAtMs: persisted.updatedAtMs,
+                    dirty: false
+                ),
+                mode: current.mode
+            )
             return
         }
 
@@ -510,26 +634,20 @@ public final class NotesViewModel {
             || current.draft.body != persisted.body
             || current.draft.tags != persisted.tags
         if differs {
-            // Prime conflict state on the client via optimistic concurrency check if needed.
-            _ = try? await client.saveNote(
-                noteId: persisted.noteId,
-                expectedVersion: current.draft.baseVersion,
-                title: current.draft.title,
-                body: current.draft.body,
-                tags: current.draft.tags,
-                nowMs: nowProvider()
-            )
-            activeConflict = NoteConflict(
+            let conflict = NoteConflict(
                 noteId: persisted.noteId,
                 baseVersion: current.draft.baseVersion,
                 remoteVersion: persisted.version,
                 localTitle: current.draft.title,
                 localBody: current.draft.body,
-                localTags: current.draft.tags,
+                localTags: NotesValidation.normalizeTagsLossy(current.draft.tags),
                 remoteTitle: persisted.title,
                 remoteBody: persisted.body,
                 remoteTags: persisted.tags
             )
+            await client.recordRemoteConflict(conflict)
+            guard !Task.isCancelled else { return }
+            activeConflict = conflict
         }
     }
 
