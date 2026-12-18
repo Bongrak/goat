@@ -104,6 +104,28 @@ final class Wave10DRNExactSettingsTests: XCTestCase {
         XCTAssertFalse(leakedLog.contains("M4-C"))
         XCTAssertTrue(leakedLog.contains("[REDACTED]"))
 
+        // C-Gate R1 P2 edge cases: M1-H1, Korean particle boundary, parenthesized milestone, filename, and call() preservation
+        let leakedH1 = DiagnosticsDisplayCopy.sanitizeUserFacingText("M1-H1: Hot shell ready")
+        XCTAssertEqual(leakedH1, "Hot shell ready")
+        XCTAssertFalse(leakedH1.contains("M1-H1"))
+
+        let leakedKorean = DiagnosticsDisplayCopy.sanitizeUserFacingText("M1-INT에서 연결 실패")
+        XCTAssertFalse(leakedKorean.contains("M1-INT"))
+        XCTAssertTrue(leakedKorean.contains("연결 실패"))
+
+        let leakedFilename = DiagnosticsDisplayCopy.sanitizeUserFacingText("goat2-M1-INT-diagnostics.txt")
+        XCTAssertEqual(leakedFilename, "goat2-diagnostics.txt")
+        XCTAssertFalse(leakedFilename.contains("M1-INT"))
+
+        let parenthesized = DiagnosticsDisplayCopy.sanitizeUserFacingText("v2.0.0 (M1-INT)")
+        XCTAssertEqual(parenthesized, "v2.0.0")
+
+        // Legitimate empty parentheses without a milestone must NEVER be stripped
+        XCTAssertEqual(
+            DiagnosticsDisplayCopy.sanitizeUserFacingText("call() returned ok"),
+            "call() returned ok"
+        )
+
         // Clean user-facing diagnostics text stays completely untouched
         XCTAssertEqual(
             DiagnosticsDisplayCopy.sanitizeUserFacingText("Completed (Protected Data Ready)"),
@@ -144,8 +166,13 @@ final class Wave10DRNExactSettingsTests: XCTestCase {
             onRequestSignOut: {},
             onSignBackIn: {}
         )
+        // Exact 5-parameter SettingsToggleRow initializer reference must remain 100% Swift 6 source-compatible
+        let fiveArgToggleInit: (String, String, Bool, Bool, @escaping (Bool) -> Void) -> SettingsToggleRow =
+            SettingsToggleRow.init(title:subtitle:isOn:isDisabled:onToggle:)
+        _ = fiveArgToggleInit("Test", "Subtitle", true, false, { _ in })
         _ = SettingsToggleRow(title: "Test", subtitle: "Subtitle", isOn: true, onToggle: { _ in })
         _ = SettingsToggleRow(title: "Test", subtitle: "Subtitle", isOn: true, isDisabled: true, onToggle: { _ in })
+        _ = SettingsToggleRow(title: "Test", subtitle: "Subtitle", isOn: true, systemImage: "bell.badge", onToggle: { _ in })
 
         let diagnosticsVM = DiagnosticsViewModel(service: PreviewDiagnosticsService(), identity: .preview)
         await diagnosticsVM.load()
@@ -275,10 +302,98 @@ final class Wave10DRNExactSettingsTests: XCTestCase {
                 "\(spec.name) grouped section B channel mismatch: got \(sampledCard.b), expected \(expectedCard.blue)"
             )
 
+            // Verify rendered image contains actual foreground ink/control pixels (not just flat background fills)
+            let foregroundInkPixels = countNonBackgroundPixels(
+                in: cgImage,
+                floor: expectedFloor,
+                card: expectedCard
+            )
+            XCTAssertGreaterThan(
+                foregroundInkPixels,
+                1000,
+                "\(spec.name) rendered too few foreground ink/control pixels (\(foregroundInkPixels))"
+            )
+
             if let snapshotDir, !snapshotDir.isEmpty {
                 try writePNG(cgImage: cgImage, directory: snapshotDir, filename: spec.name)
             }
         }
+    }
+
+    @MainActor
+    func testDiagnosticsRowsStackCleanlyAtAccessibilityDynamicTypeWithoutOverflow() async throws {
+        let diagnosticsVM = DiagnosticsViewModel(service: PreviewDiagnosticsService(), identity: .preview)
+        await diagnosticsVM.load()
+        let snapshot = try XCTUnwrap(diagnosticsVM.snapshot)
+
+        let stackedView = VStack(spacing: RNInsetGroupedMetrics.sectionSpacing) {
+            DiagnosticsRuntimeCardView(snapshot: snapshot)
+            DiagnosticsCacheHealthCardView(storage: snapshot.storage, isBusy: false, onRequestClearCache: {})
+        }
+        .padding(.vertical, 16)
+        .frame(width: 390, alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(RNInsetGroupedPalette.light.sheetFloor.color)
+        .environment(\.goatPalette, .light)
+        .environment(\.colorScheme, .light)
+        .environment(\.dynamicTypeSize, .accessibility4)
+
+        let renderer = ImageRenderer(content: stackedView)
+        renderer.scale = 2.0
+        renderer.isOpaque = true
+
+        let cgImage = try XCTUnwrap(renderer.cgImage, "Failed rendering AX4 diagnostics")
+        XCTAssertEqual(cgImage.width, 780, "Accessibility Diagnostics rows must never overflow 390pt (780px @2x)")
+        XCTAssertLessThan(
+            cgImage.height,
+            4000,
+            "Accessibility Diagnostics rows should stack cleanly instead of squeezing into narrow single-word columns"
+        )
+    }
+
+    private func countNonBackgroundPixels(
+        in image: CGImage,
+        floor: GoatHexColor,
+        card: GoatHexColor
+    ) -> Int {
+        let width = image.width
+        let height = image.height
+        let bytesPerRow = width * 4
+        var buffer = [UInt8](repeating: 0, count: height * bytesPerRow)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: &buffer,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return 0
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        var count = 0
+        // Stride by 4 pixels in X and Y for fast deterministic coverage across the entire bitmap
+        for y in stride(from: 0, to: height, by: 4) {
+            for x in stride(from: 0, to: width, by: 4) {
+                let offset = y * bytesPerRow + x * 4
+                let r = Int(buffer[offset])
+                let g = Int(buffer[offset + 1])
+                let b = Int(buffer[offset + 2])
+                let matchesFloor = abs(r - Int(floor.red)) <= 6
+                    && abs(g - Int(floor.green)) <= 6
+                    && abs(b - Int(floor.blue)) <= 6
+                let matchesCard = abs(r - Int(card.red)) <= 6
+                    && abs(g - Int(card.green)) <= 6
+                    && abs(b - Int(card.blue)) <= 6
+                if !matchesFloor && !matchesCard {
+                    count += 1
+                }
+            }
+        }
+        return count
     }
 
     private func sampleRGBPixel(from image: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8)? {

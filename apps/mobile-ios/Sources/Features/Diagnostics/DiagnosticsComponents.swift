@@ -1,19 +1,19 @@
 import Foundation
 import SwiftUI
 
-/// Sanitizes engineering milestone identifiers (such as `M1-INT`, `M2-A`, `M3-INT`, `M4-C`)
+/// Sanitizes engineering milestone identifiers (such as `M1-INT`, `M1-H1`, `M2-A`, `M3-INT`, `M4-C`)
 /// before rendering diagnostics or error text in user-facing UI chrome.
 public enum DiagnosticsDisplayCopy {
     private static let internalBridgeHintPattern = try! NSRegularExpression(
-        pattern: #"(?i)\bLink\s+M\d+-[A-Z0-9]+\s+UniFFI\s*\+\s*M\d+-[A-Z0-9]+\s+GoatMobileKit\s+to\s+connect\.?"#,
+        pattern: #"(?i)(?<![A-Za-z0-9])Link\s+M\d+-[A-Z0-9]+\s+UniFFI\s*\+\s*M\d+-[A-Z0-9]+\s+GoatMobileKit\s+to\s+connect\.?"#,
+        options: []
+    )
+    private static let parenthesizedMilestonePattern = try! NSRegularExpression(
+        pattern: #"(?i)\(\s*M[1-9]-(?:INT|[A-Z][0-9]?)\s*\)"#,
         options: []
     )
     private static let internalMilestoneTokenPattern = try! NSRegularExpression(
-        pattern: #"(?i)\bM[1-9]-(?:INT|[A-Z])\b(?:\s*[:/\-–—]\s*)?"#,
-        options: []
-    )
-    private static let emptyParensPattern = try! NSRegularExpression(
-        pattern: #"\(\s*\)"#,
+        pattern: #"(?i)(?<![A-Za-z0-9])M[1-9]-(?:INT|[A-Z][0-9]?)(?![A-Za-z0-9])(?:\s*[:/\-–—]\s*)?"#,
         options: []
     )
     private static let multiSpacePattern = try! NSRegularExpression(
@@ -28,8 +28,8 @@ public enum DiagnosticsDisplayCopy {
             in: result,
             with: "Connect the native core bridge to continue."
         )
+        result = replacing(parenthesizedMilestonePattern, in: result, with: "")
         result = replacing(internalMilestoneTokenPattern, in: result, with: "")
-        result = replacing(emptyParensPattern, in: result, with: "")
         result = replacing(multiSpacePattern, in: result, with: " ")
         return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -50,6 +50,7 @@ public enum DiagnosticsDisplayCopy {
 /// - Applies generous `>= 20pt` key-value gap on Cutover Gate and SQLite Quiesce rows with zero nested pills.
 public struct DiagnosticsRuntimeCardView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .footnote) private var headerStatusFontSize: CGFloat = RNInsetGroupedMetrics.sectionHeaderFontSize
     @ScaledMetric(relativeTo: .body) private var rowTitleFontSize: CGFloat = RNInsetGroupedMetrics.rowTitleFontSize
     @ScaledMetric(relativeTo: .subheadline) private var rowValueFontSize: CGFloat = RNInsetGroupedMetrics.rowSubtitleFontSize
@@ -62,6 +63,9 @@ public struct DiagnosticsRuntimeCardView: View {
 
     public var body: some View {
         let chrome = RNInsetGroupedPalette.resolved(for: palette)
+        let versionValue = DiagnosticsDisplayCopy.sanitizeUserFacingText(
+            "v\(snapshot.runtime.appVersion) (\(snapshot.runtime.buildNumber))"
+        )
         let cutoverValue = DiagnosticsDisplayCopy.sanitizeUserFacingText(snapshot.cutoverPhaseLabel)
         let sqliteValue = DiagnosticsDisplayCopy.sanitizeUserFacingText(snapshot.runtime.sqliteSuspensionSummary)
         let channelValue = DiagnosticsDisplayCopy.sanitizeUserFacingText(
@@ -91,16 +95,11 @@ public struct DiagnosticsRuntimeCardView: View {
         } content: {
             routeRow(chrome: chrome)
             RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
-            detailRow(
-                "Version",
-                value: "v\(snapshot.runtime.appVersion) (\(snapshot.runtime.buildNumber))",
-                chrome: chrome,
-                tabular: true
-            )
+            detailRow("Version", value: versionValue, chrome: chrome, tabular: true)
             RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
             detailRow("Channel", value: channelValue, chrome: chrome)
             RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
-            detailRow("Bundle ID", value: bundleIDValue, chrome: chrome, lineLimit: 1)
+            detailRow("Bundle ID", value: bundleIDValue, chrome: chrome, lineLimit: dynamicTypeSize.isAccessibilitySize ? nil : 1)
             RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
             detailRow("Cutover Gate", value: cutoverValue, chrome: chrome)
             RNInsetHairline(chrome: chrome, leadingInset: RNInsetGroupedMetrics.textHairlineLeadingInset)
@@ -108,26 +107,40 @@ public struct DiagnosticsRuntimeCardView: View {
         }
     }
 
+    @ViewBuilder
     private func routeRow(chrome: RNInsetGroupedPalette) -> some View {
-        HStack(alignment: .center, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
-            Text("Route")
-                .font(.system(size: rowTitleFontSize, weight: .regular))
-                .foregroundStyle(chrome.foreground.color)
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
+        let routeBadge = HStack(spacing: 6) {
+            Image(systemName: snapshot.activeRouteKind.sfSymbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(routeIconColor(chrome: chrome))
+                .accessibilityHidden(true)
+            Text(routeSummaryText)
+                .font(.system(size: rowValueFontSize, weight: .medium))
+                .foregroundStyle(chrome.foregroundSecondary.color)
+                .goatTabularDigits()
+                .multilineTextAlignment(dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
 
-            Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
-
-            HStack(spacing: 6) {
-                Image(systemName: snapshot.activeRouteKind.sfSymbol)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(routeIconColor(chrome: chrome))
-                    .accessibilityHidden(true)
-                Text(routeSummaryText)
-                    .font(.system(size: rowValueFontSize, weight: .medium))
-                    .foregroundStyle(chrome.foregroundSecondary.color)
-                    .goatTabularDigits()
-                    .multilineTextAlignment(.trailing)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Route")
+                        .font(.system(size: rowTitleFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foreground.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    routeBadge
+                }
+            } else {
+                HStack(alignment: .center, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
+                    Text("Route")
+                        .font(.system(size: rowTitleFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foreground.color)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
+                    Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
+                    routeBadge
+                }
             }
         }
         .padding(.horizontal, RNInsetGroupedMetrics.rowHorizontalPadding)
@@ -136,6 +149,7 @@ public struct DiagnosticsRuntimeCardView: View {
         .accessibilityElement(children: .combine)
     }
 
+    @ViewBuilder
     private func detailRow(
         _ label: String,
         value: String,
@@ -143,38 +157,61 @@ public struct DiagnosticsRuntimeCardView: View {
         tabular: Bool = false,
         lineLimit: Int? = nil
     ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
-            Text(label)
-                .font(.system(size: rowTitleFontSize, weight: .regular))
-                .foregroundStyle(chrome.foreground.color)
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
-
-            Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
-
-            if tabular {
-                Text(value)
-                    .font(.system(size: rowValueFontSize, weight: .regular))
-                    .foregroundStyle(chrome.foregroundMuted.color)
-                    .goatTabularDigits()
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(lineLimit)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(label)
+                        .font(.system(size: rowTitleFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foreground.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    detailValueText(value, chrome: chrome, tabular: tabular, lineLimit: nil, alignment: .leading)
+                }
             } else {
-                Text(value)
-                    .font(.system(size: rowValueFontSize, weight: .regular))
-                    .foregroundStyle(chrome.foregroundMuted.color)
-                    .multilineTextAlignment(.trailing)
-                    .lineLimit(lineLimit)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
+                    Text(label)
+                        .font(.system(size: rowTitleFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foreground.color)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .layoutPriority(1)
+
+                    Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
+
+                    detailValueText(value, chrome: chrome, tabular: tabular, lineLimit: lineLimit, alignment: .trailing)
+                }
             }
         }
         .padding(.horizontal, RNInsetGroupedMetrics.rowHorizontalPadding)
         .padding(.vertical, RNInsetGroupedMetrics.rowVerticalPadding)
         .frame(maxWidth: .infinity, minHeight: RNInsetGroupedMetrics.rowMinHeight, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func detailValueText(
+        _ value: String,
+        chrome: RNInsetGroupedPalette,
+        tabular: Bool,
+        lineLimit: Int?,
+        alignment: TextAlignment
+    ) -> some View {
+        if tabular {
+            Text(value)
+                .font(.system(size: rowValueFontSize, weight: .regular))
+                .foregroundStyle(chrome.foregroundMuted.color)
+                .goatTabularDigits()
+                .multilineTextAlignment(alignment)
+                .lineLimit(lineLimit)
+                .truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Text(value)
+                .font(.system(size: rowValueFontSize, weight: .regular))
+                .foregroundStyle(chrome.foregroundMuted.color)
+                .multilineTextAlignment(alignment)
+                .lineLimit(lineLimit)
+                .truncationMode(.middle)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var routeSummaryText: String {
@@ -210,6 +247,7 @@ public struct DiagnosticsRuntimeCardView: View {
 /// Cache breakdown inset-grouped section showing volatile vs preserved counts and flat confirmed clear row.
 public struct DiagnosticsCacheHealthCardView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .footnote) private var headerTotalFontSize: CGFloat = RNInsetGroupedMetrics.sectionHeaderFontSize
     @ScaledMetric(relativeTo: .body) private var rowTitleFontSize: CGFloat = RNInsetGroupedMetrics.rowTitleFontSize
     @ScaledMetric(relativeTo: .subheadline) private var rowValueFontSize: CGFloat = RNInsetGroupedMetrics.rowSubtitleFontSize
@@ -271,23 +309,40 @@ public struct DiagnosticsCacheHealthCardView: View {
         }
     }
 
+    @ViewBuilder
     private func metricRow(
         _ title: String,
         _ value: String,
         chrome: RNInsetGroupedPalette
     ) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
-            Text(title)
-                .font(.system(size: rowTitleFontSize, weight: .regular))
-                .foregroundStyle(chrome.foreground.color)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
-            Text(value)
-                .font(.system(size: rowValueFontSize, weight: .regular))
-                .foregroundStyle(chrome.foregroundMuted.color)
-                .goatTabularDigits()
-                .fixedSize(horizontal: true, vertical: false)
-                .multilineTextAlignment(.trailing)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: rowTitleFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foreground.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(value)
+                        .font(.system(size: rowValueFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foregroundMuted.color)
+                        .goatTabularDigits()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: RNInsetGroupedMetrics.keyValueMinGap) {
+                    Text(title)
+                        .font(.system(size: rowTitleFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foreground.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: RNInsetGroupedMetrics.keyValueMinGap)
+                    Text(value)
+                        .font(.system(size: rowValueFontSize, weight: .regular))
+                        .foregroundStyle(chrome.foregroundMuted.color)
+                        .goatTabularDigits()
+                        .fixedSize(horizontal: true, vertical: false)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
         }
         .padding(.horizontal, RNInsetGroupedMetrics.rowHorizontalPadding)
         .padding(.vertical, RNInsetGroupedMetrics.rowVerticalPadding)
@@ -339,8 +394,10 @@ public struct DiagnosticsExportCardView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     ForEach(logs) { entry in
+                        let cleanTimestamp = DiagnosticsDisplayCopy.sanitizeUserFacingText(entry.timestampLabel)
+                        let cleanSubsystem = DiagnosticsDisplayCopy.sanitizeUserFacingText(entry.subsystem)
                         let cleanMessage = DiagnosticsDisplayCopy.sanitizeUserFacingText(entry.message)
-                        Text("[\(entry.timestampLabel)] [\(entry.subsystem)] \(cleanMessage)")
+                        Text("[\(cleanTimestamp)] [\(cleanSubsystem)] \(cleanMessage)")
                             .font(.system(size: monoLogFontSize, weight: .regular, design: .monospaced))
                             .foregroundStyle(chrome.foregroundSecondary.color)
                             .goatTabularDigits()
@@ -350,7 +407,8 @@ public struct DiagnosticsExportCardView: View {
                 }
 
                 if let lastExport {
-                    Text("Ready: \(lastExport.filename) (\(lastExport.lineCount) lines)")
+                    let cleanFilename = DiagnosticsDisplayCopy.sanitizeUserFacingText(lastExport.filename)
+                    Text("Ready: \(cleanFilename) (\(lastExport.lineCount) lines)")
                         .font(.system(size: rowSubtitleFontSize, weight: .medium))
                         .foregroundStyle(chrome.healthyInk.color)
                         .goatTabularDigits()

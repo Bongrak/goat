@@ -356,7 +356,8 @@ internal struct RNGroupedSelectionRow: View {
 }
 
 /// Pure-SwiftUI monochrome iOS switch matching RN `ThemedSwitch` (`--color-switch-active-track` /
-/// `--color-switch-active-thumb`) with crisp Light/Dark thumb contrast and `ImageRenderer` support.
+/// `--color-switch-active-thumb`) with crisp Light/Dark thumb contrast, native switch accessibility
+/// representation, and headless `ImageRenderer` support.
 internal struct RNMonochromeSwitchToggleStyle: ToggleStyle {
     let chrome: RNInsetGroupedPalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -367,13 +368,7 @@ internal struct RNMonochromeSwitchToggleStyle: ToggleStyle {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                if reduceMotion {
-                    configuration.isOn.toggle()
-                } else {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        configuration.isOn.toggle()
-                    }
-                }
+                toggle(configuration)
             } label: {
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                     Capsule(style: .continuous)
@@ -397,8 +392,22 @@ internal struct RNMonochromeSwitchToggleStyle: ToggleStyle {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityValue(configuration.isOn ? "On" : "Off")
+            .accessibilityHidden(true)
+        }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) {
+                configuration.label
+            }
+        }
+    }
+
+    private func toggle(_ configuration: Configuration) {
+        if reduceMotion {
+            configuration.isOn.toggle()
+        } else {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                configuration.isOn.toggle()
+            }
         }
     }
 }
@@ -817,12 +826,30 @@ public struct SettingsToggleRow: View {
     public let systemImage: String?
     public let onToggle: (Bool) -> Void
 
+    /// Preserves the exact 5-parameter public initializer signature for Swift 6 source compatibility.
     public init(
         title: String,
         subtitle: String,
         isOn: Bool,
         isDisabled: Bool = false,
-        systemImage: String? = nil,
+        onToggle: @escaping (Bool) -> Void
+    ) {
+        self.init(
+            title: title,
+            subtitle: subtitle,
+            isOn: isOn,
+            isDisabled: isDisabled,
+            systemImage: nil,
+            onToggle: onToggle
+        )
+    }
+
+    public init(
+        title: String,
+        subtitle: String,
+        isOn: Bool,
+        isDisabled: Bool = false,
+        systemImage: String?,
         onToggle: @escaping (Bool) -> Void
     ) {
         self.title = title
