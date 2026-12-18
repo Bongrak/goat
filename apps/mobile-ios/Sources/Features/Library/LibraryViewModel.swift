@@ -11,6 +11,38 @@ public final class LibraryViewModel {
     public private(set) var cacheClearState: VolatileCacheClearState = .idle
     public private(set) var actionErrorMessage: String?
     public private(set) var pullRequestDiffNotice: (message: String, externalURL: URL?)?
+    public var isSearchPresented: Bool = false
+    public var searchQuery: String = ""
+
+    public func toggleSearch() {
+        if isSearchPresented {
+            isSearchPresented = false
+            if !searchQuery.isEmpty {
+                searchQuery = ""
+            }
+        } else {
+            isSearchPresented = true
+        }
+    }
+
+    public func filteredSections(from sections: [LibrarySectionSummary]) -> [LibrarySectionSummary] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return sections }
+        return sections.filter {
+            $0.title.localizedCaseInsensitiveContains(trimmed)
+                || $0.subtitle.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    public func filteredMachines(from machines: [MachineSummary]) -> [MachineSummary] {
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return machines }
+        return machines.filter {
+            $0.name.localizedCaseInsensitiveContains(trimmed)
+                || $0.hostAddress.localizedCaseInsensitiveContains(trimmed)
+                || $0.routeKind.rawValue.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
 
     private var privacyWriteGeneration: UInt64 = 0
     private var pendingPrivacyWrite: NotificationPrivacyMode?

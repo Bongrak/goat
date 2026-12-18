@@ -1,0 +1,298 @@
+import Foundation
+import SwiftUI
+import XCTest
+@testable import GoatMobileiOSCore
+#if canImport(AppKit)
+import AppKit
+#endif
+
+final class Wave10ARNExactCloneTests: XCTestCase {
+    private static var sourcesRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent() // GoatMobileiOSTests
+            .deletingLastPathComponent() // Tests
+            .deletingLastPathComponent() // mobile-ios
+            .appendingPathComponent("Sources")
+    }
+
+    private func readSource(_ relativePath: String, file: StaticString = #filePath, line: UInt = #line) throws -> String {
+        let url = Self.sourcesRoot.appendingPathComponent(relativePath)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            XCTFail("Missing source file at \(url.path)", file: file, line: line)
+            return ""
+        }
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    // MARK: - 1. Shared Header & Floating Muse Dock RN Contracts
+
+    func testMuseDockShowsComposerOnlyOnBotsAndThreadsWithExactRadiiAndPlaceholders() {
+        XCTAssertTrue(WorkspaceTab.bots.showsMuseComposer)
+        XCTAssertTrue(WorkspaceTab.threads.showsMuseComposer)
+        XCTAssertFalse(WorkspaceTab.inbox.showsMuseComposer)
+        XCTAssertFalse(WorkspaceTab.library.showsMuseComposer)
+
+        XCTAssertEqual(WorkspaceTab.bots.museComposerPlaceholder, "Message GOAT")
+        XCTAssertEqual(WorkspaceTab.threads.museComposerPlaceholder, "New thread")
+        XCTAssertNil(WorkspaceTab.inbox.museComposerPlaceholder)
+        XCTAssertNil(WorkspaceTab.library.museComposerPlaceholder)
+
+        XCTAssertEqual(WorkspaceTab.bots.museDockCornerRadius, 28)
+        XCTAssertEqual(WorkspaceTab.threads.museDockCornerRadius, 28)
+        XCTAssertEqual(WorkspaceTab.inbox.museDockCornerRadius, 30)
+        XCTAssertEqual(WorkspaceTab.library.museDockCornerRadius, 30)
+    }
+
+    func testWorkspaceTabHeaderAndMuseDockSourceMatchRNExactSpec() throws {
+        let headerSource = try readSource("Features/Workspace/WorkspaceTabHeader.swift")
+        XCTAssertTrue(headerSource.contains(".frame(width: 38, height: 38)"), "Leading avatar must be 38x38 solid bg-primary circle")
+        XCTAssertTrue(headerSource.contains(".font(.system(size: 16, weight: .semibold))"), "Leading avatar initial must be 16pt semibold")
+        XCTAssertTrue(headerSource.contains(".tracking(0.72)"), "CompactBrandTitle GOAT wordmark must use +0.72 tracking")
+        XCTAssertTrue(headerSource.contains(".frame(height: 48)"), "WorkspaceSearchField must be 48pt tall")
+        XCTAssertTrue(headerSource.contains("cornerRadius: 24"), "WorkspaceSearchField must use 24pt pill corner radius")
+        XCTAssertFalse(headerSource.contains("Divider()"), "WorkspaceTabHeader must NOT render a full-width bottom divider border")
+
+        let shellSource = try readSource("Features/Workspace/WorkspaceShellView.swift")
+        XCTAssertTrue(shellSource.contains("RNWorkspaceSurfaces.threadSelected(for: palette)"), "Muse dock active pill must use RN threadSelected fill")
+        XCTAssertTrue(shellSource.contains("matchedGeometryEffect(id: \"muse-dock-active-pill\""), "Muse dock active indicator must slide across slots")
+        XCTAssertTrue(shellSource.contains(".padding(7)"), "Muse dock inner padding must be 7pt")
+        XCTAssertTrue(shellSource.contains(".padding(.horizontal, 14)"), "Muse dock outer horizontal inset must be 14pt")
+        XCTAssertTrue(shellSource.contains(".frame(minHeight: 48)"), "Muse dock tab slots must be minHeight 48pt")
+        let museDockSection = shellSource
+            .components(separatedBy: "private var workspaceMuseDock")
+            .dropFirst()
+            .first?
+            .components(separatedBy: "// MARK: - iPad Adaptive Split Shell")
+            .first ?? shellSource
+        XCTAssertFalse(museDockSection.contains("Text(\"\\(viewModel.needsYouCount)\")"), "iPhone Muse dock Inbox icon must use 8pt attention dot only, never numeric pill")
+
+        let primitivesSource = try readSource("Features/Workspace/WorkspaceCardPrimitives.swift")
+        XCTAssertTrue(primitivesSource.contains("0x2C3038"), "Dark threadSelected fill must be #2C3038")
+        XCTAssertTrue(primitivesSource.contains("0xFFFFFF"), "Light threadSelected fill must be #FFFFFF")
+        XCTAssertTrue(primitivesSource.contains("cornerRadius: 24"), "RNInsetListSection must use 24pt iOS group corner radius")
+    }
+
+    // MARK: - 2. Zero Non-RN Bloat Across All 4 Tabs
+
+    func testThreadsTabUsesFlatBorderlessRowsAndCollapsibleHeaderSearch() throws {
+        let tabSource = try readSource("Features/Threads/ThreadsTabView.swift")
+        let compSource = try readSource("Features/Threads/ThreadsComponents.swift")
+
+        XCTAssertTrue(tabSource.contains("WorkspaceCompactBrandTitle"), "Threads header must display RN CompactBrandTitle")
+        XCTAssertTrue(tabSource.contains("viewModel.isSearchPresented ? \"xmark\" : \"magnifyingglass\""), "Threads trailing button must toggle magnifyingglass / xmark")
+        XCTAssertTrue(tabSource.contains("WorkspaceSearchField(\"Search threads\""), "Threads search opens inline WorkspaceSearchField only when tapped")
+        XCTAssertFalse(tabSource.contains("Divider()"), "Threads tab must NOT render a full-width header divider")
+
+        XCTAssertFalse(compSource.contains("GoatSearchField("), "Threads filter bar must NOT permanently show a giant search box")
+        XCTAssertFalse(compSource.contains(".goatCardStyle("), "Thread rows must be sleek flat borderless rows, never wrapped in bordered cards")
+    }
+
+    func testBotsTabEliminatesDashboardCardsAndQuickPromptButtons() throws {
+        let tabSource = try readSource("Features/Bots/BotsTabView.swift")
+        let compSource = try readSource("Features/Bots/BotsComponents.swift")
+
+        XCTAssertFalse(tabSource.contains("GoatSearchField("), "Bots tab must NOT render a permanent search bar")
+        XCTAssertFalse(tabSource.contains("GoatFilterChip("), "Bots tab must NOT render an Owned only filter chip")
+        XCTAssertFalse(tabSource.contains("Divider()"), "Bots tab must NOT render a full-width header divider")
+        XCTAssertFalse(compSource.contains("\"Quick prompt\""), "Bot rows must NOT render giant grey Quick prompt buttons")
+        XCTAssertFalse(compSource.contains("\"Shared\""), "Bot rows must NOT render Shared pill clutter")
+        XCTAssertFalse(compSource.contains(".goatCardStyle("), "Bot rows must be flat RN BotRow items, never bordered dashboard cards")
+    }
+
+    func testLibraryTabUsesInsetGroupedListSectionsAndHeaderSearchToggle() throws {
+        let tabSource = try readSource("Features/Library/LibraryTabView.swift")
+
+        XCTAssertTrue(tabSource.contains("viewModel.isSearchPresented ? \"xmark\" : \"magnifyingglass\""), "Library header trailing button must toggle magnifyingglass / xmark")
+        XCTAssertTrue(tabSource.contains("RNInsetListSection(title: \"Workspace library\")"), "Library must group Workspace library inside RNInsetListSection")
+        XCTAssertTrue(tabSource.contains("RNInsetListSection(title: \"Developer surfaces\")"), "Library must group Developer surfaces inside RNInsetListSection")
+        XCTAssertTrue(tabSource.contains("title: \"Connected machines\""), "Library must group Connected machines inside RNInsetListSection")
+        XCTAssertFalse(tabSource.contains(".goatCardStyle("), "Library rows must NOT be wrapped in separate floating white pill cards")
+        XCTAssertFalse(tabSource.contains("Divider()"), "Library tab must NOT render a full-width header divider")
+    }
+
+    func testInboxTabMatchesRNHeaderClockBadgeAnd20ptCardSpec() throws {
+        let tabSource = try readSource("Features/Inbox/InboxTabView.swift")
+        let compSource = try readSource("Features/Inbox/InboxComponents.swift")
+
+        XCTAssertTrue(tabSource.contains("trailingSymbol: \"clock\""), "Inbox header trailing button must use clock (Decision history)")
+        XCTAssertTrue(tabSource.contains(".background(palette.primary.color)"), "Inbox header count badge must use bg-primary capsule")
+        XCTAssertFalse(tabSource.contains("Divider()"), "Inbox tab must NOT render a full-width header divider")
+        XCTAssertTrue(compSource.contains(".rnInboxCardStyle(palette, radius: 20)"), "Inbox decision cards must use 20pt rounded cardAlt surface")
+        XCTAssertTrue(compSource.contains(".textFieldStyle(.plain)"), "Inbox custom answer TextField must use plain style")
+        XCTAssertTrue(compSource.contains("RoundedRectangle(cornerRadius: 16, style: .continuous)"), "Inbox custom answer & option tiles must use 16pt radius")
+    }
+
+    // MARK: - 3. Behavioral Contracts for New Wave 10A Controls
+
+    @MainActor
+    func testThreadsSearchToggleProjectFilterAndMuseComposerTrigger() async {
+        let client = PreviewGoatCoreClient()
+        let workspace = WorkspaceViewModel(client: client, identity: .preview)
+        await workspace.refresh()
+
+        let threadsVM = ThreadsViewModel()
+        XCTAssertFalse(threadsVM.isSearchPresented)
+        threadsVM.toggleSearch()
+        XCTAssertTrue(threadsVM.isSearchPresented)
+        threadsVM.searchQuery = "Keychain"
+        threadsVM.toggleSearch()
+        XCTAssertFalse(threadsVM.isSearchPresented)
+        XCTAssertEqual(threadsVM.searchQuery, "", "Closing search must clear active query")
+
+        let allThreads = workspace.snapshot?.threads ?? []
+        let projects = threadsVM.availableProjects(from: allThreads)
+        XCTAssertEqual(projects, ["goat", "pen-node"])
+        threadsVM.selectedProjectName = "pen-node"
+        let penThreads = threadsVM.filteredThreads(from: allThreads)
+        XCTAssertTrue(penThreads.allSatisfy { $0.projectName == "pen-node" })
+        XCTAssertTrue(threadsVM.hasActiveFilters)
+        threadsVM.clearAllFilters()
+        XCTAssertNil(threadsVM.selectedProjectName)
+        XCTAssertFalse(threadsVM.hasActiveFilters)
+
+        // Muse dock composer trigger increments only the active tab's nonce
+        workspace.selectedTab = .bots
+        let beforeBots = workspace.pendingBotsComposeNonce
+        let beforeThreads = workspace.pendingThreadsComposeNonce
+        workspace.triggerMuseComposerAction()
+        XCTAssertEqual(workspace.pendingBotsComposeNonce, beforeBots + 1)
+        XCTAssertEqual(workspace.pendingThreadsComposeNonce, beforeThreads)
+
+        workspace.selectedTab = .threads
+        workspace.triggerMuseComposerAction()
+        XCTAssertEqual(workspace.pendingThreadsComposeNonce, beforeThreads + 1)
+
+        workspace.selectedTab = .inbox
+        workspace.triggerMuseComposerAction()
+        XCTAssertEqual(workspace.pendingBotsComposeNonce, beforeBots + 1)
+        XCTAssertEqual(workspace.pendingThreadsComposeNonce, beforeThreads + 1)
+    }
+
+    @MainActor
+    func testBotsPinnedGridAndFlatUnpinnedSplitAndLibrarySearch() async {
+        let bots = PreviewGoatCoreFixtures.sampleBots
+        let botsVM = BotsViewModel()
+
+        let pinned = botsVM.pinnedBots(from: bots)
+        let unpinned = botsVM.unpinnedBots(from: bots)
+        XCTAssertEqual(pinned.map(\.id), ["bot-main"])
+        XCTAssertEqual(unpinned.map(\.id), ["bot-ci-shared", "bot-review"], "Needs-attention bots must sort first in unpinned flat list")
+
+        botsVM.togglePin(botID: "bot-review", in: bots)
+        XCTAssertEqual(botsVM.pinnedBots(from: bots).map(\.id), ["bot-main", "bot-review"])
+        XCTAssertEqual(botsVM.unpinnedBots(from: bots).map(\.id), ["bot-ci-shared"])
+
+        // Main bot cannot be unpinned
+        botsVM.togglePin(botID: "bot-main", in: bots)
+        XCTAssertEqual(botsVM.pinnedBots(from: bots).first?.id, "bot-main")
+
+        // Library search toggle & filtering
+        let libraryVM = LibraryViewModel()
+        XCTAssertFalse(libraryVM.isSearchPresented)
+        libraryVM.toggleSearch()
+        XCTAssertTrue(libraryVM.isSearchPresented)
+        libraryVM.searchQuery = "Pull"
+        let matched = libraryVM.filteredSections(from: PreviewGoatCoreFixtures.sampleLibrarySections)
+        XCTAssertEqual(matched.map(\.id), ["pull-requests"])
+        libraryVM.toggleSearch()
+        XCTAssertFalse(libraryVM.isSearchPresented)
+        XCTAssertEqual(libraryVM.searchQuery, "")
+    }
+
+    // MARK: - 4. Visual Verification Snapshot Generator (8 PNGs: 4 Tabs x Light/Dark @ 393x852pt 2x)
+
+    #if os(macOS)
+    @MainActor
+    func testRenderWave10ALightAndDarkSnapshotsForAllFourTabs() async throws {
+        guard ProcessInfo.processInfo.environment["GOAT_WAVE10A_RENDER_SHOTS"] == "1" else {
+            return
+        }
+
+        let outputDir = URL(fileURLWithPath: "/tmp/wave10a-ios-shots", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        let tabs: [(WorkspaceTab, String)] = [
+            (.bots, "bots"),
+            (.threads, "threads"),
+            (.inbox, "inbox"),
+            (.library, "library"),
+        ]
+        let schemes: [(ColorScheme, String)] = [
+            (.light, "light"),
+            (.dark, "dark"),
+        ]
+
+        let phoneSize = CGSize(width: 393, height: 852)
+
+        for (tab, tabSlug) in tabs {
+            for (scheme, schemeSlug) in schemes {
+                let client = PreviewGoatCoreClient()
+                let workspace = WorkspaceViewModel(client: client, identity: .preview)
+                workspace.selectedTab = tab
+                await workspace.refresh()
+
+                let palette = GoatColorPalette.resolved(for: scheme)
+                let rootView = WorkspaceShellView(viewModel: workspace)
+                    .environment(\.goatPalette, palette)
+                    .environment(\.colorScheme, scheme)
+                    .frame(width: phoneSize.width, height: phoneSize.height)
+                    .background(palette.screen.color)
+
+                let pngData = try renderSwiftUIViewToPNG(rootView, size: phoneSize, scale: 2.0, scheme: scheme)
+                let fileURL = outputDir.appendingPathComponent("\(tabSlug)_\(schemeSlug).png")
+                try pngData.write(to: fileURL)
+                XCTAssertGreaterThan(pngData.count, 4_000, "Rendered snapshot \(fileURL.lastPathComponent) must be non-empty")
+            }
+        }
+    }
+
+    @MainActor
+    private func renderSwiftUIViewToPNG<V: View>(
+        _ view: V,
+        size: CGSize,
+        scale: CGFloat,
+        scheme: ColorScheme
+    ) throws -> Data {
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = CGRect(origin: .zero, size: size)
+        hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = hosting.appearance
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        hosting.layoutSubtreeIfNeeded()
+
+        let pixelWidth = Int(size.width * scale)
+        let pixelHeight = Int(size.height * scale)
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelWidth,
+            pixelsHigh: pixelHeight,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            throw NSError(domain: "Wave10ASnapshot", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to create bitmap rep"])
+        }
+        rep.size = size
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "Wave10ASnapshot", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
+        }
+        return png
+    }
+    #endif
+}

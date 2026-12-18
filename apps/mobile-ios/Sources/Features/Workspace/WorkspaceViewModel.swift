@@ -34,6 +34,8 @@ public final class WorkspaceViewModel {
     public var selectedThreadID: String?
     public var selectedThreadMachineID: String?
     public var pendingThreadsFilterScope: ThreadsFilterScope?
+    public var pendingBotsComposeNonce: UInt64 = 0
+    public var pendingThreadsComposeNonce: UInt64 = 0
     public private(set) var activePairingViewModel: PairingViewModel?
     public var isMachinePickerPresented: Bool = false
     public var appearancePreference: AppearancePreference = .system
@@ -358,6 +360,18 @@ public final class WorkspaceViewModel {
     public func openArchivedThreads() {
         pendingThreadsFilterScope = .archived
         selectedTab = .threads
+    }
+
+    /// Dispatches the signature Muse Dock Row 1 composer pill action for the active tab (`Message GOAT` / `New thread`).
+    public func triggerMuseComposerAction() {
+        switch selectedTab {
+        case .bots:
+            pendingBotsComposeNonce &+= 1
+        case .threads:
+            pendingThreadsComposeNonce &+= 1
+        case .inbox, .library:
+            break
+        }
     }
 
     public func presentPairing() {

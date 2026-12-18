@@ -1,134 +1,218 @@
 import SwiftUI
 
+/// Exact 1:1 RN `PinnedBotFace` (`66x66` face + `12x12` attention dot cutout + `14pt` medium label, zero card box).
+struct PinnedBotFaceItem: View {
+    @Environment(\.goatPalette) private var palette
+    let bot: BotRosterItem
+    let showStatusLine: Bool
+    let onOpen: () -> Void
+    let onQuickPrompt: () -> Void
+    let onUnpin: (() -> Void)?
+
+    var body: some View {
+        Button(action: onOpen) {
+            VStack(spacing: 10) {
+                ZStack(alignment: .topTrailing) {
+                    GoatBotGlyphView(
+                        size: 66,
+                        inkColor: palette.icon.color,
+                        eyeColor: palette.screen.color
+                    )
+
+                    if bot.needsYou || bot.activityState == .needsAttention {
+                        Circle()
+                            .fill(palette.attention.color)
+                            .frame(width: 12, height: 12)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(palette.screen.color, lineWidth: 2)
+                            )
+                            .offset(x: 2, y: -2)
+                    }
+                }
+                .frame(width: 66, height: 66)
+
+                VStack(spacing: 2) {
+                    Text(bot.name)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(palette.foreground.color)
+                        .lineLimit(1)
+
+                    if showStatusLine {
+                        Text(quietSubtitle)
+                            .font(.system(size: 13, weight: .regular))
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .goatTabularDigits()
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .contextMenu {
+            Button("Message \(bot.name)", systemImage: "bubble.left", action: onQuickPrompt)
+            if bot.activeThreadID != nil {
+                Button("Open conversation", systemImage: "arrow.up.right", action: onOpen)
+            }
+            if let onUnpin {
+                Button("Unpin", systemImage: "pin.slash", action: onUnpin)
+            }
+        }
+    }
+
+    private var quietSubtitle: String {
+        if let activity = BotActivityPresentation.presentation(for: bot.activityState) {
+            return "\(activity.label) · \(bot.machineName)"
+        }
+        return bot.roleSummary.isEmpty ? bot.machineName : bot.roleSummary
+    }
+
+    private var accessibilityLabel: String {
+        if showStatusLine {
+            return "Open \(bot.name). \(quietSubtitle)"
+        }
+        if bot.needsYou || bot.activityState == .needsAttention {
+            return "Open \(bot.name), needs you"
+        }
+        return "Open \(bot.name)"
+    }
+}
+
+/// Exact 1:1 RN flat `BotRow` (`BotsTabScreen.tsx:259-317`) — zero outer card, zero grey inline action buttons,
+/// `34x34` face, `16pt` semibold name, concise status pill ONLY when working/needs-you/offline, trailing chevron.
 public struct BotRosterRowCard: View {
     @Environment(\.goatPalette) private var palette
     public let bot: BotRosterItem
+    public let showTrailingDivider: Bool
     public let onOpenThread: () -> Void
     public let onQuickPrompt: () -> Void
+    public let onTogglePin: (() -> Void)?
 
     public init(
         bot: BotRosterItem,
+        showTrailingDivider: Bool = true,
         onOpenThread: @escaping () -> Void,
-        onQuickPrompt: @escaping () -> Void
+        onQuickPrompt: @escaping () -> Void,
+        onTogglePin: (() -> Void)? = nil
     ) {
         self.bot = bot
+        self.showTrailingDivider = showTrailingDivider
         self.onOpenThread = onOpenThread
         self.onQuickPrompt = onQuickPrompt
+        self.onTogglePin = onTogglePin
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button(action: onOpenThread) {
-                HStack(alignment: .top, spacing: 12) {
+        let activity = BotActivityPresentation.presentation(for: bot.activityState)
+        let showsNeedsYou = bot.needsYou || bot.activityState == .needsAttention
+
+        Button(action: onOpenThread) {
+            VStack(spacing: 0) {
+                HStack(alignment: .center, spacing: 14) {
                     ZStack(alignment: .topTrailing) {
                         GoatBotGlyphView(
-                            size: 40,
+                            size: 34,
                             inkColor: palette.icon.color,
-                            eyeColor: palette.card.color
+                            eyeColor: palette.screen.color
                         )
 
-                        if bot.needsYou {
+                        if showsNeedsYou {
                             Circle()
                                 .fill(palette.attention.color)
-                                .frame(
-                                    width: GoatTokens.Layout.attentionDotSize,
-                                    height: GoatTokens.Layout.attentionDotSize
+                                .frame(width: 10, height: 10)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(palette.screen.color, lineWidth: 2)
                                 )
                                 .offset(x: 2, y: -2)
                         }
                     }
+                    .frame(width: 34, height: 34)
 
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(bot.name)
-                                .font(.system(size: 16, weight: bot.unreadCount > 0 ? .semibold : .medium))
-                                .foregroundStyle(palette.foreground.color)
-                                .lineLimit(1)
-                            if let activity = BotActivityPresentation.presentation(for: bot.activityState) {
-                                let tint = activityColor(for: activity.tone)
+                        Text(bot.name)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(palette.foreground.color)
+                            .lineLimit(1)
+
+                        if let activity {
+                            HStack(spacing: 6) {
                                 Circle()
-                                    .fill(tint)
+                                    .fill(activityColor(for: activity.tone))
                                     .frame(width: 7, height: 7)
-                                Text(activity.label)
-                                    .font(GoatTokens.Typography.badge)
-                                    .foregroundStyle(tint)
+                                    .accessibilityHidden(true)
+                                Text("\(activity.label) · \(bot.machineName)")
+                                    .font(.system(
+                                        size: 12,
+                                        weight: activity.tone == .attention ? .medium : .regular
+                                    ))
+                                    .foregroundStyle(
+                                        activity.tone == .attention
+                                            ? palette.foreground.color
+                                            : palette.foregroundMuted.color
+                                    )
+                                    .lineLimit(1)
                             }
-                        }
-                        Text(bot.roleSummary)
-                            .font(GoatTokens.Typography.caption)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .lineLimit(2)
-                        HStack(spacing: 8) {
-                            Text(bot.machineName)
-                                .font(GoatTokens.Typography.caption)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 3)
+                            .background(palette.groupedCard.color)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+                            )
+                        } else {
+                            Text(quietSubtitle)
+                                .font(.system(size: 13, weight: .regular))
                                 .foregroundStyle(palette.foregroundMuted.color)
-                            if !bot.isOwnedAgent {
-                                Text("Shared")
-                                    .font(GoatTokens.Typography.badge)
-                                    .foregroundStyle(palette.foregroundMuted.color)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(palette.groupedCard.color)
-                                    .clipShape(Capsule())
-                            }
+                                .goatTabularDigits()
+                                .lineLimit(1)
                         }
                     }
 
                     Spacer(minLength: 8)
 
-                    if bot.unreadCount > 0 {
-                        Text("\(bot.unreadCount)")
-                            .font(GoatTokens.Typography.badge)
-                            .foregroundStyle(palette.primaryForeground.color)
-                            .goatTabularDigits()
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(palette.primary.color)
-                            .clipShape(Capsule())
-                    }
-                }
-                .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(rowAccessibilityLabel)
-            .accessibilityHint(bot.activeThreadID != nil ? "Opens active thread" : "Starts a quick prompt")
-
-            if let schedule = bot.scheduleSummary {
-                HStack(spacing: 8) {
-                    Image(systemName: schedule.isEnabled ? "clock" : "pause.circle")
-                        .font(.system(size: 12, weight: .medium))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(palette.iconMuted.color)
                         .accessibilityHidden(true)
-                    Text("\(schedule.cadenceLabel) · \(schedule.nextRunLabel)")
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .goatTabularDigits()
-                        .lineLimit(1)
-                    Spacer()
-                    if BotActivityPresentation.shouldDisplayScheduleOutcome(schedule.lastOutcomeLabel) {
-                        Text(schedule.lastOutcomeLabel)
-                            .font(GoatTokens.Typography.caption)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .lineLimit(1)
-                    }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(palette.groupedCard.color)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(minHeight: 64, alignment: .leading)
 
-            HStack(spacing: 8) {
-                GoatCardActionButton("Quick prompt", systemImage: "bolt.horizontal", action: onQuickPrompt)
-                if bot.activeThreadID != nil {
-                    GoatCardActionButton("Open thread", systemImage: "arrow.up.right", action: onOpenThread)
+                if showTrailingDivider {
+                    Rectangle()
+                        .fill(RNWorkspaceSurfaces.borderSubtle(for: palette))
+                        .frame(height: 1)
+                        .padding(.leading, 68)
                 }
-                Spacer()
+            }
+            .background(palette.screen.color)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(rowAccessibilityLabel)
+        .accessibilityHint(bot.activeThreadID != nil ? "Opens active conversation" : "Starts a prompt")
+        .contextMenu {
+            Button("Message \(bot.name)", systemImage: "bubble.left", action: onQuickPrompt)
+            if bot.activeThreadID != nil {
+                Button("Open conversation", systemImage: "arrow.up.right", action: onOpenThread)
+            }
+            if let onTogglePin {
+                Button("Pin to top", systemImage: "pin", action: onTogglePin)
             }
         }
-        .padding(GoatTokens.Layout.cardPadding)
-        .goatCardStyle(palette)
+    }
+
+    private var quietSubtitle: String {
+        if !bot.roleSummary.isEmpty {
+            return "\(bot.roleSummary) · \(bot.machineName)"
+        }
+        return bot.machineName
     }
 
     private func activityColor(for tone: BotActivityPresentation.Tone) -> Color {
@@ -184,9 +268,9 @@ public struct BotQuickPromptSheetView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 10) {
-                        GoatBotGlyphView(size: 26, inkColor: palette.icon.color, eyeColor: palette.card.color)
+                        GoatBotGlyphView(size: 26, inkColor: palette.icon.color, eyeColor: palette.screen.color)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Launch \(bot.name)")
+                            Text("Message \(bot.name)")
                                 .font(GoatTokens.Typography.sectionTitle)
                                 .foregroundStyle(palette.foreground.color)
                             Text("\(bot.machineName) · \(bot.defaultModelLabel)")
@@ -199,10 +283,11 @@ public struct BotQuickPromptSheetView: View {
                         .lineLimit(3...8)
                         .font(GoatTokens.Typography.body)
                         .foregroundStyle(palette.foreground.color)
-                        .padding(12)
+                        .textFieldStyle(.plain)
+                        .padding(14)
                         .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                         .background(palette.groupedCard.color)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .accessibilityLabel("Task prompt for \(bot.name)")
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -223,10 +308,10 @@ public struct BotQuickPromptSheetView: View {
                                         .font(.system(size: 11))
                                         .foregroundStyle(palette.iconMuted.color)
                                 }
-                                .padding(10)
+                                .padding(12)
                                 .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                                 .background(palette.groupedCard.color)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Fills prompt text")
@@ -240,7 +325,7 @@ public struct BotQuickPromptSheetView: View {
                     }
 
                     GoatPrimaryButton(
-                        viewModel.quickLaunchState == .launching ? "Launching..." : "Start thread",
+                        viewModel.quickLaunchState == .launching ? "Launching…" : "Start thread",
                         systemImage: "arrow.up",
                         isFullWidth: true,
                         isDisabled: viewModel.quickLaunchState == .launching
@@ -251,7 +336,7 @@ public struct BotQuickPromptSheetView: View {
                 .padding(GoatTokens.Layout.screenHorizontalPadding)
             }
             .background(palette.screen.color.ignoresSafeArea())
-            .navigationTitle("Quick Prompt")
+            .navigationTitle("Message Bot")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

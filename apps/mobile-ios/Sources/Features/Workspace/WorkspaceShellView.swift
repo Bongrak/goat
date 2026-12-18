@@ -1,11 +1,12 @@
 import SwiftUI
 
 /// Adaptive 4-tab workspace shell:
-/// - Compact width (`< 720pt`): floating neutral dock (`29pt` radius) with `Bots`, `Threads`, `Inbox`, `Library`.
+/// - Compact width (`< 720pt`): RN-exact floating `WorkspaceMuseDock` (`28pt` radius on Bots/Threads with Row 1 composer pill; `30pt` on Inbox/Library) + full-slot sliding capsule indicator (`Bots · Threads · Inbox · Library`).
 /// - Regular / iPad width (`>= 720pt`): `NavigationSplitView` sidebar + primary column + thread detail column.
 public struct WorkspaceShellView: View {
     @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: WorkspaceViewModel
+    @Namespace private var museDockNamespace
 
     public init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -102,10 +103,11 @@ public struct WorkspaceShellView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.screen.color.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                floatingDock
-                    .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+                workspaceMuseDock
+                    .padding(.horizontal, 14)
                     .padding(.top, 6)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 12)
+                    .background(palette.screen.color)
             }
             .navigationDestination(item: $viewModel.selectedThreadID) { threadID in
                 ThreadDetailView(viewModel: viewModel.detailViewModel(for: threadID))
@@ -113,60 +115,103 @@ public struct WorkspaceShellView: View {
         }
     }
 
-    private var floatingDock: some View {
-        HStack(spacing: 4) {
-            ForEach(WorkspaceTab.allCases) { tab in
-                let isSelected = viewModel.selectedTab == tab
-                Button {
-                    viewModel.selectedTab = tab
-                } label: {
-                    VStack(spacing: 3) {
-                        ZStack(alignment: .topTrailing) {
-                            tabGlyph(for: tab, isSelected: isSelected)
-                                .frame(width: 22, height: 22)
+    /// Exact 1:1 RN `WorkspaceMuseDock` (`WorkspaceMuseDock.tsx:188-310`).
+    private var workspaceMuseDock: some View {
+        let showComposer = viewModel.selectedTab.showsMuseComposer
+        let cornerRadius = viewModel.selectedTab.museDockCornerRadius
+        let isDark = RNWorkspaceSurfaces.isDark(palette)
 
-                            if tab.showsAttentionDot(needsYouCount: viewModel.needsYouCount) {
-                                Text("\(viewModel.needsYouCount)")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(palette.primaryForeground.color)
-                                    .goatTabularDigits()
-                                    .padding(.horizontal, 4)
-                                    .frame(minWidth: 16, minHeight: 16)
-                                    .background(palette.attention.color)
-                                    .clipShape(Capsule())
-                                    .overlay(
-                                        Capsule()
-                                            .strokeBorder(palette.card.color, lineWidth: 1.5)
-                                    )
-                                    .offset(x: 10, y: -5)
-                            }
-                        }
-                        Text(tab.title)
-                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(
-                                isSelected ? palette.primary.color : palette.foregroundMuted.color
-                            )
+        return VStack(spacing: showComposer ? 6 : 0) {
+            if showComposer, let placeholder = viewModel.selectedTab.museComposerPlaceholder {
+                Button {
+                    viewModel.triggerMuseComposerAction()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(palette.icon.color)
+                            .frame(width: 24, height: 24)
+                            .accessibilityHidden(true)
+                        Text(placeholder)
+                            .font(.system(size: 15, weight: .regular))
+                            .foregroundStyle(palette.foregroundMuted.color)
                             .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
-                    .padding(.vertical, 6)
-                    .background(isSelected ? palette.groupedCard.color : Color.clear)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: GoatTokens.Layout.minTouchTarget)
+                    .background(palette.screen.color)
                     .clipShape(Capsule())
-                    .contentShape(Rectangle())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+                    )
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(tabAccessibilityLabel(tab))
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityLabel(placeholder)
+            }
+
+            HStack(spacing: 0) {
+                ForEach(WorkspaceTab.allCases) { tab in
+                    let isSelected = viewModel.selectedTab == tab
+                    Button {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            viewModel.selectedTab = tab
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            ZStack(alignment: .topTrailing) {
+                                tabGlyph(for: tab, isSelected: isSelected)
+                                    .frame(width: 20, height: 20)
+
+                                if tab.showsAttentionDot(needsYouCount: viewModel.needsYouCount) {
+                                    Circle()
+                                        .fill(palette.attention.color)
+                                        .frame(
+                                            width: GoatTokens.Layout.attentionDotSize,
+                                            height: GoatTokens.Layout.attentionDotSize
+                                        )
+                                        .offset(x: 8, y: -4)
+                                }
+                            }
+                            Text(tab.title)
+                                .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                                .foregroundStyle(
+                                    isSelected ? palette.foreground.color : palette.foregroundMuted.color
+                                )
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 48)
+                        .padding(.vertical, 4)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(RNWorkspaceSurfaces.threadSelected(for: palette))
+                                    .matchedGeometryEffect(id: "muse-dock-active-pill", in: museDockNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tabAccessibilityLabel(tab))
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(7)
         .background(palette.card.color)
-        .clipShape(RoundedRectangle(cornerRadius: GoatTokens.Radius.floatingDock, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: GoatTokens.Radius.floatingDock, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
+        )
+        .shadow(
+            color: Color.black.opacity(isDark ? 0.28 : 0.06),
+            radius: 10,
+            x: 0,
+            y: 4
         )
     }
 
@@ -289,19 +334,23 @@ public struct WorkspaceShellView: View {
 
     @ViewBuilder
     private func tabGlyph(for tab: WorkspaceTab, isSelected: Bool) -> some View {
-        let tint = isSelected ? palette.primary.color : palette.iconMuted.color
+        let tint = isSelected ? palette.icon.color : palette.iconMuted.color
         if tab.usesCustomGoatGlyph {
-            GoatBotGlyphView(size: 20, inkColor: tint, eyeColor: palette.card.color)
+            GoatBotGlyphView(
+                size: 20,
+                inkColor: tint,
+                eyeColor: isSelected ? RNWorkspaceSurfaces.threadSelected(for: palette) : palette.card.color
+            )
         } else if let symbol = tab.sfSymbolName {
             Image(systemName: symbol)
-                .font(.system(size: 18, weight: isSelected ? .semibold : .regular))
+                .font(.system(size: 19, weight: isSelected ? .medium : .regular))
                 .foregroundStyle(tint)
         }
     }
 
     private func tabAccessibilityLabel(_ tab: WorkspaceTab) -> String {
         if tab.showsAttentionDot(needsYouCount: viewModel.needsYouCount) {
-            return "\(tab.title), \(viewModel.needsYouCount) awaiting your attention"
+            return "\(tab.title), \(viewModel.needsYouCount) waiting"
         }
         return tab.title
     }
