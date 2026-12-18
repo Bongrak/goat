@@ -316,8 +316,9 @@ struct ComposerRailPhraseView: View {
             if phrase.boltCount > 0 {
                 ComposerSpeedGlyph(level: phrase.boltCount >= 2 ? .ultrafast : .fast, size: 11)
             }
-            if phrase.providerLabel != nil {
-                ComposerProviderMark(providerLabel: phrase.providerLabel, size: 14)
+            if let providerLabel = phrase.providerLabel {
+                GoatProviderGlyph(provider: providerLabel, size: 14, renderingMode: .monochrome, decorative: true)
+                    .foregroundStyle(palette.icon.color)
             }
             Text(phrase.modelLabel)
                 .font(GoatTokens.Typography.badge)
