@@ -446,6 +446,8 @@ public struct GoatSearchField: View {
 }
 
 /// LTR- and RTL-aware trailing alpha fade mask keeping content fully opaque until the final `width` points.
+/// Renders its internal gradient in fixed `.leftToRight` coordinates so SwiftUI never version-dependently
+/// double-flips `LinearGradient` endpoints across iOS/macOS SDK releases.
 public struct GoatTrailingFadeMask: View {
     @Environment(\.layoutDirection) private var layoutDirection
     public let width: CGFloat
@@ -455,21 +457,39 @@ public struct GoatTrailingFadeMask: View {
     }
 
     public var body: some View {
+        let isRTL = layoutDirection == .rightToLeft
         HStack(spacing: 0) {
-            Rectangle()
-                .fill(Color.black)
-            if width > 0 {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0.0),
-                        .init(color: .clear, location: 1.0),
-                    ],
-                    startPoint: layoutDirection == .rightToLeft ? .trailing : .leading,
-                    endPoint: layoutDirection == .rightToLeft ? .leading : .trailing
-                )
-                .frame(width: width)
+            if isRTL {
+                if width > 0 {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .black, location: 1.0),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: width)
+                }
+                Rectangle()
+                    .fill(Color.black)
+            } else {
+                Rectangle()
+                    .fill(Color.black)
+                if width > 0 {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: width)
+                }
             }
         }
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 
