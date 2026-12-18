@@ -374,6 +374,8 @@ public struct NoteEditorPaneView: View {
             GoatPrimaryButton(
                 viewModel.editorState?.isSaving == true ? "Saving..." : "Save",
                 isDisabled: viewModel.editorState?.isSaving == true
+                    || viewModel.isDeletingNoteId == viewModel.editorState?.draft.noteId
+                    || viewModel.isResolvingConflictNoteId == viewModel.editorState?.draft.noteId
             ) {
                 Task { _ = await viewModel.saveActiveDraft() }
             }

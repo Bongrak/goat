@@ -340,6 +340,15 @@ public protocol NotesClientProtocol: Sendable {
         localTags: [String],
         nowMs: UInt64
     ) async throws -> NoteConflictOutcome
+    func resolveConflict(
+        noteId: String,
+        strategy: NoteConflictResolution,
+        localTitle: String,
+        localBody: String,
+        localTags: [String],
+        expectedRemoteVersion: UInt64?,
+        nowMs: UInt64
+    ) async throws -> NoteConflictOutcome
     func deleteNote(noteId: String) async throws
     func deleteNote(noteId: String, expectedVersion: UInt64?) async throws
     func recordRemoteConflict(_ conflict: NoteConflict) async
@@ -360,6 +369,25 @@ public extension NotesClientProtocol {
     }
 
     func recordRemoteConflict(_ conflict: NoteConflict) async {}
+
+    func resolveConflict(
+        noteId: String,
+        strategy: NoteConflictResolution,
+        localTitle: String,
+        localBody: String,
+        localTags: [String],
+        expectedRemoteVersion: UInt64?,
+        nowMs: UInt64
+    ) async throws -> NoteConflictOutcome {
+        try await resolveConflict(
+            noteId: noteId,
+            strategy: strategy,
+            localTitle: localTitle,
+            localBody: localBody,
+            localTags: localTags,
+            nowMs: nowMs
+        )
+    }
 }
 
 /// Deterministic in-memory actor implementing `NotesClientProtocol` with `expected_version` conflict detection.
@@ -441,18 +469,8 @@ public actor PreviewNotesClient: NotesClientProtocol {
             throw NotesDomainError.notFound(noteId: noteId)
         }
         if existing.version != expectedVersion {
-            let conflict = NoteConflict(
-                noteId: noteId,
-                baseVersion: expectedVersion,
-                remoteVersion: existing.version,
-                localTitle: title,
-                localBody: body,
-                localTags: NotesValidation.normalizeTagsLossy(tags),
-                remoteTitle: existing.title,
-                remoteBody: existing.body,
-                remoteTags: existing.tags
-            )
-            conflictsById[noteId] = conflict
+            // Do NOT silently register unseen remote revisions into conflictsById here:
+            // require the caller/UI to fetch, display, and explicitly record the conflict before resolving.
             throw NotesDomainError.revisionConflict(
                 noteId: noteId,
                 expectedVersion: expectedVersion,
@@ -496,6 +514,26 @@ public actor PreviewNotesClient: NotesClientProtocol {
         localTags: [String],
         nowMs: UInt64
     ) async throws -> NoteConflictOutcome {
+        try await resolveConflict(
+            noteId: noteId,
+            strategy: strategy,
+            localTitle: localTitle,
+            localBody: localBody,
+            localTags: localTags,
+            expectedRemoteVersion: nil,
+            nowMs: nowMs
+        )
+    }
+
+    public func resolveConflict(
+        noteId: String,
+        strategy: NoteConflictResolution,
+        localTitle: String,
+        localBody: String,
+        localTags: [String],
+        expectedRemoteVersion: UInt64?,
+        nowMs: UInt64
+    ) async throws -> NoteConflictOutcome {
         if isOffline {
             throw NotesDomainError.offline
         }
@@ -506,12 +544,12 @@ public actor PreviewNotesClient: NotesClientProtocol {
             conflictsById.removeValue(forKey: noteId)
             throw NotesDomainError.notFound(noteId: noteId)
         }
-        if remote.version > conflict.remoteVersion {
-            // Do NOT advance conflictsById behind the UI's back; require the caller to display
-            // and re-register the unseen revision before retrying Keep Local.
+        let requiredVersion = expectedRemoteVersion ?? conflict.remoteVersion
+        if remote.version != requiredVersion || remote.version > conflict.remoteVersion {
+            // Atomically bind resolution to the displayed revision; never overwrite an unseen remote revision.
             throw NotesDomainError.revisionConflict(
                 noteId: noteId,
-                expectedVersion: conflict.remoteVersion,
+                expectedVersion: requiredVersion,
                 actualVersion: remote.version
             )
         }

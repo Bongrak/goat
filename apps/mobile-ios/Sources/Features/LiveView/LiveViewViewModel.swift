@@ -258,6 +258,14 @@ public final class LiveViewViewModel {
               sessionMutationEpoch[sessionId, default: 0] == startEpoch,
               !isSessionEmergencyStopped(sessionId)
         else { return }
+        let remainingHeldKeys = heldKeyCountsBySession[sessionId]?.values.reduce(0, +) ?? 0
+        guard remainingHeldKeys == 0 else {
+            feedback = LiveViewActionFeedback(
+                message: "Could not release held remote keys before releasing control; control lease kept active to prevent stuck keys.",
+                tone: .danger
+            )
+            return
+        }
 
         do {
             let updated = try await client.releaseControl(sessionId: sessionId)

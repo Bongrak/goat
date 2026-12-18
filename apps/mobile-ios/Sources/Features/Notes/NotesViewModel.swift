@@ -571,6 +571,7 @@ public final class NotesViewModel {
                 localTitle: localTitle,
                 localBody: localBody,
                 localTags: localTags,
+                expectedRemoteVersion: conflict.remoteVersion,
                 nowMs: nowProvider()
             )
             guard !Task.isCancelled else { return nil }
