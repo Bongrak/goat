@@ -331,16 +331,50 @@ public struct SettingsSuiteConnectorsView: View {
                                 .font(SettingsSuiteMetrics.rowValueFont)
                                 .foregroundStyle(palette.foregroundMuted.color)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text(approval.requestedByLabel)
+                            if approval.isDraftToSend {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if !approval.draftRecipients.isEmpty {
+                                        Text("To: \(approval.draftRecipients.joined(separator: ", "))")
+                                            .font(SettingsSuiteMetrics.rowCaptionFont)
+                                            .foregroundStyle(palette.foreground.color)
+                                    }
+                                    if let subject = approval.draftSubject, !subject.isEmpty {
+                                        Text("Subject: \(subject)")
+                                            .font(SettingsSuiteMetrics.rowCaptionFont)
+                                            .foregroundStyle(palette.foreground.color)
+                                    }
+                                    if let preview = approval.draftBodyPreview, !preview.isEmpty {
+                                        Text(preview)
+                                            .font(SettingsSuiteMetrics.rowCaptionFont)
+                                            .foregroundStyle(palette.foregroundMuted.color)
+                                            .lineLimit(3)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                            }
+                            Text("\(approval.requestedByLabel) · \(approval.approvalHash)")
                                 .font(SettingsSuiteMetrics.rowCaptionFont)
                                 .foregroundStyle(palette.foregroundMuted.color)
+                                .lineLimit(1)
 
                             HStack(spacing: 10) {
                                 GoatPrimaryButton("Approve", isDisabled: viewModel.isMutating) {
-                                    Task { await viewModel.resolveToolApproval(approvalID: approval.id, approved: true) }
+                                    Task {
+                                        await viewModel.resolveToolApproval(
+                                            approvalID: approval.id,
+                                            approvalHash: approval.approvalHash,
+                                            approved: true
+                                        )
+                                    }
                                 }
                                 GoatSecondaryButton("Deny", isDestructive: true, isDisabled: viewModel.isMutating) {
-                                    Task { await viewModel.resolveToolApproval(approvalID: approval.id, approved: false) }
+                                    Task {
+                                        await viewModel.resolveToolApproval(
+                                            approvalID: approval.id,
+                                            approvalHash: approval.approvalHash,
+                                            approved: false
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -706,6 +740,7 @@ public struct SettingsSuiteEnvironmentsView: View {
 // MARK: - 15. Server Controls & Remote Live Access (`SettingsServerControlsRouteScreen` parity)
 
 public struct SettingsSuiteServerControlsView: View {
+    @Environment(\.goatPalette) private var palette
     @Bindable public var viewModel: SettingsSuiteViewModel
 
     public init(viewModel: SettingsSuiteViewModel) {
@@ -780,21 +815,87 @@ public struct SettingsSuiteServerControlsView: View {
                 }
             }
 
-            SettingsSuiteSection(
-                title: "Remote Live Access",
-                footer: snapshot.remoteLiveEndpointSummary
-            ) {
-                SettingsSuiteToggleRow(
-                    symbolName: "antenna.radiowaves.left.and.right",
-                    title: "Enable remote live access",
-                    subtitle: "Expose read/control preview sessions through your encrypted Pen relay.",
-                    isOn: snapshot.remoteLiveAccessEnabled,
-                    isDisabled: viewModel.isMutating
-                ) { next in
-                    applyServerControls(snapshot: snapshot, remoteLiveAccess: next)
+            remoteLiveAccessSection(state: snapshot.remoteLiveAccess)
+        }
+    }
+
+    @ViewBuilder
+    private func remoteLiveAccessSection(state: SettingsRemoteLiveAccessState) -> some View {
+        switch state {
+        case .unsupported:
+            EmptyView()
+        case .outdated(let hostName):
+            SettingsSuiteSection(title: "Live Access on \(hostName)") {
+                HStack(spacing: SettingsSuiteMetrics.iconTextSpacing) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 17, weight: .regular))
+                        .foregroundStyle(palette.iconMuted.color)
+                        .frame(width: SettingsSuiteMetrics.iconGutterWidth)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Update GOAT on \(hostName)")
+                            .font(SettingsSuiteMetrics.rowLabelFont)
+                            .foregroundStyle(palette.foreground.color)
+                        Text("This version does not limit live access from other devices. Update it to choose what they may watch and control.")
+                            .font(SettingsSuiteMetrics.rowValueFont)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                    }
                 }
+                .padding(.horizontal, SettingsSuiteMetrics.rowHorizontalPadding)
+                .padding(.vertical, SettingsSuiteMetrics.rowVerticalPadding)
+            }
+        case .unavailable(let hostName):
+            SettingsSuiteSection(
+                title: "Live Access on \(hostName)",
+                footer: "What other machines and paired phones may watch or control. Change it in GOAT on \(hostName)."
+            ) {
+                HStack(spacing: SettingsSuiteMetrics.iconTextSpacing) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 17, weight: .regular))
+                        .foregroundStyle(palette.warning.color)
+                        .frame(width: SettingsSuiteMetrics.iconGutterWidth)
+                    Text("Could not read live access")
+                        .font(SettingsSuiteMetrics.rowLabelFont)
+                        .foregroundStyle(palette.foreground.color)
+                }
+                .padding(.horizontal, SettingsSuiteMetrics.rowHorizontalPadding)
+                .padding(.vertical, SettingsSuiteMetrics.rowVerticalPadding)
+            }
+        case .supported(let hostName, let modes):
+            SettingsSuiteSection(
+                title: "Live Access on \(hostName)",
+                footer: "What other machines and paired phones may watch or control. Change it in GOAT on \(hostName)."
+            ) {
+                readOnlyLiveAccessRow(symbol: "iphone", label: "Devices", mode: modes.devices)
+                SettingsSuiteDivider()
+                readOnlyLiveAccessRow(symbol: "desktopcomputer", label: "Desktop", mode: modes.desktop)
+                SettingsSuiteDivider()
+                readOnlyLiveAccessRow(symbol: "globe", label: "Browser", mode: modes.browser)
             }
         }
+    }
+
+    private func readOnlyLiveAccessRow(
+        symbol: String,
+        label: String,
+        mode: SettingsLiveAccessMode
+    ) -> some View {
+        HStack(spacing: SettingsSuiteMetrics.iconTextSpacing) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(palette.icon.color)
+                .frame(width: SettingsSuiteMetrics.iconGutterWidth)
+            Text(label)
+                .font(SettingsSuiteMetrics.rowLabelFont)
+                .foregroundStyle(palette.foreground.color)
+            Spacer(minLength: 8)
+            Text(mode.displayLabel)
+                .font(SettingsSuiteMetrics.rowValueFont)
+                .foregroundStyle(palette.foregroundMuted.color)
+        }
+        .padding(.horizontal, SettingsSuiteMetrics.rowHorizontalPadding)
+        .padding(.vertical, SettingsSuiteMetrics.rowVerticalPadding)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label), \(mode.displayLabel)")
     }
 
     private func applyServerControls(
@@ -803,8 +904,7 @@ public struct SettingsSuiteServerControlsView: View {
         runtimeMode: SettingsDefaultRuntimeMode? = nil,
         autoPull: Bool? = nil,
         includeCoAuthors: Bool? = nil,
-        streamingMode: SettingsResponseStreamingMode? = nil,
-        remoteLiveAccess: Bool? = nil
+        streamingMode: SettingsResponseStreamingMode? = nil
     ) {
         Task {
             await viewModel.updateServerControls(
@@ -812,8 +912,7 @@ public struct SettingsSuiteServerControlsView: View {
                 runtimeMode: runtimeMode ?? snapshot.defaultRuntimeMode,
                 autoPull: autoPull ?? snapshot.autoPullOnNewThread,
                 includeCoAuthors: includeCoAuthors ?? snapshot.includeAgentCoAuthors,
-                streamingMode: streamingMode ?? snapshot.responseStreamingMode,
-                remoteLiveAccess: remoteLiveAccess ?? snapshot.remoteLiveAccessEnabled
+                streamingMode: streamingMode ?? snapshot.responseStreamingMode
             )
         }
     }

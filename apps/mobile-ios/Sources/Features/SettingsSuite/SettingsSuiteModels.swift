@@ -581,7 +581,7 @@ public struct SettingsSuiteAccountProfile: Sendable, Equatable {
 
 /// Typed confirmation state for irreversible Account Deletion (App Store 5.1.1(v) parity).
 public struct AccountDeletionFormState: Sendable, Equatable {
-    public static let requiredPhrase = "DELETE MY ACCOUNT"
+    public static let requiredPhrase = "DELETE ACCOUNT"
 
     public var acknowledged: Bool
     public var typedEmail: String
@@ -877,26 +877,38 @@ public struct SettingsConnectorItem: Identifiable, Sendable, Equatable, Hashable
 
 public struct SettingsPendingToolApproval: Identifiable, Sendable, Equatable, Hashable {
     public let id: String
+    public let approvalHash: String
     public let connectorName: String
     public let actionTitle: String
     public let summary: String
     public let requestedByLabel: String
     public let isDraftToSend: Bool
+    public let draftRecipients: [String]
+    public let draftSubject: String?
+    public let draftBodyPreview: String?
 
     public init(
         id: String,
+        approvalHash: String,
         connectorName: String,
         actionTitle: String,
         summary: String,
         requestedByLabel: String,
-        isDraftToSend: Bool = false
+        isDraftToSend: Bool = false,
+        draftRecipients: [String] = [],
+        draftSubject: String? = nil,
+        draftBodyPreview: String? = nil
     ) {
         self.id = id
+        self.approvalHash = approvalHash
         self.connectorName = connectorName
         self.actionTitle = actionTitle
         self.summary = summary
         self.requestedByLabel = requestedByLabel
         self.isDraftToSend = isDraftToSend
+        self.draftRecipients = draftRecipients
+        self.draftSubject = draftSubject
+        self.draftBodyPreview = draftBodyPreview
     }
 }
 
@@ -1039,6 +1051,53 @@ public enum SettingsResponseStreamingMode: String, CaseIterable, Identifiable, S
     public var id: String { rawValue }
 }
 
+/// Host-owned per-surface Remote Live Access mode (read-only on mobile per `#4818`).
+public enum SettingsLiveAccessMode: String, CaseIterable, Identifiable, Sendable, Codable, Hashable {
+    case off
+    case view
+    case control
+
+    public var id: String { rawValue }
+
+    public var displayLabel: String {
+        switch self {
+        case .off: return "Off"
+        case .view: return "View only"
+        case .control: return "Watch and control"
+        }
+    }
+}
+
+/// Per-surface live access modes reported by the paired GOAT 2 host.
+public struct SettingsRemoteLiveAccessModes: Sendable, Equatable, Hashable {
+    public let devices: SettingsLiveAccessMode
+    public let desktop: SettingsLiveAccessMode
+    public let browser: SettingsLiveAccessMode
+
+    public init(
+        devices: SettingsLiveAccessMode = .off,
+        desktop: SettingsLiveAccessMode = .view,
+        browser: SettingsLiveAccessMode = .off
+    ) {
+        self.devices = devices
+        self.desktop = desktop
+        self.browser = browser
+    }
+
+    public var anySurfaceShared: Bool {
+        devices != .off || desktop != .off || browser != .off
+    }
+}
+
+/// Read-only remote live access state mirrored from `remoteLiveAccess.logic.ts`.
+/// A paired phone cannot mutate host live access (`update_settings` is LocalUiOnly).
+public enum SettingsRemoteLiveAccessState: Sendable, Equatable, Hashable {
+    case supported(hostName: String, modes: SettingsRemoteLiveAccessModes)
+    case outdated(hostName: String)
+    case unavailable(hostName: String)
+    case unsupported
+}
+
 public struct SettingsEnvironmentCacheItem: Identifiable, Sendable, Equatable, Hashable {
     public let id: String
     public let environmentLabel: String
@@ -1157,8 +1216,7 @@ public struct SettingsSuiteSnapshot: Sendable, Equatable {
     public var autoPullOnNewThread: Bool
     public var includeAgentCoAuthors: Bool
     public var responseStreamingMode: SettingsResponseStreamingMode
-    public var remoteLiveAccessEnabled: Bool
-    public var remoteLiveEndpointSummary: String
+    public var remoteLiveAccess: SettingsRemoteLiveAccessState
     public var environmentCaches: [SettingsEnvironmentCacheItem]
     public var preservedCredentialsCount: Int
     public var lastCacheClearedLabel: String?
@@ -1208,8 +1266,10 @@ public struct SettingsSuiteSnapshot: Sendable, Equatable {
         autoPullOnNewThread: Bool = true,
         includeAgentCoAuthors: Bool = false,
         responseStreamingMode: SettingsResponseStreamingMode = .live,
-        remoteLiveAccessEnabled: Bool = false,
-        remoteLiveEndpointSummary: String = "Off · Pen relay standby",
+        remoteLiveAccess: SettingsRemoteLiveAccessState = .supported(
+            hostName: "MacBook Pro (Hub)",
+            modes: SettingsRemoteLiveAccessModes(devices: .view, desktop: .off, browser: .off)
+        ),
         environmentCaches: [SettingsEnvironmentCacheItem],
         preservedCredentialsCount: Int = 3,
         lastCacheClearedLabel: String? = nil,
@@ -1258,8 +1318,7 @@ public struct SettingsSuiteSnapshot: Sendable, Equatable {
         self.autoPullOnNewThread = autoPullOnNewThread
         self.includeAgentCoAuthors = includeAgentCoAuthors
         self.responseStreamingMode = responseStreamingMode
-        self.remoteLiveAccessEnabled = remoteLiveAccessEnabled
-        self.remoteLiveEndpointSummary = remoteLiveEndpointSummary
+        self.remoteLiveAccess = remoteLiveAccess
         self.environmentCaches = environmentCaches
         self.preservedCredentialsCount = preservedCredentialsCount
         self.lastCacheClearedLabel = lastCacheClearedLabel
@@ -1329,7 +1388,10 @@ public struct SettingsSuiteSnapshot: Sendable, Equatable {
         case .environments:
             return "\(onlineEnvironmentsCount)/\(environments.count) online"
         case .serverControls:
-            return remoteLiveAccessEnabled ? "Live access on" : nil
+            if case .supported(_, let modes) = remoteLiveAccess, modes.anySurfaceShared {
+                return "Live access shared"
+            }
+            return nil
         case .clientStorage:
             return StorageCacheBreakdown.formatBytes(totalVolatileCacheBytes)
         case .aboutAndLegal:
@@ -1424,11 +1486,15 @@ public struct SettingsSuiteSnapshot: Sendable, Equatable {
             pendingToolApprovals: [
                 SettingsPendingToolApproval(
                     id: "appr-draft-1",
+                    approvalHash: "sha256:9c4d2e7a8b1f0e3d",
                     connectorName: "Gmail",
                     actionTitle: "Email Draft-to-Send approval",
-                    summary: "Send weekly release note draft to team@goat.dev (enforced even at Full Access).",
+                    summary: "Send weekly release note draft (enforced even at Full Access).",
                     requestedByLabel: "GOAT Bot · Release Coordinator",
-                    isDraftToSend: true
+                    isDraftToSend: true,
+                    draftRecipients: ["team@goat.dev", "releases@goat.dev"],
+                    draftSubject: "GOAT 2 Weekly Release Notes (2026-12-19)",
+                    draftBodyPreview: "Highlights: Native iOS Settings Suite, Recessed Precision parity, and Pen relay stability improvements."
                 ),
             ],
             scheduledTasks: [
@@ -1665,7 +1731,7 @@ public protocol SettingsSuiteServiceProtocol: Sendable {
     func connectChannel(_ platform: SettingsChannelPlatform) async throws -> SettingsSuiteSnapshot
     func disconnectChannel(_ platform: SettingsChannelPlatform) async throws -> SettingsSuiteSnapshot
     func setConnectorAccess(connectorID: String, level: SettingsConnectorAccessLevel) async throws -> SettingsSuiteSnapshot
-    func resolveToolApproval(approvalID: String, approved: Bool) async throws -> SettingsSuiteSnapshot
+    func resolveToolApproval(approvalID: String, approvalHash: String, approved: Bool) async throws -> SettingsSuiteSnapshot
     func setScheduledTaskEnabled(taskID: String, enabled: Bool) async throws -> SettingsSuiteSnapshot
     func setScheduledTaskPaused(taskID: String, paused: Bool) async throws -> SettingsSuiteSnapshot
     func runScheduledTaskNow(taskID: String) async throws -> SettingsSuiteSnapshot
@@ -1684,8 +1750,7 @@ public protocol SettingsSuiteServiceProtocol: Sendable {
         runtimeMode: SettingsDefaultRuntimeMode,
         autoPull: Bool,
         includeCoAuthors: Bool,
-        streamingMode: SettingsResponseStreamingMode,
-        remoteLiveAccess: Bool
+        streamingMode: SettingsResponseStreamingMode
     ) async throws -> SettingsSuiteSnapshot
     func clearEnvironmentCache(environmentID: String) async throws -> SettingsSuiteSnapshot
     func clearAllClientCaches() async throws -> SettingsSuiteSnapshot
@@ -1768,7 +1833,7 @@ public struct UnconfiguredSettingsSuiteService: SettingsSuiteServiceProtocol {
     public func setConnectorAccess(connectorID: String, level: SettingsConnectorAccessLevel) async throws -> SettingsSuiteSnapshot {
         throw SettingsSuiteError.coreBindingNotAttached(operation: "setConnectorAccess")
     }
-    public func resolveToolApproval(approvalID: String, approved: Bool) async throws -> SettingsSuiteSnapshot {
+    public func resolveToolApproval(approvalID: String, approvalHash: String, approved: Bool) async throws -> SettingsSuiteSnapshot {
         throw SettingsSuiteError.coreBindingNotAttached(operation: "resolveToolApproval")
     }
     public func setScheduledTaskEnabled(taskID: String, enabled: Bool) async throws -> SettingsSuiteSnapshot {
@@ -1805,8 +1870,7 @@ public struct UnconfiguredSettingsSuiteService: SettingsSuiteServiceProtocol {
         runtimeMode: SettingsDefaultRuntimeMode,
         autoPull: Bool,
         includeCoAuthors: Bool,
-        streamingMode: SettingsResponseStreamingMode,
-        remoteLiveAccess: Bool
+        streamingMode: SettingsResponseStreamingMode
     ) async throws -> SettingsSuiteSnapshot {
         throw SettingsSuiteError.coreBindingNotAttached(operation: "updateServerControls")
     }
@@ -2039,9 +2103,15 @@ public actor PreviewSettingsSuiteService: SettingsSuiteServiceProtocol {
         return state
     }
 
-    public func resolveToolApproval(approvalID: String, approved: Bool) async throws -> SettingsSuiteSnapshot {
+    public func resolveToolApproval(approvalID: String, approvalHash: String, approved: Bool) async throws -> SettingsSuiteSnapshot {
         try ensureNoInjectedError()
         _ = approved
+        guard let existing = state.pendingToolApprovals.first(where: { $0.id == approvalID }) else {
+            throw SettingsSuiteError.validationFailed(message: "Tool approval request no longer exists.")
+        }
+        guard existing.approvalHash == approvalHash else {
+            throw SettingsSuiteError.validationFailed(message: "Approval payload changed since preview. Refresh before approving.")
+        }
         state.pendingToolApprovals.removeAll { $0.id == approvalID }
         return state
     }
@@ -2161,8 +2231,7 @@ public actor PreviewSettingsSuiteService: SettingsSuiteServiceProtocol {
         runtimeMode: SettingsDefaultRuntimeMode,
         autoPull: Bool,
         includeCoAuthors: Bool,
-        streamingMode: SettingsResponseStreamingMode,
-        remoteLiveAccess: Bool
+        streamingMode: SettingsResponseStreamingMode
     ) async throws -> SettingsSuiteSnapshot {
         try ensureNoInjectedError()
         state.defaultWorkspaceEnvMode = workspaceMode
@@ -2170,10 +2239,6 @@ public actor PreviewSettingsSuiteService: SettingsSuiteServiceProtocol {
         state.autoPullOnNewThread = autoPull
         state.includeAgentCoAuthors = includeCoAuthors
         state.responseStreamingMode = streamingMode
-        state.remoteLiveAccessEnabled = remoteLiveAccess
-        state.remoteLiveEndpointSummary = remoteLiveAccess
-            ? "Active · https://live.mbp-hub.goat.mesh"
-            : "Off · Pen relay standby"
         return state
     }
 

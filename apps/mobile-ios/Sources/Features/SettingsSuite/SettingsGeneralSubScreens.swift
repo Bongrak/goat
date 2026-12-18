@@ -164,7 +164,23 @@ public struct SettingsSuiteAccountView: View {
                 ) {
                     SettingsSuiteNavigationRow(
                         symbolName: "person.crop.circle.badge.xmark",
-                        title: "Delete Account",
+                        title: account.deletionPending ? "Continue Account Deletion" : "Delete Account",
+                        trailingValue: account.deletionPending ? "Pending" : nil,
+                        isAttentionValue: account.deletionPending,
+                        isDestructive: true,
+                        action: onOpenDeleteAccount
+                    )
+                }
+            } else if account.deletionPending {
+                SettingsSuiteSection(
+                    title: "Pending Deletion Recovery",
+                    footer: "An earlier account deletion did not finish every cleanup step. Resume deletion to complete revocation."
+                ) {
+                    SettingsSuiteNavigationRow(
+                        symbolName: "person.crop.circle.badge.xmark",
+                        title: "Continue Account Deletion",
+                        trailingValue: "Pending",
+                        isAttentionValue: true,
                         isDestructive: true,
                         action: onOpenDeleteAccount
                     )

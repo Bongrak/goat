@@ -32,8 +32,10 @@ public final class SettingsSuiteViewModel {
     public private(set) var statusBannerMessage: String?
 
     private var loadGeneration: UInt64 = 0
+    private var mutationGeneration: UInt64 = 0
+    private var activeMutationCount: Int = 0
 
-    public init(service: any SettingsSuiteServiceProtocol = PreviewSettingsSuiteService()) {
+    public init(service: any SettingsSuiteServiceProtocol = UnconfiguredSettingsSuiteService()) {
         self.service = service
     }
 
@@ -66,10 +68,12 @@ public final class SettingsSuiteViewModel {
 
         do {
             let loaded = try await service.loadSnapshot()
-            guard gen == loadGeneration else { return }
+            guard !Task.isCancelled, gen == loadGeneration else { return }
             loadState = .loaded(loaded)
+        } catch is CancellationError {
+            return
         } catch {
-            guard gen == loadGeneration else { return }
+            guard !Task.isCancelled, gen == loadGeneration else { return }
             if snapshot != nil {
                 // Fail-closed: preserve currently displayed settings snapshot on refresh error.
                 actionErrorMessage = error.localizedDescription
@@ -201,9 +205,13 @@ public final class SettingsSuiteViewModel {
         }
     }
 
-    public func resolveToolApproval(approvalID: String, approved: Bool) async {
+    public func resolveToolApproval(approvalID: String, approvalHash: String, approved: Bool) async {
         await performMutation(status: approved ? "Tool action approved." : "Tool action denied.") {
-            try await self.service.resolveToolApproval(approvalID: approvalID, approved: approved)
+            try await self.service.resolveToolApproval(
+                approvalID: approvalID,
+                approvalHash: approvalHash,
+                approved: approved
+            )
         }
     }
 
@@ -260,8 +268,7 @@ public final class SettingsSuiteViewModel {
         runtimeMode: SettingsDefaultRuntimeMode,
         autoPull: Bool,
         includeCoAuthors: Bool,
-        streamingMode: SettingsResponseStreamingMode,
-        remoteLiveAccess: Bool
+        streamingMode: SettingsResponseStreamingMode
     ) async {
         await performMutation(status: "Server controls saved.") {
             try await self.service.updateServerControls(
@@ -269,8 +276,7 @@ public final class SettingsSuiteViewModel {
                 runtimeMode: runtimeMode,
                 autoPull: autoPull,
                 includeCoAuthors: includeCoAuthors,
-                streamingMode: streamingMode,
-                remoteLiveAccess: remoteLiveAccess
+                streamingMode: streamingMode
             )
         }
     }
@@ -298,6 +304,8 @@ public final class SettingsSuiteViewModel {
     }
 
     public func executeConfirmedAction(_ confirmation: PendingSettingsSuiteConfirmation) async {
+        // Fail-closed: reject unrequested, stale, or cancelled confirmations.
+        guard pendingConfirmation == confirmation else { return }
         pendingConfirmation = nil
         switch confirmation {
         case .signOut:
@@ -340,7 +348,8 @@ public final class SettingsSuiteViewModel {
     }
 
     /// Executes typed-confirmation Account Deletion. Refuses submission unless acknowledgment,
-    /// matching email (when required), and `"DELETE MY ACCOUNT"` all pass.
+    /// matching email (when required), and `"DELETE ACCOUNT"` all pass, and verifies the returned
+    /// account status is actually de-authenticated and no longer pending before claiming completion.
     @discardableResult
     public func submitAccountDeletion() async -> Bool {
         guard let current = snapshot else {
@@ -352,22 +361,46 @@ public final class SettingsSuiteViewModel {
             return false
         }
 
+        mutationGeneration &+= 1
+        let gen = mutationGeneration
+        loadGeneration &+= 1
+        activeMutationCount += 1
+        isMutating = true
         deletionForm.isSubmitting = true
         actionErrorMessage = nil
-        loadGeneration &+= 1
-        defer { deletionForm.isSubmitting = false }
+        defer {
+            deletionForm.isSubmitting = false
+            activeMutationCount = max(0, activeMutationCount - 1)
+            isMutating = activeMutationCount > 0
+        }
 
         do {
             let updated = try await service.deleteAccount(
                 confirmEmail: deletionForm.typedEmail,
                 confirmPhrase: deletionForm.typedPhrase
             )
+            guard !Task.isCancelled, gen == mutationGeneration else { return false }
             loadGeneration &+= 1
             loadState = .loaded(updated)
+
+            if updated.account.deletionPending {
+                statusBannerMessage = nil
+                actionErrorMessage = "Account deletion is still pending completion. Review the steps and retry."
+                return false
+            }
+            if updated.account.isSignedIn {
+                statusBannerMessage = nil
+                actionErrorMessage = "Account is still signed in. Deletion did not complete."
+                return false
+            }
+
             deletionForm = AccountDeletionFormState()
             statusBannerMessage = "Account deletion completed."
             return true
+        } catch is CancellationError {
+            return false
         } catch {
+            guard !Task.isCancelled, gen == mutationGeneration else { return false }
             // Fail-closed: preserve current snapshot and form state on failure.
             actionErrorMessage = error.localizedDescription
             return false
@@ -380,17 +413,27 @@ public final class SettingsSuiteViewModel {
         status: String,
         operation: () async throws -> SettingsSuiteSnapshot
     ) async {
+        mutationGeneration &+= 1
+        let gen = mutationGeneration
         loadGeneration &+= 1
+        activeMutationCount += 1
         isMutating = true
         actionErrorMessage = nil
-        defer { isMutating = false }
+        defer {
+            activeMutationCount = max(0, activeMutationCount - 1)
+            isMutating = activeMutationCount > 0
+        }
 
         do {
             let updated = try await operation()
+            guard !Task.isCancelled, gen == mutationGeneration else { return }
             loadGeneration &+= 1
             loadState = .loaded(updated)
             statusBannerMessage = status
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled, gen == mutationGeneration else { return }
             // Fail-closed: keep existing `loadState` snapshot intact and surface recoverable error banner.
             actionErrorMessage = error.localizedDescription
         }
