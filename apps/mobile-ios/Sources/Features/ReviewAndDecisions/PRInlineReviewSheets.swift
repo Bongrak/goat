@@ -188,7 +188,6 @@ struct PRInlineDiscussionScreen: View {
         .navigationTitle(ReviewDiscussionRules.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(viewModel.isDiscussionBusy)
         #endif
         .modifier(DiscussionNavigationSubtitle(text: numberSubtitle))
         .toolbar {
