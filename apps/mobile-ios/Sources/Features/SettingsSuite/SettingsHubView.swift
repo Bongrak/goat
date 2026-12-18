@@ -588,7 +588,7 @@ public struct SettingsSuiteSubScreenContainer<Content: View>: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .task(id: viewModel.loadState == .idle) {
+        .task {
             if case .idle = viewModel.loadState {
                 await viewModel.load()
             }
@@ -653,7 +653,7 @@ public struct SettingsHubView: View {
                 }
         }
         .tint(palette.foreground.color)
-        .task(id: viewModel.loadState == .idle) {
+        .task {
             if case .idle = viewModel.loadState {
                 await viewModel.load()
             }
