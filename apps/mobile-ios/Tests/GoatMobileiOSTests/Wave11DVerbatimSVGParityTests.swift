@@ -10,8 +10,9 @@ import AppKit
 /// Permanent Wave 11D-iOS SSOT drift lock & vector parity test suite.
 ///
 /// Reads ONLY committed repository files relative to `#filePath` (zero `node_modules` dependency,
-/// zero `XCTSkip`), and pins SHA-256 manifests for lockfile-pinned `@pierre/trees@1.0.0-beta.6` and
-/// `@tabler/icons@3.44.0` geometry so `swift test` passes deterministically on every clean checkout.
+/// zero `XCTSkip`), verifying verbatim path geometry, lowered SVG primitives (`rect`/`circle`/`ellipse`/`line`),
+/// fill-vs-stroke paint, stroke width/cap/join, `fillOpacity`, and brand colors, plus full-asset SHA-256
+/// manifests for lockfile-pinned `@pierre/trees@1.0.0-beta.6` and `@tabler/icons@3.44.0`.
 final class Wave11DVerbatimSVGParityTests: XCTestCase {
     private static var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
@@ -79,6 +80,228 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
     private func sha256Hex(_ text: String) -> String {
         let digest = SHA256.hash(data: Data(text.utf8))
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    // MARK: - Lightweight SVG/JSX Element & Paint Parsing Helpers (for full-fidelity drift lock)
+
+    private struct ParsedSVGElement {
+        let tag: String
+        let attrs: [String: String]
+    }
+
+    private func parseAttributes(in attrText: String) throws -> [String: String] {
+        let regex = try NSRegularExpression(pattern: #"([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|\{([^}]*)\})"#)
+        let nsRange = NSRange(attrText.startIndex..., in: attrText)
+        var result: [String: String] = [:]
+        for match in regex.matches(in: attrText, range: nsRange) {
+            let key = String(attrText[Range(match.range(at: 1), in: attrText)!])
+            if let qRange = Range(match.range(at: 2), in: attrText) {
+                result[key] = String(attrText[qRange])
+            } else if let bRange = Range(match.range(at: 3), in: attrText) {
+                result[key] = String(attrText[bRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        return result
+    }
+
+    private func parseSVGElements(in markup: String) throws -> [ParsedSVGElement] {
+        let regex = try NSRegularExpression(
+            pattern: #"<(path|rect|circle|ellipse|line)\b([\s\S]*?)/>"#,
+            options: []
+        )
+        let nsRange = NSRange(markup.startIndex..., in: markup)
+        var elements: [ParsedSVGElement] = []
+        for match in regex.matches(in: markup, range: nsRange) {
+            let tag = String(markup[Range(match.range(at: 1), in: markup)!])
+            let attrText = String(markup[Range(match.range(at: 2), in: markup)!])
+            elements.append(ParsedSVGElement(tag: tag, attrs: try parseAttributes(in: attrText)))
+        }
+        return elements
+    }
+
+    private func doubleAttr(_ attrs: [String: String], _ key: String, default fallback: Double? = nil) throws -> CGFloat {
+        if let raw = attrs[key], let value = Double(raw) {
+            return CGFloat(value)
+        }
+        if let fallback { return CGFloat(fallback) }
+        XCTFail("Missing numeric SVG attribute \(key) in \(attrs)")
+        return 0
+    }
+
+    private func parsedPath(for element: ParsedSVGElement) throws -> GoatParsedSVGPath {
+        switch element.tag {
+        case "path":
+            let d = try XCTUnwrap(element.attrs["d"], "Missing d on <path>")
+            return GoatSVGPathParser.parse(d)
+        case "rect":
+            return GoatSVGPathParser.rect(
+                x: try doubleAttr(element.attrs, "x", default: 0),
+                y: try doubleAttr(element.attrs, "y", default: 0),
+                width: try doubleAttr(element.attrs, "width"),
+                height: try doubleAttr(element.attrs, "height"),
+                rx: try doubleAttr(element.attrs, "rx", default: 0),
+                ry: element.attrs["ry"].flatMap(Double.init).map(CGFloat.init)
+            )
+        case "circle":
+            return GoatSVGPathParser.circle(
+                cx: try doubleAttr(element.attrs, "cx", default: 0),
+                cy: try doubleAttr(element.attrs, "cy", default: 0),
+                r: try doubleAttr(element.attrs, "r")
+            )
+        case "ellipse":
+            return GoatSVGPathParser.ellipse(
+                cx: try doubleAttr(element.attrs, "cx", default: 0),
+                cy: try doubleAttr(element.attrs, "cy", default: 0),
+                rx: try doubleAttr(element.attrs, "rx"),
+                ry: try doubleAttr(element.attrs, "ry")
+            )
+        case "line":
+            return GoatSVGPathParser.line(
+                x1: try doubleAttr(element.attrs, "x1", default: 0),
+                y1: try doubleAttr(element.attrs, "y1", default: 0),
+                x2: try doubleAttr(element.attrs, "x2", default: 0),
+                y2: try doubleAttr(element.attrs, "y2", default: 0)
+            )
+        default:
+            XCTFail("Unsupported SVG primitive tag \(element.tag)")
+            return GoatParsedSVGPath(commands: [], issues: ["unsupported"])
+        }
+    }
+
+    private func parseLineCap(_ raw: String?) -> GoatVectorLineCap {
+        switch raw {
+        case "round": return .round
+        case "square": return .square
+        default: return .butt
+        }
+    }
+
+    private func parseLineJoin(_ raw: String?) -> GoatVectorLineJoin {
+        switch raw {
+        case "round": return .round
+        case "bevel": return .bevel
+        default: return .miter
+        }
+    }
+
+    private func parseColorSpec(
+        _ raw: String,
+        currentColorFallback: GoatVectorBrandFill
+    ) throws -> GoatVectorBrandFill {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed == "none" { return .none }
+        if trimmed == "currentColor" { return currentColorFallback }
+        if trimmed.hasPrefix("light-dark(") {
+            let hexes = try allRegexCaptures(#"(#[0-9a-fA-F]{6})"#, in: trimmed)
+            XCTAssertEqual(hexes.count, 2, "Expected light/dark hex pair in \(trimmed)")
+            return .adaptive(lightHex: try hexValue(hexes[0]), darkHex: try hexValue(hexes[1]))
+        }
+        if trimmed.hasPrefix("#") {
+            return .fixed(hex: try hexValue(trimmed))
+        }
+        XCTFail("Unexpected color spec \(trimmed)")
+        return .none
+    }
+
+    private func canonicalBrandFillSignature(_ fill: GoatVectorBrandFill?) -> String {
+        guard let fill else { return "none" }
+        switch fill {
+        case .none:
+            return "none"
+        case .monochromeInk:
+            return "ink"
+        case .fixed(let hex):
+            return String(format: "fixed:%06X", hex)
+        case .adaptive(let light, let dark):
+            return String(format: "adaptive:%06X/%06X", light, dark)
+        case .linearGradient(let start, let end, let stops):
+            let s = stops.map { String(format: "%.2f@%06X@%.2f", $0.location, $0.hex, $0.opacity) }.joined(separator: ",")
+            return String(format: "lg:%.3f,%.3f->%.3f,%.3f:%@", start.x, start.y, end.x, end.y, s)
+        case .adaptiveLinearGradient(let start, let end, let light, let dark, let stops):
+            let s = stops.map { String(format: "%.2f@%.2f", $0.location, $0.opacity) }.joined(separator: ",")
+            return String(format: "alg:%.3f,%.3f->%.3f,%.3f:%06X/%06X:%@", start.x, start.y, end.x, end.y, light, dark, s)
+        case .radialGradient(let center, let radius, let stops):
+            let s = stops.map { String(format: "%.2f@%06X@%.2f", $0.location, $0.hex, $0.opacity) }.joined(separator: ",")
+            return String(format: "rg:%.3f,%.3f,%.3f:%@", center.x, center.y, radius, s)
+        }
+    }
+
+    private func canonicalStrokeSignature(_ stroke: GoatVectorStrokeStyle?) -> String {
+        guard let stroke else { return "none" }
+        let cap: String
+        switch stroke.lineCap {
+        case .butt: cap = "butt"
+        case .round: cap = "round"
+        case .square: cap = "square"
+        }
+        let join: String
+        switch stroke.lineJoin {
+        case .miter: join = "miter"
+        case .round: join = "round"
+        case .bevel: join = "bevel"
+        }
+        return String(format: "%.2f:%@:%@", stroke.lineWidth, cap, join)
+    }
+
+    private func canonicalLayerSignature(_ layer: GoatVectorLayer) -> String {
+        let d = layer.rawPathData ?? "<primitive>"
+        let eo = layer.fillRuleEvenOdd ? "1" : "0"
+        let fo = String(format: "%.2f", layer.fillOpacity)
+        let mo = String(format: "%.2f", layer.monochromeOpacity)
+        let bf = canonicalBrandFillSignature(layer.brandFill)
+        let st = canonicalStrokeSignature(layer.stroke)
+        let bs = canonicalBrandFillSignature(layer.brandStroke)
+        return "\(d)|eo=\(eo)|fo=\(fo)|mo=\(mo)|bf=\(bf)|st=\(st)|bs=\(bs)"
+    }
+
+    private func assertJSXElementsMatchAsset(
+        _ elements: [ParsedSVGElement],
+        asset: GoatSVGVectorAsset,
+        inheritedStroke: String? = nil,
+        inheritedStrokeWidth: String? = nil,
+        inheritedLineCap: String? = nil,
+        inheritedLineJoin: String? = nil,
+        label: String
+    ) throws {
+        XCTAssertEqual(asset.layers.count, elements.count, "\(label) layer count drift")
+        for (idx, element) in elements.enumerated() {
+            let layer = asset.layers[idx]
+            let expectedParsed = try parsedPath(for: element)
+            XCTAssertEqual(layer.parsedPath, expectedParsed, "\(label)[\(idx)] <\(element.tag)> geometry drift")
+            if element.tag == "path" {
+                XCTAssertEqual(layer.rawPathData, element.attrs["d"], "\(label)[\(idx)] raw d drift")
+            }
+
+            let fillAttr = element.attrs["fill"]
+            let hasFill = (fillAttr != nil && fillAttr != "none")
+            if hasFill {
+                let expectedOpacity = element.attrs["fillOpacity"].flatMap(Double.init) ?? 1.0
+                XCTAssertEqual(layer.fillOpacity, expectedOpacity, accuracy: 0.0001, "\(label)[\(idx)] fillOpacity drift")
+                XCTAssertEqual(layer.monochromeOpacity, expectedOpacity, accuracy: 0.0001, "\(label)[\(idx)] monochromeOpacity drift")
+                XCTAssertEqual(layer.brandFill, .monochromeInk, "\(label)[\(idx)] brandFill drift")
+            } else {
+                XCTAssertEqual(layer.brandFill, .none, "\(label)[\(idx)] must not be filled")
+                XCTAssertEqual(layer.fillOpacity, 0.0, accuracy: 0.0001, "\(label)[\(idx)] fillOpacity must be 0")
+                XCTAssertEqual(layer.monochromeOpacity, 0.0, accuracy: 0.0001, "\(label)[\(idx)] monochromeOpacity must be 0")
+            }
+
+            let strokeAttr = element.attrs["stroke"] ?? inheritedStroke
+            if let strokeAttr, strokeAttr != "none" {
+                let widthStr = element.attrs["strokeWidth"] ?? element.attrs["stroke-width"] ?? inheritedStrokeWidth
+                let width = CGFloat(try XCTUnwrap(widthStr.flatMap(Double.init), "\(label)[\(idx)] missing strokeWidth"))
+                let cap = parseLineCap(element.attrs["strokeLinecap"] ?? element.attrs["stroke-linecap"] ?? inheritedLineCap)
+                let join = parseLineJoin(element.attrs["strokeLinejoin"] ?? element.attrs["stroke-linejoin"] ?? inheritedLineJoin)
+                XCTAssertEqual(
+                    layer.stroke,
+                    GoatVectorStrokeStyle(lineWidth: width, lineCap: cap, lineJoin: join),
+                    "\(label)[\(idx)] stroke style drift"
+                )
+                XCTAssertEqual(layer.brandStroke, .monochromeInk, "\(label)[\(idx)] brandStroke drift")
+            } else {
+                XCTAssertNil(layer.stroke, "\(label)[\(idx)] unexpected stroke")
+                XCTAssertNil(layer.brandStroke, "\(label)[\(idx)] unexpected brandStroke")
+            }
+        }
     }
 
     // MARK: - 1. Providers, Channels & MobileBotSvgChips Verbatim SSOT Parity
@@ -238,14 +461,19 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         XCTAssertEqual(GoatProviderKind.gemini.vectorAsset.layers.compactMap(\.rawPathData), [geminiD])
 
         let cpuBlock = try firstRegexCapture(#"function CpuSvgGlyph[\s\S]*?return \(([\s\S]*?)\);"#, in: providerIconTsx)
-        let cpuPinsD = try firstRegexCapture(#"\bd="([^"]+)""#, in: cpuBlock)
-        let genericAsset = GoatProviderKind.generic.vectorAsset
-        XCTAssertEqual(genericAsset.layers.count, 2, "CpuSvgGlyph must have rounded-rect + pin-strokes layers")
-        XCTAssertEqual(genericAsset.layers[0].brandFill, .none, "CpuSvgGlyph body must NOT be filled")
-        XCTAssertEqual(genericAsset.layers[0].stroke, GoatVectorStrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
-        XCTAssertEqual(genericAsset.layers[1].rawPathData, cpuPinsD, "CpuSvgGlyph pin path drift")
-        XCTAssertEqual(genericAsset.layers[1].brandFill, .none)
-        XCTAssertEqual(genericAsset.layers[1].stroke, GoatVectorStrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+        let cpuElements = try parseSVGElements(in: cpuBlock)
+        XCTAssertEqual(cpuElements.map(\.tag), ["rect", "path"], "CpuSvgGlyph must match <rect> + <path>")
+        let cpuSvgHeader = try firstRegexCapture(#"<svg([\s\S]*?)>"#, in: cpuBlock)
+        let cpuSvgAttrs = try parseAttributes(in: cpuSvgHeader)
+        try assertJSXElementsMatchAsset(
+            cpuElements,
+            asset: GoatProviderKind.generic.vectorAsset,
+            inheritedStroke: cpuSvgAttrs["stroke"],
+            inheritedStrokeWidth: cpuSvgAttrs["strokeWidth"],
+            inheritedLineCap: cpuSvgAttrs["strokeLinecap"],
+            inheritedLineJoin: cpuSvgAttrs["strokeLinejoin"],
+            label: "CpuSvgGlyph"
+        )
         // Directly assert hollow interior (never a solid filled tile).
         let cpuPath24 = GoatProviderGlyphShape(provider: .generic).path(in: CGRect(x: 0, y: 0, width: 24, height: 24))
         XCTAssertFalse(cpuPath24.contains(CGPoint(x: 12, y: 12)), "CpuSvgGlyph interior must remain hollow")
@@ -275,7 +503,7 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         XCTAssertEqual(GoatChannelKind.telegram.vectorAsset.layers.compactMap(\.rawPathData), telegramDs)
         XCTAssertNotNil(GoatChannelKind.telegram.vectorAsset.monochromeCutout)
 
-        // All 23 MobileBotSvgChips ICON_PATHS (stroke-only 1.75 round/round)
+        // All 23 MobileBotSvgChips ICON_PATHS (stroke-only 1.75 round/round, fill none, monochromeOpacity 0)
         let iconPathsBlock = try firstRegexCapture(#"export const ICON_PATHS:[\s\S]*?=\s*\{([\s\S]*?)\n\};"#, in: botChips)
         XCTAssertEqual(GoatBotChipIconKind.allCases.count, 23)
         for kind in GoatBotChipIconKind.allCases {
@@ -287,7 +515,10 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
             XCTAssertEqual(asset.layers.compactMap(\.rawPathData), expectedDs, "MobileBotSvgChips drift for \(kind.rawValue)")
             for layer in asset.layers {
                 XCTAssertEqual(layer.brandFill, .none, "MobileBotSvgChips \(kind.rawValue) must be stroke-only")
+                XCTAssertEqual(layer.fillOpacity, 0.0, accuracy: 0.0001)
+                XCTAssertEqual(layer.monochromeOpacity, 0.0, accuracy: 0.0001)
                 XCTAssertEqual(layer.stroke, GoatVectorStrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                XCTAssertEqual(layer.brandStroke, .monochromeInk)
             }
         }
     }
@@ -295,26 +526,71 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
     // MARK: - 2. Browser App & SurfaceUseIcons Verbatim SSOT Parity
 
     func testBrowserAppSurfaceUseEnginePillAndPinnedTablerParity() throws {
-        // 2a. SurfaceUseIcons.tsx (mobile + web parity)
+        // 2a. SurfaceUseIcons.tsx (mobile + web parity: every rect/circle/ellipse/line/path + paint & strokeWidth)
         let mobileSurface = try readRepoFile("apps/mobile/src/components/ui/SurfaceUseIcons.tsx")
         let webSurface = try readRepoFile("apps/web/src/components/icons/SurfaceUseIcons.tsx")
-        let mobileComputerDs = try allRegexCaptures(#"\bd="([^"]+)""#, in: mobileSurface)
-        let webComputerDs = try allRegexCaptures(#"\bd="([^"]+)""#, in: webSurface)
-        XCTAssertEqual(mobileComputerDs, webComputerDs, "Mobile and web SurfaceUseIcons path lists should match")
-        XCTAssertEqual(GoatBrowserAppKind.computer.vectorAsset.layers.compactMap(\.rawPathData), mobileComputerDs)
-        XCTAssertEqual(GoatBrowserAppKind.browser.vectorAsset.layers.count, 8)
-        XCTAssertEqual(GoatBrowserAppKind.browser.vectorAsset.layers[0].fillOpacity, 0.09, accuracy: 0.0001)
-        XCTAssertEqual(GoatBrowserAppKind.computer.vectorAsset.layers[0].fillOpacity, 0.09, accuracy: 0.0001)
-        XCTAssertEqual(GoatBrowserAppKind.phone.vectorAsset.layers[0].fillOpacity, 0.09, accuracy: 0.0001)
+        let surfaceSpecs: [(fnName: String, kind: GoatBrowserAppKind)] = [
+            ("ComputerUseIcon", .computer),
+            ("PhoneUseIcon", .phone),
+            ("BrowserUseIcon", .browser),
+        ]
+        for (fnName, kind) in surfaceSpecs {
+            let webBlock = try firstRegexCapture(#"export function "# + fnName + #"[\s\S]*?<svg([\s\S]*?)</svg>"#, in: webSurface)
+            let webElements = try parseSVGElements(in: webBlock)
+            XCTAssertFalse(webElements.isEmpty, "No SVG elements parsed for web \(fnName)")
 
-        // 2b. BrowserEnginePill.tsx (aside & ego)
+            // Mobile react-native-svg uses <ThemedSvg> and capitalized <Rect>/<Circle>/<Ellipse>/<Line>/<Path>
+            let mobileBlock = try firstRegexCapture(#"export function "# + fnName + #"[\s\S]*?<ThemedSvg([\s\S]*?)</ThemedSvg>"#, in: mobileSurface)
+            let normalizedMobileBlock = mobileBlock
+                .replacingOccurrences(of: "<Rect", with: "<rect")
+                .replacingOccurrences(of: "<Circle", with: "<circle")
+                .replacingOccurrences(of: "<Ellipse", with: "<ellipse")
+                .replacingOccurrences(of: "<Line", with: "<line")
+                .replacingOccurrences(of: "<Path", with: "<path")
+            let mobileElements = try parseSVGElements(in: normalizedMobileBlock)
+            XCTAssertEqual(mobileElements.map(\.tag), webElements.map(\.tag), "\(fnName) mobile vs web element tags drift")
+            for (i, (mEl, wEl)) in zip(mobileElements, webElements).enumerated() {
+                XCTAssertEqual(
+                    try parsedPath(for: mEl),
+                    try parsedPath(for: wEl),
+                    "\(fnName)[\(i)] mobile vs web geometry drift"
+                )
+            }
+
+            try assertJSXElementsMatchAsset(webElements, asset: kind.vectorAsset, label: fnName)
+        }
+
+        // 2b. BrowserEnginePill.tsx (aside <path> & ego <circle> + <path>, strokeWidth 2 round/round, fill none)
         let enginePill = try readRepoFile("apps/web/src/browser/BrowserEnginePill.tsx")
-        let engineDs = try allRegexCaptures(#"\bd="([^"]+)""#, in: enginePill)
-        XCTAssertEqual(engineDs.count, 2)
-        XCTAssertEqual(GoatBrowserAppKind.aside.vectorAsset.layers.compactMap(\.rawPathData), [engineDs[0]])
-        XCTAssertEqual(GoatBrowserAppKind.ego.vectorAsset.layers.compactMap(\.rawPathData), [engineDs[1]])
+        let asideBlock = try firstRegexCapture(#"if \(engine === "aside"\)[\s\S]*?(<svg[\s\S]*?</svg>)"#, in: enginePill)
+        let asideHeader = try parseAttributes(in: try firstRegexCapture(#"<svg([\s\S]*?)>"#, in: asideBlock))
+        let asideElements = try parseSVGElements(in: asideBlock)
+        XCTAssertEqual(asideElements.map(\.tag), ["path"])
+        try assertJSXElementsMatchAsset(
+            asideElements,
+            asset: GoatBrowserAppKind.aside.vectorAsset,
+            inheritedStroke: asideHeader["stroke"],
+            inheritedStrokeWidth: asideHeader["strokeWidth"],
+            inheritedLineCap: asideHeader["strokeLinecap"],
+            inheritedLineJoin: asideHeader["strokeLinejoin"],
+            label: "BrowserEngineIcon(aside)"
+        )
 
-        // 2c. Pinned @tabler/icons@3.44.0 browser marks manifest SHA-256 (runs on every host without node_modules)
+        let egoBlock = try firstRegexCapture(#"if \(engine === "ego"\)[\s\S]*?(<svg[\s\S]*?</svg>)"#, in: enginePill)
+        let egoHeader = try parseAttributes(in: try firstRegexCapture(#"<svg([\s\S]*?)>"#, in: egoBlock))
+        let egoElements = try parseSVGElements(in: egoBlock)
+        XCTAssertEqual(egoElements.map(\.tag), ["circle", "path"], "Ego mark must lock both <circle> and <path>")
+        try assertJSXElementsMatchAsset(
+            egoElements,
+            asset: GoatBrowserAppKind.ego.vectorAsset,
+            inheritedStroke: egoHeader["stroke"],
+            inheritedStrokeWidth: egoHeader["strokeWidth"],
+            inheritedLineCap: egoHeader["strokeLinecap"],
+            inheritedLineJoin: egoHeader["strokeLinejoin"],
+            label: "BrowserEngineIcon(ego)"
+        )
+
+        // 2c. Pinned @tabler/icons@3.44.0 full-asset manifest SHA-256 (paths + fill + stroke + brandStroke)
         let tablerKinds: [GoatBrowserAppKind] = [.chrome, .safari, .arc, .edge, .firefox, .opera, .vivaldi]
         for kind in tablerKinds {
             let ds = kind.vectorAsset.layers.compactMap(\.rawPathData)
@@ -322,17 +598,20 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
             XCTAssertFalse(ds.contains("M0 0h24v24H0z"), "\(kind) must strip empty Tabler bounding-box spacer path")
             for layer in kind.vectorAsset.layers {
                 XCTAssertEqual(layer.brandFill, .none, "\(kind) Tabler outline must not be filled")
+                XCTAssertEqual(layer.fillOpacity, 0.0, accuracy: 0.0001)
+                XCTAssertEqual(layer.monochromeOpacity, 0.0, accuracy: 0.0001)
                 XCTAssertEqual(layer.stroke, GoatVectorStrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+                XCTAssertNotNil(layer.brandStroke)
             }
         }
         let manifest = tablerKinds.map { kind in
-            let ds = kind.vectorAsset.layers.compactMap(\.rawPathData).joined(separator: "||")
-            return "\(kind.rawValue)|0 0 24 24|\(ds)"
+            let sigs = kind.vectorAsset.layers.map(canonicalLayerSignature).joined(separator: "||")
+            return "\(kind.rawValue)|0 0 24 24|\(sigs)"
         }.joined(separator: "\n")
         XCTAssertEqual(
             sha256Hex(manifest),
-            "312d814ee8011504515b13c49293b966fd911bc56d7c2c11fb565bb6fdb10173",
-            "Pinned @tabler/icons@3.44.0 browser outline manifest drifted"
+            "7bb462097bad4a38cd6cf2cec876502c9cced270732bece78e5fc180d0153523",
+            "Pinned @tabler/icons@3.44.0 browser full-asset manifest drifted"
         )
     }
 
@@ -340,32 +619,95 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
 
     func testFileEntryCustomSpriteColorsAndPinnedPierreBuiltInsParity() throws {
         // 3a. ALL 23 custom GOAT_FILE_ICON_SPRITE symbols in apps/web/src/pierre-icons.ts
+        //     Full geometry (<rect> + <path>), fill-vs-stroke paint, strokeWidth/cap/join, and light-dark colors!
         let pierreIconsTs = try readRepoFile("apps/web/src/pierre-icons.ts")
+        let docColorsBlock = try firstRegexCapture(#"const DOCUMENT_ICON_COLORS:[\s\S]*?=\s*\{([\s\S]*?)\};"#, in: pierreIconsTs)
+        let docColorRegex = try NSRegularExpression(pattern: #""([^"]+)":\s*"([^"]+)""#)
+        var docColors: [String: String] = [:]
+        for match in docColorRegex.matches(in: docColorsBlock, range: NSRange(docColorsBlock.startIndex..., in: docColorsBlock)) {
+            let key = String(docColorsBlock[Range(match.range(at: 1), in: docColorsBlock)!])
+            let val = String(docColorsBlock[Range(match.range(at: 2), in: docColorsBlock)!])
+            docColors[key] = val
+        }
+        XCTAssertEqual(docColors.count, 5, "Expected 5 DOCUMENT_ICON_COLORS entries")
+
         let spriteBody = try firstRegexCapture(#"const GOAT_FILE_ICON_SPRITE = `([\s\S]*?)`;"#, in: pierreIconsTs)
         let symbolRegex = try NSRegularExpression(pattern: #"<symbol id="([^"]+)"([^>]*)>([\s\S]*?)</symbol>"#)
         let matches = symbolRegex.matches(in: spriteBody, range: NSRange(spriteBody.startIndex..., in: spriteBody))
         XCTAssertEqual(matches.count, 23, "Expected all 23 custom GOAT_FILE_ICON_SPRITE symbols")
 
+        let defaultTint = GoatVectorBrandFill.adaptive(lightHex: 0x84848A, darkHex: 0xADADB1)
+
         for match in matches {
             let id = String(spriteBody[Range(match.range(at: 1), in: spriteBody)!])
             let attrs = String(spriteBody[Range(match.range(at: 2), in: spriteBody)!])
-            let body = String(spriteBody[Range(match.range(at: 3), in: spriteBody)!])
+            let rawBody = String(spriteBody[Range(match.range(at: 3), in: spriteBody)!])
+            let body = rawBody.replacingOccurrences(
+                of: "${DOCUMENT_ICON_COLORS[\"\(id)\"]}",
+                with: docColors[id] ?? ""
+            )
             let token = id
                 .replacingOccurrences(of: "goat-file-icon-", with: "")
                 .replacingOccurrences(of: "goat-tree-icon-", with: "")
             let kind = try XCTUnwrap(GoatFileEntryKind(rawValue: token), "Missing GoatFileEntryKind case for \(id)")
             let expectedVB = try parseViewBoxString(try firstRegexCapture(#"viewBox="([^"]+)""#, in: attrs))
-            let expectedDs = try allRegexCaptures(#"\bd="([^"]+)""#, in: body)
             assertCGRectEqual(kind.vectorAsset.viewBox, expectedVB, "\(id) viewBox drift")
-            XCTAssertEqual(kind.vectorAsset.layers.compactMap(\.rawPathData), expectedDs, "\(id) path drift")
-        }
 
-        // Verify mixed-paint pnpm mark (#f9ad00 + currentColor fallback)
-        XCTAssertEqual(GoatFileEntryKind.pnpm.vectorAsset.layers[0].brandFill, .fixed(hex: 0xF9AD00))
-        XCTAssertEqual(
-            GoatFileEntryKind.pnpm.vectorAsset.layers[1].brandFill,
-            .adaptive(lightHex: 0x84848A, darkHex: 0xADADB1)
-        )
+            // Extract inherited <g ...> attributes if present
+            let groupMatches = try allRegexCaptures(#"<g\b([^>]*)>"#, in: body)
+            let groupAttrs = try groupMatches.first.map { try parseAttributes(in: $0) } ?? [:]
+
+            let elements = try parseSVGElements(in: body)
+            XCTAssertEqual(kind.vectorAsset.layers.count, elements.count, "\(id) layer count drift")
+
+            for (idx, element) in elements.enumerated() {
+                let layer = kind.vectorAsset.layers[idx]
+                XCTAssertEqual(layer.parsedPath, try parsedPath(for: element), "\(id)[\(idx)] geometry drift")
+                if element.tag == "path" {
+                    XCTAssertEqual(layer.rawPathData, element.attrs["d"], "\(id)[\(idx)] d drift")
+                }
+
+                // Resolve effective attributes (element overrides <g>)
+                let effFill = element.attrs["fill"] ?? groupAttrs["fill"]
+                let effStroke = element.attrs["stroke"] ?? groupAttrs["stroke"]
+                let effStyle = element.attrs["style"] ?? groupAttrs["style"] ?? ""
+                let styleFill = try allRegexCaptures(#"\bfill:\s*([^;"]+)"#, in: effStyle).first
+                let styleStroke = try allRegexCaptures(#"\bstroke:\s*([^;"]+)"#, in: effStyle).first
+
+                let resolvedFillSpec = styleFill ?? effFill
+                let resolvedStrokeSpec = styleStroke ?? effStroke
+
+                if resolvedFillSpec == "none" {
+                    XCTAssertEqual(layer.brandFill, .none, "\(id)[\(idx)] fill=none must stay .none")
+                    XCTAssertEqual(layer.fillOpacity, 0.0, accuracy: 0.0001)
+                    XCTAssertEqual(layer.monochromeOpacity, 0.0, accuracy: 0.0001)
+                } else if let fillSpec = resolvedFillSpec {
+                    let expectedBrandFill = try parseColorSpec(fillSpec, currentColorFallback: defaultTint)
+                    XCTAssertEqual(layer.brandFill, expectedBrandFill, "\(id)[\(idx)] brandFill drift")
+                    XCTAssertEqual(layer.fillOpacity, 1.0, accuracy: 0.0001)
+                    XCTAssertEqual(layer.monochromeOpacity, 1.0, accuracy: 0.0001)
+                } else {
+                    XCTFail("\(id)[\(idx)] missing fill specification in sprite")
+                }
+
+                if let strokeSpec = resolvedStrokeSpec, strokeSpec != "none" {
+                    let expectedBrandStroke = try parseColorSpec(strokeSpec, currentColorFallback: defaultTint)
+                    let widthStr = element.attrs["stroke-width"] ?? groupAttrs["stroke-width"]
+                    let width = CGFloat(try XCTUnwrap(widthStr.flatMap(Double.init), "\(id)[\(idx)] missing stroke-width"))
+                    let cap = parseLineCap(element.attrs["stroke-linecap"] ?? groupAttrs["stroke-linecap"])
+                    let join = parseLineJoin(element.attrs["stroke-linejoin"] ?? groupAttrs["stroke-linejoin"])
+                    XCTAssertEqual(
+                        layer.stroke,
+                        GoatVectorStrokeStyle(lineWidth: width, lineCap: cap, lineJoin: join),
+                        "\(id)[\(idx)] stroke style drift"
+                    )
+                    XCTAssertEqual(layer.brandStroke, expectedBrandStroke, "\(id)[\(idx)] brandStroke color drift")
+                } else {
+                    XCTAssertNil(layer.stroke, "\(id)[\(idx)] filled symbol must not have stroke")
+                    XCTAssertNil(layer.brandStroke, "\(id)[\(idx)] filled symbol must not have brandStroke")
+                }
+            }
+        }
 
         // 3b. Verify ALL 52 ICON_COLORS in apps/web/src/components/chat/PierreEntryIcon.tsx + font -> default fallback
         let pierreEntryTsx = try readRepoFile("apps/web/src/components/chat/PierreEntryIcon.tsx")
@@ -390,9 +732,21 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
             )
         }
         // `font` is absent from web ICON_COLORS and must fall through to `default` (#84848A / #ADADB1).
+        XCTAssertEqual(GoatFileEntryKind.font.vectorAsset.layers.first?.brandFill, defaultTint)
+
+        // Explicitly verify Next.js middle diagonal adaptive linear gradient (url(#a) fade).
         XCTAssertEqual(
-            GoatFileEntryKind.font.vectorAsset.layers.first?.brandFill,
-            .adaptive(lightHex: 0x84848A, darkHex: 0xADADB1)
+            GoatFileEntryKind.nextjs.vectorAsset.layers[1].brandFill,
+            .adaptiveLinearGradient(
+                start: CGPoint(x: 4.522, y: 3.943),
+                end: CGPoint(x: 14, y: 16),
+                lightHex: 0x84848A,
+                darkHex: 0xADADB1,
+                stopOpacities: [
+                    GoatVectorOpacityStop(location: 0, opacity: 1),
+                    GoatVectorOpacityStop(location: 1, opacity: 0),
+                ]
+            )
         )
 
         // 3c. Verify all 56 markdownFileIcons.generated.ts tokens exist in GoatFileEntryKind
@@ -403,7 +757,8 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
             XCTAssertNotNil(GoatFileEntryKind(rawValue: token), "Missing markdownFileIcons token \(token)")
         }
 
-        // 3d. Pinned @pierre/trees@1.0.0-beta.6 built-in 53 tokens SHA-256 lock (works without node_modules)
+        // 3d. Pinned @pierre/trees@1.0.0-beta.6 full-asset 53-token SHA-256 lock
+        //     Hashes verbatim paths + fillRuleEvenOdd + fillOpacity + monochromeOpacity + brandFill/gradient + stroke/brandStroke.
         let builtInKinds: [GoatFileEntryKind] = [
             .astro, .babel, .bash, .biome, .bootstrap, .browserslist, .bun, .c, .claude, .cpp,
             .css, .database, .default, .docker, .eslint, .font, .git, .go, .graphql, .html,
@@ -414,13 +769,13 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         ]
         XCTAssertEqual(builtInKinds.count, 53)
         let pierreManifest = builtInKinds.map { kind in
-            let ds = kind.vectorAsset.layers.compactMap(\.rawPathData).joined(separator: "||")
-            return "\(kind.rawValue)|0 0 16 16|\(ds)"
+            let sigs = kind.vectorAsset.layers.map(canonicalLayerSignature).joined(separator: "||")
+            return "\(kind.rawValue)|0 0 16 16|\(sigs)"
         }.joined(separator: "\n")
         XCTAssertEqual(
             sha256Hex(pierreManifest),
-            "881e3bea1f650d4e45fea78310e95f3a840a8f15f97dffe7b6f4bd8c1340fc20",
-            "Pinned @pierre/trees@1.0.0-beta.6 built-in 53-icon manifest drifted"
+            "bd528223a48c957fcd047ad977c55afeabfff602557972855d1b4f789a91fa9f",
+            "Pinned @pierre/trees@1.0.0-beta.6 built-in 53-icon full-asset manifest drifted"
         )
     }
 
@@ -432,27 +787,59 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         XCTAssertEqual(GoatContextChipIconKind.allCases.count, 15)
 
         let solarGen = try readRepoFile("apps/web/src/components/solar/solar.generated.ts")
-        func solarPaths(for exportName: String) throws -> [String] {
-            let line = try firstRegexCapture(#"export const "# + exportName + #": IconNode = ([^;]+);"#, in: solarGen)
-            return try allRegexCaptures(#""d":"([^"]+)""#, in: line)
+        func assertSolarIconMatches(exportName: String, asset: GoatSVGVectorAsset) throws {
+            let jsonLiteral = try firstRegexCapture(#"export const "# + exportName + #": IconNode = ([^;]+);"#, in: solarGen)
+            let raw = try JSONSerialization.jsonObject(with: Data(jsonLiteral.utf8))
+            let nodes = try XCTUnwrap(raw as? [[Any]], "Invalid IconNode JSON for solar.\(exportName)")
+            XCTAssertEqual(asset.layers.count, nodes.count, "solar.\(exportName) layer count drift")
+            for (idx, tuple) in nodes.enumerated() {
+                let tag = try XCTUnwrap(tuple.first as? String)
+                let attrs = try XCTUnwrap(tuple.last as? [String: String])
+                let element = ParsedSVGElement(tag: tag, attrs: attrs)
+                let layer = asset.layers[idx]
+                XCTAssertEqual(layer.parsedPath, try parsedPath(for: element), "solar.\(exportName)[\(idx)] <\(tag)> geometry drift")
+                if tag == "path" {
+                    XCTAssertEqual(layer.rawPathData, attrs["d"], "solar.\(exportName)[\(idx)] raw d drift")
+                }
+                XCTAssertEqual(layer.brandFill, .none, "solar.\(exportName)[\(idx)] must be stroke-only")
+                XCTAssertEqual(layer.fillOpacity, 0.0, accuracy: 0.0001)
+                XCTAssertEqual(layer.monochromeOpacity, 0.0, accuracy: 0.0001)
+                let width = CGFloat(try XCTUnwrap(attrs["stroke-width"].flatMap(Double.init)))
+                let cap = parseLineCap(attrs["stroke-linecap"])
+                let join = parseLineJoin(attrs["stroke-linejoin"])
+                XCTAssertEqual(
+                    layer.stroke,
+                    GoatVectorStrokeStyle(lineWidth: width, lineCap: cap, lineJoin: join),
+                    "solar.\(exportName)[\(idx)] stroke style drift"
+                )
+                XCTAssertEqual(layer.brandStroke, .monochromeInk)
+            }
         }
 
-        XCTAssertEqual(GoatFileEntryKind.directory.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "folder"))
-        XCTAssertEqual(GoatContextChipIconKind.circleDashed.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "circleDashed"))
-        XCTAssertEqual(GoatContextChipIconKind.film.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "clapperboardPlay"))
-        XCTAssertEqual(GoatContextChipIconKind.gitMerge.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "gitGraph"))
-        XCTAssertEqual(GoatContextChipIconKind.gitPullRequestArrow.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "gitPullRequest"))
-        XCTAssertEqual(GoatContextChipIconKind.image.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "gallery"))
-        XCTAssertEqual(GoatContextChipIconKind.messageCircle.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "chatRound"))
-        XCTAssertEqual(GoatContextChipIconKind.messagesSquare.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "chatRoundDots"))
-        XCTAssertEqual(GoatContextChipIconKind.mousePointerClick.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "cursorSquare"))
-        XCTAssertEqual(GoatContextChipIconKind.skill.vectorAsset.layers.compactMap(\.rawPathData), try solarPaths(for: "box"))
+        try assertSolarIconMatches(exportName: "folder", asset: GoatFileEntryKind.directory.vectorAsset)
+        try assertSolarIconMatches(exportName: "circleDashed", asset: GoatContextChipIconKind.circleDashed.vectorAsset)
+        try assertSolarIconMatches(exportName: "clapperboardPlay", asset: GoatContextChipIconKind.film.vectorAsset)
+        try assertSolarIconMatches(exportName: "gitGraph", asset: GoatContextChipIconKind.gitMerge.vectorAsset)
+        try assertSolarIconMatches(exportName: "gitPullRequest", asset: GoatContextChipIconKind.gitPullRequestArrow.vectorAsset)
+        try assertSolarIconMatches(exportName: "gallery", asset: GoatContextChipIconKind.image.vectorAsset)
+        try assertSolarIconMatches(exportName: "chatRound", asset: GoatContextChipIconKind.messageCircle.vectorAsset)
+        try assertSolarIconMatches(exportName: "chatRoundDots", asset: GoatContextChipIconKind.messagesSquare.vectorAsset)
+        try assertSolarIconMatches(exportName: "cursorSquare", asset: GoatContextChipIconKind.mousePointerClick.vectorAsset)
+        try assertSolarIconMatches(exportName: "box", asset: GoatContextChipIconKind.skill.vectorAsset)
 
-        // Terminal prompt node from apps/web/src/components/solar/nodes.ts
+        // Terminal prompt node from apps/web/src/components/solar/nodes.ts (1.5px stroke prompt)
         let nodesTs = try readRepoFile("apps/web/src/components/solar/nodes.ts")
         let termBlock = try firstRegexCapture(#"export const TERMINAL_PROMPT_NODE: IconNode = \[([\s\S]*?)\];"#, in: nodesTs)
         let termDs = try allRegexCaptures(#"\bd:\s*"([^"]+)""#, in: termBlock)
-        XCTAssertEqual(GoatContextChipIconKind.terminal.vectorAsset.layers.compactMap(\.rawPathData), termDs)
+        let termAsset = GoatContextChipIconKind.terminal.vectorAsset
+        XCTAssertEqual(termAsset.layers.compactMap(\.rawPathData), termDs)
+        XCTAssertEqual(termAsset.layers.count, 2)
+        XCTAssertEqual(termAsset.layers[0].brandFill, .none)
+        XCTAssertEqual(termAsset.layers[0].monochromeOpacity, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(termAsset.layers[0].stroke, GoatVectorStrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+        XCTAssertEqual(termAsset.layers[1].brandFill, .none)
+        XCTAssertEqual(termAsset.layers[1].monochromeOpacity, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(termAsset.layers[1].stroke, GoatVectorStrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .miter))
 
         // Surface use context chips reuse exact BrowserAppIcon -> SurfaceUseIcons assets
         XCTAssertEqual(GoatContextChipIconKind.globe.vectorAsset, GoatBrowserAppKind.browser.vectorAsset)
@@ -535,6 +922,19 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "photo.heic"), .image)
         XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "Main.kt"), .kotlin)
         XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "changes.patch"), .diff)
+        // Complete @pierre/trees@1.0.0-beta.6 filename & extension tail
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "vendor/bootstrap.min.css"), .bootstrap)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "vendor/bootstrap.bundle.min.js"), .bootstrap)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: ".editorconfig"), .text)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "config.json5"), .json)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "events.jsonl"), .json)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "server.log"), .text)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "module.wat"), .wasm)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "Inter.ttf"), .font)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "tool.mcp"), .mcp)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "Bridge.mm"), .cpp)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "scan.tiff"), .image)
+        XCTAssertEqual(GoatFileEntryKind.resolvePierre(path: "release.xz"), .zip)
 
         XCTAssertEqual(GoatFileEntryKind.resolveMarkdown(path: "metrics.csv"), .table)
         XCTAssertEqual(GoatFileEntryKind.resolveMarkdown(path: "report.pdf"), .default)
@@ -559,8 +959,8 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
         }
         #if canImport(AppKit)
         let sheet = HStack(alignment: .top, spacing: 24) {
-            masterColumn(title: "LIGHT — Verbatim Official SVG Pack (145 Glyphs)", palette: .light, scheme: .light)
-            masterColumn(title: "DARK — Verbatim Official SVG Pack (145 Glyphs)", palette: .dark, scheme: .dark)
+            Self.masterColumn(title: "LIGHT — Verbatim Official SVG Pack (145 Glyphs)", palette: .light, scheme: .light)
+            Self.masterColumn(title: "DARK — Verbatim Official SVG Pack (145 Glyphs)", palette: .dark, scheme: .dark)
         }
         .padding(24)
         .background(GoatColorPalette.light.border.color)
@@ -583,17 +983,17 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
     }
 
     @MainActor
-    private func masterColumn(title: String, palette: GoatColorPalette, scheme: ColorScheme) -> some View {
+    private static func masterColumn(title: String, palette: GoatColorPalette, scheme: ColorScheme) -> some View {
         let gridColumns = Array(repeating: GridItem(.fixed(82), spacing: 8), count: 7)
         return VStack(alignment: .leading, spacing: 14) {
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(palette.foreground.color)
 
-            sectionHeader("Providers (15 — Mono + Brand)", palette: palette)
+            Self.sectionHeader("Providers (15 — Mono + Brand)", palette: palette)
             LazyVGrid(columns: gridColumns, spacing: 8) {
                 ForEach(GoatProviderKind.allCases, id: \.self) { kind in
-                    cell(label: kind.displayName, palette: palette) {
+                    Self.cell(label: kind.displayName, palette: palette) {
                         HStack(spacing: 6) {
                             GoatProviderGlyph(kind: kind, size: 18, renderingMode: .monochrome)
                                 .foregroundStyle(palette.icon.color)
@@ -603,10 +1003,10 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
                 }
             }
 
-            sectionHeader("Channels (3 — Mono + Brand) & Browsers / Surfaces (12 — Mono + Brand)", palette: palette)
+            Self.sectionHeader("Channels (3 — Mono + Brand) & Browsers / Surfaces (12 — Mono + Brand)", palette: palette)
             LazyVGrid(columns: gridColumns, spacing: 8) {
                 ForEach(GoatChannelKind.allCases, id: \.self) { kind in
-                    cell(label: kind.displayName, palette: palette) {
+                    Self.cell(label: kind.displayName, palette: palette) {
                         HStack(spacing: 6) {
                             GoatChannelGlyph(channel: kind, size: 18, renderingMode: .monochrome)
                                 .foregroundStyle(palette.icon.color)
@@ -615,7 +1015,7 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
                     }
                 }
                 ForEach(GoatBrowserAppKind.allCases, id: \.self) { kind in
-                    cell(label: kind.displayName, palette: palette) {
+                    Self.cell(label: kind.displayName, palette: palette) {
                         HStack(spacing: 6) {
                             GoatBrowserAppGlyph(kind: kind, size: 18, renderingMode: .monochrome)
                                 .foregroundStyle(palette.icon.color)
@@ -625,26 +1025,26 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
                 }
             }
 
-            sectionHeader("Context Chips (15) & MobileBotSvgChips (23)", palette: palette)
+            Self.sectionHeader("Context Chips (15) & MobileBotSvgChips (23)", palette: palette)
             LazyVGrid(columns: gridColumns, spacing: 8) {
                 ForEach(GoatContextChipIconKind.allCases, id: \.self) { kind in
-                    cell(label: kind.displayName, palette: palette) {
+                    Self.cell(label: kind.displayName, palette: palette) {
                         GoatContextChipGlyph(kind: kind, size: 18, renderingMode: .monochrome)
                             .foregroundStyle(palette.icon.color)
                     }
                 }
                 ForEach(GoatBotChipIconKind.allCases, id: \.self) { kind in
-                    cell(label: kind.displayName, palette: palette) {
+                    Self.cell(label: kind.displayName, palette: palette) {
                         GoatBotChipGlyph(kind: kind, size: 18, renderingMode: .monochrome)
                             .foregroundStyle(palette.icon.color)
                     }
                 }
             }
 
-            sectionHeader("File & Directory Entries (77 — Mono + Brand Pierre)", palette: palette)
+            Self.sectionHeader("File & Directory Entries (77 — Mono + Brand Pierre)", palette: palette)
             LazyVGrid(columns: gridColumns, spacing: 8) {
                 ForEach(GoatFileEntryKind.allCases, id: \.self) { kind in
-                    cell(label: kind.displayName, palette: palette) {
+                    Self.cell(label: kind.displayName, palette: palette) {
                         HStack(spacing: 6) {
                             GoatFileEntryGlyph(kind: kind, size: 16, renderingMode: .monochrome)
                                 .foregroundStyle(palette.icon.color)
@@ -663,14 +1063,14 @@ final class Wave11DVerbatimSVGParityTests: XCTestCase {
     }
 
     @MainActor
-    private func sectionHeader(_ text: String, palette: GoatColorPalette) -> some View {
+    private static func sectionHeader(_ text: String, palette: GoatColorPalette) -> some View {
         Text(text)
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(palette.foregroundMuted.color)
     }
 
     @MainActor
-    private func cell<Content: View>(
+    private static func cell<Content: View>(
         label: String,
         palette: GoatColorPalette,
         @ViewBuilder content: () -> Content

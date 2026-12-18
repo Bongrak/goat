@@ -165,9 +165,16 @@ public enum GoatFileEntryKind: String, CaseIterable, Sendable, Equatable, Hashab
         "agents.md": .agents,
         "pnpm-lock.yaml": .pnpm,
         "pnpm-workspace.yaml": .pnpm,
+        "bootstrap.bundle.js": .bootstrap,
+        "bootstrap.bundle.min.js": .bootstrap,
+        "bootstrap.css": .bootstrap,
+        "bootstrap.js": .bootstrap,
+        "bootstrap.min.css": .bootstrap,
+        "bootstrap.min.js": .bootstrap,
     ]
 
     private static let pierreByExtension: [String: GoatFileEntryKind] = [
+        // GOAT_PIERRE_ICONS overrides (apps/web/src/pierre-icons.ts)
         "avi": .video,
         "m4v": .video,
         "mkv": .video,
@@ -212,6 +219,30 @@ public enum GoatFileEntryKind: String, CaseIterable, Sendable, Equatable, Hashab
         "scala": .scala,
         "toml": .toml,
         "xml": .xml,
+        // Remaining @pierre/trees@1.0.0-beta.6 BUILT_IN_FILE_EXTENSION_TOKENS not in markdownLinks.ts
+        "cfg": .text,
+        "conf": .text,
+        "csh": .bash,
+        "editorconfig": .text,
+        "gemspec": .ruby,
+        "json5": .json,
+        "jsonl": .json,
+        "ksh": .bash,
+        "log": .text,
+        "markdown": .markdown,
+        "mcp": .mcp,
+        "mm": .cpp,
+        "otf": .font,
+        "rst": .text,
+        "styl": .css,
+        "tif": .image,
+        "tiff": .image,
+        "ttf": .font,
+        "war": .zip,
+        "wast": .wasm,
+        "wat": .wasm,
+        "xhtml": .html,
+        "xz": .zip,
     ]
 
     private static let markdownByName: [String: GoatFileEntryKind] = [
