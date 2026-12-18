@@ -1,0 +1,527 @@
+import SwiftUI
+
+/// iPad and compact workspace chrome: sidebar, detail, and inspector columns.
+/// Column geometry comes from `AdaptiveWorkspaceState`, never from view-local state.
+public struct IPadAdaptiveWorkspaceView<
+    SidebarList: View,
+    Detail: View,
+    Inspector: View,
+    Settings: View
+>: View {
+    @Environment(\.goatPalette) private var palette
+
+    private let state: AdaptiveWorkspaceState
+    private let viewportSource: ViewportSource
+    private let accountInitials: String
+    private let detailTitle: String
+    private let needsYouCount: Int
+    private let onAccountTap: () -> Void
+    private let onNewThread: () -> Void
+    private let sidebarList: (WorkspaceTab) -> SidebarList
+    private let detail: (String) -> Detail
+    private let inspector: () -> Inspector
+    private let settings: () -> Settings
+
+    public init(
+        state: AdaptiveWorkspaceState,
+        viewport: AdaptiveViewport,
+        accountInitials: String,
+        detailTitle: String,
+        needsYouCount: Int,
+        onAccountTap: @escaping () -> Void = {},
+        onNewThread: @escaping () -> Void = {},
+        sidebarList: @escaping (WorkspaceTab) -> SidebarList,
+        detail: @escaping (String) -> Detail,
+        inspector: @escaping () -> Inspector,
+        settings: @escaping () -> Settings
+    ) {
+        self.init(
+            state: state,
+            viewportSource: .fixed(viewport),
+            accountInitials: accountInitials,
+            detailTitle: detailTitle,
+            needsYouCount: needsYouCount,
+            onAccountTap: onAccountTap,
+            onNewThread: onNewThread,
+            sidebarList: sidebarList,
+            detail: detail,
+            inspector: inspector,
+            settings: settings
+        )
+    }
+
+    public init(
+        state: AdaptiveWorkspaceState,
+        sizeClass: AdaptiveHorizontalSizeClass,
+        horizontalSafeArea: CGFloat = 0,
+        accountInitials: String,
+        detailTitle: String,
+        needsYouCount: Int,
+        onAccountTap: @escaping () -> Void = {},
+        onNewThread: @escaping () -> Void = {},
+        sidebarList: @escaping (WorkspaceTab) -> SidebarList,
+        detail: @escaping (String) -> Detail,
+        inspector: @escaping () -> Inspector,
+        settings: @escaping () -> Settings
+    ) {
+        self.init(
+            state: state,
+            viewportSource: .measured(sizeClass: sizeClass, horizontalSafeArea: horizontalSafeArea),
+            accountInitials: accountInitials,
+            detailTitle: detailTitle,
+            needsYouCount: needsYouCount,
+            onAccountTap: onAccountTap,
+            onNewThread: onNewThread,
+            sidebarList: sidebarList,
+            detail: detail,
+            inspector: inspector,
+            settings: settings
+        )
+    }
+
+    private init(
+        state: AdaptiveWorkspaceState,
+        viewportSource: ViewportSource,
+        accountInitials: String,
+        detailTitle: String,
+        needsYouCount: Int,
+        onAccountTap: @escaping () -> Void,
+        onNewThread: @escaping () -> Void,
+        sidebarList: @escaping (WorkspaceTab) -> SidebarList,
+        detail: @escaping (String) -> Detail,
+        inspector: @escaping () -> Inspector,
+        settings: @escaping () -> Settings
+    ) {
+        self.state = state
+        self.viewportSource = viewportSource
+        self.accountInitials = accountInitials
+        self.detailTitle = detailTitle
+        self.needsYouCount = needsYouCount
+        self.onAccountTap = onAccountTap
+        self.onNewThread = onNewThread
+        self.sidebarList = sidebarList
+        self.detail = detail
+        self.inspector = inspector
+        self.settings = settings
+    }
+
+    public var body: some View {
+        measuredRoot
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.screen.color)
+            .background(alignment: .topLeading) {
+                keyboardCommandsHost
+            }
+    }
+
+    /// Hook for the keyboard-commands background host.
+    /// This slice stays free of keyboard types so that host can be added later.
+    @ViewBuilder
+    private var keyboardCommandsHost: some View {
+        EmptyView()
+    }
+
+    @ViewBuilder
+    private var measuredRoot: some View {
+        switch viewportSource {
+        case .fixed(let viewport):
+            workspace(for: viewport)
+        case .measured(let sizeClass, let horizontalSafeArea):
+            GeometryReader { proxy in
+                workspace(
+                    for: AdaptiveViewport(
+                        width: proxy.size.width,
+                        height: proxy.size.height,
+                        sizeClass: sizeClass,
+                        horizontalSafeArea: horizontalSafeArea
+                    )
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func workspace(for viewport: AdaptiveViewport) -> some View {
+        let layout = state.layout(for: viewport)
+        if layout.usesSplitView {
+            splitColumns(layout, viewport: viewport)
+        } else if state.compactColumn == .detail, !state.isSettingsOpen {
+            detailColumn(layout, viewport: viewport, showsBack: true)
+        } else {
+            sidebarColumn(usesSplitView: layout.usesSplitView)
+        }
+    }
+
+    private func splitColumns(_ layout: AdaptiveWorkspaceLayout, viewport: AdaptiveViewport) -> some View {
+        HStack(spacing: 0) {
+            if layout.sidebarVisible {
+                sidebarColumn(usesSplitView: true)
+                    .frame(width: layout.listPaneWidth ?? AdaptiveSplitMetrics.sidebarMinWidth)
+                columnHairline
+            }
+            detailColumn(layout, viewport: viewport, showsBack: false)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if layout.inspectorVisible {
+                columnHairline
+                inspectorColumn()
+                    .frame(width: layout.inspectorWidth ?? AdaptiveSplitMetrics.auxiliaryPaneMinWidth)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var columnHairline: some View {
+        Rectangle()
+            .fill(palette.hairlineColor)
+            .frame(width: GoatTokens.Layout.hairlineWidth)
+            .frame(maxHeight: .infinity)
+            .accessibilityHidden(true)
+    }
+
+    private func sidebarColumn(usesSplitView: Bool) -> some View {
+        GeometryReader { proxy in
+            let metrics = AdaptiveSidebarTabBarMetrics.compute(
+                boundsWidth: proxy.size.width,
+                boundsHeight: proxy.size.height,
+                safeAreaBottom: proxy.safeAreaInsets.bottom,
+                tabCount: AdaptiveSidebarTabBarMetrics.destinationCount,
+                showsCompose: showsCompose(usesSplitView: usesSplitView)
+            )
+            VStack(spacing: 0) {
+                sidebarHeader
+                sidebarBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.bottom, metrics.contentClearance(boundsHeight: proxy.size.height))
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+            .overlay(alignment: .bottom) {
+                AdaptiveSidebarTabBar(
+                    boundsWidth: proxy.size.width,
+                    boundsHeight: proxy.size.height,
+                    safeAreaBottom: proxy.safeAreaInsets.bottom,
+                    selectedTab: state.selectedTab,
+                    settingsOpen: state.isSettingsOpen,
+                    showsCompose: showsCompose(usesSplitView: usesSplitView),
+                    needsYouCount: needsYouCount,
+                    onSelect: { state.select(tab: $0) },
+                    onOpenSettings: { state.openSettings() },
+                    onCompose: onNewThread
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.screen.color)
+    }
+
+    /// Account avatar, then the selected destination title. RN primary column header is the
+    /// tab title, or Settings while `settingsOpen` (`navigation-tab-order.ts:69-76`).
+    private var sidebarHeader: some View {
+        HStack(spacing: 4) {
+            AdaptiveAccountAvatarButton(initials: accountInitials, action: onAccountTap)
+            Text(sidebarTitle)
+                .font(GoatTokens.Typography.headerTitle)
+                .foregroundStyle(palette.foreground.color)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
+    }
+
+    private var sidebarTitle: String {
+        state.isSettingsOpen ? "Settings" : state.selectedTab.title
+    }
+
+    /// Compose follows the RN `onNewTask` gate: compact sidebar, Threads selected, Settings closed
+    /// (`WorkspaceNativeTabs.ios.tsx:401-404`, `workspace-tabs-state.ts:333`).
+    private func showsCompose(usesSplitView: Bool) -> Bool {
+        !usesSplitView && state.selectedTab == .threads && !state.isSettingsOpen
+    }
+
+    @ViewBuilder
+    private var sidebarBody: some View {
+        if state.isSettingsOpen {
+            settings()
+        } else {
+            sidebarList(state.selectedTab)
+        }
+    }
+
+    private func detailColumn(
+        _ layout: AdaptiveWorkspaceLayout,
+        viewport: AdaptiveViewport,
+        showsBack: Bool
+    ) -> some View {
+        VStack(spacing: 0) {
+            detailHeader(layout, viewport: viewport, showsBack: showsBack)
+            detailBody(layout)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(palette.card.color)
+    }
+
+    private func detailHeader(
+        _ layout: AdaptiveWorkspaceLayout,
+        viewport: AdaptiveViewport,
+        showsBack: Bool
+    ) -> some View {
+        HStack(spacing: 0) {
+            floatingCluster {
+                if showsBack {
+                    AdaptiveFloatingHeaderButton(
+                        systemName: "chevron.left",
+                        accessibilityLabel: "Back"
+                    ) {
+                        state.back()
+                    }
+                } else {
+                    AdaptiveFloatingHeaderButton(
+                        systemName: "sidebar.left",
+                        accessibilityLabel: layout.sidebarToggleLabel
+                    ) {
+                        state.toggleSidebar(in: viewport)
+                    }
+                }
+            }
+            if state.selectedThreadID != nil {
+                Text(detailTitle)
+                    .font(GoatTokens.Typography.headerTitle)
+                    .foregroundStyle(palette.foreground.color)
+                    .lineLimit(1)
+                    .padding(.leading, 4)
+            }
+            Spacer(minLength: 0)
+            if layout.inspectorSupported, state.selectedThreadID != nil {
+                floatingCluster {
+                    AdaptiveFloatingHeaderButton(
+                        systemName: "sidebar.right",
+                        accessibilityLabel: layout.inspectorVisible ? "Hide inspector" : "Show inspector"
+                    ) {
+                        state.toggleInspector()
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: GoatTokens.Layout.workspaceHeaderHeight)
+    }
+
+    @ViewBuilder
+    private func detailBody(_ layout: AdaptiveWorkspaceLayout) -> some View {
+        if let threadID = state.selectedThreadID {
+            detail(threadID)
+                .frame(maxWidth: layout.chatContentWidth, maxHeight: .infinity, alignment: .top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else if state.isSettingsOpen {
+            AdaptiveEmptyDestinationDetail(kind: .settings)
+        } else if state.selectedTab == .inbox || state.selectedTab == .library {
+            palette.screen.color
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            AdaptiveEmptyDestinationDetail(kind: .thread)
+        }
+    }
+
+    private func inspectorColumn() -> some View {
+        inspector()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(palette.screen.color)
+    }
+
+    @ViewBuilder
+    private func floatingCluster<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer {
+                content()
+            }
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
+    }
+
+    private enum ViewportSource {
+        case fixed(AdaptiveViewport)
+        case measured(sizeClass: AdaptiveHorizontalSizeClass, horizontalSafeArea: CGFloat)
+    }
+}
+
+private enum AdaptiveEmptyDetailMetrics {
+    static let textMaxWidth: CGFloat = 360
+    static let horizontalPadding: CGFloat = 40
+    static let symbolSize: CGFloat = 34
+    static let stackSpacing: CGFloat = 12
+}
+
+private struct AdaptiveAccountAvatarButton: View {
+    @Environment(\.goatPalette) private var palette
+
+    let initials: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(initials)
+                .font(GoatTokens.Typography.rowTitle)
+                .foregroundStyle(palette.primaryForeground.color)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .frame(
+                    width: AdaptiveSplitMetrics.accountAvatarDiameter,
+                    height: AdaptiveSplitMetrics.accountAvatarDiameter
+                )
+                .background(palette.primary.color, in: Circle())
+                .frame(
+                    width: AdaptiveSplitMetrics.accountAvatarFrame,
+                    height: AdaptiveSplitMetrics.accountAvatarFrame
+                )
+                .frame(
+                    width: AdaptiveSplitMetrics.headerHitTarget,
+                    height: AdaptiveSplitMetrics.headerHitTarget
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // AccountAvatarButton, AccountMenuPopover.tsx:36.
+        .accessibilityLabel("Account menu")
+    }
+}
+
+private struct AdaptiveEmptyDestinationDetail: View {
+    @Environment(\.goatPalette) private var palette
+    let kind: Kind
+
+    var body: some View {
+        VStack(spacing: AdaptiveEmptyDetailMetrics.stackSpacing) {
+            Image(systemName: "sidebar.left")
+                .font(.system(size: AdaptiveEmptyDetailMetrics.symbolSize, weight: .regular))
+                .foregroundStyle(palette.iconMuted.color)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(GoatTokens.Typography.headerTitle)
+                .foregroundStyle(palette.foreground.color)
+                .multilineTextAlignment(.center)
+            Text(message)
+                .font(GoatTokens.Typography.body)
+                .foregroundStyle(palette.foregroundMuted.color)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: AdaptiveEmptyDetailMetrics.textMaxWidth)
+        .padding(.horizontal, AdaptiveEmptyDetailMetrics.horizontalPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.screen.color)
+    }
+
+    private var title: String {
+        switch kind {
+        case .thread:
+            "Select a thread"
+        case .settings:
+            "Select a setting"
+        }
+    }
+
+    private var message: String {
+        switch kind {
+        case .thread:
+            "Choose a thread from the sidebar or start a new thread."
+        case .settings:
+            "Choose a page from the sidebar."
+        }
+    }
+
+    enum Kind {
+        case thread
+        case settings
+    }
+}
+
+private struct AdaptiveFloatingHeaderButton: View {
+    @Environment(\.goatPalette) private var palette
+
+    let systemName: String
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: GoatTokens.Layout.headerIconSize, weight: .medium))
+                .foregroundStyle(palette.icon.color)
+                .frame(
+                    width: GoatTokens.Layout.headerActionButtonSize,
+                    height: GoatTokens.Layout.headerActionButtonSize
+                )
+                .modifier(AdaptiveFloatingChromeModifier(shape: Circle()))
+                .frame(
+                    width: AdaptiveSplitMetrics.headerHitTarget,
+                    height: AdaptiveSplitMetrics.headerHitTarget
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+extension IPadAdaptiveWorkspaceView where Settings == EmptyView {
+    /// Keeps the call sites that do not pass a Settings column compiling.
+    public init(
+        state: AdaptiveWorkspaceState,
+        viewport: AdaptiveViewport,
+        accountInitials: String,
+        detailTitle: String,
+        needsYouCount: Int,
+        onAccountTap: @escaping () -> Void = {},
+        onNewThread: @escaping () -> Void = {},
+        sidebarList: @escaping (WorkspaceTab) -> SidebarList,
+        detail: @escaping (String) -> Detail,
+        inspector: @escaping () -> Inspector
+    ) {
+        self.init(
+            state: state,
+            viewport: viewport,
+            accountInitials: accountInitials,
+            detailTitle: detailTitle,
+            needsYouCount: needsYouCount,
+            onAccountTap: onAccountTap,
+            onNewThread: onNewThread,
+            sidebarList: sidebarList,
+            detail: detail,
+            inspector: inspector,
+            settings: { EmptyView() }
+        )
+    }
+
+    public init(
+        state: AdaptiveWorkspaceState,
+        sizeClass: AdaptiveHorizontalSizeClass,
+        horizontalSafeArea: CGFloat = 0,
+        accountInitials: String,
+        detailTitle: String,
+        needsYouCount: Int,
+        onAccountTap: @escaping () -> Void = {},
+        onNewThread: @escaping () -> Void = {},
+        sidebarList: @escaping (WorkspaceTab) -> SidebarList,
+        detail: @escaping (String) -> Detail,
+        inspector: @escaping () -> Inspector
+    ) {
+        self.init(
+            state: state,
+            sizeClass: sizeClass,
+            horizontalSafeArea: horizontalSafeArea,
+            accountInitials: accountInitials,
+            detailTitle: detailTitle,
+            needsYouCount: needsYouCount,
+            onAccountTap: onAccountTap,
+            onNewThread: onNewThread,
+            sidebarList: sidebarList,
+            detail: detail,
+            inspector: inspector,
+            settings: { EmptyView() }
+        )
+    }
+}
