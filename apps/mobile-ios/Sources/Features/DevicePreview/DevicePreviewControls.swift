@@ -137,7 +137,13 @@ struct DevicePreviewFloatingBarStyle: ViewModifier {
 
     private func frosted(_ content: Content) -> some View {
         content
-            .background(.ultraThinMaterial, in: Capsule())
+            // Frosted material with the same card tint as the glass, so the token ink stays readable over any
+            // device picture (and where a renderer skips the blur).
+            .background {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule().fill(palette.card.color.opacity(0.62)))
+            }
             .overlay(
                 Capsule()
                     .strokeBorder(
