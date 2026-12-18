@@ -333,21 +333,47 @@ public struct SettingsSuiteConnectorsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             if approval.isDraftToSend {
                                 VStack(alignment: .leading, spacing: 4) {
+                                    if let from = approval.draftFrom, !from.isEmpty {
+                                        Text("From: \(from)")
+                                            .font(SettingsSuiteMetrics.rowCaptionFont)
+                                            .foregroundStyle(palette.foreground.color)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                     if !approval.draftRecipients.isEmpty {
                                         Text("To: \(approval.draftRecipients.joined(separator: ", "))")
                                             .font(SettingsSuiteMetrics.rowCaptionFont)
                                             .foregroundStyle(palette.foreground.color)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    if !approval.draftCc.isEmpty {
+                                        Text("Cc: \(approval.draftCc.joined(separator: ", "))")
+                                            .font(SettingsSuiteMetrics.rowCaptionFont)
+                                            .foregroundStyle(palette.foreground.color)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    if !approval.draftBcc.isEmpty {
+                                        Text("Bcc: \(approval.draftBcc.joined(separator: ", "))")
+                                            .font(SettingsSuiteMetrics.rowCaptionFont)
+                                            .foregroundStyle(palette.foreground.color)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                     if let subject = approval.draftSubject, !subject.isEmpty {
                                         Text("Subject: \(subject)")
                                             .font(SettingsSuiteMetrics.rowCaptionFont)
                                             .foregroundStyle(palette.foreground.color)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    if !approval.draftAttachments.isEmpty {
+                                        Text("Attachments: \(approval.draftAttachments.joined(separator: ", "))")
+                                            .font(SettingsSuiteMetrics.rowCaptionFont)
+                                            .foregroundStyle(palette.foregroundMuted.color)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                     if let preview = approval.draftBodyPreview, !preview.isEmpty {
                                         Text(preview)
                                             .font(SettingsSuiteMetrics.rowCaptionFont)
                                             .foregroundStyle(palette.foregroundMuted.color)
-                                            .lineLimit(3)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                                 .padding(.vertical, 4)

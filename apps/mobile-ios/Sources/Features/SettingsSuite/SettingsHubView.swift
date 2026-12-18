@@ -588,6 +588,11 @@ public struct SettingsSuiteSubScreenContainer<Content: View>: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .task(id: viewModel.loadState == .idle) {
+            if case .idle = viewModel.loadState {
+                await viewModel.load()
+            }
+        }
         .confirmationDialog(
             viewModel.pendingConfirmation?.title ?? "",
             isPresented: Binding(
@@ -648,7 +653,7 @@ public struct SettingsHubView: View {
                 }
         }
         .tint(palette.foreground.color)
-        .task {
+        .task(id: viewModel.loadState == .idle) {
             if case .idle = viewModel.loadState {
                 await viewModel.load()
             }

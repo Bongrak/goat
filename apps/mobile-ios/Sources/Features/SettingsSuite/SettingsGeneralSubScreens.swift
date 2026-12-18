@@ -71,23 +71,29 @@ public struct SettingsSuiteAccountView: View {
                     .padding(.vertical, SettingsSuiteMetrics.rowVerticalPadding)
                 } else {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Signed out")
+                        Text(account.deletionPending ? "Account deletion pending" : "Signed out")
                             .font(SettingsSuiteMetrics.rowLabelMediumFont)
                             .foregroundStyle(palette.foreground.color)
-                        Text("Sign back in as \(account.email) to resume Pen relay sync and account management.")
-                            .font(SettingsSuiteMetrics.rowValueFont)
-                            .foregroundStyle(palette.foregroundMuted.color)
+                        Text(
+                            account.deletionPending
+                                ? "Finish pending deletion steps below before signing in again."
+                                : "Sign back in as \(account.email) to resume Pen relay sync and account management."
+                        )
+                        .font(SettingsSuiteMetrics.rowValueFont)
+                        .foregroundStyle(palette.foregroundMuted.color)
                     }
                     .padding(SettingsSuiteMetrics.rowHorizontalPadding)
 
-                    SettingsSuiteDivider(leadingInset: 16)
+                    if !account.deletionPending {
+                        SettingsSuiteDivider(leadingInset: 16)
 
-                    SettingsSuiteActionRow(
-                        symbolName: "person.badge.key",
-                        title: "Sign Back In",
-                        isDisabled: viewModel.isMutating
-                    ) {
-                        Task { await viewModel.signBackInAccount() }
+                        SettingsSuiteActionRow(
+                            symbolName: "person.badge.key",
+                            title: "Sign Back In",
+                            isDisabled: viewModel.isMutating
+                        ) {
+                            Task { await viewModel.signBackInAccount() }
+                        }
                     }
                 }
             }

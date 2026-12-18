@@ -9,13 +9,18 @@ public enum SettingsSuiteLoadState: Sendable, Equatable {
     case failed(String)
 }
 
-/// One-time synchronous authorization token minted exclusively when the user confirms
-/// the currently active `pendingConfirmation`, immune to SwiftUI same-turn dialog dismissal.
+/// One-time synchronous authorization token bound to a specific ViewModel instance and single-use nonce,
+/// minted exclusively when the user confirms the active `pendingConfirmation` (immune to same-turn
+/// SwiftUI dialog dismissal and mathematically non-replayable across calls or ViewModels).
 public struct AuthorizedSettingsSuiteConfirmation: Sendable, Equatable {
     public let confirmation: PendingSettingsSuiteConfirmation
+    internal let viewModelID: UUID
+    internal let nonce: UUID
 
-    internal init(confirmation: PendingSettingsSuiteConfirmation) {
+    internal init(confirmation: PendingSettingsSuiteConfirmation, viewModelID: UUID, nonce: UUID) {
         self.confirmation = confirmation
+        self.viewModelID = viewModelID
+        self.nonce = nonce
     }
 }
 
@@ -41,6 +46,8 @@ public final class SettingsSuiteViewModel {
     public private(set) var actionErrorMessage: String?
     public private(set) var statusBannerMessage: String?
 
+    private let instanceID = UUID()
+    private var pendingAuthorizedNonce: UUID?
     private var loadGeneration: UInt64 = 0
     private var mutationGeneration: UInt64 = 0
     private var activeMutationCount: Int = 0
@@ -237,9 +244,12 @@ public final class SettingsSuiteViewModel {
                 actionErrorMessage = "Missing approval hash. Refresh pending approvals before approving."
                 return
             }
-            if let existing = snapshot?.pendingToolApprovals.first(where: { $0.id == approvalID }),
-               !existing.canApprove {
-                actionErrorMessage = "Cannot approve an incomplete Draft-to-Send preview."
+            guard let existing = snapshot?.pendingToolApprovals.first(where: { $0.id == approvalID }) else {
+                actionErrorMessage = "Approval preview is not loaded. Refresh pending approvals before approving."
+                return
+            }
+            guard existing.canApprove, existing.approvalHash == trimmedHash else {
+                actionErrorMessage = "Cannot approve: draft preview is incomplete or approval hash changed."
                 return
             }
         }
@@ -333,6 +343,7 @@ public final class SettingsSuiteViewModel {
     // MARK: - Strict Destructive Confirmations
 
     public func requestConfirmation(_ confirmation: PendingSettingsSuiteConfirmation) {
+        pendingAuthorizedNonce = nil
         pendingConfirmation = confirmation
     }
 
@@ -341,14 +352,20 @@ public final class SettingsSuiteViewModel {
     }
 
     /// Synchronously validates and consumes `pendingConfirmation` on the UI tap turn before
-    /// SwiftUI's `.confirmationDialog` dismissal binding clears it, preventing same-turn drops
-    /// while remaining fail-closed against cancelled or unrequested confirmations.
+    /// SwiftUI's `.confirmationDialog` dismissal binding clears it, minting a single-use
+    /// ViewModel-bound token that cannot be replayed or transferred.
     public func authorizeConfirmation(
         _ confirmation: PendingSettingsSuiteConfirmation
     ) -> AuthorizedSettingsSuiteConfirmation? {
         guard pendingConfirmation == confirmation else { return nil }
         pendingConfirmation = nil
-        return AuthorizedSettingsSuiteConfirmation(confirmation: confirmation)
+        let nonce = UUID()
+        pendingAuthorizedNonce = nonce
+        return AuthorizedSettingsSuiteConfirmation(
+            confirmation: confirmation,
+            viewModelID: instanceID,
+            nonce: nonce
+        )
     }
 
     public func executeConfirmedAction(_ confirmation: PendingSettingsSuiteConfirmation) async {
@@ -357,6 +374,12 @@ public final class SettingsSuiteViewModel {
     }
 
     public func runAuthorizedConfirmation(_ authorized: AuthorizedSettingsSuiteConfirmation) async {
+        // Fail-closed: consume single-use nonce bound to this ViewModel instance.
+        guard authorized.viewModelID == instanceID,
+              pendingAuthorizedNonce == authorized.nonce else {
+            return
+        }
+        pendingAuthorizedNonce = nil
         switch authorized.confirmation {
         case .signOut:
             await performMutation(status: "Signed out of this device.") {

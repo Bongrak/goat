@@ -389,7 +389,39 @@ final class Wave10GSettingsSuiteTests: XCTestCase {
         await vm.runAuthorizedConfirmation(authorized)
         XCTAssertEqual(vm.snapshot?.meshDevices.first(where: { $0.id == "dev-ipad-pro" })?.isRevoked, true)
 
-        // 2. Empty-hash or preview-less Draft-to-Send approval is strictly rejected on Approve
+        // 1b. Nonce replay on the same VM (even after restoring the device) MUST be blocked
+        await vm.restoreMeshDevice(deviceID: "dev-ipad-pro")
+        XCTAssertEqual(vm.snapshot?.meshDevices.first(where: { $0.id == "dev-ipad-pro" })?.isRevoked, false)
+        await vm.runAuthorizedConfirmation(authorized)
+        XCTAssertEqual(vm.snapshot?.meshDevices.first(where: { $0.id == "dev-ipad-pro" })?.isRevoked, false)
+
+        // 1c. Token minted on vm MUST be rejected by another VM instance
+        let otherVM = SettingsSuiteViewModel(service: PreviewSettingsSuiteService())
+        await otherVM.load()
+        vm.requestConfirmation(confirmation)
+        let freshToken = try XCTUnwrap(vm.authorizeConfirmation(confirmation))
+        await otherVM.runAuthorizedConfirmation(freshToken)
+        XCTAssertEqual(otherVM.snapshot?.meshDevices.first(where: { $0.id == "dev-ipad-pro" })?.isRevoked, false)
+
+        // 2. Approving without a loaded preview MUST fail closed without hitting service
+        let unloadedVM = SettingsSuiteViewModel(service: PreviewSettingsSuiteService())
+        await unloadedVM.resolveToolApproval(
+            approvalID: "appr-draft-1",
+            approvalHash: "sha256:9c4d2e7a8b1f0e3d",
+            approved: true
+        )
+        XCTAssertEqual(unloadedVM.loadState, .idle)
+        XCTAssertNotNil(unloadedVM.actionErrorMessage)
+
+        // 3. Structured sample draft has From/To/Cc/Bcc/Subject/Body/Attachments
+        let sampleDraft = try XCTUnwrap(SettingsSuiteSnapshot.sample().pendingToolApprovals.first)
+        XCTAssertEqual(sampleDraft.draftFrom, "jun@goat.dev")
+        XCTAssertFalse(sampleDraft.draftCc.isEmpty)
+        XCTAssertFalse(sampleDraft.draftBcc.isEmpty)
+        XCTAssertFalse(sampleDraft.draftAttachments.isEmpty)
+        XCTAssertTrue(sampleDraft.canApprove)
+
+        // 4. Empty-hash or preview-less Draft-to-Send approval is strictly rejected on Approve
         var malformedSnapshot = SettingsSuiteSnapshot.sample()
         malformedSnapshot.pendingToolApprovals = [
             SettingsPendingToolApproval(

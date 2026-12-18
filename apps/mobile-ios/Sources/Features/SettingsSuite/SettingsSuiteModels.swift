@@ -883,9 +883,13 @@ public struct SettingsPendingToolApproval: Identifiable, Sendable, Equatable, Ha
     public let summary: String
     public let requestedByLabel: String
     public let isDraftToSend: Bool
+    public let draftFrom: String?
     public let draftRecipients: [String]
+    public let draftCc: [String]
+    public let draftBcc: [String]
     public let draftSubject: String?
     public let draftBodyPreview: String?
+    public let draftAttachments: [String]
 
     public init(
         id: String,
@@ -895,9 +899,13 @@ public struct SettingsPendingToolApproval: Identifiable, Sendable, Equatable, Ha
         summary: String,
         requestedByLabel: String,
         isDraftToSend: Bool = false,
+        draftFrom: String? = nil,
         draftRecipients: [String] = [],
+        draftCc: [String] = [],
+        draftBcc: [String] = [],
         draftSubject: String? = nil,
-        draftBodyPreview: String? = nil
+        draftBodyPreview: String? = nil,
+        draftAttachments: [String] = []
     ) {
         self.id = id
         self.approvalHash = approvalHash
@@ -906,9 +914,13 @@ public struct SettingsPendingToolApproval: Identifiable, Sendable, Equatable, Ha
         self.summary = summary
         self.requestedByLabel = requestedByLabel
         self.isDraftToSend = isDraftToSend
+        self.draftFrom = draftFrom
         self.draftRecipients = draftRecipients
+        self.draftCc = draftCc
+        self.draftBcc = draftBcc
         self.draftSubject = draftSubject
         self.draftBodyPreview = draftBodyPreview
+        self.draftAttachments = draftAttachments
     }
 
     public var hasValidApprovalHash: Bool {
@@ -917,10 +929,11 @@ public struct SettingsPendingToolApproval: Identifiable, Sendable, Equatable, Ha
 
     public var hasCompleteDraftPreview: Bool {
         guard isDraftToSend else { return true }
+        let hasFrom = !(draftFrom?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasRecipients = draftRecipients.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         let hasSubject = !(draftSubject?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         let hasBody = !(draftBodyPreview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        return hasRecipients && hasSubject && hasBody
+        return hasFrom && hasRecipients && hasSubject && hasBody
     }
 
     /// Approve is fail-closed unless an immutable non-empty hash (and full draft preview for Draft-to-Send) is present.
@@ -1283,10 +1296,7 @@ public struct SettingsSuiteSnapshot: Sendable, Equatable {
         autoPullOnNewThread: Bool = true,
         includeAgentCoAuthors: Bool = false,
         responseStreamingMode: SettingsResponseStreamingMode = .live,
-        remoteLiveAccess: SettingsRemoteLiveAccessState = .supported(
-            hostName: "MacBook Pro (Hub)",
-            modes: SettingsRemoteLiveAccessModes(devices: .view, desktop: .off, browser: .off)
-        ),
+        remoteLiveAccess: SettingsRemoteLiveAccessState = .unavailable(hostName: "Paired host"),
         environmentCaches: [SettingsEnvironmentCacheItem],
         preservedCredentialsCount: Int = 3,
         lastCacheClearedLabel: String? = nil,
@@ -1509,9 +1519,13 @@ public struct SettingsSuiteSnapshot: Sendable, Equatable {
                     summary: "Send weekly release note draft (enforced even at Full Access).",
                     requestedByLabel: "GOAT Bot · Release Coordinator",
                     isDraftToSend: true,
+                    draftFrom: "jun@goat.dev",
                     draftRecipients: ["team@goat.dev", "releases@goat.dev"],
+                    draftCc: ["ops@goat.dev"],
+                    draftBcc: ["archive@goat.dev"],
                     draftSubject: "GOAT 2 Weekly Release Notes (2026-12-19)",
-                    draftBodyPreview: "Highlights: Native iOS Settings Suite, Recessed Precision parity, and Pen relay stability improvements."
+                    draftBodyPreview: "Highlights: Native iOS Settings Suite, Recessed Precision parity, and Pen relay stability improvements.",
+                    draftAttachments: ["release-notes-2026-12-19.pdf"]
                 ),
             ],
             scheduledTasks: [
@@ -1592,6 +1606,10 @@ public struct SettingsSuiteSnapshot: Sendable, Equatable {
                     lastSeenLabel: "3d ago"
                 ),
             ],
+            remoteLiveAccess: .supported(
+                hostName: "MacBook Pro (Hub)",
+                modes: SettingsRemoteLiveAccessModes(devices: .view, desktop: .off, browser: .off)
+            ),
             environmentCaches: [
                 SettingsEnvironmentCacheItem(
                     id: "env-mbp-hub",
