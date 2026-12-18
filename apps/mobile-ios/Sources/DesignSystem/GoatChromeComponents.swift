@@ -8,6 +8,21 @@ public enum GoatChromeMetrics: Sendable {
     public static let minimumTouchTarget: CGFloat = GoatTokens.Layout.minTouchTarget
     /// Trailing fade mask width for `GoatHorizontalChipStrip` preventing hard right-edge letter clipping.
     public static let chipStripTrailingFadeWidth: CGFloat = 16
+    /// Minimum scale factor for 13pt pill text keeping rendered glyphs strictly `>= 12pt` (`13 * 0.93 = 12.09pt`).
+    public static let pillMinimumScaleFactor: CGFloat = 0.93
+}
+
+/// Plain, borderless button style that strips default SwiftUI chrome without applying `PlainButtonStyle`'s
+/// automatic disabled opacity fade (which otherwise reduces WCAG-verified disabled inks below `3.0:1`).
+public struct GoatPlainChromeButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled && configuration.isPressed ? 0.86 : 1.0)
+    }
 }
 
 /// Resolved flat opaque colors for a chrome control state, enabling exact WCAG 2.2 contrast verification.
@@ -196,7 +211,7 @@ public struct GoatPrimaryButton: View {
                 Text(title)
                     .font(GoatTokens.Typography.pill)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.92)
+                    .minimumScaleFactor(GoatChromeMetrics.pillMinimumScaleFactor)
                     .allowsTightening(true)
             }
             .foregroundStyle(style.foreground.color)
@@ -219,7 +234,7 @@ public struct GoatPrimaryButton: View {
             )
             .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GoatPlainChromeButtonStyle())
         .disabled(isDisabled)
     }
 }
@@ -270,7 +285,7 @@ public struct GoatSecondaryButton: View {
                 Text(title)
                     .font(GoatTokens.Typography.pill)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.92)
+                    .minimumScaleFactor(GoatChromeMetrics.pillMinimumScaleFactor)
                     .allowsTightening(true)
             }
             .foregroundStyle(style.foreground.color)
@@ -293,7 +308,7 @@ public struct GoatSecondaryButton: View {
             )
             .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GoatPlainChromeButtonStyle())
         .disabled(isDisabled)
     }
 }
@@ -353,16 +368,18 @@ public struct GoatIconButton: View {
                 )
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GoatPlainChromeButtonStyle())
         .disabled(isDisabled)
         .accessibilityLabel(accessibilityLabel)
     }
 }
 
-/// Neutral search field with plain inner input, WCAG AA placeholder contrast, clear button, and `44pt` touch height.
+/// Neutral search field with plain inner input, WCAG AA placeholder contrast, full-area focus forwarding,
+/// clear button, and `44pt` touch height.
 public struct GoatSearchField: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.isEnabled) private var environmentIsEnabled
+    @FocusState private var isFieldFocused: Bool
     public let placeholder: String
     @Binding public var text: String
 
@@ -392,16 +409,19 @@ public struct GoatSearchField: View {
             .textFieldStyle(.plain)
             .background(Color.clear)
             .tint(palette.focus.color)
+            .focused($isFieldFocused)
+            .frame(maxWidth: .infinity, minHeight: GoatChromeMetrics.minimumTouchTarget, alignment: .leading)
             if showsClearButton {
                 Button {
                     text = ""
+                    isFieldFocused = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 15))
                         .foregroundStyle(style.icon.color)
                         .goatMinTouchTarget()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GoatPlainChromeButtonStyle())
                 .accessibilityLabel("Clear search")
             }
         }
@@ -417,10 +437,44 @@ public struct GoatSearchField: View {
                 .strokeBorder(style.border.color, lineWidth: GoatTokens.Layout.borderWidth)
         )
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onTapGesture {
+            if environmentIsEnabled {
+                isFieldFocused = true
+            }
+        }
     }
 }
 
-/// Horizontally scrolling chip strip with a subtle 16pt trailing fade mask so edge chips never hard-clip text.
+/// LTR- and RTL-aware trailing alpha fade mask keeping content fully opaque until the final `width` points.
+public struct GoatTrailingFadeMask: View {
+    @Environment(\.layoutDirection) private var layoutDirection
+    public let width: CGFloat
+
+    public init(width: CGFloat = GoatChromeMetrics.chipStripTrailingFadeWidth) {
+        self.width = max(0, width)
+    }
+
+    public var body: some View {
+        HStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.black)
+            if width > 0 {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .clear, location: 1.0),
+                    ],
+                    startPoint: layoutDirection == .rightToLeft ? .trailing : .leading,
+                    endPoint: layoutDirection == .rightToLeft ? .leading : .trailing
+                )
+                .frame(width: width)
+            }
+        }
+    }
+}
+
+/// Horizontally scrolling chip strip with a subtle 16pt trailing fade mask (LTR & RTL aware)
+/// so edge chips never hard-clip text.
 public struct GoatHorizontalChipStrip<Content: View>: View {
     public let spacing: CGFloat
     public let horizontalPadding: CGFloat
@@ -448,21 +502,7 @@ public struct GoatHorizontalChipStrip<Content: View>: View {
             .padding(.trailing, max(horizontalPadding, trailingFadeWidth))
         }
         .mask {
-            HStack(spacing: 0) {
-                Rectangle()
-                    .fill(Color.black)
-                if trailingFadeWidth > 0 {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0.0),
-                            .init(color: .clear, location: 1.0),
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: trailingFadeWidth)
-                }
-            }
+            GoatTrailingFadeMask(width: trailingFadeWidth)
         }
     }
 }
@@ -527,7 +567,7 @@ public struct GoatFilterChip: View {
             )
             .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GoatPlainChromeButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -552,14 +592,12 @@ public struct GoatRouteBadge: View {
                 .font(GoatTokens.Typography.badge)
                 .foregroundStyle(palette.foreground.color)
                 .lineLimit(1)
-                .minimumScaleFactor(0.92)
             if let latencyMillis {
                 Text("\(latencyMillis)ms")
                     .font(GoatTokens.Typography.badge)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
                     .lineLimit(1)
-                    .minimumScaleFactor(0.92)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
