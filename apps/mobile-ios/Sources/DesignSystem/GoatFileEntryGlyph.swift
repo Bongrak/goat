@@ -107,29 +107,37 @@ public enum GoatFileEntryKind: String, CaseIterable, Sendable, Equatable, Hashab
     }
 
     /// Resolves a file or directory path using the web/Pierre canon (`apps/web/src/pierre-icons.ts`).
-    /// Directories return `.directory`; documents (`pdf`, `docx`, `csv`, `pptx`, `epub`),
-    /// `heic`/`heif`, and extended languages (`cs`, `dart`, `ex`, `hs`, `java`, `kt`, `lua`, `php`, `ps1`, `r`, `scala`, `toml`, `xml`, `diff`)
-    /// resolve to their dedicated `GOAT_FILE_ICON_SPRITE` symbols.
+    /// Precedence matches `@pierre/trees` `createFileTreeIconResolver(GOAT_PIERRE_ICONS)` exactly:
+    /// 1. `GOAT_PIERRE_ICONS.byFileName`
+    /// 2. `GOAT_PIERRE_ICONS.byFileExtension` (so e.g. `.prettierrc.toml` and `bunfig.toml` resolve to `.toml`)
+    /// 3. `@pierre/trees` built-in filenames (`BUILT_IN_FILE_NAME_TOKENS`)
+    /// 4. `@pierre/trees` built-in extensions (`COMPLETE_EXTENSION_OVERRIDES` + `BUILT_IN_FILE_EXTENSION_TOKENS`)
     public static func resolvePierre(path: String, kind: EntryKind = .file) -> GoatFileEntryKind {
         if kind == .directory { return .directory }
         let basename = Self.normalizedBasename(path)
         guard !basename.isEmpty else { return .default }
-        if let exact = Self.pierreByName[basename] { return exact }
-        if let exact = Self.markdownByName[basename] { return exact }
-        if basename.hasPrefix("tsconfig."), basename.hasSuffix(".json") { return .typescript }
+        if let exact = Self.pierreOverrideByName[basename] { return exact }
         let segments = basename.split(separator: ".", omittingEmptySubsequences: false)
-        if segments.count > 1 {
-            for index in 1..<segments.count {
-                let ext = segments[index...].joined(separator: ".")
-                if let matched = Self.pierreByExtension[ext] { return matched }
-                if let matched = Self.markdownByExtension[ext] { return matched }
+        let extensionCandidates: [String] = segments.count > 1
+            ? (1..<segments.count).map { segments[$0...].joined(separator: ".") }
+            : []
+        for ext in extensionCandidates {
+            if let matched = Self.pierreOverrideByExtension[ext] { return matched }
+        }
+        if let builtInName = Self.pierreBuiltInExtraByName[basename] ?? Self.markdownByName[basename] {
+            return builtInName
+        }
+        for ext in extensionCandidates {
+            if let matched = Self.pierreBuiltInExtraByExtension[ext] ?? Self.markdownByExtension[ext] {
+                return matched
             }
         }
         return .default
     }
 
     /// Resolves a file path using the mobile markdown-link canon (`apps/mobile/src/lib/markdownLinks.ts`).
-    /// Preserves mobile-specific mappings (`csv`/`tsv` -> `.table`, `pdf`/`heic` -> `.default`, video -> `.video`).
+    /// Preserves mobile-specific mappings (`csv`/`tsv` -> `.table`, `pdf`/`heic` -> `.default`, video -> `.video`,
+    /// `tsconfig.*.json` -> `.typescript`, `.prettierrc.toml` -> `.prettier`, `bunfig.toml` -> `.bun`).
     public static func resolveMarkdown(path: String) -> GoatFileEntryKind {
         let basename = Self.normalizedBasename(path)
         guard !basename.isEmpty else { return .default }
@@ -159,22 +167,17 @@ public enum GoatFileEntryKind: String, CaseIterable, Sendable, Equatable, Hashab
 
     private static let videoExtensions: Set<String> = ["avi", "m4v", "mkv", "mov", "mp4", "ogv", "webm"]
 
-    private static let pierreByName: [String: GoatFileEntryKind] = [
+    /// `GOAT_PIERRE_ICONS.byFileName` (`apps/web/src/pierre-icons.ts`).
+    private static let pierreOverrideByName: [String: GoatFileEntryKind] = [
         "package.json": .npm,
         "tsconfig.json": .typescript,
         "agents.md": .agents,
         "pnpm-lock.yaml": .pnpm,
         "pnpm-workspace.yaml": .pnpm,
-        "bootstrap.bundle.js": .bootstrap,
-        "bootstrap.bundle.min.js": .bootstrap,
-        "bootstrap.css": .bootstrap,
-        "bootstrap.js": .bootstrap,
-        "bootstrap.min.css": .bootstrap,
-        "bootstrap.min.js": .bootstrap,
     ]
 
-    private static let pierreByExtension: [String: GoatFileEntryKind] = [
-        // GOAT_PIERRE_ICONS overrides (apps/web/src/pierre-icons.ts)
+    /// `GOAT_PIERRE_ICONS.byFileExtension` (`apps/web/src/pierre-icons.ts`), evaluated BEFORE built-in filenames.
+    private static let pierreOverrideByExtension: [String: GoatFileEntryKind] = [
         "avi": .video,
         "m4v": .video,
         "mkv": .video,
@@ -219,7 +222,20 @@ public enum GoatFileEntryKind: String, CaseIterable, Sendable, Equatable, Hashab
         "scala": .scala,
         "toml": .toml,
         "xml": .xml,
-        // Remaining @pierre/trees@1.0.0-beta.6 BUILT_IN_FILE_EXTENSION_TOKENS not in markdownLinks.ts
+    ]
+
+    /// `@pierre/trees@1.0.0-beta.6` `BUILT_IN_FILE_NAME_TOKENS` absent from `markdownLinks.ts`.
+    private static let pierreBuiltInExtraByName: [String: GoatFileEntryKind] = [
+        "bootstrap.bundle.js": .bootstrap,
+        "bootstrap.bundle.min.js": .bootstrap,
+        "bootstrap.css": .bootstrap,
+        "bootstrap.js": .bootstrap,
+        "bootstrap.min.css": .bootstrap,
+        "bootstrap.min.js": .bootstrap,
+    ]
+
+    /// `@pierre/trees@1.0.0-beta.6` `BUILT_IN_FILE_EXTENSION_TOKENS` absent from `markdownLinks.ts`.
+    private static let pierreBuiltInExtraByExtension: [String: GoatFileEntryKind] = [
         "cfg": .text,
         "conf": .text,
         "csh": .bash,
