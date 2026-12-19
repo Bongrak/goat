@@ -161,6 +161,59 @@ public final class ComposerDraftStore: @unchecked Sendable {
         postErrorChange()
     }
 
+    /// Writes a durable UTF-8 file attachment and appends it to `key`'s draft without disturbing existing text.
+    func appendDurableTextAttachment(
+        id: String,
+        fileName: String,
+        mimeType: String,
+        data: Data,
+        for key: String,
+        now: Date
+    ) throws -> ComposerAttachmentItem {
+        let (item, shouldSchedule) = try lock.withLock { () -> (ComposerAttachmentItem, Bool) in
+            let existing = drafts[key]
+            let existingAttachments = existing?.attachments ?? []
+            guard existingAttachments.count < ComposerAttachmentMenuModel.maxAttachments else {
+                throw ComposerTerminalOutputError.attachmentLimitReached(max: ComposerAttachmentMenuModel.maxAttachments)
+            }
+            let directory = keyDirectory(key).appendingPathComponent(safeComponent(id), isDirectory: true)
+            let target = directory.appendingPathComponent(fileName)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try data.write(to: target, options: .atomic)
+            } catch {
+                throw ComposerTerminalOutputError.writeFailed(error.localizedDescription)
+            }
+            let item = ComposerAttachmentItem(
+                id: id,
+                fileName: fileName,
+                mimeType: mimeType,
+                sizeLabel: StorageCacheBreakdown.formatBytes(Int64(data.count)),
+                localURI: target.absoluteString
+            )
+            var updated = existingAttachments
+            updated.append(ComposerDraftRecord.Attachment(item, localURI: target.absoluteString))
+            drafts[key] = ComposerDraftRecord(
+                text: existing?.text ?? "",
+                attachments: updated,
+                updatedAt: now
+            )
+            let schedule: Bool
+            if !writeScheduled {
+                writeScheduled = true
+                schedule = true
+            } else {
+                schedule = false
+            }
+            return (item, schedule)
+        }
+        if shouldSchedule {
+            scheduler(Self.debounceSeconds) { [weak self] in self?.flush() }
+        }
+        postDraftChange(for: key)
+        return item
+    }
+
     private var attachmentsRoot: URL {
         fileURL.deletingLastPathComponent().appendingPathComponent("attachments", isDirectory: true)
     }
