@@ -87,4 +87,42 @@ final class S8P11FleetSwitchTests: XCTestCase {
         XCTAssertEqual(titledOutcome, .chooseProject)
         XCTAssertEqual(titled.store.record(titledDraft)?.projectId, "proj-goat")
     }
+
+    /// Review round 2 (P1): a fleet machine's projects load when it is picked (RN \`fleet.open\`); the snapshot may hold
+    /// none of them. The match and Choose project use the projects the machine sent.
+    func testTheFleetMachineIsOpenedBeforeMatchingAndItsProjectsReachChooseProject() async {
+        let (flow, client, draftId) = await makeFlow(fleetProjects: [])
+        client.fleetOpenHandler = { environmentId in
+            XCTAssertEqual(environmentId, "cc-linux-01")
+            return [
+                NewTaskProjectOption(id: "p-x", environmentId: "cc-linux-01", title: "goat", workspaceRoot: "/srv/goat-x", repositoryIdentity: "goat-si/goat"),
+                NewTaskProjectOption(id: "p-y", environmentId: "cc-linux-01", title: "goat", workspaceRoot: "/srv/goat-y", repositoryIdentity: "goat-si/goat"),
+            ]
+        }
+        let outcome = await flow.selectEnvironmentOutcome(environmentId: "cc-linux-01", draftId: draftId)
+        XCTAssertEqual(outcome, .chooseProject)
+        let state = NewTaskProjectPickerModel.buildState(
+            context: flow.context, isLoadingContext: false, contextLoadError: nil,
+            activeEnvironmentId: flow.activeRecord?.environmentId, defaultMachine: false, searchText: "",
+            hasAddProjectHandler: false, machineScope: flow.takeProjectPickerMachine()
+        )
+        XCTAssertEqual(Set(state.allRows.flatMap { $0.projects.map(\.id) }), ["p-x", "p-y"], "the opened projects are offered")
+
+        // One copy among the opened projects takes the draft.
+        let (single, singleClient, singleDraft) = await makeFlow(fleetProjects: [])
+        singleClient.fleetOpenHandler = { _ in
+            [NewTaskProjectOption(id: "p-one", environmentId: "cc-linux-01", title: "goat", workspaceRoot: "/srv/goat", repositoryIdentity: "goat-si/goat")]
+        }
+        let switched = await single.selectEnvironmentOutcome(environmentId: "cc-linux-01", draftId: singleDraft)
+        XCTAssertEqual(switched, .switched)
+        XCTAssertEqual(single.store.record(singleDraft)?.projectId, "p-one")
+
+        // A machine that cannot be opened leaves the draft where it was and says so.
+        let (failing, failingClient, failingDraft) = await makeFlow(fleetProjects: [])
+        failingClient.fleetOpenHandler = { _ in throw GoatCoreError.environmentOffline(environmentID: "cc-linux-01") }
+        let failed = await failing.selectEnvironmentOutcome(environmentId: "cc-linux-01", draftId: failingDraft)
+        XCTAssertEqual(failed, .failed)
+        XCTAssertEqual(failing.store.record(failingDraft)?.environmentId, "mac-studio")
+        XCTAssertNotNil(failing.alert)
+    }
 }

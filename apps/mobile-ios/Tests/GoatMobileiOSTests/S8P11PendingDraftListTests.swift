@@ -108,6 +108,16 @@ final class S8P11PendingDraftListTests: XCTestCase {
         XCTAssertEqual(draft.draftId, "draft-c")
         XCTAssertTrue(draft.isSending)
         XCTAssertFalse(draft.canDiscard)
+        // Review round 2 (P1): nothing retries an enqueue that never reached the outbox, so the row promises no delivery.
+        XCTAssertEqual(draft.statusLabel, "Not sent")
+        let spoken = ThreadPendingDraftRow.accessibilityLabel(draft: draft, projectTitle: "goat", machineLabel: nil)
+        XCTAssertEqual(spoken, "Ship the hotfix, not sent, goat")
+        let source = try String(
+            contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("Sources/Features/Threads/ThreadPendingDraftRow.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(source.contains("Sends on reconnect"), "the row shows the model's label, never a delivery promise")
         list.discard(draft)
         XCTAssertNotNil(list.drafts.first, "Discard does nothing while the send is unresolved")
     }
