@@ -30,4 +30,31 @@ final class GoatBotKeyboardFitTests: XCTestCase {
         throw XCTSkip("Measures with NSHostingController")
         #endif
     }
+
+    /// Device check at 0045d8d4a2: with the keyboard up, typing @ opens the 220 pt mention menu inside the composer;
+    /// the screen must still fit, after the layout has settled without the menu first.
+    func testTheChatFitsWithTheMentionMenuOpen() async throws {
+        #if canImport(AppKit)
+        let viewModel = await GoatBotFullTestHarness.loaded(ScriptedGoatBotService())
+        viewModel.triggerSources = GoatBotTriggerSources(
+            machines: [GoatBotTriggerMachine(id: "m1", label: "mac-studio"), GoatBotTriggerMachine(id: "m2", label: "macbookpro2")],
+            threads: (1...6).map { GoatBotTriggerThread(id: "t\($0)", title: "Thread \($0)", machine: nil) }
+        )
+        let host = NSHostingController(rootView: GoatBotChatView(viewModel: viewModel).environment(\.goatPalette, .light))
+        host.view.frame = NSRect(x: 0, y: 0, width: 390, height: 440)
+        func settle() {
+            for _ in 0..<4 {
+                host.view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+        settle()
+        viewModel.composerText = "@"
+        XCTAssertFalse(viewModel.composerSuggestions.isEmpty)
+        settle()
+        XCTAssertLessThanOrEqual(host.sizeThatFits(in: CGSize(width: 390, height: 440)).height, 440)
+        #else
+        throw XCTSkip("Measures with NSHostingController")
+        #endif
+    }
 }
