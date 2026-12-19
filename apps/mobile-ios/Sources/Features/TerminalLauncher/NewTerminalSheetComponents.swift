@@ -419,6 +419,7 @@ public struct NewTerminalFooterBar: View {
     public let openButtonTitle: String
     public let isCreating: Bool
     public let isDisabled: Bool
+    public let columnMaxWidth: CGFloat?
     public let onOpen: () -> Void
 
     public init(
@@ -427,6 +428,7 @@ public struct NewTerminalFooterBar: View {
         openButtonTitle: String,
         isCreating: Bool,
         isDisabled: Bool,
+        columnMaxWidth: CGFloat? = nil,
         onOpen: @escaping () -> Void
     ) {
         self.message = message
@@ -434,6 +436,7 @@ public struct NewTerminalFooterBar: View {
         self.openButtonTitle = openButtonTitle
         self.isCreating = isCreating
         self.isDisabled = isDisabled
+        self.columnMaxWidth = columnMaxWidth
         self.onOpen = onOpen
     }
 
@@ -501,6 +504,8 @@ public struct NewTerminalFooterBar: View {
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 12)
+            .frame(maxWidth: columnMaxWidth ?? .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .background(palette.sheet.color)
     }
