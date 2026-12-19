@@ -43,5 +43,8 @@ struct SettingsChannelConnectionRow: View {
             if let feedback = model.feedback(platform: platform, connectionID: connection.id) { Text(feedback) }
             SettingsChannelBindings(model: model, connection: connection)
         }
+        // The card is one List row with many actions. A default-styled button makes the whole row its hit
+        // area, so one tap would run every action in the card (pass-10 P10T2-06).
+        .buttonStyle(.borderless)
     }
 }
