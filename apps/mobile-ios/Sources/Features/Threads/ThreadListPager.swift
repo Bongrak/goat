@@ -38,10 +38,10 @@ public final class ThreadListPager {
 
     public init() {}
 
-    /// Host rows still unread for the scope, for the "Show more ({count})" label (RN adds 1 when only
-    /// `hasMore` is known).
+    /// Host rows still unread for the scope, for the "Show more ({count})" label: RN counts an unfinished host page
+    /// as one row (`usePagedThreadList.ts:222-226,244-245`).
     public var unloadedCount: Int {
-        hasMore ? max(1, totalCount - hostCount) : 0
+        hasMore ? 1 : 0
     }
 
     /// RN asks for `max(50, limit + 50)` rows plus the Show more budget (`useThreadListV2.ts:160-168`).
@@ -73,9 +73,14 @@ public final class ThreadListPager {
         failed = false
         let limit = requestLimit(pageLimit: pageLimit)
         do {
-            let page = try await fetchPage(scope: scope, limit: limit, fetch: fetch)
+            let page = try await fetchPage(scope: scope, runStates: nil, limit: limit, fetch: fetch)
             let active = scope.query.isEmpty ? try await fetchActive(scope: scope, fetch: fetch) : []
             guard current == generation else { return }
+            // RN drops a cancelled response (`useRustShellQueries.ts:411-413`); the last page stays.
+            guard !Task.isCancelled else {
+                isPending = false
+                return
+            }
             var seen = Set(page.items.map(\.id))
             threads = page.items + active.filter { seen.insert($0.id).inserted }
             hostCount = page.items.count
@@ -84,6 +89,10 @@ public final class ThreadListPager {
             isPending = false
         } catch {
             guard current == generation else { return }
+            guard !Task.isCancelled else {
+                isPending = false
+                return
+            }
             threads = []
             hostCount = 0
             hasMore = false
@@ -93,22 +102,23 @@ public final class ThreadListPager {
         }
     }
 
-    /// RN keeps older active work on the first browse page: the needs-you and running indexes, scoped to the
-    /// machine, never while searching (`rustShellQueries.ts:710-757`). Native has no needs-you index, so the host's
-    /// `.needsApproval` run state stands in for it (missing host call: card `needsYou` filter).
+    /// RN keeps older active work on the first browse page: the needs-you and running indexes, each walked up to 512
+    /// rows, scoped to the machine, never while searching (`rustShellQueries.ts:599-611,710-757`). Native has no
+    /// needs-you index, so the host's `.needsApproval` run state stands in for it (missing host call: card `needsYou`
+    /// filter).
     private func fetchActive(scope: Scope, fetch: Fetch) async throws -> [ThreadSummary] {
         var rows: [ThreadSummary] = []
         for state in [ThreadRunState.needsApproval, .running] {
-            let page = try await fetch(ThreadSearchQuery(
-                query: "", machineID: scope.machineID, runState: nil, runStates: [state],
-                ownedAgentsOnly: false, includeArchived: false, cursor: nil, limit: Self.activeLimit))
-            rows += page.items.prefix(Self.activeLimit)
+            rows += try await fetchPage(scope: Scope(machineID: scope.machineID, query: ""), runStates: [state],
+                                        limit: Self.activeLimit, fetch: fetch).items
         }
         return rows
     }
 
     /// Follows the host cursor until `limit` rows (RN `queryPagedCardsFromRust` walks 256-row native pages).
-    private func fetchPage(scope: Scope, limit: Int, fetch: Fetch) async throws -> ThreadPageResult {
+    private func fetchPage(
+        scope: Scope, runStates: Set<ThreadRunState>?, limit: Int, fetch: Fetch
+    ) async throws -> ThreadPageResult {
         var items: [ThreadSummary] = []
         var seen = Set<String>()
         var cursor: String?
@@ -116,7 +126,7 @@ public final class ThreadListPager {
         var total = 0
         repeat {
             let page = try await fetch(ThreadSearchQuery(
-                query: scope.query, machineID: scope.machineID, runState: nil, runStates: nil,
+                query: scope.query, machineID: scope.machineID, runState: nil, runStates: runStates,
                 ownedAgentsOnly: false, includeArchived: false, cursor: cursor, limit: limit - items.count))
             let before = items.count
             for item in page.items where items.count < limit && seen.insert(item.id).inserted {

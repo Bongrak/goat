@@ -67,15 +67,19 @@ final class ThreadsPagingReviewTests: XCTestCase {
     }
 
     /// RN resets the window when the machine or project changes (`usePagedThreadList.ts:79-83`).
-    func testAMachineOrProjectChangeResetsTheWindow() {
+    func testAMachineOrProjectChangeResetsTheWindow() async {
+        let host = ThreadsHostDouble { _ in ThreadPageResult(items: [], nextCursor: nil, hasMore: false, totalCount: 0) }
         let vm = F.viewModel()
+        await vm.loadPage(fetch: host.fetch)
         vm.showMore()
         XCTAssertEqual(vm.pageLimit, 30)
         vm.selectMachine("mbp")
         XCTAssertEqual(vm.pageLimit, 10)
+        await vm.loadPage(fetch: host.fetch)
         vm.showMore()
         vm.selectProject("goat")
         XCTAssertEqual(vm.pageLimit, 10)
+        await vm.loadPage(fetch: host.fetch)
         vm.showMore()
         vm.selectProject("goat")
         XCTAssertEqual(vm.pageLimit, 30, "choosing the same project keeps the window")

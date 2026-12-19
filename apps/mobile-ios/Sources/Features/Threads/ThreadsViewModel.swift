@@ -62,6 +62,9 @@ public final class ThreadsViewModel {
     public let pager = ThreadListPager()
     /// Bumped to ask the host again for the same page (Load failed · Retry, pull to refresh).
     public internal(set) var reloadToken: UInt64 = 0
+    /// Bumped when the workspace's threads change, so the page follows the host (RN `storeRevision`).
+    public internal(set) var hostRevision: UInt64 = 0
+    @ObservationIgnored var workspaceThreads: [ThreadSummary]?
     public private(set) var terminalSessions: [TerminalSessionItem] = []
     public private(set) var terminalsLoaded = false
 
@@ -106,16 +109,19 @@ public final class ThreadsViewModel {
     }
 
     public func selectProject(_ project: String?) {
+        // RN resets the window when the project or machine changes (`usePagedThreadList.ts:79-83`).
+        if project != preferences.projectKey { pageLimit = ThreadListPartition.previewCount }
         preferences.projectKey = project
     }
 
     public func selectMachine(_ machineID: String?) {
+        if machineID != preferences.environmentId { pageLimit = ThreadListPartition.previewCount }
         preferences.environmentId = machineID
     }
 
     public func resetFilters() {
-        preferences.environmentId = nil
-        if !showsTerminals { preferences.projectKey = nil }
+        selectMachine(nil)
+        if !showsTerminals { selectProject(nil) }
     }
 
     public func toggleTerminals() {

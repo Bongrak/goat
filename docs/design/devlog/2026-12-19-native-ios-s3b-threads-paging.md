@@ -49,3 +49,15 @@ Audit source: iOS parity pass 7, rows R7-07, R7-08, R7-09 and P7T2b-05, plus "pa
 - Headless `UIHostingController` renders on the shared iPhone simulator, Light and Dark, including search with
   Show more and Load failed · Retry.
 - NOT RUN: interactive simulator capture (swipe, long-press) through Phone Use (`device_access_disabled`).
+
+## Review round 1 (codex gpt-6.1-terra xhigh, head 78a565c3d5): FAIL, fixed
+
+- P1 "no production host": disproved for this slice. `UnconfiguredGoatCoreClient` throws for every call, the
+  workspace snapshot included (`Protocols/GoatCoreClientProtocol.swift`), so the packaged app shows no workspace
+  until the FFI client is linked; the tab fails closed like every other feature.
+- P1 the page did not follow workspace changes: `noteWorkspace` bumps `hostRevision` in the request key when the
+  workspace's threads change (RN `storeRevision`, `useRustShellQueries.ts:360-363`).
+- P2 fixed: the active union walks the cursor; a new scope shows no rows and reads Loading before its load starts;
+  a cancelled response is dropped; a machine or project change resets the window; an unfinished host page counts
+  as one row in Show more (the R7-07 and R7-08 count expectations written on this branch were wrong and changed
+  from 70 and 20 to 51 and 1).

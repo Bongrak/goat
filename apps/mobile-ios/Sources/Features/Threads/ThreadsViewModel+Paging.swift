@@ -11,8 +11,23 @@ extension ThreadsViewModel {
 
     /// Changes whenever the list must ask the host again.
     public var pageRequestKey: String {
-        "\(pagerScope.machineID ?? "*")|\(pagerScope.query)|\(pageLimit)|\(pager.extra)|\(reloadToken)"
+        "\(pagerScope.machineID ?? "*")|\(pagerScope.query)|\(pageLimit)|\(pager.extra)|\(reloadToken)|\(hostRevision)"
     }
+
+    /// The workspace's threads changed: ask the host again, keeping the page on screen (RN `storeRevision` in the
+    /// request key, `useRustShellQueries.ts:360-363`).
+    public func noteWorkspace(_ snapshot: WorkspaceSnapshot?) {
+        let threads = snapshot?.threads
+        guard threads != workspaceThreads else { return }
+        workspaceThreads = threads
+        hostRevision &+= 1
+    }
+
+    /// The page on hand belongs to another machine or query; RN shows an empty, pending page until the new one
+    /// arrives (`useRustShellQueries.ts:443-450`).
+    private var pageIsStale: Bool { pager.scope != pagerScope }
+
+    private var pageLoading: Bool { pager.isPending || pageIsStale }
 
     public func loadPage(fetch: ThreadListPager.Fetch) async {
         await pager.load(scope: pagerScope, pageLimit: pageLimit, fetch: fetch)
@@ -22,7 +37,7 @@ extension ThreadsViewModel {
     /// thread and queued sends the page missed (RN exemptions, `threadListV2.ts:530-553`). Exemptions keep RN's
     /// `inScope`: never archived and on the chosen machine; the partition applies the project rule.
     public func listedThreads(snapshot: WorkspaceSnapshot?, selectedThreadID: String? = nil) -> [ThreadSummary] {
-        var listed = pager.threads
+        var listed = pageIsStale ? [] : pager.threads
         guard browsing, let snapshot else { return listed }
         var seen = Set(listed.map(\.id))
         let candidates = snapshot.threads.filter { thread in
@@ -46,8 +61,8 @@ extension ThreadsViewModel {
     }
 
     /// RN search `loading` and `failed` (`usePagedThreadList.ts:247-250`): the host search page.
-    public var isSearchPending: Bool { !browsing && pager.isPending }
-    public var searchFailed: Bool { !browsing && pager.failed }
+    public var isSearchPending: Bool { !browsing && pageLoading }
+    public var searchFailed: Bool { !browsing && !pageIsStale && pager.failed }
 
     /// RN `less`: browsing past page 1.
     public var showLessAvailable: Bool {
@@ -59,24 +74,28 @@ extension ThreadsViewModel {
     public func paging(layout: ThreadListLayout) -> ThreadListPaging? {
         guard browsing else {
             // Search pages only the host's matches (RN `usePagedThreadList.ts:244-257`).
-            let offersMore = pager.hasMore || pager.isPending || pager.failed
+            let failed = !pageIsStale && pager.failed
+            let hidden = pageIsStale ? 0 : pager.unloadedCount
+            let offersMore = hidden > 0 || pageLoading || failed
             guard offersMore else { return nil }
-            return ThreadListPaging(hidden: pager.unloadedCount, loading: pager.isPending, failed: pager.failed,
+            return ThreadListPaging(hidden: hidden, loading: pageLoading, failed: failed,
                                     canShowLess: false, offersMore: true)
         }
         let expanded = preferences.shelves.settledShelfExpanded
-        let canPage = expanded || layout.idleCount > 0 || layout.settledCount == 0 || pager.hasMore
-        let hidden = layout.hiddenIdleCount + (expanded ? layout.hiddenSettledCount : 0) + pager.unloadedCount
-        let offersMore = canPage && (hidden > 0 || pager.isPending || pager.failed)
+        let failed = !pageIsStale && pager.failed
+        let unloaded = pageIsStale ? 0 : pager.unloadedCount
+        let canPage = expanded || layout.idleCount > 0 || layout.settledCount == 0 || unloaded > 0
+        let hidden = layout.hiddenIdleCount + (expanded ? layout.hiddenSettledCount : 0) + unloaded
+        let offersMore = canPage && (hidden > 0 || pageLoading || failed)
         guard offersMore || showLessAvailable else { return nil }
-        return ThreadListPaging(hidden: hidden, loading: pager.isPending, failed: pager.failed,
+        return ThreadListPaging(hidden: hidden, loading: pageLoading, failed: failed,
                                 canShowLess: showLessAvailable, offersMore: offersMore)
     }
 
     /// RN `more`: a failed page is asked for again; otherwise 20 more window rows and 50 more host rows. Search asks
     /// only for 50 more host rows (RN `moreTitles`).
     public func showMore() {
-        guard !pager.isPending else { return }
+        guard !pageLoading else { return }
         if pager.failed {
             reloadToken &+= 1
             return

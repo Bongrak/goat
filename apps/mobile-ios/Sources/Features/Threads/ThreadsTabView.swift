@@ -63,6 +63,7 @@ public struct ThreadsTabView: View {
         .overlay(alignment: .bottom) { undoToast }
         .modifier(ThreadsDialogs(viewModel: viewModel, client: workspace.client, refresh: refreshAll))
         .onChange(of: layout.priorityThreadIDs) { _, ids in viewModel.notePriorityRows(ids) }
+        .onChange(of: workspace.snapshot, initial: true) { _, snapshot in viewModel.noteWorkspace(snapshot) }
         .onChange(of: viewModel.pager.isPending) { _, pending in
             if !pending { viewModel.notePriorityRows(layout.priorityThreadIDs) }
         }
