@@ -118,7 +118,7 @@ struct UsageLimitsPane: View {
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
                         Capsule().fill(palette.foregroundMuted.color.opacity(0.15))
-                        Capsule().fill(palette.foreground.color)
+                        Capsule().fill(usageProviderInk(account.provider, palette: palette))
                             .frame(width: geometry.size.width * CGFloat(remaining) / 100)
                         if let pace = window.evenPaceRemaining(now: viewModel.now) {
                             Rectangle().fill(palette.foreground.color)
