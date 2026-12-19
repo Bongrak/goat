@@ -115,3 +115,10 @@ navigator every other lane mounts its screens through. Truth is the React Native
 - Device: `xcrun simctl openurl` with a `goat2-native-dev` thread link and pair link makes iOS ask "Open in
   GOAT 2 Native Dev?". Phone Use refuses that SpringBoard alert (`target_covered`), and Return or Escape do
   not answer it, so the links were not followed into the app on the device. Filed in `docs/backlog/P2.md`.
+
+## Generic Simulator build (trunk 43990e9339, branch `goat2_nt_ios_s1_sim_archs`)
+
+- `xcodebuild -destination 'generic/platform=iOS Simulator'` of the app targets failed to link since #6561:
+  `GhosttyKit.xcframework/ios-arm64-simulator/libghostty-fat.a` is arm64 only and the generic destination
+  also builds x86_64. `Configs/Base.xcconfig` now sets `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64`; the
+  vendored xcframework is unchanged. Device builds are unaffected; Intel Mac simulators are not supported.
