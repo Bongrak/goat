@@ -1,26 +1,47 @@
 import SwiftUI
 
-/// Row status word (`PHIL-02`): idle is silent, running and failed stay neutral ink, only Needs you is attention.
+/// RN `STATUS_LABEL_BY_STATUS` (`thread-list-v2-row-meta.tsx:23-66`): the word, icon and tone for each host status.
+/// Needs-you states share the focus signal, running work stays muted ink, and ready shows no word (`INV-08`).
 public struct ThreadRowStatusPresentation: Sendable, Equatable {
     public enum Tone: Sendable, Equatable {
-        case neutral
-        case attention
+        case warning
+        case focus
+        case muted
+        case danger
     }
 
     public let label: String
+    public let systemImage: String
     public let tone: Tone
+    /// RN draws Working with a small spinner in place of its icon.
+    public let showsSpinner: Bool
 
-    public init(label: String, tone: Tone) {
+    public init(label: String, systemImage: String, tone: Tone, showsSpinner: Bool = false) {
         self.label = label
+        self.systemImage = systemImage
         self.tone = tone
+        self.showsSpinner = showsSpinner
     }
 
-    public static func presentation(for runState: ThreadRunState) -> ThreadRowStatusPresentation? {
-        switch runState {
-        case .idle: return nil
-        case .running: return ThreadRowStatusPresentation(label: "Running", tone: .neutral)
-        case .needsApproval: return ThreadRowStatusPresentation(label: "Needs you", tone: .attention)
-        case .failed: return ThreadRowStatusPresentation(label: "Failed", tone: .neutral)
+    public static func presentation(for status: ThreadListStatus) -> ThreadRowStatusPresentation? {
+        switch status {
+        case .approval: return .init(label: "Approval", systemImage: "exclamationmark.shield", tone: .warning)
+        case .input: return .init(label: "Input", systemImage: "questionmark.bubble", tone: .focus)
+        case .request: return .init(label: "Request", systemImage: "person.crop.circle", tone: .focus)
+        case .working: return .init(label: "Working", systemImage: "circle.dashed", tone: .muted, showsSpinner: true)
+        case .waiting: return .init(label: "Waiting", systemImage: "circle.dashed.inset.filled", tone: .muted)
+        case .failed: return .init(label: "Failed", systemImage: "exclamationmark.circle", tone: .danger)
+        case .limited: return .init(label: "Limited", systemImage: "exclamationmark.circle", tone: .warning)
+        case .ready: return nil
+        }
+    }
+
+    func color(_ palette: GoatColorPalette) -> Color {
+        switch tone {
+        case .warning: return palette.warning.color
+        case .focus: return palette.focus.color
+        case .muted: return palette.foregroundMuted.color
+        case .danger: return palette.danger.color
         }
     }
 }
@@ -129,11 +150,22 @@ struct ThreadRowView: View {
                     .font(.footnote)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
-            } else if !isSlim, let status = ThreadRowStatusPresentation.presentation(for: thread.runState) {
-                Text(status.label)
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(status.tone == .attention ? palette.attention.color
-                        : (thread.runState == .failed ? palette.foregroundMuted.color : palette.foreground.color))
+            } else if !isSlim, let status = ThreadRowStatusPresentation.presentation(for: thread.status) {
+                HStack(spacing: 4) {
+                    Text(status.label)
+                        .font(.footnote.weight(.bold))
+                    if status.showsSpinner {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(status.color(palette))
+                    } else {
+                        Image(systemName: status.systemImage)
+                            .font(.caption.weight(.semibold))
+                    }
+                }
+                .foregroundStyle(status.color(palette))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(status.label)
             } else {
                 Text(thread.updatedRelativeLabel)
                     .font(.footnote)
@@ -166,7 +198,7 @@ struct ThreadRowView: View {
 
     private var accessibilityLabel: String {
         var parts = [thread.title, thread.projectName, thread.machineName]
-        if let status = ThreadRowStatusPresentation.presentation(for: thread.runState) { parts.append(status.label) }
+        if let status = ThreadRowStatusPresentation.presentation(for: thread.status) { parts.append(status.label) }
         if row.pinned { parts.append("Pinned") }
         if isUnread { parts.append("Unread") }
         parts.append(row.snoozed ? (snoozeWakeLabel ?? thread.updatedRelativeLabel) : thread.updatedRelativeLabel)

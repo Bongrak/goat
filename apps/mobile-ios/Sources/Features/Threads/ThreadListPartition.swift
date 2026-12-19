@@ -110,12 +110,14 @@ public enum ThreadListPartition {
         settled: Bool,
         heldSettled: Bool?
     ) -> Int? {
-        if thread.runState == .needsApproval || lifecycle.needsInput || lifecycle.hasChildAttention { return 0 }
-        switch thread.runState {
-        case .running: return 1
-        case .needsApproval, .idle, .failed: break
+        // RN ranks only Approval and Input as asking the person; a guest Request is not ranked
+        // (`threadListPriority.ts:170-176`).
+        switch thread.status {
+        case .approval, .input: return 0
+        default: break
         }
-        if lifecycle.isWaiting { return 1 }
+        if lifecycle.needsInput || lifecycle.hasChildAttention { return 0 }
+        if thread.status == .working || thread.status == .waiting || lifecycle.isWaiting { return 1 }
         if thread.unreadCount > 0 || lifecycle.isWoke { return 2 }
         if let heldSettled, heldSettled == settled { return 2 }
         return nil
@@ -133,7 +135,7 @@ public enum ThreadListPartition {
                 // RN keeps active work and queued sends from other projects listed while not searching
                 // (`threadListV2.ts:488-495`, `isActiveThreadWork` in `threadInbox.ts:70-75`).
                 let life = lifecycle.lifecycle(for: thread.id)
-                let activeWork = thread.runState == .running || thread.runState == .needsApproval
+                let activeWork = [.approval, .input, .working, .waiting].contains(thread.status)
                     || life.needsInput || life.hasChildAttention || life.hasQueuedSend
                 return query.isEmpty && activeWork
             }

@@ -169,19 +169,62 @@ public enum ThreadRunState: String, Sendable, Equatable, Codable {
     case failed
 }
 
+/// The host's thread status (`FfiThreadStatus`, RN `ThreadListStatus`, `threadListPriority.ts:9-17`). The row
+/// words it; `ready` is the default and shows no word.
+public enum ThreadListStatus: String, Sendable, Equatable, Hashable, Codable, CaseIterable {
+    case approval
+    case input
+    case request
+    case working
+    case waiting
+    case failed
+    case limited
+    case ready
+
+    /// The coarse run state older callers read.
+    public var runState: ThreadRunState {
+        switch self {
+        case .approval, .input, .request: return .needsApproval
+        case .working, .waiting: return .running
+        case .failed, .limited: return .failed
+        case .ready: return .idle
+        }
+    }
+
+    /// A status for callers that only know the coarse run state.
+    public init(runState: ThreadRunState) {
+        switch runState {
+        case .needsApproval: self = .approval
+        case .running: self = .working
+        case .failed: self = .failed
+        case .idle: self = .ready
+        }
+    }
+}
+
 public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     public let id: String
-    public let title: String
+    public private(set) var title: String
     public let projectName: String
     public let machineID: String
     public let machineName: String
     public let previewText: String
     public let updatedRelativeLabel: String
-    public let runState: ThreadRunState
+    /// The host status (`FfiThreadSummary.status`).
+    public let status: ThreadListStatus
     public let unreadCount: Int
     public let isPinned: Bool
     public let isArchived: Bool
     public let isOwnedAgent: Bool
+
+    public var runState: ThreadRunState { status.runState }
+
+    /// The same thread under a new title (every other field kept).
+    public func renamed(_ title: String) -> ThreadSummary {
+        var copy = self
+        copy.title = title
+        return copy
+    }
 
     public init(
         id: String,
@@ -195,7 +238,8 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         isPinned: Bool,
         isArchived: Bool = false,
         isOwnedAgent: Bool = true,
-        machineID: String = ""
+        machineID: String = "",
+        status: ThreadListStatus? = nil
     ) {
         self.id = id
         self.title = title
@@ -204,7 +248,7 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         self.machineName = machineName
         self.previewText = previewText
         self.updatedRelativeLabel = updatedRelativeLabel
-        self.runState = runState
+        self.status = status ?? ThreadListStatus(runState: runState)
         self.unreadCount = unreadCount
         self.isPinned = isPinned
         self.isArchived = isArchived
