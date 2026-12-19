@@ -52,7 +52,8 @@ dialogs, ripple). Platform font, no new dependency.
 | `foregroundMuted` | `#363E49` / `#BCC2CF` | `:115` / `:152` |
 | `onPrimary` | `#FFFFFF` / `#15171B` | `:117` / `:154` |
 | `foregroundTertiary`, `iconMuted` | `#555E6B` / `#9BA3B3` | `:119` / `:156` |
-| `focus`, `attention`, `statusOnline`, `danger`, `prMerged` | unchanged, already equal | `:121-129` / `:157-163` |
+| `attention`, `statusOnline`, `danger`, `prMerged` | unchanged, already equal | `:121-129` / `:157-163` |
+| `focus` dark | `#339CFF` lifted to `#3DA2FF`: on the lighter iOS dark card the diff hunk header measured 4.42:1 under its 12% focus wash, now 4.65:1 (WCAG AA) | `:157` |
 | `prDraft` | `#5D5D5D` / `#A3A3A3` | `:131` / `:165` |
 | `sheet` (derived = screen) | `#F1F2F4` / `#0B0B0D` | `:111` / `:148` |
 | `hairline` (derived) | border at 70% | `:183` |

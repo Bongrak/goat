@@ -49,8 +49,8 @@ class ComponentGalleryTest {
         ComponentHost.writePng(light, File(outputDir, "android-a4-gallery-light.png"))
         ComponentHost.writePng(dark, File(outputDir, "android-a4-gallery-dark.png"))
         ComponentHost.writePng(sideBySide(light, dark), File(outputDir, "android-a4-gallery.png"))
-        // Light and Dark must differ: the theme reached the components.
-        assertTrue(light.getPixel(4, 4) != dark.getPixel(4, 4))
+        // Light and Dark must differ below the first label band: the theme reached the components.
+        assertTrue("Light and Dark first sections match", light.getPixel(4, LABEL_BAND + 4) != dark.getPixel(4, LABEL_BAND + 4))
     }
 
     private fun hasDetail(bitmap: Bitmap): Boolean {
@@ -67,7 +67,7 @@ class ComponentGalleryTest {
     /** Sections stacked top to bottom with a thin label band above each. */
     private fun stack(files: List<File>): Bitmap {
         val bitmaps = files.map { BitmapFactory.decodeFile(it.absolutePath) }
-        val band = 36
+        val band = LABEL_BAND
         val width = bitmaps.maxOf { it.width }
         val height = bitmaps.sumOf { it.height + band }
         val sheet = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -95,5 +95,9 @@ class ComponentGalleryTest {
         canvas.drawBitmap(left, 0f, 0f, null)
         canvas.drawBitmap(right, (left.width + gap).toFloat(), 0f, null)
         return sheet
+    }
+
+    private companion object {
+        const val LABEL_BAND = 36
     }
 }

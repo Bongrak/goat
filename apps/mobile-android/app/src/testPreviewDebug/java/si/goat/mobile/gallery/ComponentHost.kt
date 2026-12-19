@@ -94,6 +94,9 @@ internal class ComponentHost : AutoCloseable {
 
     val density: Float get() = activity.resources.displayMetrics.density
 
+    /** Height of the last shown content in dp, as its wrapping box measured it. */
+    val contentHeightDp: Float get() = contentHeightPx / density
+
     override fun close() {
         controller.pause().stop().destroy()
     }

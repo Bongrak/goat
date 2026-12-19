@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -14,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -45,6 +47,9 @@ private val ExpandedFieldTopPaddingDefault = 6.dp
 private val ExpandedFieldBottomGap = 4.dp
 private val ComposerFieldVerticalPadding = 8.dp
 private val SendArrowIconSize = 18.dp
+
+// iOS attach glyph: .system(size: 20) (ThreadComposerComponents.swift:529).
+private val AttachIconSize = 20.dp
 
 /**
  * Floating composer capsule mirroring the native iOS composer bar in both 1-row compact and 2-row
@@ -273,6 +278,38 @@ private fun ComposerCapsuleLayout(
 }
 
 /**
+ * Plain attach ("+") button for the leading slot of [GoatComposerCapsule].
+ *
+ * Mirrors iOS `attachmentButton` (`ThreadComposerComponents.swift:524-539`): a 20dp plus glyph
+ * in `colors.icon` with no fill or border, framed by the minimum touch target and labelled
+ * "Add attachment". Android deviation: 48dp target (iOS 44pt) with a circular platform ripple.
+ */
+@Composable
+fun GoatComposerAttachButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "Add attachment",
+    enabled: Boolean = true,
+) {
+    val colors = GoatTheme.colors
+    Box(
+        modifier = modifier
+            .size(GoatLayout.MinTouchTarget)
+            .clip(CircleShape)
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Add,
+            contentDescription = null,
+            tint = if (enabled) colors.icon else colors.iconMuted,
+            modifier = Modifier.size(AttachIconSize),
+        )
+    }
+}
+
+/**
  * Monochrome circular Send / Stop primary action button for [GoatComposerCapsule].
  *
  * Mirrors `trailingActionButton` (`ThreadComposerComponents.swift:556-623`) and
@@ -363,7 +400,7 @@ fun GoatComposerSendButton(
  *
  * Android deviation: uses Compose Foundation [BasicTextField] on the platform font instead of
  * SwiftUI `TextField(.plain)` and keeps the 8dp vertical padding inside `decorationBox` so the
- * entire padded area focuses the editor on tap.
+ * entire padded area focuses the editor on tap, with a 48dp minimum height for the touch target.
  */
 @Composable
 fun GoatComposerFieldText(
@@ -384,6 +421,7 @@ fun GoatComposerFieldText(
         onValueChange = onValueChange,
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = GoatLayout.MinTouchTarget)
             .semantics { contentDescription = placeholder },
         enabled = enabled,
         textStyle = textStyle,

@@ -51,7 +51,9 @@ class IosParityTokensTest {
         hex(0xFFF1F2F5, dark.primary, "primary GoatTokens.swift:153")
         hex(0xFF15171B, dark.onPrimary, "primaryForeground GoatTokens.swift:154")
         hex(0xFF9BA3B3, dark.iconMuted, "iconMuted GoatTokens.swift:156")
-        hex(0xFF339CFF, dark.focus, "focus GoatTokens.swift:157")
+        // Deviation: iOS focus #339CFF (GoatTokens.swift:157) is lifted to #3DA2FF so the diff hunk
+        // header keeps WCAG AA on the lighter iOS dark card (see GoatTokens.DarkFocus).
+        hex(0xFF3DA2FF, dark.focus, "focus, iOS #339CFF lifted for AA")
         hex(0xFFFBBF24, dark.attention, "attention GoatTokens.swift:158")
         hex(0xFF34D399, dark.statusOnline, "statusOnline GoatTokens.swift:159")
         hex(0xFFF87171, dark.danger, "danger GoatTokens.swift:161")

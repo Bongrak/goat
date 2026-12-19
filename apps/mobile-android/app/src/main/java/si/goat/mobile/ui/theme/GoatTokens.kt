@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.sp
  * Design invariants:
  * - Neutral chrome, semantic color only: primary CTAs, selected pills, tabs, and switches stay
  *   theme-relative ink (`#15171B` light / `#F1F2F5` dark), as on the native iOS trunk.
- * - Hue is reserved strictly for focus/links (`#115EA6`/`#339CFF`), status (`attention`,
+ * - Hue is reserved strictly for focus/links (`#115EA6`/`#3DA2FF`), status (`attention`,
  *   `statusOnline`, `warning`, `danger`), and PR state badges.
  * - Recessed Precision surfaces (DESIGN.md §2.1, §10.2): the screen is the recessed well and cards
  *   rest on it. Dark: `#0B0B0D` obsidian well, `#24262C` card, `#2B2E35` grouped surface,
@@ -173,7 +173,10 @@ object GoatTokens {
 
     // DESIGN.md §2.2 --signal-needs (light) keeps >= 4.5:1 on the #E8EAEE subtle surface.
     val LightFocus = Color(0xFF115EA6)
-    val DarkFocus = Color(0xFF339CFF)
+    // iOS dark focus is #339CFF (GoatTokens.swift:157). Android lifts it one step so the diff hunk
+    // header keeps WCAG AA (4.65:1) on its 12% focus wash over the lighter iOS dark card #24262C,
+    // where #339CFF measures 4.42:1 (Wave7DThreadFeedQualityTest).
+    val DarkFocus = Color(0xFF3DA2FF)
 
     // DESIGN.md §2.2 --signal-warning / --signal-success (light) for AA on the porcelain well.
     val LightAttention = Color(0xFF9A4708)

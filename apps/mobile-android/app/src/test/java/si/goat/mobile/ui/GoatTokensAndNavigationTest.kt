@@ -47,7 +47,7 @@ class GoatTokensAndNavigationTest {
 
         // Semantic hues strictly match specification
         assertEquals(Color(0xFF115EA6), GoatTokens.LightColors.focus)
-        assertEquals(Color(0xFF339CFF), GoatTokens.DarkColors.focus)
+        assertEquals(Color(0xFF3DA2FF), GoatTokens.DarkColors.focus)
         assertEquals(Color(0xFF9A4708), GoatTokens.LightColors.attention)
         assertEquals(Color(0xFFFBBF24), GoatTokens.DarkColors.attention)
         assertEquals(Color(0xFF0F6D43), GoatTokens.LightColors.statusOnline)

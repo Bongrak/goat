@@ -33,6 +33,7 @@ import si.goat.mobile.ui.components.GoatAccountAvatarButton
 import si.goat.mobile.ui.components.GoatCapsuleDock
 import si.goat.mobile.ui.components.GoatCard
 import si.goat.mobile.ui.components.GoatChip
+import si.goat.mobile.ui.components.GoatComposerAttachButton
 import si.goat.mobile.ui.components.GoatComposerCapsule
 import si.goat.mobile.ui.components.GoatComposerFieldText
 import si.goat.mobile.ui.components.GoatComposerSendButton
@@ -281,20 +282,20 @@ internal val gallerySections: List<GallerySection> = listOf(
         Tile {
             Label("Composer, empty")
             GoatComposerCapsule(
-                leading = { GoatIconButton(Icons.Rounded.Add, "Add attachment", {}, bordered = false) },
+                leading = { GoatComposerAttachButton(onClick = {}) },
                 field = { GoatComposerFieldText(value = "", onValueChange = {}, placeholder = "Message") },
                 trailing = { GoatComposerSendButton(canSend = false, isRunning = false, onSend = {}, onStop = {}) },
             )
             Label("Composer, draft")
             GoatComposerCapsule(
-                leading = { GoatIconButton(Icons.Rounded.Add, "Add attachment", {}, bordered = false) },
+                leading = { GoatComposerAttachButton(onClick = {}) },
                 field = { GoatComposerFieldText(value = "Ship the Android look", onValueChange = {}, placeholder = "Message") },
                 trailing = { GoatComposerSendButton(canSend = true, isRunning = false, onSend = {}, onStop = {}) },
             )
             Label("Composer, expanded while running")
             GoatComposerCapsule(
                 expanded = true,
-                leading = { GoatIconButton(Icons.Rounded.Add, "Add attachment", {}, bordered = false) },
+                leading = { GoatComposerAttachButton(onClick = {}) },
                 field = {
                     GoatComposerFieldText(
                         value = "Two lines of draft text so the capsule\nswitches to its expanded layout",

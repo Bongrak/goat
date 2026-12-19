@@ -28,6 +28,7 @@ import si.goat.mobile.ui.components.GoatAccountAvatarButton
 import si.goat.mobile.ui.components.GoatCapsuleDock
 import si.goat.mobile.ui.components.GoatCard
 import si.goat.mobile.ui.components.GoatChip
+import si.goat.mobile.ui.components.GoatComposerAttachButton
 import si.goat.mobile.ui.components.GoatComposerSendButton
 import si.goat.mobile.ui.components.GoatDockComposer
 import si.goat.mobile.ui.components.GoatFilterPill
@@ -83,8 +84,28 @@ class ComponentSemanticsTest {
         assertTrue("$label is ${node.heightDp()}dp high", node.heightDp() >= 47.5f)
     }
 
+    /**
+     * One test method: Compose's main dispatcher is bound to the first test's Choreographer, which
+     * Robolectric resets between methods, so a second method would never recompose (the same reason
+     * the contact sheet tests run one scenario list per class in their own JVM).
+     */
     @Test
-    fun dockTabsAreSelectableTabsWithLabelsAndTouchTargets() {
+    fun sharedComponentsExposeTalkBackSemanticsAndTouchTargets() {
+        dockTabsAreSelectableTabsWithLabelsAndTouchTargets()
+        dockShowsNoSelectionWhileSettingsIsOpen()
+        headerButtonsAreLabelledButtonsAndTheTitleIsAHeading()
+        segmentedControlExposesSelectedTabsAndSelects()
+        chipsAndFilterPillsCarrySelectionAndDisabledState()
+        buttonsAreButtonsWithTouchTargetsAndDisabledState()
+        listRowsAndCardsExposeSelectionAndClicks()
+        composerSendButtonSwitchesBetweenSendAndStop()
+        composerAttachButtonIsALabelledButton()
+        sheetSurfaceHasAHeadingAndALabelledCloseButtonAndHidesTheGrabber()
+        searchFieldIsEditableAndOffersAClearButtonOnlyWithAQuery()
+        everyClickableInTheGalleryMeetsTheTouchFloor()
+    }
+
+    private fun dockTabsAreSelectableTabsWithLabelsAndTouchTargets() {
         var picked: String? = null
         var composerClicks = 0
         show {
@@ -111,16 +132,14 @@ class ComponentSemanticsTest {
         assertEquals("one selectable group holds the tabs", 1, groups.size)
     }
 
-    @Test
-    fun dockShowsNoSelectionWhileSettingsIsOpen() {
+    private fun dockShowsNoSelectionWhileSettingsIsOpen() {
         show { GoatCapsuleDock(items = dockItems(), selectedKey = null, onSelect = {}) }
         val tabs = host.nodes().filter { it.role() == Role.Tab }
         assertEquals(4, tabs.size)
         assertTrue(tabs.none { it.selected() == true })
     }
 
-    @Test
-    fun headerButtonsAreLabelledButtonsAndTheTitleIsAHeading() {
+    private fun headerButtonsAreLabelledButtonsAndTheTitleIsAHeading() {
         var account = 0
         var trailing = 0
         show {
@@ -141,12 +160,11 @@ class ComponentSemanticsTest {
         search.click()
         assertEquals(1, trailing)
         assertNotNull(node("Threads").config.getOrNull(SemanticsProperties.Heading))
-        val headerHeight = host.nodes(merged = false).first { it.isRoot }.children.maxOf { it.heightDp() }
+        val headerHeight = host.contentHeightDp
         assertTrue("header row is 52dp, was $headerHeight", headerHeight in 51.5f..52.5f)
     }
 
-    @Test
-    fun segmentedControlExposesSelectedTabsAndSelects() {
+    private fun segmentedControlExposesSelectedTabsAndSelects() {
         var selected = -1
         show { GoatSegmentedControl(listOf("Files", "Memory", "Artifacts"), selectedIndex = 1, onSelect = { selected = it }) }
         val segments = host.nodes().filter { it.role() == Role.Tab }.sortedBy { it.boundsInRoot.left }
@@ -157,8 +175,7 @@ class ComponentSemanticsTest {
         assertEquals(2, selected)
     }
 
-    @Test
-    fun chipsAndFilterPillsCarrySelectionAndDisabledState() {
+    private fun chipsAndFilterPillsCarrySelectionAndDisabledState() {
         show {
             androidx.compose.foundation.layout.Column {
                 GoatChip(label = "All", selected = true, onClick = {})
@@ -176,8 +193,7 @@ class ComponentSemanticsTest {
         assertTouchTarget(pill, "filter pill")
     }
 
-    @Test
-    fun buttonsAreButtonsWithTouchTargetsAndDisabledState() {
+    private fun buttonsAreButtonsWithTouchTargetsAndDisabledState() {
         var primary = 0
         show {
             androidx.compose.foundation.layout.Column {
@@ -197,8 +213,7 @@ class ComponentSemanticsTest {
         assertTouchTarget(icon, "icon button")
     }
 
-    @Test
-    fun listRowsAndCardsExposeSelectionAndClicks() {
+    private fun listRowsAndCardsExposeSelectionAndClicks() {
         var cardClicks = 0
         show {
             androidx.compose.foundation.layout.Column {
@@ -216,8 +231,17 @@ class ComponentSemanticsTest {
         assertEquals(1, cardClicks)
     }
 
-    @Test
-    fun composerSendButtonSwitchesBetweenSendAndStop() {
+    private fun composerAttachButtonIsALabelledButton() {
+        var attached = 0
+        show { GoatComposerAttachButton(onClick = { attached++ }) }
+        val attach = node("Add attachment")
+        assertEquals(Role.Button, attach.role())
+        assertTouchTarget(attach, "attach button")
+        attach.click()
+        assertEquals(1, attached)
+    }
+
+    private fun composerSendButtonSwitchesBetweenSendAndStop() {
         var sent = 0
         var stopped = 0
         var running by mutableStateOf(false)
@@ -237,8 +261,7 @@ class ComponentSemanticsTest {
         assertEquals(1, stopped)
     }
 
-    @Test
-    fun sheetSurfaceHasAHeadingAndALabelledCloseButtonAndHidesTheGrabber() {
+    private fun sheetSurfaceHasAHeadingAndALabelledCloseButtonAndHidesTheGrabber() {
         var closed = 0
         show { GoatSheetSurface(title = "Choose model", onClose = { closed++ }) { Text("Row") } }
         assertNotNull(node("Choose model").config.getOrNull(SemanticsProperties.Heading))
@@ -252,8 +275,7 @@ class ComponentSemanticsTest {
         assertEquals(setOf("Choose model", "Close", "Row"), announced)
     }
 
-    @Test
-    fun searchFieldIsEditableAndOffersAClearButtonOnlyWithAQuery() {
+    private fun searchFieldIsEditableAndOffersAClearButtonOnlyWithAQuery() {
         var query by mutableStateOf("")
         show { GoatSearchField(query = query, placeholder = "Filter files", onQueryChange = { query = it }) }
         val field = host.nodes().first { it.config.getOrNull(SemanticsActions.SetText) != null }
@@ -268,8 +290,7 @@ class ComponentSemanticsTest {
         assertEquals("", query)
     }
 
-    @Test
-    fun everyClickableInTheGalleryMeetsTheTouchFloor() {
+    private fun everyClickableInTheGalleryMeetsTheTouchFloor() {
         gallerySections.forEach { section ->
             show { section.content() }
             clickables().forEach { node ->
