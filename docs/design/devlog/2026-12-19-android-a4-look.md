@@ -204,9 +204,10 @@ Branch `goat2_nt_android_a4_restyle`, stacked on PR 1 (#6577).
 - Evidence: `MemoryRestyleRenderTest` renders the entry card, pending queue strip and edit sheet in Light
   and Dark, and asserts every action is labelled, at least 48dp high, and that the sheet has three
   editable fields.
-- Observed: `:app:testDebugUnitTest :app:assemblePreviewDebug :app:contactSheetPreviewDebug` exit 0,
-  661 tests per flavor (668 minus the 7 removed Live View tests), 8 classes in
-  `contactSheetPreviewDebug`, 0 failures.
+- Observed at `15a8684ecd` (trunk `c711dea5a4` merged in): `:app:testDebugUnitTest
+  :app:assemblePreviewDebug :app:contactSheetPreviewDebug` exit 0, 699 tests per flavor (1 skipped, from
+  the trunk), 12 classes in `contactSheetPreviewDebug`, 0 failures. The run used a private daemon
+  registry (`-Dorg.gradle.daemon.registry.base`) after another lane's `./gradlew --stop` killed two runs.
 - Dark dividers (coordinator, emulator walk on the trunk): `divider` was opaque `#23262D` on the iOS dark
   card `#24262C` (1.00:1), so row dividers vanished on cards. It is now the iOS `hairlineColor`, the
   border at 70% (`GoatTokens.swift:181-184`), in the default and the six curated palettes.
@@ -232,7 +233,7 @@ Branch `goat2_nt_android_a4_restyle`, stacked on PR 1 (#6577).
   (`features/library/HostMemoryBrowser.tsx`, `LibraryTabScreen.tsx:451-478`), and Library has no
   Memory segment (`ui/features/library/LibraryScreen.kt`, lane A2). This lane's brief changes look
   only; #6605 restyles the existing Memory pieces and claims neither row.
-- NOT RUN: emulator or device check; independent review of PR 2 (Memory is a look-only change and the
+- NOT RUN: drawing the open popup (Robolectric does not draw popup windows); emulator or device check; independent review of PR 2 (Memory is a look-only change and the
   Live View change is a deletion; the lane review limit was spent on PR 1).
 
 ## Look table: what each stock Material surface calls
