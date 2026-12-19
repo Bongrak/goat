@@ -68,6 +68,8 @@ struct ThreadRowView: View {
     var onOpenPullRequest: (GoatRoute) -> Void = { _ in }
     /// RN shows the paired machine's label only when more than one machine is connected.
     var showsMachineLabel = true
+    /// The row can mark its wake read (the Woke label's dismiss action).
+    var canDismissWoke = false
     let onOpen: () -> Void
     let onAction: (ThreadRowAction) -> Void
 
@@ -172,18 +174,28 @@ struct ThreadRowView: View {
     @ViewBuilder
     private var trailing: some View {
         HStack(spacing: 6) {
+            if ThreadRowTrailing.showsQueuedIcon(row) {
+                // RN `QueuedMessageIcon` (`queued-message-icon.tsx`); the row label already says it.
+                Image(systemName: "tray.and.arrow.up")
+                    .font(.caption2)
+                    .foregroundStyle(palette.iconMuted.color)
+                    .accessibilityHidden(true)
+            }
             if row.pinned {
                 Image(systemName: "pin")
                     .font(.caption)
                     .foregroundStyle(palette.iconMuted.color)
                     .accessibilityLabel("Pinned")
             }
-            if row.snoozed, let snoozeWakeLabel {
-                Text(snoozeWakeLabel)
+            switch ThreadRowTrailing.resolve(row, snoozeWakeLabel: snoozeWakeLabel, canDismissWoke: canDismissWoke) {
+            case .wake(let label):
+                Text(label)
                     .font(.footnote)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
-            } else if !isSlim, let status = ThreadRowStatusPresentation.presentation(for: ThreadRowVoiceOver.status(row)) {
+            case .woke(let dismissible):
+                wokeLabel(dismissible: dismissible)
+            case .status(let status):
                 HStack(spacing: 4) {
                     Text(status.label)
                         .font(.footnote.weight(.bold))
@@ -207,7 +219,7 @@ struct ThreadRowView: View {
                 .foregroundStyle(status.color(palette))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(status.label)
-            } else if ThreadRowVoiceOver.showsRelativeTime(row) {
+            case .time:
                 // RN redraws the label when it next changes (`lib/time.ts:32-44`).
                 TimelineView(ThreadRelativeTimeSchedule(since: thread.updatedAt)) { context in
                     Text(ThreadRelativeTime.label(since: thread.updatedAt, now: context.date))
@@ -215,7 +227,34 @@ struct ThreadRowView: View {
                         .foregroundStyle(palette.foregroundMuted.color)
                         .goatTabularDigits()
                 }
+            case .none:
+                EmptyView()
             }
+        }
+    }
+
+    /// RN's Woke label (`thread-list-v2-items.tsx:1106-1135`): bell and bold "Woke" in the warning tone; a tap marks the
+    /// wake read, with RN's touch target grown into the row padding.
+    @ViewBuilder
+    private func wokeLabel(dismissible: Bool) -> some View {
+        let label = HStack(spacing: 4) {
+            Image(systemName: "bell.badge")
+                .font(.caption.weight(.semibold))
+            Text("Woke")
+                .font(.footnote.weight(.bold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(palette.warning.color)
+        if dismissible {
+            Button { onAction(.markRead) } label: {
+                label.padding(10).contentShape(Rectangle()).padding(-10)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Dismiss Woke notification")
+        } else {
+            label
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Woke")
         }
     }
 

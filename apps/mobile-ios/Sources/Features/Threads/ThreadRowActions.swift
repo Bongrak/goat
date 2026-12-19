@@ -103,6 +103,8 @@ public struct ThreadRowActionContext: Sendable {
     /// RN `triageOnly`: operate scope not answered yet.
     var triageOnly: Bool { !life.canOperate && life.operateScopePending }
     var canStopRemote: Bool { life.isRemote && life.canOperate && runtimeActive }
+    /// Whether the Woke label's tap can mark the wake read.
+    var canDismissWoke: Bool { false }
     var canMarkRemoteRead: Bool {
         // RN `isUnread || showsWoke`, both only on a ready row (`thread-list-v2-items.tsx:481-486,601`).
         life.isRemote && life.canOperate && (ThreadRowVoiceOver.isUnread(row) || ThreadRowVoiceOver.showsWoke(row))
