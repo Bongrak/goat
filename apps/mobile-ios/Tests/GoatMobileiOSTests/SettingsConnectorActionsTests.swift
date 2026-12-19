@@ -148,3 +148,14 @@ extension SettingsConnectorActionsTests {
         #expect(!invoked)
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func actionErrorKeepsLoadedConnectorListVisible() async {
+        let connector = SettingsBotConnector(id: "mail", displayName: "Mail", enabled: true, onboardingState: "connected", health: "ok")
+        let model = SettingsBotConnectorsModel(load: { .available(connectors: [connector]) }, canOpen: { _ in false }, onOpen: { _ in }, perform: { _ in throw GoatCoreError.rpcFailure(message: "rejected") })
+        await model.refresh()
+        await model.perform(.revokeGrant(id: "grant"))
+        #expect(model.error != nil)
+        #expect(model.showsLoadedContent)
+    }
+}
