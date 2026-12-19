@@ -3,9 +3,11 @@ package si.goat.mobile.ui.workspace
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.features.devicepreview.DevicePreviewDestination
 import si.goat.mobile.features.devicepreview.DevicePreviewSource
+import si.goat.mobile.features.goatbotfull.registerGoatBot
 import si.goat.mobile.features.pullrequests.registerPullRequestDestinations
 import si.goat.mobile.features.remotebrowser.RemoteBrowserDestination
 import si.goat.mobile.features.remotebrowser.RemoteBrowserSource
+import si.goat.mobile.features.settingssuite.registerSettingsSuite
 import si.goat.mobile.features.usage.registerUsageDestinations
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
@@ -52,6 +54,8 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     registerPairingDestinations(coreClient)
     registerUsageDestinations(coreClient)
     registerPullRequestDestinations(coreClient, draftStore)
+    registerSettingsSuite(coreClient) // Wave 12F: Settings list and pages (N3-01)
+    registerGoatBot(coreClient) // Wave 12F: GoatBot chat (N2-09)
     if (remoteBrowserSource != null) {
         register(GoatRouteName.ThreadBrowserPreview) { route ->
             val browserRoute = route as GoatRoute.ThreadBrowserPreview
