@@ -1,0 +1,50 @@
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// The row's Woke label and queued-message icon (RN `thread-list-v2-items.tsx:486,562-569,1095-1135,1347`) and
+/// Priority's Clear read threads (`thread-list-v2-priority-header.tsx:41-47`, `threadListPriority.ts:256-291`).
+@MainActor
+final class ThreadsWokeQueuedTests: XCTestCase {
+    private typealias F = ThreadListFixtures
+
+    private func row(status: ThreadListStatus = .ready, unread: Int = 0, lifecycle: ThreadListLifecycle = ThreadListLifecycle(),
+                     variant: ThreadListRowVariant = .card, snoozed: Bool = false) -> ThreadListRowModel {
+        let thread = ThreadSummary(id: "t", title: "Markdown Diff Renderer Benchmarks", projectName: "goat",
+                                   machineName: "mac-studio", previewText: "", runState: .idle, unreadCount: unread,
+                                   isPinned: false, machineID: "mac-studio", status: status)
+        return ThreadListRowModel(thread: thread, lifecycle: lifecycle, variant: variant, snoozed: snoozed, pinned: false,
+                                  canMoveUp: false, canMoveDown: false)
+    }
+
+    func testAWokeReadyCardShowsWokeDismissibleOnlyWithTheReadCall() {
+        let woke = row(lifecycle: ThreadListLifecycle(isWoke: true))
+        XCTAssertEqual(ThreadRowTrailing.resolve(woke, snoozeWakeLabel: nil, canDismissWoke: true), .woke(dismissible: true))
+        XCTAssertEqual(ThreadRowTrailing.resolve(woke, snoozeWakeLabel: nil, canDismissWoke: false), .woke(dismissible: false))
+        let working = row(status: .working, lifecycle: ThreadListLifecycle(isWoke: true))
+        XCTAssertEqual(ThreadRowTrailing.resolve(working, snoozeWakeLabel: nil, canDismissWoke: true),
+                       .status(ThreadRowStatusPresentation.presentation(for: .working)!), "RN shows Woke only on a ready row")
+        let slim = row(lifecycle: ThreadListLifecycle(isWoke: true), variant: .slim)
+        XCTAssertEqual(ThreadRowTrailing.resolve(slim, snoozeWakeLabel: nil, canDismissWoke: true), .time,
+                       "a slim row keeps its time")
+    }
+
+    func testAQueuedSendShowsTheQueuedIcon() {
+        XCTAssertTrue(ThreadRowTrailing.showsQueuedIcon(row(lifecycle: ThreadListLifecycle(hasQueuedSend: true))))
+        XCTAssertTrue(ThreadRowTrailing.showsQueuedIcon(row(lifecycle: ThreadListLifecycle(hasQueuedSend: true), variant: .slim)))
+        XCTAssertFalse(ThreadRowTrailing.showsQueuedIcon(row()))
+    }
+
+    func testWokeDismissNeedsTheReadCallAndOperateScope() {
+        let woke = row(lifecycle: ThreadListLifecycle(isWoke: true))
+        func context(_ row: ThreadListRowModel, calls: Set<ThreadListCall>) -> ThreadRowActionContext {
+            ThreadRowActionContext(row: row, capabilities: F.fullCapabilities, calls: calls, presets: [],
+                                   workingShelfEnabled: true, canOpenArrangement: false, canStartThreadOnBranch: false)
+        }
+        XCTAssertTrue(context(woke, calls: [.markRead]).canDismissWoke)
+        XCTAssertFalse(context(woke, calls: []).canDismissWoke)
+        let blocked = row(lifecycle: ThreadListLifecycle(canOperate: false, isWoke: true))
+        XCTAssertFalse(context(blocked, calls: [.markRead]).canDismissWoke)
+        XCTAssertFalse(context(row(), calls: [.markRead]).canDismissWoke, "only a woke row")
+    }
+}
+
