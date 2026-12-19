@@ -43,6 +43,7 @@ public final class ThreadGitActionFeedbackStore {
     private var failuresByThread: [GoatThreadRef: ThreadGitActionFailureMessage] = [:]
     private var progressByThread: [GoatThreadRef: ThreadGitActionProgress] = [:]
 
+    @ObservationIgnored private var nextTokenCounter: UInt64 = 0
     @ObservationIgnored private var generationByThread: [GoatThreadRef: UInt64] = [:]
     @ObservationIgnored private var cancelAutoDismissByThread: [GoatThreadRef: @MainActor () -> Void] = [:]
     @ObservationIgnored private let successAutoDismissDuration: Duration
@@ -204,10 +205,10 @@ public final class ThreadGitActionFeedbackStore {
     // MARK: - Private Helpers
 
     private func nextGeneration(for thread: GoatThreadRef) -> UInt64 {
-        let next = (generationByThread[thread] ?? 0) &+ 1
-        let safeNext = next == 0 ? 1 : next
-        generationByThread[thread] = safeNext
-        return safeNext
+        nextTokenCounter &+= 1
+        if nextTokenCounter == 0 { nextTokenCounter = 1 }
+        generationByThread[thread] = nextTokenCounter
+        return nextTokenCounter
     }
 
     private func isCurrentToken(_ token: UInt64?, for thread: GoatThreadRef) -> Bool {

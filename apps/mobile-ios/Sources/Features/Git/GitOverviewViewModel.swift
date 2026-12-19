@@ -166,11 +166,13 @@ public final class GitOverviewViewModel {
             status = try await client.loadThreadGitStatus(thread: thread)
             loadErrorMessage = nil
             allowsLoadRetry = true
+        } catch is CancellationError {
+            return
         } catch {
             if status == nil {
                 loadErrorMessage = error.localizedDescription
                 allowsLoadRetry = !ThreadGitPullRequestRouting.isUnattachedClientError(error)
-            } else {
+            } else if !feedbackStore.isRunning(for: thread) {
                 feedbackStore.recordFailure(
                     title: "Could not refresh git status",
                     description: error.localizedDescription,

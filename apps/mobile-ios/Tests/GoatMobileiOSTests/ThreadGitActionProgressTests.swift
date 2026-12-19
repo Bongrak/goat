@@ -203,18 +203,75 @@ final class ThreadGitActionProgressTests: XCTestCase {
         let pullBranch = try XCTUnwrap(actions.pullBranch)
         pullBranch()
         await waitUntil { store.isRunning(for: self.threadA) && client.hasPendingPull }
+        XCTAssertTrue(driver.entries[0].cancelled)
         client.resumeNextPull(.failure(TestGitError("Merge conflict")))
         await waitUntil { store.failure(for: self.threadA) != nil }
         let failure = try XCTUnwrap(store.failure(for: threadA))
         XCTAssertEqual(failure.title, "Pull failed")
         XCTAssertEqual(store.progress(for: threadA), .failure(failure))
+
+        // 3. CancellationError dismisses current running state without posting a failure.
+        runAction(.push)
+        await waitUntil { store.isRunning(for: self.threadA) && client.hasPendingAction }
+        client.resumeNextAction(.failure(CancellationError()))
+        await waitUntil { store.progress(for: self.threadA) == .idle }
+        XCTAssertNil(store.failure(for: threadA))
     }
 
-    private func waitUntil(maxTicks: Int = 200, condition: @MainActor () -> Bool) async {
+    func testClearAllDoesNotReuseTokensAndRefreshOrBranchesGuardActiveActions() async throws {
+        let driver = ManualTimerDriver()
+        let store = ThreadGitActionFeedbackStore(autoDismissScheduler: driver.schedule)
+        let firstToken = store.beginRunning(label: "Pushing changes", for: threadA)
+        store.clearAll()
+        let postClearToken = store.beginRunning(label: "Pulling latest changes", for: threadA)
+        XCTAssertNotEqual(firstToken, postClearToken)
+
+        // Pre-clearAll stale token must be ignored after clearAll().
+        store.recordSuccess(title: "Stale push", for: threadA, actionToken: firstToken)
+        store.recordFailure(title: "Stale fail", description: "old", for: threadA, actionToken: firstToken)
+        store.dismissIfCurrent(for: threadA, actionToken: firstToken)
+        XCTAssertTrue(store.isRunning(for: threadA))
+        XCTAssertNil(store.failure(for: threadA))
+
+        // GitOverviewViewModel.refresh() ignores CancellationError and does not clobber active progress.
+        let statusClient = ControlledGitProgressClient()
+        statusClient.statusResult = .success(ThreadGitStatusSnapshot(isRepo: true, refName: "feat/x"))
+        let overviewVM = GitOverviewViewModel(thread: threadA, client: statusClient, feedbackStore: store)
+        await overviewVM.load()
+        XCTAssertNotNil(overviewVM.status)
+        statusClient.statusResult = .failure(CancellationError())
+        await overviewVM.refresh()
+        XCTAssertTrue(store.isRunning(for: threadA))
+        XCTAssertNil(store.failure(for: threadA))
+
+        statusClient.statusResult = .failure(TestGitError("Transient refresh error"))
+        await overviewVM.refresh()
+        XCTAssertTrue(store.isRunning(for: threadA))
+        XCTAssertNil(store.failure(for: threadA))
+
+        // GitBranchesViewModel checkout drives .running and returns to .idle on success.
+        let previewClient = PreviewGoatCoreClient()
+        store.dismiss(for: threadA)
+        let branchesVM = GitBranchesViewModel(thread: threadA, client: previewClient, feedbackStore: store)
+        await branchesVM.load()
+        let targetBranch = try XCTUnwrap(branchesVM.branches.first(where: { !$0.isCurrent }))
+        let switched = await branchesVM.checkoutBranch(targetBranch)
+        XCTAssertTrue(switched)
+        XCTAssertEqual(store.progress(for: threadA), .idle)
+        XCTAssertNil(store.failure(for: threadA))
+    }
+
+    private func waitUntil(
+        maxTicks: Int = 200,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        condition: @MainActor () -> Bool
+    ) async {
         for _ in 0..<maxTicks {
             if condition() { return }
             await Task.yield()
         }
+        XCTAssertTrue(condition(), "Timed out waiting for expected progress state", file: file, line: line)
     }
 }
 
@@ -228,9 +285,20 @@ private final class ControlledGitProgressClient: GoatCoreClientProtocol, @unchec
     private let lock = NSLock()
     private var actionContinuation: CheckedContinuation<ThreadGitActionOutcome, any Error>?
     private var pullContinuation: CheckedContinuation<ThreadGitActionOutcome, any Error>?
+    private var _statusResult: Result<ThreadGitStatusSnapshot, any Error>?
+
+    var statusResult: Result<ThreadGitStatusSnapshot, any Error>? {
+        get { lock.withLock { _statusResult } }
+        set { lock.withLock { _statusResult = newValue } }
+    }
 
     var hasPendingAction: Bool { lock.withLock { actionContinuation != nil } }
     var hasPendingPull: Bool { lock.withLock { pullContinuation != nil } }
+
+    func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
+        guard let result = statusResult else { throw unused() }
+        return try result.get()
+    }
 
     func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome {
         try await withCheckedThrowingContinuation { continuation in
