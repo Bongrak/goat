@@ -211,14 +211,33 @@ public struct TerminalView: View {
                     Button("Type") { viewModel.browseMode = false; focusRequest += 1 }
                 }.padding().terminalGlass(palette: palette)
             } else {
-                if !keyboardVisible && viewModel.access.canOperate && session.status.isInteractive {
-                    Button("Compose", systemImage: "square.and.pencil") { showCompose = true }
-                }
                 if keyboardVisible {
                     TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose, dismissKeyboard: dismissKeyboard)
-                } else if viewModel.access.canOperate && !showCompose {
-                    Button("Show keyboard", systemImage: "keyboard") { focusRequest += 1 }
+                } else if viewModel.access.canOperate && session.status.isInteractive {
+                    // RN iOS row while the keyboard is down (TerminalOverlayControls.tsx:289-318). "Attach visible
+                    // output" needs the thread composer's attachment hand-off, which the native composer lacks.
+                    HStack {
+                        Button { showCompose = true } label: {
+                            Label("Compose", systemImage: "square.and.pencil").font(.system(size: 13))
+                        }
+                        .foregroundStyle(theme.foregroundColor.color)
+                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                        Spacer()
+                    }.padding(.horizontal, 12)
                 }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            // RN's floating glass Show keyboard button (TerminalOverlayControls.tsx:356-372).
+            if viewModel.access.canOperate && !viewModel.browseMode && !showCompose && !keyboardVisible {
+                Button { focusRequest += 1 } label: {
+                    Image(systemName: "keyboard").font(.system(size: 20))
+                        .frame(width: 56, height: 56)
+                }
+                .foregroundStyle(theme.foregroundColor.color)
+                .terminalGlass(palette: palette)
+                .accessibilityLabel("Show keyboard")
+                .padding(.trailing, 16).padding(.bottom, 16)
             }
         }
         .task(id: session.sessionID) {
@@ -226,8 +245,8 @@ public struct TerminalView: View {
         }
         .onChange(of: session.status) { _, status in
             if status == .reconnecting { Task { await viewModel.reconnectActiveSession() } }
+            // RN `onExit: exitNavigation.exited` (ThreadTerminalRouteScreen.tsx:276).
+            if status == .exited { Task { await viewModel.activeSessionExited() } }
         }
     }
 }
-            // RN `onExit: exitNavigation.exited` (ThreadTerminalRouteScreen.tsx:276).
-            if status == .exited { Task { await viewModel.activeSessionExited() } }

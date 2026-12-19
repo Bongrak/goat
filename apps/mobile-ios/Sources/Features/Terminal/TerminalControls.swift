@@ -19,6 +19,8 @@ struct TerminalKeyBar: View {
             HStack(spacing: 6) {
                 ForEach(terminalToolbarKeys(isMac: viewModel.access.isMac), id: \.self) { key in
                     Button(key) { activate(key) }
+                        // RN upper-cases modifier and clear labels (TerminalOverlayControls.tsx:336-340).
+                        .textCase(["ctrl", "alt", "cmd", "clear"].contains(key) ? .uppercase : nil)
                         .font(GoatTokens.Typography.mono)
                         .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
                         .foregroundStyle(theme.foregroundColor.color)
