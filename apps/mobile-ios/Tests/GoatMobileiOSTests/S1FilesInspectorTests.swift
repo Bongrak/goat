@@ -110,4 +110,24 @@ final class S1FilesInspectorTests: XCTestCase {
         XCTAssertEqual(WorkspaceSidebarChoice.afterWrite(.detailOnly, preferred: .all, suppressed: false), .detailOnly,
                        "The sidebar button still hides it when nothing suppresses it")
     }
+
+    /// RN `togglePrimarySidebar` (`AdaptiveWorkspaceLayout.tsx:401-411`): while the inspector suppresses the
+    /// sidebar, Toggle sidebar closes the inspector and shows the sidebar.
+    func testToggleSidebarWhileTheInspectorSuppressesItClosesTheInspectorAndShowsTheSidebar() async throws {
+        let workspace = await padWorkspace(width: 1032)
+        workspace.padSidebarWidth = 320
+        try XCTUnwrap(workspace.threadChromeDestinations(for: ref).openFiles)()
+        XCTAssertTrue(workspace.inspectorSuppressesSidebar)
+
+        for preferred in [NavigationSplitViewVisibility.all, .detailOnly] {
+            workspace.isFilesInspectorPresented = true
+            let next = workspace.toggledPadSidebar(from: preferred)
+            XCTAssertFalse(workspace.isFilesInspectorPresented, "The inspector closes")
+            XCTAssertEqual(WorkspaceSidebarChoice.shown(preferred: next, suppressed: workspace.inspectorSuppressesSidebar), .all,
+                           "The sidebar shows")
+        }
+
+        XCTAssertEqual(workspace.toggledPadSidebar(from: .all), .detailOnly, "Nothing suppresses it: the button hides it")
+        XCTAssertEqual(workspace.toggledPadSidebar(from: .detailOnly), .all)
+    }
 }

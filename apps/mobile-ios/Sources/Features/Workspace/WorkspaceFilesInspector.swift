@@ -82,6 +82,17 @@ extension WorkspaceViewModel {
         return inspectorViewportWidth - padSidebarWidth - inspectorLayout.idealWidth < WorkspaceInspectorLayout.minMainWidth
     }
 
+    /// The detail bar's Toggle sidebar: the person's sidebar choice after the tap. While the inspector suppresses the
+    /// sidebar, the button closes the inspector and shows the sidebar (RN `togglePrimarySidebar`,
+    /// `AdaptiveWorkspaceLayout.tsx:401-411`); otherwise it flips the choice.
+    func toggledPadSidebar(from preferred: NavigationSplitViewVisibility) -> NavigationSplitViewVisibility {
+        if inspectorSuppressesSidebar {
+            filesInspectorPreferredVisible = false
+            return .all
+        }
+        return preferred == .detailOnly ? .all : .detailOnly
+    }
+
     /// The thread header's Files with a column (RN `handleOpenFilesInspector` and `ThreadHeader.tsx:145-152`):
     /// open the column on this thread's files, or close it when it already shows them. Nil without room for the
     /// column, so the header pushes the Files screen (`ThreadGitControls.tsx:305-313`).

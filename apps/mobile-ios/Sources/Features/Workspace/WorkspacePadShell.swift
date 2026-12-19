@@ -30,7 +30,7 @@ struct WorkspacePadShell: View {
                             ToolbarItem(placement: .navigation) {
                                 Button {
                                     withAnimation {
-                                        columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+                                        columnVisibility = viewModel.toggledPadSidebar(from: columnVisibility)
                                     }
                                 } label: {
                                     Image(systemName: "sidebar.left")
