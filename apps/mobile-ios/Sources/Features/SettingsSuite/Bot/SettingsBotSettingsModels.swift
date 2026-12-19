@@ -18,7 +18,9 @@ final class SettingsBotChannelsModel {
     func linkCode(platform: SettingsBotChannelPlatform, connectionID: String) -> (code: String, expiresAt: String, deepLinkURL: URL?)? {
         linkCodes[linkKey(platform: platform, connectionID: connectionID)]
     }
+    private var revision: UInt64 = 0
     private var busyActions: Set<String> = []
+    private func busyKey(_ key: String, revision: UInt64) -> String { "\(revision):" + key }
     private var refreshAfterConnect: Set<SettingsBotChannelPlatform> = []
     func shouldRefreshAfterConnect(_ platform: SettingsBotChannelPlatform) -> Bool { refreshAfterConnect.contains(platform) }
     private var feedbackByAction: [String: String] = [:]
@@ -33,12 +35,12 @@ final class SettingsBotChannelsModel {
     func connectFailure(_ platform: SettingsBotChannelPlatform) -> String? { errorsByAction["connect:" + platform.rawValue] }
     func configurationFeedback(_ platform: SettingsBotChannelPlatform) -> String? { feedbackByAction["configure:" + platform.rawValue] }
     func configurationFailure(_ platform: SettingsBotChannelPlatform) -> String? { errorsByAction["configure:" + platform.rawValue] }
-    var busy: Bool { !busyActions.isEmpty }
+    var busy: Bool { loading || busyActions.contains { $0.hasPrefix("\(revision):") } }
     func isBusy(platform: SettingsBotChannelPlatform, connectionID: String) -> Bool {
-        busyActions.contains("connection:" + linkKey(platform: platform, connectionID: connectionID))
+        loading || busyActions.contains(busyKey("connection:" + linkKey(platform: platform, connectionID: connectionID), revision: revision))
     }
-    func isConnecting(_ platform: SettingsBotChannelPlatform) -> Bool { busyActions.contains("connect:" + platform.rawValue) }
-    func isConfiguring(_ platform: SettingsBotChannelPlatform) -> Bool { busyActions.contains("configure:" + platform.rawValue) }
+    func isConnecting(_ platform: SettingsBotChannelPlatform) -> Bool { loading || busyActions.contains(busyKey("connect:" + platform.rawValue, revision: revision)) }
+    func isConfiguring(_ platform: SettingsBotChannelPlatform) -> Bool { loading || busyActions.contains(busyKey("configure:" + platform.rawValue, revision: revision)) }
     private func actionKey(_ operation: SettingsBotChannelOperation) -> String {
         switch operation {
         case let .testPing(platform, id), let .reconnect(platform, id), let .issueLinkCode(platform, id),
@@ -52,7 +54,7 @@ final class SettingsBotChannelsModel {
     }
     private(set) var snapshot: SettingsBotChannelsSnapshot?
     private(set) var error: String?
-    private(set) var loading = true
+    private(set) var loading = false
     var filter: SettingsBotChannelPlatform?
     init(load: @escaping @MainActor () async throws -> SettingsBotChannelsSnapshot,
          callbackScheme: String = "goat2",
@@ -85,14 +87,17 @@ final class SettingsBotChannelsModel {
     }
     func connect(_ platform: SettingsBotChannelPlatform) async {
         let key = "connect:" + platform.rawValue
-        guard !busyActions.contains(key), canConnect(platform) else { return }
-        busyActions.insert(key)
-        defer { busyActions.remove(key) }
+        let actionRevision = revision
+        let activeKey = busyKey(key, revision: actionRevision)
+        guard !loading, !busyActions.contains(activeKey), canConnect(platform) else { return }
+        busyActions.insert(activeKey)
+        defer { busyActions.remove(activeKey) }
         actionError = nil; actionFeedback = nil
         refreshAfterConnect.remove(platform)
         errorsByAction.removeValue(forKey: key); feedbackByAction.removeValue(forKey: key)
         do {
             let start = try await perform(.startOAuth(platform: platform, callbackOrigin: platform == .telegram ? nil : "\(callbackScheme)://oauth/callback"))
+            guard actionRevision == revision else { return }
             guard case let .oauthStart(url, state, botHandle) = start else { throw GoatCoreError.rpcFailure(message: "Missing onboarding URL") }
             if platform == .telegram {
                 guard let scheme = url.scheme?.lowercased(), scheme == "tg" ||
@@ -100,6 +105,7 @@ final class SettingsBotChannelsModel {
                     throw GoatCoreError.rpcFailure(message: "Invalid Telegram URL")
                 }
                 try await openTelegram(url)
+                guard actionRevision == revision else { return }
                 refreshAfterConnect.insert(platform)
                 let handle = botHandle?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let resolvedHandle = handle.flatMap { $0.isEmpty ? nil : $0 } ?? "trygoat_ai_bot"
@@ -110,17 +116,21 @@ final class SettingsBotChannelsModel {
                     throw GoatCoreError.rpcFailure(message: "Invalid authorization URL")
                 }
                 let callback = try await authorize(url)
+                guard actionRevision == revision else { return }
                 let parsed = try SettingsChannelOAuthCallback.parse(callback, expectedScheme: callbackScheme, expectedState: state)
                 let result = try await perform(.completeOAuth(platform: platform, state: parsed.state, handoffCode: parsed.handoff))
+                guard actionRevision == revision else { return }
                 guard case let .connection(connection) = result else { throw GoatCoreError.rpcFailure(message: "Missing connection result") }
                 applyConnection(connection)
                 actionFeedback = "Connected \(connection.name)."
                 feedbackByAction[key] = actionFeedback
             }
         } catch SettingsChannelAuthorizationError.cancelled {
+            guard actionRevision == revision else { return }
             actionFeedback = "Connection was cancelled."
             feedbackByAction[key] = actionFeedback
         } catch {
+            guard actionRevision == revision else { return }
             actionError = "The action could not be completed. Try again."
             errorsByAction[key] = actionError
         }
@@ -128,9 +138,11 @@ final class SettingsBotChannelsModel {
     @discardableResult
     func run(_ operation: SettingsBotChannelOperation) async -> Bool {
         let key = actionKey(operation)
-        guard !busyActions.contains(key) else { return false }
-        busyActions.insert(key)
-        defer { busyActions.remove(key) }
+        let actionRevision = revision
+        let activeKey = busyKey(key, revision: actionRevision)
+        guard !loading, !busyActions.contains(activeKey) else { return false }
+        busyActions.insert(activeKey)
+        defer { busyActions.remove(activeKey) }
         actionError = nil; actionFeedback = nil
         errorsByAction.removeValue(forKey: key); feedbackByAction.removeValue(forKey: key)
         switch operation {
@@ -143,6 +155,7 @@ final class SettingsBotChannelsModel {
         var completedFeedback: String?
         do {
             let result = try await perform(operation)
+            guard actionRevision == revision else { return false }
             switch result {
             case .oauthStart: throw GoatCoreError.rpcFailure(message: "Unexpected channel result")
             case let .connection(updated):
@@ -166,15 +179,22 @@ final class SettingsBotChannelsModel {
                 default: break
                 }
             }
+            let needsRefresh: Bool
             switch operation {
-            case .configureByob: await refresh()
+            case .configureByob: needsRefresh = true
             case .unlinkUser, .legacyUnlinkUser, .legacySetToolOptIns, .updateRouting:
-                if case .connection = result {} else { await refresh() }
-            default: break
+                if case .connection = result { needsRefresh = false } else { needsRefresh = true }
+            default: needsRefresh = false
+            }
+            if needsRefresh {
+                let expectedRevision = revision &+ 1
+                await refresh()
+                guard revision == expectedRevision else { return false }
             }
             if let completedFeedback { feedbackByAction[key] = completedFeedback }
             return true
         } catch {
+            guard actionRevision == revision else { return false }
             actionError = "The action could not be completed. Try again."
             errorsByAction[key] = actionError
             return false
@@ -189,10 +209,19 @@ final class SettingsBotChannelsModel {
         snapshot = .available(computer: computer, connections: connections)
     }
     func refresh() async {
-        loading = true; error = nil
+        revision &+= 1
+        let requestRevision = revision
+        loading = true; error = nil; actionError = nil; actionFeedback = nil
         linkCodes.removeAll(); lastLinkCode = nil; linkCodeConnectionID = nil
         feedbackByAction.removeAll(); errorsByAction.removeAll(); refreshAfterConnect.removeAll()
-        do { snapshot = try await load() } catch { snapshot = nil; self.error = "The action could not be completed. Try again." }
+        do {
+            let next = try await load()
+            guard requestRevision == revision else { return }
+            snapshot = next
+        } catch {
+            guard requestRevision == revision else { return }
+            snapshot = nil; self.error = "The action could not be completed. Try again."
+        }
         loading = false
     }
 }
