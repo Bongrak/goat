@@ -207,7 +207,7 @@ public final class InboxViewModel {
         action: InboxDecisionAction,
         client: any GoatCoreClientProtocol
     ) async -> Bool {
-        await perform(itemID: item.id) {
+        await perform(itemID: item.id, holdUntilRemoved: true) {
             try await client.resolveDecision(decisionID: item.id, action: action)
         }
     }
@@ -225,7 +225,7 @@ public final class InboxViewModel {
             itemErrors[item.id] = "Choose an option before submitting."
             return false
         }
-        return await perform(itemID: item.id) {
+        return await perform(itemID: item.id, holdUntilRemoved: true) {
             try await client.answerDecision(decisionID: item.id, answer: optionID)
         }
     }
@@ -242,7 +242,7 @@ public final class InboxViewModel {
         guard let answerUserInput = routes.answerUserInput else { return false }
         // RN keeps the card on "Waiting for thread update…" until the projection drops the answered request
         // (useDecisionInbox.ts:385-420), so the queue reloads before the request leaves flight.
-        let sent = await perform(itemID: item.id) {
+        let sent = await perform(itemID: item.id, holdUntilRemoved: true) {
             try await answerUserInput(item.id, answers)
             await onAnswered()
         }
@@ -300,19 +300,31 @@ public final class InboxViewModel {
         }
     }
 
-    private func perform(itemID: String, operation: () async throws -> Void) async -> Bool {
+    /// RN `runResponse` (useDecisionInbox.ts:284-321): an accepted approval, answer or decision keeps its card busy
+    /// until the request leaves the queue (`releaseRemoved`, :229-235), so it cannot be sent twice; a failure frees it.
+    private func perform(
+        itemID: String,
+        holdUntilRemoved: Bool = false,
+        operation: () async throws -> Void
+    ) async -> Bool {
         guard !inFlightItemIDs.contains(itemID) else { return false }
         inFlightItemIDs.insert(itemID)
         itemErrors[itemID] = nil
-        defer { inFlightItemIDs.remove(itemID) }
         do {
             try await operation()
+            if !holdUntilRemoved { inFlightItemIDs.remove(itemID) }
             return true
         } catch {
+            inFlightItemIDs.remove(itemID)
             itemErrors[itemID] = error.localizedDescription
             actionErrorMessage = error.localizedDescription
             return false
         }
+    }
+
+    /// Frees every request that has left the queue (RN `isDecisionItemRemoved`, useDecisionInbox.ts:229-235).
+    public func releaseRemoved(keeping queueIDs: Set<String>) {
+        inFlightItemIDs.formIntersection(queueIDs)
     }
 }
 

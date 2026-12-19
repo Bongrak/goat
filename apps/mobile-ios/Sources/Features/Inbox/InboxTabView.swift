@@ -150,6 +150,9 @@ public struct InboxTabView: View {
         .onDisappear {
             Task { await viewModel.inboxHidden() }
         }
+        .onChange(of: Set(workspace.snapshot?.inboxItems.map(\.id) ?? []), initial: true) { _, ids in
+            viewModel.releaseRemoved(keeping: ids)
+        }
     }
 
     private var isOnScreen: Bool {

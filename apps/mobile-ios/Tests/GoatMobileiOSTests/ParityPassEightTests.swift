@@ -85,12 +85,14 @@ final class ParityPassEightTests: XCTestCase {
         XCTAssertEqual(refreshes, 1)
         XCTAssertTrue(inFlightDuringRefresh)
 
-        model.questionSelections[key] = ["A"]
-        let failed = await model.submitAnswers(item: item, routes: routes { _, _ in throw GoatCoreError.rpcFailure(message: "no") }) {
+        let failing = InboxViewModel(scheduler: ManualInboxUndoScheduler())
+        failing.questionSelections[key] = ["A"]
+        let failed = await failing.submitAnswers(item: item, routes: routes { _, _ in throw GoatCoreError.rpcFailure(message: "no") }) {
             refreshes += 1
         }
         XCTAssertFalse(failed)
         XCTAssertEqual(refreshes, 1, "A failed answer does not refresh")
+        XCTAssertFalse(failing.inFlightItemIDs.contains(item.id), "A failed answer can be sent again")
     }
 
     /// P8A1-04: options, the custom answer and Submit answers are off while paused, when this connection cannot

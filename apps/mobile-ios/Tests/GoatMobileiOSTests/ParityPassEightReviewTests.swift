@@ -37,6 +37,10 @@ final class ParityPassEightReviewTests: XCTestCase {
         let again = await model.submitAnswers(item: item, routes: answer)
         XCTAssertFalse(again, "an accepted answer is not sent again")
         XCTAssertEqual(sent, 1)
+        model.releaseRemoved(keeping: [item.id, "other"])
+        XCTAssertTrue(model.inFlightItemIDs.contains(item.id), "a reload that still lists it keeps it busy")
+        model.releaseRemoved(keeping: ["other"])
+        XCTAssertFalse(model.inFlightItemIDs.contains(item.id), "the request left the queue")
     }
 
     /// Finding 3: a request opens its thread on its own machine, even when that machine is not in the machine list and
