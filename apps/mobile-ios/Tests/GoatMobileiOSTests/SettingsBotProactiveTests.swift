@@ -52,4 +52,18 @@ struct SettingsBotProactiveTests {
         #expect(!saved)
         #expect(model.error != nil)
     }
+
+    @Test func claimedHomeWinsProactiveTargetAndUnknownClaimDoesNotFallback() {
+        let target = SettingsBotHomeTarget(id: "home", label: "Studio", connected: true,
+            supportsHome: true, supportsBot: true, writable: true)
+        let home = SettingsBotHomeSnapshot(supported: true, homeID: "home", targets: [target],
+            resolutionKnown: true, proactiveEnvironmentID: "other")
+        #expect(home.resolvedProactiveTargetID == "home")
+        let unresolved = SettingsBotHomeSnapshot(supported: true, homeID: "missing", targets: [target],
+            resolutionKnown: true, proactiveEnvironmentID: "other")
+        #expect(unresolved.resolvedProactiveTargetID == nil)
+        let older = SettingsBotHomeSnapshot(supported: false, homeID: nil, targets: [target],
+            resolutionKnown: true, proactiveEnvironmentID: "other")
+        #expect(older.resolvedProactiveTargetID == "other")
+    }
 }
