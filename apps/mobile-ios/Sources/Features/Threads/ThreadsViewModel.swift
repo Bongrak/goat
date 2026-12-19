@@ -53,9 +53,6 @@ public final class ThreadsViewModel {
     public private(set) var isSearchPresented = false
     /// The list's scroll offset when search opened; cancel restores it (RN `searchEntryOffset`).
     public private(set) var searchEntryOffset: CGFloat?
-    public private(set) var searchMatches: [ThreadSummary] = []
-    public private(set) var isSearchPending = false
-    public private(set) var searchFailed = false
 
     public private(set) var lifecycle: ThreadListLifecycleSnapshot = .empty
     public private(set) var priorityHolds: [String: Bool] = [:]
@@ -78,7 +75,6 @@ public final class ThreadsViewModel {
     /// Bumped when the earliest snooze ends, so the list repartitions then (RN `HomeScreen.tsx:525-540`).
     public internal(set) var clockTick: UInt64 = 0
 
-    @ObservationIgnored private var searchGeneration: UInt64 = 0
     @ObservationIgnored private var lifecycleGeneration: UInt64 = 0
     @ObservationIgnored private var terminalGeneration: UInt64 = 0
     /// Per-thread action generation: a newer action on a thread retires its undo (RN `ThreadUndo.invalidate`).
@@ -165,12 +161,8 @@ public final class ThreadsViewModel {
     @discardableResult
     public func cancelSearch() -> CGFloat? {
         let anchor = searchEntryOffset
-        searchGeneration &+= 1
         isSearchPresented = false
         searchQuery = ""
-        searchMatches = []
-        isSearchPending = false
-        searchFailed = false
         searchEntryOffset = nil
         return anchor
     }
@@ -181,33 +173,6 @@ public final class ThreadsViewModel {
         return cancelSearch()
     }
 
-    public func runSearch(using client: any GoatCoreClientProtocol) async {
-        searchGeneration &+= 1
-        let generation = searchGeneration
-        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else {
-            searchMatches = []
-            isSearchPending = false
-            searchFailed = false
-            return
-        }
-        isSearchPending = true
-        searchFailed = false
-        do {
-            let page = try await client.searchThreads(query: ThreadSearchQuery(
-                query: query, machineID: selectedMachineID, runState: nil, runStates: nil,
-                ownedAgentsOnly: false, includeArchived: false, cursor: nil, limit: 20))
-            guard generation == searchGeneration else { return }
-            searchMatches = page.items
-            isSearchPending = false
-        } catch {
-            guard generation == searchGeneration else { return }
-            searchMatches = []
-            isSearchPending = false
-            searchFailed = true
-        }
-    }
-
     // MARK: Layout
 
     public func layout(threads: [ThreadSummary], selectedThreadID: String?) -> ThreadListLayout {
@@ -215,7 +180,6 @@ public final class ThreadsViewModel {
         var input = ThreadListPartitionInput(threads: threads)
         input.lifecycle = lifecycle
         input.searchQuery = isSearchPresented ? searchQuery : ""
-        input.searchMatches = searchMatches
         input.machineID = selectedMachineID
         input.projectName = showsTerminals ? nil : selectedProjectName
         input.preferences = preferences.shelves

@@ -2,10 +2,11 @@ import Foundation
 
 /// Host paging of the Threads list (R7-07, RN `usePagedThreadList.ts:80-262`).
 extension ThreadsViewModel {
-    /// The host query scope: the chosen machine (RN `environmentId`). The project filter stays local because
-    /// `ThreadSearchQuery` has no project scope (missing host call, RN `projectSearchScope`).
+    /// The host query scope: the chosen machine (RN `environmentId`) and, while searching, the trimmed query (RN
+    /// `searchQuery` on `queryRustShellThreadPage`). The project filter stays local because `ThreadSearchQuery` has
+    /// no project scope (missing host call, RN `projectSearchScope`).
     public var pagerScope: ThreadListPager.Scope {
-        ThreadListPager.Scope(machineID: selectedMachineID, query: "")
+        ThreadListPager.Scope(machineID: selectedMachineID, query: browsing ? "" : trimmedSearch)
     }
 
     /// Changes whenever the list must ask the host again.
@@ -38,9 +39,15 @@ extension ThreadsViewModel {
         return listed
     }
 
+    private var trimmedSearch: String { searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private var browsing: Bool {
-        !isSearchPresented || searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !isSearchPresented || trimmedSearch.isEmpty
     }
+
+    /// RN search `loading` and `failed` (`usePagedThreadList.ts:247-250`): the host search page.
+    public var isSearchPending: Bool { !browsing && pager.isPending }
+    public var searchFailed: Bool { !browsing && pager.failed }
 
     /// RN `less`: browsing past page 1.
     public var showLessAvailable: Bool {
@@ -50,7 +57,13 @@ extension ThreadsViewModel {
     /// RN `canPage` and `hidden` (`usePagedThreadList.ts:214-232`). A failed host page reads "Load failed · Retry"
     /// so the list never sits empty without a way back.
     public func paging(layout: ThreadListLayout) -> ThreadListPaging? {
-        guard browsing else { return nil }
+        guard browsing else {
+            // Search pages only the host's matches (RN `usePagedThreadList.ts:244-257`).
+            let offersMore = pager.hasMore || pager.isPending || pager.failed
+            guard offersMore else { return nil }
+            return ThreadListPaging(hidden: pager.unloadedCount, loading: pager.isPending, failed: pager.failed,
+                                    canShowLess: false, offersMore: true)
+        }
         let expanded = preferences.shelves.settledShelfExpanded
         let canPage = expanded || layout.idleCount > 0 || layout.settledCount == 0 || pager.hasMore
         let hidden = layout.hiddenIdleCount + (expanded ? layout.hiddenSettledCount : 0) + pager.unloadedCount
@@ -60,11 +73,16 @@ extension ThreadsViewModel {
                                 canShowLess: showLessAvailable, offersMore: offersMore)
     }
 
-    /// RN `more`: a failed page is asked for again; otherwise 20 more window rows and 50 more host rows.
+    /// RN `more`: a failed page is asked for again; otherwise 20 more window rows and 50 more host rows. Search asks
+    /// only for 50 more host rows (RN `moreTitles`).
     public func showMore() {
         guard !pager.isPending else { return }
         if pager.failed {
             reloadToken &+= 1
+            return
+        }
+        guard browsing else {
+            if pager.hasMore { pager.growBudget() }
             return
         }
         if pager.hasMore { pager.growBudget() }

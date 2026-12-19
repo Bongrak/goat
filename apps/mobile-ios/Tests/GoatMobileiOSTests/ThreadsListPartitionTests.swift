@@ -110,20 +110,18 @@ final class ThreadsListPartitionTests: XCTestCase {
         XCTAssertTrue(scoped.hasAnyThreads)
     }
 
-    func testSearchListsMatchesFlatWithShelfLooksAndServerMatchesAfter() {
+    func testSearchListsTheHostPageFlatWithShelfLooks() {
         let threads = [F.thread("a"), F.thread("b", unread: 1), F.thread("c")]
         let lifecycle = F.snapshot(["a": ThreadListLifecycle(settled: true)])
         let result = layout(threads, lifecycle) {
             $0.searchQuery = "Thread"
-            $0.searchMatches = [F.thread("c"), F.thread("zz")]
         }
-        XCTAssertEqual(ids(result), ["row:a", "row:b", "row:c", "row:zz"], "a server match not paged in yet still lists")
+        XCTAssertEqual(ids(result), ["row:a", "row:b", "row:c"])
         XCTAssertEqual(result.rows.first?.variant, .slim)
-        let serverOnly = layout(threads, lifecycle) {
+        let serverOnly = layout([F.thread("c")], lifecycle) {
             $0.searchQuery = "message body"
-            $0.searchMatches = [F.thread("c")]
         }
-        XCTAssertEqual(ids(serverOnly), ["row:c"])
+        XCTAssertEqual(ids(serverOnly), ["row:c"], "a host match the scoring rejects still lists")
     }
 
     func testArchivedThreadsNeverListAndDoNotCountAsThreads() {
@@ -132,7 +130,7 @@ final class ThreadsListPartitionTests: XCTestCase {
         XCTAssertFalse(result.hasAnyThreads)
     }
 
-    func testSearchRanksATypoMatchAndDropsSubstringOnlyPreviewHits() {
+    func testSearchRanksATypoMatchBeforeAPreviewOnlyHostMatch() {
         let keychain = ThreadSummary(id: "k", title: "Refactor keychain cutover", projectName: "goat", machineName: "m",
                                      previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0,
                                      isPinned: false, machineID: "m")
@@ -140,6 +138,7 @@ final class ThreadsListPartitionTests: XCTestCase {
                                   previewText: "mentions keychain", updatedRelativeLabel: "1m", runState: .idle,
                                   unreadCount: 0, isPinned: false, machineID: "m")
         let typo = layout([other, keychain], F.snapshot([:])) { $0.searchQuery = "keychian" }
-        XCTAssertEqual(ids(typo), ["row:k"], "RN palette search tolerates one transposition and ignores the preview")
+        XCTAssertEqual(ids(typo), ["row:k", "row:o"],
+                       "RN palette search tolerates one transposition; a host match on the preview lists after it")
     }
 }

@@ -60,8 +60,6 @@ public struct ThreadListPartitionInput: Sendable {
     public var threads: [ThreadSummary]
     public var lifecycle: ThreadListLifecycleSnapshot = .empty
     public var searchQuery: String = ""
-    /// Server message matches for the query (RN `threadSearch`), listed after local title matches.
-    public var searchMatches: [ThreadSummary] = []
     public var machineID: String?
     public var projectName: String?
     public var preferences = ThreadListShelfPreferences()
@@ -295,19 +293,12 @@ public enum ThreadListPartition {
         section: (ThreadSummary) -> Section,
         hasAny: Bool
     ) -> ThreadListLayout {
-        // RN ranks listed threads with the command palette's scoring, typos included (`threadListV2.ts:501-530`).
-        let local = ThreadsSearchRanking.rank(scoped, query: query, now: input.now)
-        // Server message matches join after the ranked rows, loaded or not, within the same scope.
-        let inScope = { (thread: ThreadSummary) -> Bool in
-            !thread.isArchived
-                && (input.machineID == nil || thread.machineID == input.machineID)
-                && (input.projectName == nil || thread.projectName == input.projectName)
-        }
-        var seen = Set(local.map(\.id))
-        var results = local
-        for match in input.searchMatches where inScope(match) && seen.insert(match.id).inserted {
-            results.append(scoped.first { $0.id == match.id } ?? match)
-        }
+        // `scoped` is the host's search page. RN ranks that page with the command palette's scoring, typos included,
+        // keeps the page when the scoring matches nothing, and lists threads matched only by their messages after
+        // the ranked rows in the host's order (`threadListV2.ts:556-568,621-670`).
+        let ranked = ThreadsSearchRanking.rank(scoped, query: query, now: input.now)
+        var seen = Set(ranked.map(\.id))
+        let results = ranked.isEmpty ? scoped : ranked + scoped.filter { seen.insert($0.id).inserted }
         let items: [ThreadListItem] = results.map { thread in
             let kind = section(thread)
             let slim: Bool
