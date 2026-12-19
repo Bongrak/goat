@@ -140,12 +140,14 @@ extension ThreadDetailViewModel {
                 composerConfig: composerConfig,
                 outboxEntries: outboxEntries,
                 isStreamingActive: stillStreaming,
-                runState: clearAllStreamingFlags ? nil : existing.runState
+                // The run state stays until the host reports it; the view model keeps the same one.
+                runState: existing.runState
             )
         )
     }
 
-    func applyLoadedDetail(_ detail: ThreadDetailSnapshot) {
+    /// `requestedAt` is the `beginSnapshotRequest()` number taken when the fetch started; 0 means older than any queue.
+    func applyLoadedDetail(_ detail: ThreadDetailSnapshot, requestedAt: UInt64 = 0) {
         var merged = Self.deduplicatedMessages(detail.messages)
         // Drop confirmed entries that the server snapshot now contains; retain any not yet visible in a stale load.
         let serverIDs = Set(merged.map(\.id))
@@ -156,11 +158,25 @@ extension ThreadDetailViewModel {
         for pending in pendingOptimisticMessages where !merged.contains(where: { $0.id == pending.id }) {
             merged.append(pending)
         }
+        // Entries queued in this process stay until a snapshot lists them, so a refresh read before the queue
+        // cannot drop one (and release its attachment pin).
+        // Outbox snapshots apply in request order: one requested before the newest applied snapshot keeps the current
+        // outbox. A snapshot requested after an entry was queued is authoritative for it; an older one merges it back.
+        let mergedOutbox: [OutboxMessageEntry]
+        if requestedAt >= lastAppliedOutboxRequest {
+            lastAppliedOutboxRequest = requestedAt
+            locallyQueuedOutboxEntries.removeAll { requestedAt > $0.queuedAfter }
+            let serverOutboxIDs = Set(detail.outboxEntries.map(\.id))
+            mergedOutbox = detail.outboxEntries
+                + locallyQueuedOutboxEntries.map(\.entry).filter { !serverOutboxIDs.contains($0.id) }
+        } else {
+            mergedOutbox = outboxEntries
+        }
         let normalizedDetail = detail.replacing(
             messages: merged,
             activeModelLabel: detail.activeModelLabel,
             composerConfig: detail.composerConfig,
-            outboxEntries: detail.outboxEntries,
+            outboxEntries: mergedOutbox,
             isStreamingActive: detail.isStreamingActive,
             runState: detail.runState
         )
@@ -168,7 +184,7 @@ extension ThreadDetailViewModel {
         releaseResolvedDecisions()
         composerConfig = detail.composerConfig
         confirmedComposerConfig = detail.composerConfig
-        outboxEntries = detail.outboxEntries
+        outboxEntries = mergedOutbox
         runState = detail.runState
         liveReconnectStartedAt = ComposerConnectionNotice.liveReconnectStart(
             previous: hasAppliedDetail ? connection.phase : nil,
@@ -272,6 +288,13 @@ extension ThreadDetailViewModel {
         error: any Error
     ) {
         sendErrorMessage = error.localizedDescription
+        // Text and attachments come back as one save: restoring the text alone would save a draft without the
+        // attachments and prune their saved copies.
+        isRestoringDraft = true
+        defer {
+            isRestoringDraft = false
+            persistDraft()
+        }
         if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             draftText = rawDraft
         } else {
@@ -284,5 +307,18 @@ extension ThreadDetailViewModel {
                 stagedAttachments.insert(att, at: 0)
             }
         }
+    }
+}
+
+/// An outbox entry this process queued, kept until a snapshot requested after the queue reports the outbox.
+struct LocallyQueuedOutboxEntry: Sendable, Equatable {
+    let entry: OutboxMessageEntry
+    let queuedAfter: UInt64
+}
+
+extension ThreadDetailViewModel {
+    func beginSnapshotRequest() -> UInt64 {
+        snapshotRequestCounter &+= 1
+        return snapshotRequestCounter
     }
 }

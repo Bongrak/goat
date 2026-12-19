@@ -1,7 +1,16 @@
 import Foundation
+import SwiftUI
 
 /// Composer-facing state of the thread view model: follow-up, trailing control, placeholder and resume.
 extension ThreadDetailViewModel {
+    public var isMultilineDraft: Bool {
+        draftText.contains("\n") || draftText.count > 44
+    }
+
+    public var composerCornerRadius: CGFloat {
+        isMultilineDraft ? GoatTokens.Radius.composerMultiline : GoatTokens.Radius.composerCompact
+    }
+
     /// An approval in the feed still waits for a decision (RN `activePendingApproval`).
     public var hasOpenApproval: Bool {
         messages.contains { $0.inlineApproval != nil && $0.inlineApproval?.resolutionLabel == nil }
@@ -59,9 +68,10 @@ extension ThreadDetailViewModel {
         isResuming = true
         resumeFailureTitle = nil
         defer { isResuming = false }
+        let requested = beginSnapshotRequest()
         do {
             let detail = try await client.resumeThread(threadID: threadID)
-            applyLoadedDetail(detail)
+            applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             resumeFailureTitle = "Could not resume thread"
             sendErrorMessage = error.localizedDescription
@@ -76,8 +86,8 @@ extension ThreadDetailViewModel {
 /// Local composer commands the send path treats as Send (RN `composerLocalCommand.ts:15-16`).
 public enum ComposerLocalCommand {
     public static func isLocal(_ draft: String) -> Bool {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.hasPrefix("/side ") || trimmed.hasPrefix("/btw ") || trimmed == "/side" || trimmed == "/btw"
+        // The same parser the send path uses (RN sideChatCommand.ts:5-8): case-insensitive, any whitespace.
+        ComposerSideChatCommand.parse(draft) != nil
     }
 }
 

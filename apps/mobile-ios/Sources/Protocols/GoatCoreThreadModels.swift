@@ -659,6 +659,9 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
     public let pendingApprovalSupportsFeedback: Bool?
     public let attachmentCapabilities: ComposerAttachmentCapabilities
     public let providerSlashCommands: [ComposerProviderSlashCommand]
+    /// RN side chat eligibility: an operable existing thread that is not itself a side chat or subagent
+    /// (use-composer-command-menu.ts:228-245, sideChatCommand.ts:10-22).
+    public let sideChatAllowed: Bool
     /// Turn items in feed order with run state; nil when the core sends only `messages` (work-log feed lane s7).
     public let feed: ThreadFeedSource?
     /// The thread's workspace root (live client: the thread's working directory). The feed resolves relative paths against
@@ -681,6 +684,7 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         pendingApprovalSupportsFeedback: Bool? = nil,
         attachmentCapabilities: ComposerAttachmentCapabilities = ComposerAttachmentCapabilities(),
         providerSlashCommands: [ComposerProviderSlashCommand] = [],
+        sideChatAllowed: Bool = false,
         feed: ThreadFeedSource? = nil,
         workspaceRoot: String? = nil
     ) {
@@ -698,6 +702,7 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         self.pendingApprovalSupportsFeedback = pendingApprovalSupportsFeedback
         self.attachmentCapabilities = attachmentCapabilities
         self.providerSlashCommands = providerSlashCommands
+        self.sideChatAllowed = sideChatAllowed
         self.feed = feed
         self.workspaceRoot = workspaceRoot
     }
