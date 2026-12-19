@@ -35,7 +35,12 @@ sealed interface SettingsControl {
         val effect: SettingsActionEffect = SettingsActionEffect.Mutate,
     ) : SettingsControl
 
-    data class Info(override val id: String, val label: String, val value: String) : SettingsControl
+    data class Info(
+        override val id: String,
+        val label: String,
+        val value: String,
+        val subtitle: String? = null,
+    ) : SettingsControl
 
     data class Navigate(
         override val id: String,
@@ -72,6 +77,7 @@ data class SettingsPageUi(
     val archivedQuery: String = "",
     val archivedNewestFirst: Boolean = true,
     val licenseQuery: String = "",
+    val scope: SettingsScope = SettingsScope(),
 )
 
 sealed interface SettingsMutation {
@@ -132,6 +138,7 @@ object SettingsControlIds {
     const val ACCOUNT_DELETE = "account.delete"
     const val STORAGE_CLEAR_ALL = "storage.clearAll"
     const val DECISIONS_SHOW_ANSWERED = "decisions.showAnswered"
+    const val DECISIONS_REFRESH = "decisions.refresh"
 }
 
 object SettingsPages {
@@ -188,6 +195,7 @@ internal fun toggle(id: String, label: String, checked: Boolean, subtitle: Strin
 internal fun choice(id: String, label: String, options: List<String>, selected: Int) =
     SettingsControl.Choice(id, label, options, selected)
 
-internal fun info(id: String, label: String, value: String) = SettingsControl.Info(id, label, value)
+internal fun info(id: String, label: String, value: String, subtitle: String? = null) =
+    SettingsControl.Info(id, label, value, subtitle)
 
 internal fun <T> selected(items: List<T>, value: T): Int = items.indexOf(value).let { if (it < 0) 0 else it }

@@ -153,6 +153,11 @@ data class SettingsDecisionItem(
     val roleLabel: String,
     val answer: String? = null,
     val expiresLabel: String? = null,
+    val context: String? = null,
+    val environmentId: String? = null,
+    val hostLabel: String? = null,
+    val humanRequired: Boolean = false,
+    val answeredBy: String? = null,
 )
 
 enum class SettingsPullRequestRouting(val label: String, val description: String) {

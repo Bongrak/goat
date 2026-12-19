@@ -136,7 +136,7 @@ private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewMo
                 }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { ControlLabel(control.label, control.subtitle, Modifier.weight(1f), control.destructive) }
             }
         }
-        is SettingsControl.Info -> Row(row.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { ControlLabel(control.label, null, Modifier.weight(1f)); Text(control.value, color = colors.foregroundMuted) }
+        is SettingsControl.Info -> Row(row.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { ControlLabel(control.label, control.subtitle, Modifier.weight(1f)); Text(control.value, color = colors.foregroundMuted) }
         is SettingsControl.Navigate -> if (actions.canOpen(SettingsTarget.Page(control.route))) Row(row.clickable { actions.open(SettingsTarget.Page(control.route)) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             ControlLabel(control.label, control.value, Modifier.weight(1f)); Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.foregroundMuted)
         }

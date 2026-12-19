@@ -27,6 +27,10 @@ interface SettingsSuiteService {
     /** RN SettingsEnvironmentsRouteScreen.tsx:239 (`onReconnectEnvironment(environmentId)`). */
     suspend fun reconnectMachine(machineId: String): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("reconnectMachine"))
+
+    /** Refresh decision inbox items (RN SettingsDecisionInboxRouteScreen.tsx:131-140, serverEnvironment.decisionItems). */
+    suspend fun refreshDecisions(includeClosed: Boolean): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("refreshDecisions"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -59,6 +63,9 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun reconnectMachine(machineId: String): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("reconnectMachine"))
+
+    override suspend fun refreshDecisions(includeClosed: Boolean): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("refreshDecisions"))
 }
 
 class PreviewSettingsSuiteService(
@@ -164,6 +171,9 @@ class PreviewSettingsSuiteService(
         current = next
         return M4CResult.Success(next)
     }
+
+    override suspend fun refreshDecisions(includeClosed: Boolean): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Success(current)
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =

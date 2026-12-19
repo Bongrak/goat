@@ -1,0 +1,162 @@
+package si.goat.mobile
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import si.goat.mobile.features.settings.M4CResult
+import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
+import si.goat.mobile.features.settingssuite.SettingsActionEffect
+import si.goat.mobile.features.settingssuite.SettingsControl
+import si.goat.mobile.features.settingssuite.SettingsControlIds
+import si.goat.mobile.features.settingssuite.SettingsDecisionItem
+import si.goat.mobile.features.settingssuite.SettingsDecisionState
+import si.goat.mobile.features.settingssuite.SettingsDecisionsModel
+import si.goat.mobile.features.settingssuite.SettingsEnvironment
+import si.goat.mobile.features.settingssuite.SettingsEnvironmentKind
+import si.goat.mobile.features.settingssuite.SettingsMutation
+import si.goat.mobile.features.settingssuite.SettingsPageUi
+import si.goat.mobile.features.settingssuite.SettingsPages
+import si.goat.mobile.features.settingssuite.SettingsRoute
+import si.goat.mobile.features.settingssuite.SettingsScope
+import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
+import si.goat.mobile.features.settingssuite.SettingsSuiteService
+import si.goat.mobile.features.settingssuite.SettingsSuiteSnapshot
+import si.goat.mobile.features.settingssuite.SettingsSuiteViewModel
+import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
+
+/** Wave 12F2 worker w5 unit tests (N3-03, U7-23, N3-16, U7-22, U4-05, U4-21, N3-12, N3-13, U4-30). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class Wave12F2InterfaceTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun n303AndU723DecisionsUnpairedDisconnectedEmptyAndRows() = runTest(dispatcher) {
+        val base = SettingsSuiteFixtures.snapshot()
+
+        // Unpaired empty state + Pair a machine external action
+        val unpaired = base.copy(environments = emptyList(), decisions = emptyList())
+        val unpairedPage = SettingsPages.build(SettingsRoute.DECISION_INBOX, unpaired, SettingsPageUi())
+        assertEquals("Pair a machine to see the decisions its agents ask for.", unpairedPage.emptyTitle)
+        val pairAction = unpairedPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Action>().single()
+        assertEquals(SettingsControlIds.PAIR_MACHINE, pairAction.id)
+        assertEquals("Pair a machine", pairAction.label)
+        assertEquals(SettingsActionEffect.External(SettingsControlIds.PAIR_MACHINE), pairAction.effect)
+
+        // Paired but disconnected empty state
+        val disconnected = base.copy(
+            environments = listOf(SettingsEnvironment("env-1", "Studio Mac", SettingsEnvironmentKind.GOAT2, connected = false)),
+            decisions = emptyList(),
+        )
+        val disconnectedPage = SettingsPages.build(SettingsRoute.DECISION_INBOX, disconnected, SettingsPageUi())
+        assertEquals("Decisions show here when a paired machine is connected.", disconnectedPage.emptyTitle)
+        assertTrue(disconnectedPage.sections.isEmpty())
+
+        // Connected with no open decisions vs includeClosed
+        val emptyConnected = base.copy(decisions = emptyList())
+        val emptyOpen = SettingsPages.build(SettingsRoute.DECISION_INBOX, emptyConnected, SettingsPageUi(showAnsweredDecisions = false))
+        assertEquals("No open decisions.", emptyOpen.emptyTitle)
+        assertEquals("When an agent needs a choice or approval, it appears here and in the Inbox tab.", emptyOpen.emptyDetail)
+        assertEquals(SettingsDecisionsModel.INTRO_COPY, emptyOpen.sections.first().footer)
+        val openActions = emptyOpen.sections.first().controls.filterIsInstance<SettingsControl.Action>()
+        assertEquals(listOf("Show answered and expired", "Refresh"), openActions.map { it.label })
+
+        val emptyAll = SettingsPages.build(SettingsRoute.DECISION_INBOX, emptyConnected, SettingsPageUi(showAnsweredDecisions = true))
+        assertEquals("No decisions yet.", emptyAll.emptyTitle)
+        assertEquals("Decisions requested by agents on this machine will appear here.", emptyAll.emptyDetail)
+        assertEquals("Show open only", emptyAll.sections.first().controls.filterIsInstance<SettingsControl.Action>().first().label)
+
+        // Rows with state, role, answer, expiry, and scope filtering
+        val withItems = base.copy(
+            decisions = listOf(
+                SettingsDecisionItem(
+                    id = "d1",
+                    title = "Deploy release",
+                    state = SettingsDecisionState.OPEN,
+                    roleLabel = "owner",
+                    expiresLabel = "Tomorrow 10:00",
+                    context = "Ready to ship v2.1",
+                    environmentId = "env-studio",
+                    hostLabel = "studio-1",
+                    humanRequired = true,
+                ),
+                SettingsDecisionItem(
+                    id = "d2",
+                    title = "Rotate keys",
+                    state = SettingsDecisionState.ANSWERED,
+                    roleLabel = "custom-ops",
+                    answer = "Proceed",
+                    answeredBy = "Avery",
+                    environmentId = "env-build",
+                ),
+            ),
+        )
+        val openRowsPage = SettingsPages.build(SettingsRoute.DECISION_INBOX, withItems, SettingsPageUi(showAnsweredDecisions = false))
+        assertNull(openRowsPage.emptyTitle)
+        val d1Row = openRowsPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Info>().single()
+        assertEquals("Deploy release", d1Row.label)
+        assertEquals("Open", d1Row.value)
+        assertTrue(d1Row.subtitle!!.contains("Ready to ship v2.1"))
+        assertTrue(d1Row.subtitle!!.contains("Open · Owner · Human response required · studio-1"))
+        assertTrue(d1Row.subtitle!!.contains("Expires Tomorrow 10:00"))
+
+        val allRowsPage = SettingsPages.build(SettingsRoute.DECISION_INBOX, withItems, SettingsPageUi(showAnsweredDecisions = true))
+        val d2Row = allRowsPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Info>().first { it.id == "decision.d2" }
+        assertEquals("Answered", d2Row.value)
+        assertTrue(d2Row.subtitle!!.contains("Answered · Answer as: custom-ops"))
+        assertTrue(d2Row.subtitle!!.contains("Answered: Proceed · Avery"))
+
+        // Scope filter narrows decisions to selected environment and updates scope hint
+        val scoped = SettingsPages.build(
+            SettingsRoute.DECISION_INBOX,
+            withItems,
+            SettingsPageUi(showAnsweredDecisions = true, scope = SettingsScope(selectedEnvironmentIds = setOf("env-studio"))),
+        )
+        assertEquals("1 environment", scoped.sections.first().title)
+        val scopedIds = scoped.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Info>().map { it.id }
+        assertEquals(listOf("decision.d1"), scopedIds)
+
+        // ViewModel toggle + refresh host call + unconfigured fail-closed
+        val unconfigured = UnconfiguredSettingsSuiteService()
+        assertTrue(unconfigured.refreshDecisions(false) is M4CResult.Failure)
+
+        val refreshCalls = mutableListOf<Boolean>()
+        val delegate = PreviewSettingsSuiteService(withItems)
+        val recordingService = object : SettingsSuiteService by delegate {
+            override suspend fun refreshDecisions(includeClosed: Boolean): M4CResult<SettingsSuiteSnapshot> {
+                refreshCalls += includeClosed
+                return delegate.refreshDecisions(includeClosed)
+            }
+        }
+        val vm = SettingsSuiteViewModel(recordingService)
+        vm.load()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.showAnsweredDecisions)
+        vm.apply(SettingsMutation.Act(SettingsControlIds.DECISIONS_SHOW_ANSWERED))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.showAnsweredDecisions)
+        vm.apply(SettingsMutation.Act(SettingsControlIds.DECISIONS_REFRESH))
+        advanceUntilIdle()
+        assertEquals(listOf(true), refreshCalls)
+    }
+}

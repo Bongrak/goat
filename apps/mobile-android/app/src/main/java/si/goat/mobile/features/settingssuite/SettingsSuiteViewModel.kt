@@ -80,6 +80,7 @@ data class SettingsSuiteUiState(
         archivedQuery = archivedQuery,
         archivedNewestFirst = archivedNewestFirst,
         licenseQuery = licenseQuery,
+        scope = scope,
     )
 }
 
@@ -143,6 +144,27 @@ class SettingsSuiteViewModel(
 
     fun dismissBanners() = state.update { it.copy(actionErrorMessage = null, statusBannerMessage = null) }
 
+    fun refreshDecisions() {
+        state.update { it.copy(activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.refreshDecisions(state.value.showAnsweredDecisions)) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            state.update { it.copy(loadState = SettingsSuiteLoadState.Loaded(result.value), actionErrorMessage = null) }
+                        }
+                        is M4CResult.Failure -> state.update {
+                            it.copy(actionErrorMessage = result.error.message.ifBlank { SettingsDecisionsModel.LOAD_ERROR })
+                        }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
+
     fun request(confirmation: SettingsConfirmation) = state.update { it.copy(pendingConfirmation = confirmation) }
 
     fun cancelConfirmation() = state.update { it.copy(pendingConfirmation = null) }
@@ -156,6 +178,14 @@ class SettingsSuiteViewModel(
     fun apply(mutation: SettingsMutation) {
         if (mutation is SettingsMutation.Toggle && mutation.id == SettingsControlIds.DECISIONS_SHOW_ANSWERED) {
             setShowAnsweredDecisions(mutation.value)
+            return
+        }
+        if (mutation is SettingsMutation.Act && mutation.id == SettingsControlIds.DECISIONS_SHOW_ANSWERED) {
+            setShowAnsweredDecisions(!state.value.showAnsweredDecisions)
+            return
+        }
+        if (mutation is SettingsMutation.Act && mutation.id == SettingsControlIds.DECISIONS_REFRESH) {
+            refreshDecisions()
             return
         }
         val busyAction = when ((mutation as? SettingsMutation.RunConfirmed)?.confirmation) {
