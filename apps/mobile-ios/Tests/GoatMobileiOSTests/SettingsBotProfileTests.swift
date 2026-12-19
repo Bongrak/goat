@@ -93,4 +93,25 @@ struct SettingsBotProfileTests {
         await model.resetSession(botID: "main")
         #expect(threads == ["thread-1"])
     }
+
+    @Test func memoryIsolationRequiresCapabilityAndEditPermission() async {
+        var changes: [Bool] = []
+        var supported = false
+        var writable = true
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: writable, supportsMemoryIsolation: supported, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) }, rename: { _, _, _ in }, setMemoryIsolation: { _, _, value in changes.append(value) }
+        )
+        await model.refresh()
+        await model.setMemoryIsolation(botID: "main", excluded: true)
+        supported = true; writable = false
+        await model.refresh()
+        await model.setMemoryIsolation(botID: "main", excluded: true)
+        #expect(changes.isEmpty)
+        writable = true
+        await model.refresh()
+        await model.setMemoryIsolation(botID: "main", excluded: true)
+        #expect(changes == [true])
+    }
 }
