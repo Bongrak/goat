@@ -1,14 +1,34 @@
 import Foundation
 
+/// Validated `MachineRef` wire payload matching `closed_optional_machine_ref` (`machine.rs:329-361`).
+struct RemoteMachineWireTarget: Sendable, Equatable {
+    let nodeID: String
+    let name: String
+
+    var wireObject: [String: Any] {
+        let cleaned = name
+            .unicodeScalars
+            .filter { !CharacterSet.controlCharacters.contains($0) }
+            .map(String.init)
+            .joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName = cleaned.isEmpty ? nodeID : String(cleaned.prefix(256))
+        return ["nodeId": nodeID, "name": resolvedName]
+    }
+}
+
 /// Live `GoatCoreNewTaskClient` and `GoatCoreNewTaskFleetClient` implementation for
 /// `LiveGoatCoreClient` (Pass 13 `L13-01`), backed by canonical `goat2-contracts` RPCs
 /// (`list_refs`, `git_checkout_branch`, `start_thread`, `create_attachment_upload_url`)
 /// and live `subscribe_projects` / `subscribe_providers` / `subscribe_fleet` frames.
 extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
     public func loadNewTaskContext() async throws -> NewTaskContextSnapshot {
-        let (pairedEnvs, activeID) = lock.withLock { () -> ([NewTaskEnvironmentOption], String?) in
+        let (pairedEnvs, pairedIDsAndNodes, activeID) = lock.withLock { () -> ([NewTaskEnvironmentOption], Set<String>, String?) in
+            var seenIDs = Set<String>()
             let options = machineOrder.enumerated().compactMap { idx, envID -> NewTaskEnvironmentOption? in
                 guard let rec = pairedMachines[envID] else { return nil }
+                seenIDs.insert(envID)
+                seenIDs.insert(rec.nodeID)
                 let status = connectionStatusByEnv[envID] ?? .offline
                 let phase = Self.composerPhase(for: status)
                 let label = frames.hostLabel(for: envID) ?? rec.displayName
@@ -22,12 +42,11 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
                     isDefault: envID == activeMachineID || (activeMachineID == nil && idx == 0)
                 )
             }
-            return (options, activeMachineID)
+            return (options, seenIDs, activeMachineID)
         }
 
-        let pairedIDs = Set(pairedEnvs.map(\.id))
         let fleetPeers = frames.catalog.liveFleetPeers().compactMap { peer -> NewTaskEnvironmentOption? in
-            guard !pairedIDs.contains(peer.nodeID) else { return nil }
+            guard !pairedIDsAndNodes.contains(peer.nodeID) else { return nil }
             let transportOnline = lock.withLock { socketIDByEnv[peer.transportEnvironmentID] != nil }
             let connected = transportOnline && peer.isOnline
             return NewTaskEnvironmentOption(
@@ -69,7 +88,7 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
     }
 
     public func openScratchLocation(environmentId: String) async throws -> NewTaskStartLocation {
-        let envID = try resolveEnvironmentID(explicit: environmentId)
+        let envID = try requireExplicitEnvironmentID(environmentId)
         let known = lock.withLock { pairedMachines[envID] != nil } || frames.catalog.fleetPeer(nodeID: envID) != nil
         guard known else {
             throw GoatCoreError.environmentOffline(environmentID: envID)
@@ -96,7 +115,7 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
         cursor: Int?,
         refresh: Bool
     ) async throws -> NewTaskBranchPage {
-        let (transportEnvID, remoteMachineNodeID) = try resolveNewTaskTransport(for: environmentId)
+        let (transportEnvID, remoteMachine) = try resolveNewTaskTransport(for: environmentId)
         var params: [String: Any] = [
             "cwd": cwd,
             "refKind": refKind.rawValue,
@@ -109,8 +128,8 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
         if let cursor, cursor >= 0 {
             params["cursor"] = cursor
         }
-        if let remoteMachineNodeID {
-            params["machine"] = ["nodeId": remoteMachineNodeID]
+        if let remoteMachine {
+            params["machine"] = remoteMachine.wireObject
         }
 
         let raw = try await performCanonicalRPC(
@@ -123,13 +142,13 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
     }
 
     public func switchNewTaskBranch(environmentId: String, cwd: String, refName: String) async throws -> String? {
-        let (transportEnvID, remoteMachineNodeID) = try resolveNewTaskTransport(for: environmentId)
+        let (transportEnvID, remoteMachine) = try resolveNewTaskTransport(for: environmentId)
         var params: [String: Any] = [
             "cwd": cwd,
             "branch": refName,
         ]
-        if let remoteMachineNodeID {
-            params["machine"] = ["nodeId": remoteMachineNodeID]
+        if let remoteMachine {
+            params["machine"] = remoteMachine.wireObject
         }
         let raw = try await performCanonicalRPC(
             environmentID: transportEnvID,
@@ -146,11 +165,55 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
         if let existing = lock.withLock({ newThreadEnqueuedByMessageID[request.messageId] }) {
             return existing
         }
-        let envID = try resolveEnvironmentID(explicit: request.environmentId)
-        let entryID = Self.newThreadOutboxEntryID(messageId: request.messageId)
-        let params = buildStartThreadParams(
+        let envID = try requireExplicitEnvironmentID(request.environmentId)
+        let isOnline = lock.withLock { socketIDByEnv[envID] != nil }
+
+        if isOnline {
+            var uploaded: [NewTaskUploadedAttachment] = []
+            uploaded.reserveCapacity(request.attachments.count)
+            for item in request.attachments {
+                let done = try await uploadDraftAttachment(
+                    transportEnvironmentId: envID,
+                    attachment: item,
+                    progress: { _ in }
+                )
+                uploaded.append(done)
+            }
+            let params = try buildStartThreadParams(
+                environmentID: envID,
+                transportEnvironmentID: envID,
+                remoteMachine: nil,
+                projectId: request.projectId,
+                cwd: request.cwd,
+                workspace: request.workspace,
+                configuration: request.configuration,
+                text: request.text,
+                uploadedAttachments: uploaded
+            )
+            let payloadJSON = LiveGoatCoreClientProjections.encodeJSON(params)
+            let rpcJSON = try await performCanonicalRPC(
+                environmentID: envID,
+                method: "start_thread",
+                paramsJSON: payloadJSON,
+                clientRequestID: request.commandId
+            )
+            let resolvedThreadID = Self.extractThreadID(from: rpcJSON) ?? request.threadId
+            let ref = GoatThreadRef(environmentId: envID, threadId: resolvedThreadID)
+            lock.withLock {
+                newThreadEnqueuedByMessageID[request.messageId] = ref
+            }
+            notifyWorkspaceChanged()
+            return ref
+        }
+
+        // Offline enqueue: attachments require an online Pen tunnel upload first (never drop them silently).
+        guard request.attachments.isEmpty else {
+            throw GoatCoreError.environmentOffline(environmentID: envID)
+        }
+        let params = try buildStartThreadParams(
             environmentID: envID,
-            remoteMachineNodeID: nil,
+            transportEnvironmentID: envID,
+            remoteMachine: nil,
             projectId: request.projectId,
             cwd: request.cwd,
             workspace: request.workspace,
@@ -159,7 +222,7 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
             uploadedAttachments: []
         )
         let payloadJSON = LiveGoatCoreClientProjections.encodeJSON(params)
-
+        let entryID = Self.newThreadOutboxEntryID(messageId: request.messageId)
         _ = try bridge.enqueueOutbox(
             entryID: entryID,
             clientRequestID: request.commandId,
@@ -167,24 +230,9 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
             scopeID: request.threadId,
             kind: .threadMessage,
             payloadJSON: payloadJSON,
-            attachmentPaths: request.attachments.map(\.localURI)
+            attachmentPaths: []
         )
-
-        var resolvedThreadID = request.threadId
-        if lock.withLock({ socketIDByEnv[envID] != nil }) {
-            let rpcJSON = try await performCanonicalRPC(
-                environmentID: envID,
-                method: "start_thread",
-                paramsJSON: payloadJSON,
-                clientRequestID: request.commandId
-            )
-            try? bridge.ackOutboxDelivered(clientRequestID: request.commandId)
-            if let serverThreadID = Self.extractThreadID(from: rpcJSON) {
-                resolvedThreadID = serverThreadID
-            }
-        }
-
-        let ref = GoatThreadRef(environmentId: envID, threadId: resolvedThreadID)
+        let ref = GoatThreadRef(environmentId: envID, threadId: request.threadId)
         lock.withLock {
             newThreadEnqueuedByMessageID[request.messageId] = ref
         }
@@ -216,7 +264,8 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
     // MARK: - GoatCoreNewTaskFleetClient
 
     public func fleetTarget(environmentId: String) -> NewTaskFleetTarget? {
-        guard let peer = frames.catalog.fleetPeer(nodeID: environmentId) else { return nil }
+        let trimmed = environmentId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let peer = frames.catalog.fleetPeer(nodeID: trimmed) else { return nil }
         return NewTaskFleetTarget(
             environmentId: peer.nodeID,
             machineLabel: peer.label,
@@ -224,64 +273,17 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
         )
     }
 
-    public func uploadDraftAttachment(
-        transportEnvironmentId: String,
-        attachment: ComposerAttachmentItem,
-        progress: @escaping @Sendable (Double) -> Void
-    ) async throws -> NewTaskUploadedAttachment {
-        let envID = try resolveEnvironmentID(explicit: transportEnvironmentId)
-        let fileURL = URL(fileURLWithPath: attachment.localURI)
-        let fileData = try Data(contentsOf: fileURL)
-        progress(0.15)
-        let uploadSpec: [String: Any] = [
-            "attachment": [
-                "fileName": attachment.fileName,
-                "mimeType": attachment.mimeType,
-                "sizeBytes": fileData.count,
-            ]
-        ]
-        let raw = try await performCanonicalRPC(
-            environmentID: envID,
-            method: "create_attachment_upload_url",
-            paramsJSON: LiveGoatCoreClientProjections.encodeJSON(uploadSpec),
-            clientRequestID: UUID().uuidString
-        )
-        guard let obj = LiveGoatCoreClientProjections.parseJSONObject(raw),
-              let urlString = (obj["uploadUrl"] as? String) ?? (obj["url"] as? String),
-              let uploadURL = URL(string: urlString),
-              let scheme = uploadURL.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" else {
-            throw GoatCoreError.rpcFailure(message: "Host did not return a valid attachment upload URL.")
-        }
-
-        var urlRequest = URLRequest(url: uploadURL)
-        urlRequest.httpMethod = "PUT"
-        urlRequest.setValue(attachment.mimeType, forHTTPHeaderField: "Content-Type")
-        urlRequest.httpBody = fileData
-        let (responseData, response) = try await URLSession.shared.data(for: urlRequest)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw GoatCoreError.rpcFailure(message: "Attachment upload failed.")
-        }
-        progress(1.0)
-        let uploadedObj = LiveGoatCoreClientProjections.parseJSONObject(String(data: responseData, encoding: .utf8))
-        let uploadedID = (uploadedObj?["id"] as? String)
-            ?? (obj["attachmentId"] as? String)
-            ?? (obj["id"] as? String)
-            ?? attachment.id
-        return NewTaskUploadedAttachment(
-            id: attachment.id,
-            uploadedAttachmentId: uploadedID,
-            transportEnvironmentId: envID,
-            fileName: attachment.fileName,
-            mimeType: attachment.mimeType
-        )
-    }
-
     public func startFleetThread(_ request: NewTaskFleetStartRequest) async throws -> GoatThreadRef {
-        let transportEnvID = try resolveEnvironmentID(explicit: request.transportEnvironmentId)
-        let params = buildStartThreadParams(
-            environmentID: request.environmentId,
-            remoteMachineNodeID: request.environmentId,
+        let transportEnvID = try requireExplicitEnvironmentID(request.transportEnvironmentId)
+        let remoteNodeID = try requireExplicitEnvironmentID(request.environmentId)
+        let peerLabel = frames.catalog.fleetPeer(nodeID: remoteNodeID)?.label
+        let reqLabel = request.machineLabel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let remoteLabel = peerLabel ?? (reqLabel.isEmpty ? remoteNodeID : reqLabel)
+        let remoteMachine = RemoteMachineWireTarget(nodeID: remoteNodeID, name: remoteLabel)
+        let params = try buildStartThreadParams(
+            environmentID: remoteNodeID,
+            transportEnvironmentID: transportEnvID,
+            remoteMachine: remoteMachine,
             projectId: request.projectId,
             cwd: request.cwd,
             workspace: request.workspace,
@@ -298,7 +300,7 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
             )
             let resolvedID = Self.extractThreadID(from: rpcJSON) ?? request.threadId
             notifyWorkspaceChanged()
-            return GoatThreadRef(environmentId: request.environmentId, threadId: resolvedID)
+            return GoatThreadRef(environmentId: remoteNodeID, threadId: resolvedID)
         } catch let error as GoatCoreError {
             switch error {
             case .environmentOffline:
@@ -318,29 +320,38 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
 
     // MARK: - Helpers
 
-    func resolveNewTaskTransport(for environmentID: String) throws -> (transportEnvironmentID: String, remoteMachineNodeID: String?) {
-        if lock.withLock({ pairedMachines[environmentID] != nil }) {
-            return (environmentID, nil)
+    func requireExplicitEnvironmentID(_ explicit: String) throws -> String {
+        let trimmed = explicit.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw GoatCoreError.environmentOffline(environmentID: "")
         }
-        if let peer = frames.catalog.fleetPeer(nodeID: environmentID) {
-            return (peer.transportEnvironmentID, peer.nodeID)
+        return trimmed
+    }
+
+    func resolveNewTaskTransport(for environmentID: String) throws -> (transportEnvironmentID: String, remoteMachine: RemoteMachineWireTarget?) {
+        let envID = try requireExplicitEnvironmentID(environmentID)
+        if lock.withLock({ pairedMachines[envID] != nil }) {
+            return (envID, nil)
         }
-        let resolved = try resolveEnvironmentID(explicit: environmentID)
-        return (resolved, nil)
+        if let peer = frames.catalog.fleetPeer(nodeID: envID) {
+            return (peer.transportEnvironmentID, RemoteMachineWireTarget(nodeID: peer.nodeID, name: peer.label))
+        }
+        throw GoatCoreError.environmentOffline(environmentID: envID)
     }
 
     private func buildStartThreadParams(
         environmentID: String,
-        remoteMachineNodeID: String?,
+        transportEnvironmentID: String,
+        remoteMachine: RemoteMachineWireTarget?,
         projectId: String,
         cwd: String?,
         workspace: NewTaskWorkspaceSelection,
         configuration: ComposerConfiguration,
         text: String,
         uploadedAttachments: [NewTaskUploadedAttachment]
-    ) -> [String: Any] {
+    ) throws -> [String: Any] {
         var params: [String: Any] = [
-            "kind": "agent",
+            "kind": "user",
             "runtimeMode": configuration.runtimeMode.rawValue,
             "interactionMode": configuration.interactionMode.rawValue,
         ]
@@ -348,8 +359,8 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
         if !trimmedText.isEmpty {
             params["text"] = trimmedText
         }
-        if let remoteMachineNodeID, !remoteMachineNodeID.isEmpty {
-            params["machine"] = ["nodeId": remoteMachineNodeID]
+        if let remoteMachine {
+            params["machine"] = remoteMachine.wireObject
         }
         if !projectId.isEmpty && projectId != newTaskNoProjectStartLocationID {
             params["projectId"] = projectId
@@ -359,7 +370,7 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
             params["cwd"] = resolvedCwd
         }
         if !configuration.modelID.isEmpty, configuration.modelID != "default" {
-            let lookupEnv = remoteMachineNodeID ?? environmentID
+            let lookupEnv = remoteMachine?.nodeID ?? environmentID
             let instanceID = frames.catalog.providerInstanceID(forModelID: configuration.modelID, environmentID: lookupEnv) ?? "default"
             var selection: [String: Any] = [
                 "instanceId": instanceID,
@@ -376,27 +387,40 @@ extension LiveGoatCoreClient: GoatCoreNewTaskFleetClient {
             }
             params["modelSelection"] = selection
         }
-        switch workspace.mode {
-        case .local:
-            var strategy: [String: Any] = ["type": "root"]
+        if let wtPath = workspace.worktreePath?.trimmingCharacters(in: .whitespacesAndNewlines), !wtPath.isEmpty {
+            var strategy: [String: Any] = ["type": "existing_worktree", "worktreePath": wtPath]
             if let branchName = workspace.branch?.name, !branchName.isEmpty {
                 strategy["branch"] = branchName
             }
             params["workspaceStrategy"] = strategy
-        case .worktree:
-            var strategy: [String: Any] = ["type": "worktree"]
-            if let branchName = workspace.branch?.name, !branchName.isEmpty {
-                strategy["baseRef"] = branchName
+        } else {
+            switch workspace.mode {
+            case .local:
+                var strategy: [String: Any] = ["type": "root"]
+                if let branchName = workspace.branch?.name, !branchName.isEmpty {
+                    strategy["branch"] = branchName
+                }
+                params["workspaceStrategy"] = strategy
+            case .worktree:
+                var strategy: [String: Any] = ["type": "worktree"]
+                if let branchName = workspace.branch?.name, !branchName.isEmpty {
+                    strategy["baseRef"] = branchName
+                }
+                if workspace.startFromOrigin {
+                    strategy["startFromOrigin"] = true
+                }
+                params["workspaceStrategy"] = strategy
             }
-            params["workspaceStrategy"] = strategy
         }
         if !uploadedAttachments.isEmpty {
-            params["attachments"] = uploadedAttachments.map { att in
-                [
-                    "id": att.uploadedAttachmentId,
-                    "name": att.fileName,
-                    "mimeType": att.mimeType,
-                ]
+            params["attachments"] = try uploadedAttachments.map { att -> [String: Any] in
+                guard let meta = cachedUploadedAttachmentMetadata(
+                    environmentID: att.transportEnvironmentId.isEmpty ? transportEnvironmentID : att.transportEnvironmentId,
+                    uploadedAttachmentID: att.uploadedAttachmentId
+                ) else {
+                    throw GoatCoreError.rpcFailure(message: "Upload metadata for '\(att.fileName)' is missing; attach it again.")
+                }
+                return meta.wireDictionary()
             }
         }
         return params

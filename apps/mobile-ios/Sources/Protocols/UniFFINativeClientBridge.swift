@@ -103,7 +103,9 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
 
     private let handle: NativeClientHandle
     private let pairingService: GoatClientCore.PenPairingService
-    private let lock = NSLock()
+    let penChannel: GoatPenChannel
+    let lock = NSLock()
+    var penHttpMediaStorage: PenHttpMedia?
     private var wakeListeners: [UInt64: WakeListenerAdapter] = [:]
     private var attachmentEpochsBySocket: [String: UInt64] = [:]
     private var outboxEnvByClientRequestID: [String: String] = [:]
@@ -119,6 +121,7 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         shellStorePath: String? = nil,
         penChannel: GoatPenChannel = .release
     ) throws {
+        self.penChannel = penChannel
         var config = defaultNativeClientConfig(conversationsDbPath: conversationsDBPath)
         if let shellStorePath, !shellStorePath.isEmpty {
             config.shellStorePath = shellStorePath

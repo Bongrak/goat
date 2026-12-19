@@ -56,8 +56,8 @@ final class LiveHostCatalogStore: @unchecked Sendable {
             let repoIdentity = Self.nonEmpty((obj["repositoryIdentity"] as? [String: Any])?["canonicalKey"])
                 ?? Self.nonEmpty(obj["repositoryIdentity"])
             let defaultModelID = Self.nonEmpty((obj["defaultModelSelection"] as? [String: Any])?["model"])
-            let isPinned = (obj["pinned"] as? Bool) ?? (obj["isPinned"] as? Bool) ?? false
-            let isArchived = (obj["archived"] as? Bool) ?? (obj["isArchived"] as? Bool) ?? false
+            let isPinned = Self.nonEmpty(obj["pinnedAt"]) != nil
+            let isArchived = Self.nonEmpty(obj["archivedAt"]) != nil
             let isScratch = (obj["isScratch"] as? Bool) ?? (id == newTaskNoProjectStartLocationID)
             let isGit = (obj["isGitRepository"] as? Bool) ?? !isScratch
             let envMode = Self.parseThreadEnvMode(obj["defaultThreadEnvMode"] as? String)
@@ -114,7 +114,7 @@ final class LiveHostCatalogStore: @unchecked Sendable {
             let showsToggle = (provider["showInteractionModeToggle"] as? Bool) ?? false
             let probe = provider["probe"] as? [String: Any]
             let rawModels = (probe?["models"] as? [[String: Any]]) ?? (provider["models"] as? [[String: Any]]) ?? []
-            let supportedModes = Self.parseRuntimeModes(provider["capabilities"] as? [String: Any])
+            let supportedModes = Self.parseRuntimeModes(provider["capabilityManifest"] as? [String: Any])
 
             for rawModel in rawModels {
                 guard let slug = Self.nonEmpty(rawModel["slug"]) ?? Self.nonEmpty(rawModel["id"]) else { continue }
@@ -158,13 +158,19 @@ final class LiveHostCatalogStore: @unchecked Sendable {
         let snapshot = (root["snapshot"] as? [String: Any]) ?? root
         guard let machines = snapshot["machines"] as? [[String: Any]] else { return }
         var discovered: [String: LiveFleetPeerRecord] = [:]
-        for machine in machines {
-            let isSelf = (machine["self"] as? Bool) ?? (machine["isSelf"] as? Bool) ?? false
-            if isSelf { continue }
-            guard let nodeID = Self.nonEmpty(machine["nodeId"]) ?? Self.nonEmpty(machine["id"]) else { continue }
-            let label = Self.nonEmpty(machine["label"]) ?? Self.nonEmpty(machine["name"]) ?? nodeID
-            let statusStr = (machine["status"] as? String)?.lowercased()
-            let online = (machine["online"] as? Bool) ?? (statusStr == "online" || statusStr == "connected")
+        for entry in machines {
+            guard let statusObj = entry["status"] as? [String: Any],
+                  let machineObj = statusObj["machine"] as? [String: Any],
+                  let nodeID = Self.nonEmpty(machineObj["nodeId"]) else { continue }
+            if (statusObj["hidden"] as? Bool) == true { continue }
+            if let enabled = statusObj["enabled"] as? Bool, !enabled { continue }
+            // Exclude local host entry (host omits both `penNodeId` and `status.link` for itself).
+            let penNodeID = Self.nonEmpty(entry["penNodeId"])
+            let hasLink = statusObj["link"] != nil
+            guard penNodeID != nil || hasLink else { continue }
+            let label = Self.nonEmpty(machineObj["name"]) ?? nodeID
+            let stateStr = (statusObj["state"] as? String)?.lowercased()
+            let online = (stateStr == "online")
             discovered[nodeID] = LiveFleetPeerRecord(
                 nodeID: nodeID,
                 label: label,

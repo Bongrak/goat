@@ -19,6 +19,10 @@ final class DeferredLiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Senda
         resolve()
     }
 
+    func resolvedClientIfReady() -> (any GoatCoreClientProtocol)? {
+        bootstrap?.resolvedLiveClientIfReady()
+    }
+
     func loadWorkspaceSnapshot() async throws -> WorkspaceSnapshot {
         try await resolve().loadWorkspaceSnapshot()
     }

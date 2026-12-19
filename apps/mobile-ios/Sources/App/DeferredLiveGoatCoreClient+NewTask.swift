@@ -50,7 +50,7 @@ extension DeferredLiveGoatCoreClient: GoatCoreNewTaskFleetClient {
     }
 
     func fleetTarget(environmentId: String) -> NewTaskFleetTarget? {
-        (resolveForPenPairing() as? any GoatCoreNewTaskFleetClient)?.fleetTarget(environmentId: environmentId)
+        (resolvedClientIfReady() as? any GoatCoreNewTaskFleetClient)?.fleetTarget(environmentId: environmentId)
     }
 
     func uploadDraftAttachment(

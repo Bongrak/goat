@@ -91,7 +91,7 @@ final class LiveProjectsManagerClient: ProjectsManagerClient, @unchecked Sendabl
         _ = try await core.performCanonicalRPC(
             environmentID: envID,
             method: "delete_project",
-            paramsJSON: LiveGoatCoreClientProjections.encodeJSON(["projectId": projectID]),
+            paramsJSON: LiveGoatCoreClientProjections.encodeJSON(["projectId": projectID, "force": true]),
             clientRequestID: UUID().uuidString
         )
         core.frames.catalog.removeProject(environmentID: envID, projectID: projectID)
@@ -103,7 +103,7 @@ final class LiveProjectsManagerClient: ProjectsManagerClient, @unchecked Sendabl
             _ = try await core.performCanonicalRPC(
                 environmentID: member.environmentId,
                 method: "delete_project",
-                paramsJSON: LiveGoatCoreClientProjections.encodeJSON(["projectId": member.projectId]),
+                paramsJSON: LiveGoatCoreClientProjections.encodeJSON(["projectId": member.projectId, "force": true]),
                 clientRequestID: UUID().uuidString
             )
             core.frames.catalog.removeProject(environmentID: member.environmentId, projectID: member.projectId)
@@ -132,10 +132,11 @@ final class LiveProjectsManagerClient: ProjectsManagerClient, @unchecked Sendabl
 
     func addLocalProject(environmentID: String, path: String) async throws -> ManagedProjectGroup {
         let core = try requireClient()
+        let envID = try core.requireExplicitEnvironmentID(environmentID)
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = URL(fileURLWithPath: trimmed).lastPathComponent.isEmpty ? trimmed : URL(fileURLWithPath: trimmed).lastPathComponent
         let raw = try await core.performCanonicalRPC(
-            environmentID: environmentID,
+            environmentID: envID,
             method: "create_project",
             paramsJSON: LiveGoatCoreClientProjections.encodeJSON([
                 "title": title,
@@ -143,21 +144,22 @@ final class LiveProjectsManagerClient: ProjectsManagerClient, @unchecked Sendabl
             ]),
             clientRequestID: UUID().uuidString
         )
-        let detail = Self.parseCreatedProject(from: raw, environmentID: environmentID, fallbackTitle: title, fallbackRoot: trimmed)
+        let detail = Self.parseCreatedProject(from: raw, environmentID: envID, fallbackTitle: title, fallbackRoot: trimmed)
         core.frames.catalog.upsertProject(detail)
         return Self.makeGroup(from: detail, core: core)
     }
 
     func createNewProject(environmentID: String, name: String) async throws -> NewProjectCreation {
         let core = try requireClient()
+        let envID = try core.requireExplicitEnvironmentID(environmentID)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = try await core.performCanonicalRPC(
-            environmentID: environmentID,
+            environmentID: envID,
             method: "create_project",
             paramsJSON: LiveGoatCoreClientProjections.encodeJSON(["title": trimmed]),
             clientRequestID: UUID().uuidString
         )
-        let detail = Self.parseCreatedProject(from: raw, environmentID: environmentID, fallbackTitle: trimmed, fallbackRoot: "")
+        let detail = Self.parseCreatedProject(from: raw, environmentID: envID, fallbackTitle: trimmed, fallbackRoot: "")
         core.frames.catalog.upsertProject(detail)
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw)
         let createdObj = (root?["projectCreated"] as? [String: Any]) ?? root
@@ -167,14 +169,25 @@ final class LiveProjectsManagerClient: ProjectsManagerClient, @unchecked Sendabl
 
     func publishRepository(environmentID: String, cwd: String, providerID: String, repository: String) async throws {
         let core = try requireClient()
+        let envID = try core.requireExplicitEnvironmentID(environmentID)
+        let trimmedRepo = repository.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedProvider = providerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCwd = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let expectedAccount = Self.extractExpectedAccount(fromRepository: trimmedRepo),
+              !trimmedProvider.isEmpty,
+              !trimmedCwd.isEmpty else {
+            throw GoatCoreError.rpcFailure(
+                message: "Repository must specify an account/owner (e.g. 'owner/repo') to publish."
+            )
+        }
         _ = try await core.performCanonicalRPC(
-            environmentID: environmentID,
+            environmentID: envID,
             method: "publish_repository",
             paramsJSON: LiveGoatCoreClientProjections.encodeJSON([
-                "cwd": cwd,
-                "provider": providerID,
-                "repository": repository,
-                "expectedAccount": "",
+                "cwd": trimmedCwd,
+                "provider": trimmedProvider,
+                "repository": trimmedRepo,
+                "expectedAccount": expectedAccount,
                 "visibility": "private",
                 "remoteName": "origin",
                 "protocol": "https",
@@ -204,14 +217,19 @@ final class LiveProjectsManagerClient: ProjectsManagerClient, @unchecked Sendabl
         destinationPath: String
     ) async throws -> String {
         let core = try requireClient()
+        let envID = try core.requireExplicitEnvironmentID(environmentID)
+        var params: [String: Any] = [
+            "remoteUrl": remoteURL,
+            "destinationPath": destinationPath,
+        ]
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty {
+            params["title"] = trimmedTitle
+        }
         let raw = try await core.performCanonicalRPC(
-            environmentID: environmentID,
+            environmentID: envID,
             method: "clone_project",
-            paramsJSON: LiveGoatCoreClientProjections.encodeJSON([
-                "remoteUrl": remoteURL,
-                "destinationPath": destinationPath,
-                "title": title,
-            ]),
+            paramsJSON: LiveGoatCoreClientProjections.encodeJSON(params),
             clientRequestID: UUID().uuidString
         )
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw)
@@ -278,6 +296,21 @@ final class LiveProjectsManagerClient: ProjectsManagerClient, @unchecked Sendabl
         return (envID, groupID)
     }
 
+    private static func extractExpectedAccount(fromRepository repository: String) -> String? {
+        let parts = repository.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        let owner = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let repoName = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !owner.isEmpty, owner.count <= 100, !repoName.isEmpty else { return nil }
+        return owner
+    }
+
+    private static func nonEmpty(_ raw: Any?) -> String? {
+        guard let str = raw as? String else { return nil }
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     private static func parseCreatedProject(
         from rawJSON: String?,
         environmentID: String,
@@ -285,23 +318,31 @@ final class LiveProjectsManagerClient: ProjectsManagerClient, @unchecked Sendabl
         fallbackRoot: String
     ) -> LiveProjectDetail {
         let root = LiveGoatCoreClientProjections.parseJSONObject(rawJSON)
+        // `ProjectCreateResult` flattens `Project` fields directly onto `value.projectCreated`.
         let created = (root?["projectCreated"] as? [String: Any]) ?? root
-        let projectObj = (created?["project"] as? [String: Any]) ?? created
-        let id = (projectObj?["id"] as? String) ?? UUID().uuidString
-        let title = (projectObj?["title"] as? String) ?? fallbackTitle
-        let workspaceRoot = (projectObj?["workspaceRoot"] as? String) ?? fallbackRoot
+        let projectObj = (created?["id"] != nil ? created : (created?["project"] as? [String: Any])) ?? created
+        let id = Self.nonEmpty(projectObj?["id"]) ?? UUID().uuidString
+        let title = Self.nonEmpty(projectObj?["title"]) ?? fallbackTitle
+        let workspaceRoot = Self.nonEmpty(projectObj?["workspaceRoot"]) ?? fallbackRoot
+        let defaultModelID = Self.nonEmpty((projectObj?["defaultModelSelection"] as? [String: Any])?["model"])
+        let envMode: ProjectThreadEnvMode
+        switch (projectObj?["defaultThreadEnvMode"] as? String)?.lowercased() {
+        case "local": envMode = .local
+        case "worktree": envMode = .worktree
+        default: envMode = .inherit
+        }
         return LiveProjectDetail(
             id: id,
             environmentID: environmentID,
             title: title,
             workspaceRoot: workspaceRoot,
-            repositoryIdentity: (projectObj?["repositoryIdentity"] as? [String: Any])?["canonicalKey"] as? String,
-            isPinned: (projectObj?["pinned"] as? Bool) ?? false,
-            isArchived: (projectObj?["archived"] as? Bool) ?? false,
+            repositoryIdentity: Self.nonEmpty((projectObj?["repositoryIdentity"] as? [String: Any])?["canonicalKey"]),
+            isPinned: Self.nonEmpty(projectObj?["pinnedAt"]) != nil,
+            isArchived: Self.nonEmpty(projectObj?["archivedAt"]) != nil,
             isScratch: false,
             isGitRepository: true,
-            defaultModelID: nil,
-            threadEnvMode: .inherit,
+            defaultModelID: defaultModelID,
+            threadEnvMode: envMode,
             submoduleMode: .inherit
         )
     }
