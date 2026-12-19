@@ -6,6 +6,7 @@ import SwiftUI
 public struct ThreadDetailView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.threadHeaderLayout) private var headerLayoutOverride
+    @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
@@ -52,8 +53,6 @@ public struct ThreadDetailView: View {
             // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView).
             ThreadPendingRequestsView(viewModel: viewModel)
         } composer: {
-            Divider().overlay(palette.border.color)
-
             // Composer hooks (P8B1-03, P8B1-11). Media Studio comes from the composer's own navigator read (#6652);
             // Status, Fork and Clear stay nil until their screens and client calls exist, which hides their rows.
             ThreadComposerBarView(
@@ -97,7 +96,7 @@ public struct ThreadDetailView: View {
         } message: { request in
             Text(request.message)
         }
-        .sheet(isPresented: $viewModel.isModelPickerPresented) {
+        .sheet(isPresented: localModelPickerPresented) {
             ComposerModelPickerSheet(
                 models: viewModel.availableModels,
                 currentConfig: viewModel.composerConfig
@@ -105,6 +104,11 @@ public struct ThreadDetailView: View {
                 Task { await viewModel.updateComposerConfiguration(updated) }
             }
             .environment(\.goatPalette, palette)
+        }
+        .onChange(of: viewModel.isModelPickerPresented) { _, presented in
+            if presented, !ComposerPickerNavigation.usesLocalSheetFallback(navigator: navigator) {
+                ComposerPickerNavigation.open(for: viewModel, navigator: navigator)
+            }
         }
         .sheet(isPresented: boardPresented) {
             if let board = chrome.boardViewModel {
@@ -123,6 +127,16 @@ public struct ThreadDetailView: View {
         .task(id: viewModel.threadID) {
             await chrome.load()
         }
+    }
+
+    private var localModelPickerPresented: Binding<Bool> {
+        Binding(
+            get: {
+                viewModel.isModelPickerPresented
+                    && ComposerPickerNavigation.usesLocalSheetFallback(navigator: navigator)
+            },
+            set: { viewModel.isModelPickerPresented = $0 }
+        )
     }
 
     private var boardPresented: Binding<Bool> {
