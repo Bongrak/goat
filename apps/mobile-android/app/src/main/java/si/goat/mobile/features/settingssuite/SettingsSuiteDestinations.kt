@@ -52,6 +52,20 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
     register(GoatRouteName.SettingsLegal) {
         SettingsLegalScreen(actions = rememberSettingsActions())
     }
+    register(GoatRouteName.SettingsOpenSourceLicenses) {
+        SettingsOpenSourceLicensesScreen(
+            service = coreClient.settingsSuite,
+            actions = rememberSettingsActions(),
+        )
+    }
+    register(GoatRouteName.SettingsOpenSourceLicense) { route ->
+        val entryKey = (route as GoatRoute.SettingsOpenSourceLicense).entryKey
+        SettingsLicenseScreen(
+            entryKey = entryKey,
+            service = coreClient.settingsSuite,
+            actions = rememberSettingsActions(),
+        )
+    }
 }
 
 /** Pages drawn by this suite. Legal is a full-screen modal of its own and registers separately. */

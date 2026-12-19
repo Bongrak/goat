@@ -30,6 +30,10 @@ import si.goat.mobile.features.settingssuite.SettingsDiagnosticsSnapshot
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsViewModel
 import si.goat.mobile.features.settingssuite.SettingsLegalCopy
 import si.goat.mobile.features.settingssuite.SettingsLegalUiState
+import si.goat.mobile.features.settingssuite.SettingsLicenseCatalog
+import si.goat.mobile.features.settingssuite.SettingsLicenseCopy
+import si.goat.mobile.features.settingssuite.SettingsLicensesLoadState
+import si.goat.mobile.features.settingssuite.SettingsLicensesViewModel
 import si.goat.mobile.features.settingssuite.SettingsPageUi
 import si.goat.mobile.features.settingssuite.SettingsPages
 import si.goat.mobile.features.settingssuite.SettingsRoute
@@ -259,5 +263,70 @@ class Wave12F2SystemTest {
 
         val fallbackErr = retried.onError("")
         assertEquals("The page could not be loaded.", fallbackErr.loadError)
+    }
+
+    @Test
+    fun n311LicenseRoutesRegisteredSearchGroupingAndDetailLookupMatchRn() = runTest(dispatcher) {
+        val registry = GoatDestinationRegistry().apply { registerSettingsSuite(PreviewGoatCoreClient()) }
+        assertTrue(registry.isRegistered(GoatRouteName.SettingsOpenSourceLicenses))
+        assertTrue(registry.isRegistered(GoatRouteName.SettingsOpenSourceLicense))
+
+        val navigator = GoatNavigator(GoatNavigationState(), registry, onUnregisteredRoute = {})
+        val actions = settingsActions(navigator) {}
+        val demoEntries = SettingsSuiteFixtures.licenses()
+        assertTrue(demoEntries.any { it.name.contains("androidx") })
+        assertTrue(demoEntries.any { it.name.contains("compose") })
+        assertTrue(demoEntries.any { it.name.contains("kotlin-stdlib") })
+        assertTrue(demoEntries.any { it.name.contains("kotlinx-coroutines") })
+        assertTrue(demoEntries.any { it.name.contains("jna") && it.license.contains("LGPL") })
+
+        val targetKey = demoEntries.first().entryKey
+        assertTrue(actions.canOpen(SettingsTarget.License(targetKey)))
+        actions.open(SettingsTarget.License(targetKey))
+        advanceUntilIdle()
+        assertEquals(listOf(GoatRoute.SettingsOpenSourceLicense(targetKey)), navigator.stack.map { it.route })
+
+        // Unconfigured service fails as not attached -> unavailable state
+        val unconfigured = UnconfiguredSettingsSuiteService()
+        val raw = unconfigured.loadLicenses()
+        assertTrue(raw is M4CResult.Failure)
+        assertTrue((raw as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+
+        val unconfiguredVm = SettingsLicensesViewModel(unconfigured)
+        unconfiguredVm.load()
+        advanceUntilIdle()
+        assertEquals(SettingsLicensesLoadState.Unavailable, unconfiguredVm.uiState.value.loadState)
+        assertEquals(null, unconfiguredVm.uiState.value.entryFor(targetKey))
+
+        // Preview service loads entries, filters by multi-term query, groups, and resolves detail
+        val vm = SettingsLicensesViewModel(PreviewSettingsSuiteService())
+        vm.load()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.loadState is SettingsLicensesLoadState.Loaded)
+        assertEquals(listOf("AndroidX", "Jetpack Compose", "Kotlin", "Native"), vm.uiState.value.groupedEntries.map { it.first })
+
+        vm.setQuery("kotlin coroutines")
+        assertEquals(listOf("org.jetbrains.kotlinx:kotlinx-coroutines-android"), vm.uiState.value.filteredEntries.map { it.name })
+
+        vm.setQuery("no-such-package")
+        assertTrue(vm.uiState.value.filteredEntries.isEmpty())
+        assertTrue(vm.uiState.value.groupedEntries.isEmpty())
+
+        vm.setQuery("")
+        val found = vm.uiState.value.entryFor(targetKey)
+        assertEquals(demoEntries.first(), found)
+        assertEquals("1.15.0 \u00B7 Apache-2.0 \u00B7 Android", found!!.detailSubtitle)
+        assertEquals("https://developer.android.com/jetpack/androidx/releases/core", found.safeSourceUrl)
+        assertEquals(null, vm.uiState.value.entryFor("missing-entry-key"))
+
+        assertEquals("Search packages", SettingsLicenseCopy.SEARCH_PLACEHOLDER)
+        assertEquals("Search open-source licenses", SettingsLicenseCopy.SEARCH_A11Y)
+        assertEquals("Clear package search", SettingsLicenseCopy.CLEAR_SEARCH_A11Y)
+        assertEquals("No licenses match that search.", SettingsLicenseCopy.NO_MATCH)
+        assertEquals("License notices are unavailable in this build.", SettingsLicenseCopy.BUILD_UNAVAILABLE)
+        assertEquals("License notice", SettingsLicenseCopy.DETAIL_TITLE)
+        assertEquals("This license notice is unavailable.", SettingsLicenseCopy.NOTICE_UNAVAILABLE)
+        assertEquals("Project source", SettingsLicenseCopy.PROJECT_SOURCE)
+        assertEquals("Device tools", SettingsLicenseCatalog.localizedBundle("device-tools"))
     }
 }

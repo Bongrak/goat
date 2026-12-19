@@ -9,6 +9,8 @@ interface SettingsSuiteService {
     suspend fun deleteAccount(email: String, phrase: String): M4CResult<SettingsSuiteSnapshot>
     suspend fun loadDiagnostics(): M4CResult<SettingsDiagnosticsSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadDiagnostics"))
+    suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadLicenses"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -23,12 +25,16 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun loadDiagnostics(): M4CResult<SettingsDiagnosticsSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadDiagnostics"))
+
+    override suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadLicenses"))
 }
 
 class PreviewSettingsSuiteService(
     initial: SettingsSuiteSnapshot = SettingsSuiteFixtures.snapshot(),
     private val deletionPollsUntilDeleted: Int? = null,
     private val diagnosticsSnapshot: SettingsDiagnosticsSnapshot = SettingsSuiteFixtures.diagnostics(),
+    private val licensesSnapshot: List<SettingsLicenseEntry> = SettingsSuiteFixtures.licenses(),
 ) : SettingsSuiteService {
     private var current = initial
     private var remainingPolls: Int? = null
@@ -79,6 +85,9 @@ class PreviewSettingsSuiteService(
 
     override suspend fun loadDiagnostics(): M4CResult<SettingsDiagnosticsSnapshot> =
         M4CResult.Success(diagnosticsSnapshot)
+
+    override suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
+        M4CResult.Success(licensesSnapshot)
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =
@@ -335,6 +344,77 @@ object SettingsSuiteFixtures {
                 version = "2.0.0",
                 build = "preview",
                 copiedAtIso = "2026-12-19T00:00:00.000Z",
+            ),
+        )
+    }
+
+    fun licenses(): List<SettingsLicenseEntry> {
+        fun entry(
+            name: String,
+            version: String,
+            license: String,
+            group: String,
+            sourceUrl: String,
+            noticeText: String,
+        ) = SettingsLicenseEntry(
+            entryKey = SettingsLicenseCatalog.entryKey("package", name, version),
+            name = name,
+            version = version,
+            license = license,
+            group = group,
+            bundles = listOf("android"),
+            noticeText = noticeText,
+            sourceUrl = sourceUrl,
+        )
+        val apacheNotice = "Licensed under the Apache License, Version 2.0 (the \"License\"); you may not use this file except in compliance with the License. You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0"
+        return listOf(
+            entry(
+                name = "androidx.core:core-ktx",
+                version = "1.15.0",
+                license = "Apache-2.0",
+                group = "AndroidX",
+                sourceUrl = "https://developer.android.com/jetpack/androidx/releases/core",
+                noticeText = "Copyright The Android Open Source Project\n\n$apacheNotice",
+            ),
+            entry(
+                name = "androidx.activity:activity-compose",
+                version = "1.9.3",
+                license = "Apache-2.0",
+                group = "AndroidX",
+                sourceUrl = "https://developer.android.com/jetpack/androidx/releases/activity",
+                noticeText = "Copyright The Android Open Source Project\n\n$apacheNotice",
+            ),
+            entry(
+                name = "androidx.compose:compose-bom",
+                version = "2024.12.01",
+                license = "Apache-2.0",
+                group = "Jetpack Compose",
+                sourceUrl = "https://developer.android.com/compose",
+                noticeText = "Copyright The Android Open Source Project\n\n$apacheNotice",
+            ),
+            entry(
+                name = "org.jetbrains.kotlin:kotlin-stdlib",
+                version = "2.0.21",
+                license = "Apache-2.0",
+                group = "Kotlin",
+                sourceUrl = "https://kotlinlang.org",
+                noticeText = "Copyright JetBrains s.r.o. and Kotlin Programming Language contributors.\n\n$apacheNotice",
+            ),
+            entry(
+                name = "org.jetbrains.kotlinx:kotlinx-coroutines-android",
+                version = "1.9.0",
+                license = "Apache-2.0",
+                group = "Kotlin",
+                sourceUrl = "https://github.com/Kotlin/kotlinx.coroutines",
+                noticeText = "Copyright JetBrains s.r.o. and kotlinx.coroutines contributors.\n\n$apacheNotice",
+            ),
+            entry(
+                name = "net.java.dev.jna:jna",
+                version = "5.17.0",
+                license = "Apache-2.0 OR LGPL-2.1-or-later",
+                group = "Native",
+                sourceUrl = "https://github.com/java-native-access/jna",
+                noticeText = "Java Native Access (JNA) is dual-licensed under the Apache License, Version 2.0 and the GNU Lesser General Public License, Version 2.1 or later.",
             ),
         )
     }
