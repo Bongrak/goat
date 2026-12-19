@@ -154,13 +154,25 @@ struct FileScreen: View {
         }
     }
 
-    private var fullScreenPDF: some View {
+    @ViewBuilder var fullScreenPDF: some View {
+        #if canImport(UIKit)
+        if let url = viewModel.assetURL {
+            FileFullScreenPDF(url: url, name: (viewModel.path as NSString).lastPathComponent,
+                              fixture: isPreviewFixture, close: { viewModel.pdfPresented = false })
+        } else {
+            NavigationStack {
+                ContentUnavailableView("Could not load PDF", systemImage: "exclamationmark.triangle")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { viewModel.pdfPresented = false } } }
+            }
+        }
+        #else
         NavigationStack {
             Group {
                 if let url = viewModel.assetURL { FilePdfPreview(url: url, fixture: isPreviewFixture) }
             }
             .toolbar { ToolbarItem(placement: .primaryAction) { Button("Done") { viewModel.pdfPresented = false } } }
         }
+        #endif
     }
 
     private var isPreviewFixture: Bool {
