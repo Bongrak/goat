@@ -21,12 +21,22 @@ public struct ThreadBackgroundWork: Sendable, Equatable {
     public var parentBusy: Bool
     /// RN `canOperateThread`: this connection may stop the thread's work (ThreadDetailScreen.tsx:676-680).
     public var canOperateThread: Bool
-    public init(items: [Item], parentBusy: Bool, canOperateThread: Bool) {
+    /// RN `delegateChildStopToParent`: the host stops the children with the parent (its `threadStop` capability on a
+    /// thread of this machine), so one stop goes to the parent alone (ThreadDetailScreen.tsx:698-706).
+    public var delegatesChildStopToParent: Bool
+    public init(items: [Item], parentBusy: Bool, canOperateThread: Bool, delegatesChildStopToParent: Bool = false) {
         self.items = items; self.parentBusy = parentBusy; self.canOperateThread = canOperateThread
+        self.delegatesChildStopToParent = delegatesChildStopToParent
     }
 }
 
 public extension GoatCoreClientProtocol {
+    /// RN `interruptThreadTurn({ environmentId, input: { threadId } })` (floating-working-status.ts:333-370): the stop
+    /// names the machine that reported the work, so a thread id on another machine is never stopped by mistake.
+    func interruptThreadTurn(environmentID: String, threadID: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "interruptThreadTurn")
+    }
+
     func subscribeThreadBackgroundWork(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadBackgroundWork, any Error> {
         AsyncThrowingStream { $0.finish(throwing: GoatCoreError.coreBindingNotAttached(operation: "subscribeThreadBackgroundWork")) }
     }

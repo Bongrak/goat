@@ -22,12 +22,11 @@ final class ThreadBackgroundWorkMountTests: XCTestCase {
     func testAStopStaysPendingWhileItsTasksRemainForTenSeconds() {
         let now = Date(timeIntervalSince1970: 100)
         let items = work().items
-        XCTAssertTrue(ThreadBackgroundStopRequest(threadID: "t", taskIDs: ["cmd"], retryAt: nil).isPending(threadID: "t", tasks: items, now: now))
-        let sent = ThreadBackgroundStopRequest(threadID: "t", taskIDs: ["cmd"], retryAt: now.addingTimeInterval(10))
-        XCTAssertTrue(sent.isPending(threadID: "t", tasks: items, now: now))
-        XCTAssertFalse(sent.isPending(threadID: "t", tasks: [], now: now), "the work it named is gone")
-        XCTAssertFalse(sent.isPending(threadID: "t", tasks: items, now: now.addingTimeInterval(10)), "the retry window ended")
-        XCTAssertFalse(sent.isPending(threadID: "other", tasks: items, now: now))
+        XCTAssertTrue(ThreadBackgroundStopRequest(taskIDs: ["cmd"], retryAt: nil).isPending(tasks: items, now: now))
+        let sent = ThreadBackgroundStopRequest(taskIDs: ["cmd"], retryAt: now.addingTimeInterval(10))
+        XCTAssertTrue(sent.isPending(tasks: items, now: now))
+        XCTAssertFalse(sent.isPending(tasks: [], now: now), "the work it named is gone")
+        XCTAssertFalse(sent.isPending(tasks: items, now: now.addingTimeInterval(10)), "the retry window ended")
     }
 
     func testTheStatusShowsInTheCapsuleWithItsStopWhenItFits() throws {
@@ -62,32 +61,69 @@ final class ThreadBackgroundWorkMountTests: XCTestCase {
         XCTAssertNil(status(work(items: [])))
     }
 
+    private let scaffold = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-ios-scaffold")
+
     func testStoppingCallsTheThreadAndReportsAFailure() async {
-        let client = PreviewGoatCoreClient()
-        let model = ThreadFloatingControlModel()
+        let store = ThreadBackgroundStopStore()
+        let model = ThreadFloatingControlModel(stopStore: store)
         model.backgroundWork = work()
-        let stop = Task { await model.stopBackgroundWork(threadID: "thr-ios-scaffold", client: client) }
+        let stop = Task { await model.stopBackgroundWork(thread: scaffold, client: PreviewGoatCoreClient()) }
         // discipline-allow: test-fixed-sleep polls for the sent stop with a deadline; it never reads a result after a fixed wait
-        for _ in 0..<250 where model.backgroundStop?.retryAt == nil { try? await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertNotNil(model.backgroundStop?.retryAt, "a sent stop waits for the work to clear")
-        XCTAssertTrue(model.isBackgroundStopPending(threadID: "thr-ios-scaffold"))
+        for _ in 0..<250 where store.request(for: scaffold)?.retryAt == nil { try? await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNotNil(store.request(for: scaffold)?.retryAt, "a sent stop waits for the work to clear")
+        XCTAssertTrue(model.isBackgroundStopPending(thread: scaffold))
         XCTAssertNil(model.backgroundStopFailure)
+
+        // RN keeps the request above the screen: a remounted screen sees it and sends no second stop.
+        let remounted = ThreadFloatingControlModel(stopStore: store)
+        remounted.backgroundWork = work()
+        XCTAssertTrue(remounted.isBackgroundStopPending(thread: scaffold))
         stop.cancel()
 
         let failing = PreviewGoatCoreClient()
         failing.forcedError = .rpcFailure(message: "host refused")
-        let other = ThreadFloatingControlModel()
+        let other = ThreadFloatingControlModel(stopStore: ThreadBackgroundStopStore())
         other.backgroundWork = work()
-        await other.stopBackgroundWork(threadID: "thr-ios-scaffold", client: failing)
+        await other.stopBackgroundWork(thread: scaffold, client: failing)
         XCTAssertNotNil(other.backgroundStopFailure)
-        XCTAssertFalse(other.isBackgroundStopPending(threadID: "thr-ios-scaffold"), "a failed stop gives Stop back")
+        XCTAssertFalse(other.isBackgroundStopPending(thread: scaffold), "a failed stop gives Stop back")
+    }
+
+    func testTheStopNamesTheMachineThatReportedTheWork() async {
+        let model = ThreadFloatingControlModel(stopStore: ThreadBackgroundStopStore())
+        model.backgroundWork = work()
+        let elsewhere = GoatThreadRef(environmentId: "cc-linux-01", threadId: "thr-ios-scaffold")
+        await model.stopBackgroundWork(thread: elsewhere, client: PreviewGoatCoreClient())
+        XCTAssertNotNil(model.backgroundStopFailure, "the same id on another machine is not stopped")
+    }
+
+    func testAHostThatStopsChildrenWithTheParentGetsOneStop() async {
+        let child = ThreadBackgroundWork.Item(taskID: "a", kind: .subagent, label: "Inspect", description: "Inspect",
+                                              childThreadID: "child-1", waiting: false)
+        let stopped = StopRecorder()
+        let delegated = ThreadBackgroundWork(items: [child], parentBusy: false, canOperateThread: true, delegatesChildStopToParent: true)
+        _ = await stopThreadBackgroundWork(parent: "parent", work: delegated) { id in await stopped.add(id); return .init(failed: false) }
+        let delegatedIDs = await stopped.ids
+        XCTAssertEqual(delegatedIDs, ["parent"])
+        let separate = StopRecorder()
+        let each = ThreadBackgroundWork(items: [child], parentBusy: false, canOperateThread: true)
+        _ = await stopThreadBackgroundWork(parent: "parent", work: each) { id in await separate.add(id); return .init(failed: false) }
+        let separateIDs = await separate.ids
+        XCTAssertEqual(Set(separateIDs), ["child-1", "parent"])
+    }
+
+    func testALoadedThreadIsReadyForBackgroundWorkWhateverItsMessages() async throws {
+        let detail = try await PreviewGoatCoreClient().loadThreadDetail(threadID: "thr-keychain", machineID: nil)
+        XCTAssertTrue(ThreadFloatingControlLogic.isBackgroundReady(.loaded(detail)), "RN gates on a ready thread, not its messages")
+        XCTAssertFalse(ThreadFloatingControlLogic.isBackgroundReady(.loading))
     }
 
     func testWithoutPermissionNothingIsStopped() async {
-        let model = ThreadFloatingControlModel()
+        let store = ThreadBackgroundStopStore()
+        let model = ThreadFloatingControlModel(stopStore: store)
         model.backgroundWork = work(canOperate: false)
-        await model.stopBackgroundWork(threadID: "thr-ios-scaffold", client: PreviewGoatCoreClient())
-        XCTAssertNil(model.backgroundStop)
+        await model.stopBackgroundWork(thread: scaffold, client: PreviewGoatCoreClient())
+        XCTAssertNil(store.request(for: scaffold))
     }
 
     func testTheSheetRouteGatesTheEntry() {
@@ -98,4 +134,9 @@ final class ThreadBackgroundWorkMountTests: XCTestCase {
         registry.register(.threadBackgroundWork) { _ in Text("Background work") }
         XCTAssertNotNil(ThreadChromeDestinations.routed(through: nav, thread: ref).floating.openBackgroundWork)
     }
+}
+
+private actor StopRecorder {
+    var ids: [String] = []
+    func add(_ id: String) { ids.append(id) }
 }

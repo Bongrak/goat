@@ -88,8 +88,8 @@ public final class ThreadFloatingControlModel {
     public private(set) var agents: AgentPillSegment?
     /// The thread's pending background work (RN `pendingBackgroundTasks` on the thread shell).
     public internal(set) var backgroundWork: ThreadBackgroundWork?
-    /// RN `statusRequests`: the stop this screen sent, pending until the work changes or 10 s pass.
-    var backgroundStop: ThreadBackgroundStopRequest?
+    /// RN `statusRequests`, kept per thread above the screen so a remounted screen sees a stop still pending.
+    let stopStore: ThreadBackgroundStopStore
     /// RN `Dialog.alert("Could not stop background work", …)` (`ThreadDetailScreen.tsx:747-756`).
     public var backgroundStopFailure: String?
 
@@ -97,7 +97,9 @@ public final class ThreadFloatingControlModel {
     /// this interval while the thread is on screen.
     static let devicePollInterval: Duration = .seconds(5)
 
-    public init() {}
+    public init(stopStore: ThreadBackgroundStopStore = .shared) {
+        self.stopStore = stopStore
+    }
 
     func receiveAgents(_ roster: ThreadAgentRoster?) {
         agents = roster.flatMap { resolveAgentPillSegment(deriveAgentTurnRoster(runs: $0.runs, agents: $0.agents)) }

@@ -232,14 +232,12 @@ public struct ThreadDetailView: View {
 
     /// The background status (RN `ThreadDetailScreen.tsx:885-912`), shown only while its sheet can open.
     private var backgroundStatus: FloatingWorkingStatus? {
-        var isReady = false
-        if case .loaded = viewModel.loadState { isReady = !viewModel.messages.isEmpty }
         let pending = !ThreadPendingRequests.approvals(in: viewModel.messages).isEmpty
             || !ThreadPendingRequests.questions(in: viewModel.messages).isEmpty
         return ThreadFloatingControlLogic.backgroundStatus(
             work: floating.backgroundWork,
             isDraft: chrome.snapshot.isDraft,
-            isReady: isReady,
+            isReady: ThreadFloatingControlLogic.isBackgroundReady(viewModel.loadState),
             hasPendingRequest: pending,
             stopping: backgroundStopping,
             availableWidth: Double(floatingWidth),
@@ -248,7 +246,12 @@ public struct ThreadDetailView: View {
         )
     }
 
-    private var backgroundStopping: Bool { floating.isBackgroundStopPending(threadID: viewModel.threadID) }
+    /// The thread the background work was read from: its machine and id.
+    private var floatingThread: GoatThreadRef {
+        GoatThreadRef(environmentId: viewModel.machineID ?? loadedMachineID, threadId: viewModel.threadID)
+    }
+
+    private var backgroundStopping: Bool { floating.isBackgroundStopPending(thread: floatingThread) }
 
     private var openBackgroundWork: () -> Void {
         let open = resolvedDestinations.floating.openBackgroundWork
@@ -256,7 +259,8 @@ public struct ThreadDetailView: View {
     }
 
     private var stopBackgroundWork: () -> Void {
-        { Task { await floating.stopBackgroundWork(threadID: viewModel.threadID, client: viewModel.client) } }
+        let thread = floatingThread
+        return { Task { await floating.stopBackgroundWork(thread: thread, client: viewModel.client) } }
     }
 
     private var localModelPickerPresented: Binding<Bool> {

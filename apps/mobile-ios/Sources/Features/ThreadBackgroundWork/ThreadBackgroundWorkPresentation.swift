@@ -39,12 +39,13 @@ func stopThreadBackgroundWork(parent: String, work: ThreadBackgroundWork,
     interrupt: @Sendable @escaping (String) async -> FloatingWorkingStatus.StopResult) async -> FloatingWorkingStatus.StopResult {
     await FloatingWorkingStatus.stopBackgroundTargets(parent: parent,
         tasks: work.items.map { .init(kind: $0.kind.rawValue, childThreadID: $0.childThreadID, description: $0.description) },
-        activeThreadBusy: work.parentBusy, interrupt: interrupt)
+        activeThreadBusy: work.parentBusy, delegateChildStopToParent: work.delegatesChildStopToParent, interrupt: interrupt)
 }
 
-func stopThreadBackgroundWork(parent: String, work: ThreadBackgroundWork, client: any GoatCoreClientProtocol) async -> FloatingWorkingStatus.StopResult {
+func stopThreadBackgroundWork(environmentID: String, parent: String, work: ThreadBackgroundWork,
+                              client: any GoatCoreClientProtocol) async -> FloatingWorkingStatus.StopResult {
     await stopThreadBackgroundWork(parent: parent, work: work) { id in
-        do { _ = try await client.stopThreadRun(threadID: id); return .init(failed: false) }
+        do { try await client.interruptThreadTurn(environmentID: environmentID, threadID: id); return .init(failed: false) }
         catch is CancellationError { return .init(failed: true, interrupted: true) }
         catch { return .init(failed: true, detail: error.localizedDescription) }
     }

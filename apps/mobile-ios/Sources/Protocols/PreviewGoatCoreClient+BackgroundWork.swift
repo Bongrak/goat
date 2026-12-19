@@ -18,4 +18,10 @@ extension PreviewGoatCoreClient {
     }
 
     static let backgroundWorkDemoThreadID = "thr-keychain"
+
+    /// Stops the thread only on the machine that named it; a thread of another machine fails like the host would.
+    public func interruptThreadTurn(environmentID: String, threadID: String) async throws {
+        _ = try await loadThreadDetail(threadID: threadID, machineID: environmentID.isEmpty ? nil : environmentID)
+        _ = try await stopThreadRun(threadID: threadID)
+    }
 }

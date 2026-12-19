@@ -16,4 +16,8 @@ extension CutoverGatedGoatCoreClient {
         }
     }
 
+    public func interruptThreadTurn(environmentID: String, threadID: String) async throws {
+        try await ensureCutoverAllowed(operation: "stopping background work")
+        try await underlying.interruptThreadTurn(environmentID: environmentID, threadID: threadID)
+    }
 }

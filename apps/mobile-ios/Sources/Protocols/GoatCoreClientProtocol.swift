@@ -40,6 +40,7 @@ public protocol GoatCoreClientProtocol: Sendable, GoatCoreBotSettingsCalling {
     // RN ThreadAgentsSheet.tsx:54-75 and SubagentStopButton.tsx:23-47.
     func subscribeThreadAgents(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadAgentRoster, any Error>
     func subscribeThreadBackgroundWork(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadBackgroundWork, any Error>
+    func interruptThreadTurn(environmentID: String, threadID: String) async throws
     func stopThreadAgent(environmentID: String, target: AgentStopTarget) async throws
     func canStopThreadAgents(environmentID: String) async throws -> Bool
     // Thread Detail & Composer

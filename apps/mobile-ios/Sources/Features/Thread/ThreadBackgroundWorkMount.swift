@@ -4,20 +4,37 @@ import SwiftUI
 /// "Stopping..." while any task it named is still listed, for at most 10 s after the call returns.
 struct ThreadBackgroundStopRequest: Equatable {
     static let retryAfter: TimeInterval = 10
-    var threadID: String
+    var id = UUID()
     var taskIDs: [String]
     /// nil while the stop call is in flight.
     var retryAt: Date?
 
-    func isPending(threadID: String, tasks: [ThreadBackgroundWork.Item], now: Date) -> Bool {
-        guard self.threadID == threadID else { return false }
+    func isPending(tasks: [ThreadBackgroundWork.Item], now: Date) -> Bool {
         guard let retryAt else { return true }
         guard now < retryAt else { return false }
         return tasks.contains { taskIDs.contains($0.taskID) }
     }
 }
 
+/// The stops sent per thread (RN keeps `statusRequests` in the parent, `ThreadDetailScreen.tsx:640-645,681-686`).
+@MainActor @Observable
+public final class ThreadBackgroundStopStore {
+    public static let shared = ThreadBackgroundStopStore()
+    private(set) var requests: [GoatThreadRef: ThreadBackgroundStopRequest] = [:]
+
+    public init() {}
+
+    func request(for thread: GoatThreadRef) -> ThreadBackgroundStopRequest? { requests[thread] }
+    func set(_ request: ThreadBackgroundStopRequest?, for thread: GoatThreadRef) { requests[thread] = request }
+}
+
 extension ThreadFloatingControlLogic {
+    /// RN gates the background status on a ready thread, not on its message count (`ThreadDetailScreen.tsx:887-895`).
+    static func isBackgroundReady(_ state: ThreadDetailLoadState) -> Bool {
+        if case .loaded = state { return true }
+        return false
+    }
+
     /// The floating status native can source today: background work (RN `ThreadDetailScreen.tsx:885-912` through
     /// `resolveComposerBackgroundPlacement`). Connection, stop, hold, child input and Pi wait on the live client and
     /// are not rendered. Without a Background work screen there is no status, so nothing points at a missing sheet.
@@ -91,28 +108,30 @@ extension ThreadFloatingControlModel {
         }
     }
 
-    func isBackgroundStopPending(threadID: String, now: Date = Date()) -> Bool {
-        backgroundStop?.isPending(threadID: threadID, tasks: backgroundWork?.items ?? [], now: now) ?? false
+    func isBackgroundStopPending(thread: GoatThreadRef, now: Date = Date()) -> Bool {
+        stopStore.request(for: thread)?.isPending(tasks: backgroundWork?.items ?? [], now: now) ?? false
     }
 
-    /// RN `runStatusAction("stop")` (`ThreadDetailScreen.tsx:676-756`): one stop at a time, only when the thread may be
-    /// operated; a failure that was not an interruption opens the alert with the per-target summary.
-    func stopBackgroundWork(threadID: String, client: any GoatCoreClientProtocol) async {
-        guard let work = backgroundWork, work.canOperateThread, !isBackgroundStopPending(threadID: threadID) else { return }
-        let request = ThreadBackgroundStopRequest(threadID: threadID, taskIDs: work.items.map(\.taskID), retryAt: nil)
-        backgroundStop = request
-        let result = await stopThreadBackgroundWork(parent: threadID, work: work, client: client)
+    /// RN `runStatusAction("stop")` (`ThreadDetailScreen.tsx:676-756`): one stop per thread at a time, only when the
+    /// thread may be operated; each target is interrupted on the thread's machine; a failure that was not an
+    /// interruption opens the alert with the per-target summary.
+    func stopBackgroundWork(thread: GoatThreadRef, client: any GoatCoreClientProtocol) async {
+        guard let work = backgroundWork, work.canOperateThread, !isBackgroundStopPending(thread: thread) else { return }
+        let request = ThreadBackgroundStopRequest(taskIDs: work.items.map(\.taskID), retryAt: nil)
+        stopStore.set(request, for: thread)
+        let result = await stopThreadBackgroundWork(environmentID: thread.environmentId, parent: thread.threadId,
+                                                    work: work, client: client)
         if result.failed && !result.interrupted {
             backgroundStopFailure = result.targetSummary ?? result.detail ?? "Try again."
         }
-        guard backgroundStop == request else { return }
-        guard !result.failed else { backgroundStop = nil; return }
-        let sent = ThreadBackgroundStopRequest(threadID: threadID, taskIDs: request.taskIDs,
-                                               retryAt: Date().addingTimeInterval(ThreadBackgroundStopRequest.retryAfter))
-        backgroundStop = sent
+        guard stopStore.request(for: thread) == request else { return }
+        guard !result.failed else { stopStore.set(nil, for: thread); return }
+        var sent = request
+        sent.retryAt = Date().addingTimeInterval(ThreadBackgroundStopRequest.retryAfter)
+        stopStore.set(sent, for: thread)
         // The retry window ends on its own (RN `useDeadlinePassed(retryAt)`), so Stop comes back without a new update.
         try? await Task.sleep(for: .seconds(ThreadBackgroundStopRequest.retryAfter))
-        if backgroundStop == sent { backgroundStop = nil }
+        if stopStore.request(for: thread) == sent { stopStore.set(nil, for: thread) }
     }
 }
 
