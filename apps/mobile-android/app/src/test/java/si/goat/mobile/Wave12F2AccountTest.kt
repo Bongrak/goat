@@ -26,6 +26,10 @@ import si.goat.mobile.features.settingssuite.SettingsAccountDeletion
 import si.goat.mobile.features.settingssuite.SettingsAccountFormat
 import si.goat.mobile.features.settingssuite.SettingsActionEffect
 import si.goat.mobile.features.settingssuite.SettingsActions
+import si.goat.mobile.features.settingssuite.SettingsChecklist
+import si.goat.mobile.features.settingssuite.SettingsChecklistPrefs
+import si.goat.mobile.features.settingssuite.SettingsChecklistRecoveryAction
+import si.goat.mobile.features.settingssuite.SettingsChecklistStep
 import si.goat.mobile.features.settingssuite.SettingsConfirmation
 import si.goat.mobile.features.settingssuite.SettingsControl
 import si.goat.mobile.features.settingssuite.SettingsControlIds
@@ -46,6 +50,7 @@ import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.SettingsWebSession
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 import si.goat.mobile.features.settingssuite.accountModel
+import si.goat.mobile.features.settingssuite.checklistTarget
 import si.goat.mobile.features.settingssuite.deletionInputsEnabled
 import si.goat.mobile.features.settingssuite.deletionShowsProgress
 import si.goat.mobile.features.settingssuite.resolveExternalTarget
@@ -364,5 +369,60 @@ class Wave12F2AccountTest {
             stepRows.map { it.label to it.value },
         )
         assertEquals("Done", SettingsAccountDeletion.stepDetailText(SettingsDeletionStep("cloud_account", "ok")))
+    }
+
+    @Test
+    fun n314SetupChecklistPersistsCollapseStartsExpandedRecoversAndRoutesComputerUse() = runTest(dispatcher) {
+        val unconfigured = UnconfiguredSettingsSuiteService()
+        assertTrue((unconfigured.setChecklistDismissed(true) as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+        assertTrue((unconfigured.resetChecklistProgress() as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+
+        // Starts expanded while incomplete and undismissed; collapses when dismissed or allDone.
+        assertFalse(SettingsChecklist.isCollapsed(dismissed = false, done = 1, total = 3))
+        assertTrue(SettingsChecklist.isCollapsed(dismissed = true, done = 1, total = 3))
+        assertTrue(SettingsChecklist.isCollapsed(dismissed = false, done = 3, total = 3))
+        assertFalse(SettingsChecklist.isCollapsed(dismissed = false, done = 3, total = 3, reviewOpen = true))
+
+        // Recovery copy for RESUME/ADVANCE vs ESCAPE_HATCH vs NONE.
+        assertNull(SettingsChecklist.recoveryMessage(SettingsChecklistRecoveryAction.NONE))
+        assertTrue(SettingsChecklist.recoveryMessage(SettingsChecklistRecoveryAction.RESUME).orEmpty().contains("interrupted"))
+        assertTrue(SettingsChecklist.recoveryMessage(SettingsChecklistRecoveryAction.ESCAPE_HATCH).orEmpty().contains("restarted several times"))
+
+        // Computer Use routes to connected environment detail, falling back to Machines when none connected.
+        assertEquals(
+            SettingsTarget.EnvironmentDetail("env-studio"),
+            checklistTarget(SettingsChecklistStep.COMPUTER_USE, connectedEnvironmentId = "env-studio"),
+        )
+        assertEquals(
+            SettingsTarget.Page(SettingsRoute.PAIRED_HOSTS),
+            checklistTarget(SettingsChecklistStep.COMPUTER_USE, connectedEnvironmentId = null),
+        )
+
+        // Service persists collapse state and resets recovery progress across reloads.
+        val initial = SettingsSuiteFixtures.snapshot().copy(
+            checklist = SettingsChecklistPrefs(
+                dismissed = false,
+                recoveryAction = SettingsChecklistRecoveryAction.RESUME,
+                skippedStepIds = setOf("notifications"),
+            ),
+        )
+        val service = PreviewSettingsSuiteService(initial)
+        val vm = SettingsSuiteViewModel(service)
+        vm.load()
+        advanceUntilIdle()
+        vm.setChecklistDismissed(true)
+        advanceUntilIdle()
+        assertTrue((vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.checklist.dismissed)
+
+        val reopened = SettingsSuiteViewModel(service)
+        reopened.load()
+        advanceUntilIdle()
+        assertTrue((reopened.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.checklist.dismissed)
+
+        reopened.resetChecklistProgress()
+        advanceUntilIdle()
+        val afterReset = (reopened.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.checklist
+        assertEquals(SettingsChecklistRecoveryAction.NONE, afterReset.recoveryAction)
+        assertTrue(afterReset.skippedStepIds.isEmpty())
     }
 }

@@ -367,4 +367,44 @@ class SettingsSuiteViewModel(
             }
         }
     }
+
+    /** Persists Setup checklist collapsed state (RN MobileSetupChecklistSection.tsx:220-224). */
+    fun setChecklistDismissed(dismissed: Boolean) {
+        state.update { it.copy(activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.setChecklistDismissed(dismissed)) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            state.update { it.copy(loadState = SettingsSuiteLoadState.Loaded(result.value)) }
+                        }
+                        is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
+
+    /** Resets interrupted onboarding recovery progress (RN MobileSetupChecklistSection.tsx:226-228). */
+    fun resetChecklistProgress() {
+        state.update { it.copy(activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.resetChecklistProgress()) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            state.update { it.copy(loadState = SettingsSuiteLoadState.Loaded(result.value)) }
+                        }
+                        is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
 }

@@ -367,6 +367,22 @@ object SettingsChecklist {
         SettingsChecklistStep.NOTIFICATIONS -> SettingsRoute.NOTIFICATIONS
         SettingsChecklistStep.PROVIDERS -> SettingsRoute.PROVIDER_ACCOUNTS
     }
+
+    /** Starts expanded while incomplete and undismissed (RN checklist.ts:102, MobileSetupChecklistSection.tsx:218). */
+    fun isCollapsed(dismissed: Boolean, done: Int, total: Int, reviewOpen: Boolean = false): Boolean {
+        val allDone = total > 0 && done == total
+        return (dismissed || allDone) && !reviewOpen
+    }
+
+    /** Interrupted setup recovery copy (RN MobileSetupChecklistSection.tsx:296-308). */
+    fun recoveryMessage(action: SettingsChecklistRecoveryAction): String? = when (action) {
+        SettingsChecklistRecoveryAction.NONE -> null
+        SettingsChecklistRecoveryAction.ESCAPE_HATCH ->
+            "Setup restarted several times on the same step. You can continue using Settings or reset saved progress."
+        SettingsChecklistRecoveryAction.RESUME,
+        SettingsChecklistRecoveryAction.ADVANCE,
+        -> "Previous setup progress was interrupted. Finish remaining steps below or reset progress."
+    }
 }
 
 sealed interface SettingsConfirmation {

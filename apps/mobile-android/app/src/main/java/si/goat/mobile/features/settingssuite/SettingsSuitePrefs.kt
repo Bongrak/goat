@@ -436,6 +436,19 @@ object SettingsAccountDeletion {
     }
 }
 
+enum class SettingsChecklistRecoveryAction {
+    NONE,
+    RESUME,
+    ADVANCE,
+    ESCAPE_HATCH,
+}
+
+data class SettingsChecklistPrefs(
+    val dismissed: Boolean = false,
+    val recoveryAction: SettingsChecklistRecoveryAction = SettingsChecklistRecoveryAction.NONE,
+    val skippedStepIds: Set<String> = emptySet(),
+)
+
 data class SettingsSuiteSnapshot(
     val environments: List<SettingsEnvironment> = emptyList(),
     val hasCloudConfig: Boolean = false,
@@ -471,4 +484,5 @@ data class SettingsSuiteSnapshot(
     val webSessionsLoading: Boolean = false,
     val webSessionsError: String? = null,
     val webSessionsPendingRevokeNotice: Boolean = false,
+    val checklist: SettingsChecklistPrefs = SettingsChecklistPrefs(),
 )

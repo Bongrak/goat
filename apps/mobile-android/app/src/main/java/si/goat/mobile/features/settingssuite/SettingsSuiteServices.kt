@@ -18,6 +18,12 @@ interface SettingsSuiteService {
     /** RN ActiveWebSessionsSection.tsx:195 (`revokeActiveWebSession(target, { all: true })`). */
     suspend fun revokeAllWebSessions(): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("revokeAllWebSessions"))
+    /** RN MobileSetupChecklistSection.tsx:223 (`updateMobilePreferencesAtom({ onboardingChecklistDismissed })`). */
+    suspend fun setChecklistDismissed(dismissed: Boolean): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("setChecklistDismissed"))
+    /** RN MobileSetupChecklistSection.tsx:227 (`updateMobilePreferencesAtom({ onboardingCheckpointJson: null })`). */
+    suspend fun resetChecklistProgress(): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("resetChecklistProgress"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -41,6 +47,12 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun revokeAllWebSessions(): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("revokeAllWebSessions"))
+
+    override suspend fun setChecklistDismissed(dismissed: Boolean): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("setChecklistDismissed"))
+
+    override suspend fun resetChecklistProgress(): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("resetChecklistProgress"))
 }
 
 class PreviewSettingsSuiteService(
@@ -113,6 +125,23 @@ class PreviewSettingsSuiteService(
 
     override suspend fun revokeAllWebSessions(): M4CResult<SettingsSuiteSnapshot> {
         val next = current.copy(webSessions = emptyList())
+        current = next
+        return M4CResult.Success(next)
+    }
+
+    override suspend fun setChecklistDismissed(dismissed: Boolean): M4CResult<SettingsSuiteSnapshot> {
+        val next = current.copy(checklist = current.checklist.copy(dismissed = dismissed))
+        current = next
+        return M4CResult.Success(next)
+    }
+
+    override suspend fun resetChecklistProgress(): M4CResult<SettingsSuiteSnapshot> {
+        val next = current.copy(
+            checklist = current.checklist.copy(
+                recoveryAction = SettingsChecklistRecoveryAction.NONE,
+                skippedStepIds = emptySet(),
+            ),
+        )
         current = next
         return M4CResult.Success(next)
     }
