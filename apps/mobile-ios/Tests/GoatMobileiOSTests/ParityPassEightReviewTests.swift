@@ -115,21 +115,29 @@ final class ParityPassEightReviewTests: XCTestCase {
             if reloads >= settledOnReload { model.releaseRemoved(keeping: []) }
         }
         _ = await model.submitAnswers(item: item, routes: routes { _, _ in }, onAnswered: reload)
+        await model.pendingReload?.value
         XCTAssertEqual(reloads, 1)
         XCTAssertTrue(model.inFlightItemIDs.contains(item.id))
         await scheduler.fireAll()
+        await model.pendingReload?.value
         XCTAssertEqual(reloads, 2, "a stale reload is followed by another")
         await scheduler.fireAll()
+        await model.pendingReload?.value
         XCTAssertEqual(reloads, 3)
         XCTAssertFalse(model.inFlightItemIDs.contains(item.id), "the request left the queue")
         await scheduler.fireAll()
+        await model.pendingReload?.value
         XCTAssertEqual(reloads, 3, "nothing reloads once it has left")
 
         let stuck = InboxViewModel(scheduler: scheduler)
         stuck.questionSelections[key] = ["A"]
         var stuckReloads = 0
         _ = await stuck.submitAnswers(item: item, routes: routes { _, _ in }, onAnswered: { stuckReloads += 1 })
-        for _ in 0..<10 { await scheduler.fireAll() }
+        for _ in 0..<10 {
+            await stuck.pendingReload?.value
+            await scheduler.fireAll()
+        }
+        await stuck.pendingReload?.value
         XCTAssertFalse(stuck.inFlightItemIDs.contains(item.id), "the hold ends after the last reload")
         XCTAssertEqual(stuckReloads, 4, "the first reload and three more, then it stops")
     }
@@ -163,6 +171,7 @@ final class ParityPassEightReviewTests: XCTestCase {
         )
         XCTAssertFalse(sent)
         XCTAssertFalse(model.inFlightItemIDs.contains(item.id))
+        await model.pendingReload?.value
         XCTAssertEqual(reloads.count, 1)
     }
 

@@ -81,6 +81,7 @@ final class ParityPassEightTests: XCTestCase {
             refreshes += 1
             inFlightDuringRefresh = model.inFlightItemIDs.contains(item.id)
         }
+        await model.pendingReload?.value
         XCTAssertTrue(sent)
         XCTAssertEqual(refreshes, 1)
         XCTAssertTrue(inFlightDuringRefresh)
@@ -90,8 +91,9 @@ final class ParityPassEightTests: XCTestCase {
         let failed = await failing.submitAnswers(item: item, routes: routes { _, _ in throw GoatCoreError.rpcFailure(message: "no") }) {
             refreshes += 1
         }
+        await failing.pendingReload?.value
         XCTAssertFalse(failed)
-        XCTAssertEqual(refreshes, 1, "A failed answer does not refresh")
+        XCTAssertEqual(refreshes, 2, "A refused answer reloads too, so a request settled elsewhere can leave")
         XCTAssertFalse(failing.inFlightItemIDs.contains(item.id), "A failed answer can be sent again")
     }
 

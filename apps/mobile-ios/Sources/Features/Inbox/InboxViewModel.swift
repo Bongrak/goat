@@ -35,7 +35,7 @@ public final class InboxViewModel {
     public private(set) var itemErrors: [String: String] = [:]
 
     public let staged: InboxStagedApprovals
-    /// Times the queue reloads again while an accepted request is still listed (see `confirmRemoval`).
+    /// Times the queue reloads again while an accepted request is still listed (see `holdUntilConfirmed`).
     public static let confirmReloads = 3
     private let scheduler: any InboxUndoScheduling
 
@@ -212,12 +212,9 @@ public final class InboxViewModel {
         client: any GoatCoreClientProtocol,
         onAccepted: @escaping @MainActor () async -> Void = {}
     ) async -> Bool {
-        let sent = await perform(itemID: item.id, holdUntilRemoved: true) {
+        await perform(itemID: item.id, holdingWith: onAccepted) {
             try await client.resolveDecision(decisionID: item.id, action: action)
-            await onAccepted()
         }
-        if sent { confirmRemoval(itemID: item.id, remaining: Self.confirmReloads, reload: onAccepted) }
-        return sent
     }
 
     public func flushStaged() async {
@@ -234,12 +231,9 @@ public final class InboxViewModel {
             itemErrors[item.id] = "Choose an option before submitting."
             return false
         }
-        let sent = await perform(itemID: item.id, holdUntilRemoved: true) {
+        return await perform(itemID: item.id, holdingWith: onAccepted) {
             try await client.answerDecision(decisionID: item.id, answer: optionID)
-            await onAccepted()
         }
-        if sent { confirmRemoval(itemID: item.id, remaining: Self.confirmReloads, reload: onAccepted) }
-        return sent
     }
 
     public func submitAnswers(
@@ -254,9 +248,8 @@ public final class InboxViewModel {
         guard let answerUserInput = routes.answerUserInput else { return false }
         // RN keeps the card on "Waiting for thread update…" until the projection drops the answered request
         // (useDecisionInbox.ts:385-420), so the queue reloads before the request leaves flight.
-        let sent = await perform(itemID: item.id, holdUntilRemoved: true) {
+        let sent = await perform(itemID: item.id, holdingWith: onAnswered) {
             try await answerUserInput(item.id, answers)
-            await onAnswered()
         }
         if sent {
             for question in item.questions {
@@ -264,7 +257,6 @@ public final class InboxViewModel {
                 questionSelections[key] = nil
                 customAnswers[key] = nil
             }
-            confirmRemoval(itemID: item.id, remaining: Self.confirmReloads, reload: onAnswered)
         }
         return sent
     }
@@ -314,10 +306,11 @@ public final class InboxViewModel {
     }
 
     /// RN `runResponse` (useDecisionInbox.ts:284-321): an accepted approval, answer or decision keeps its card busy
-    /// until the request leaves the queue (`releaseRemoved`, :229-235), so it cannot be sent twice; a failure frees it.
+    /// until the request leaves the queue (`releaseRemoved`, :229-235), so it cannot be sent twice. A failure frees it
+    /// and, for those requests, reloads the queue: RN frees a request settled elsewhere and its projection drops it.
     private func perform(
         itemID: String,
-        holdUntilRemoved: Bool = false,
+        holdingWith reload: (@MainActor () async -> Void)? = nil,
         operation: () async throws -> Void
     ) async -> Bool {
         guard !inFlightItemIDs.contains(itemID) else { return false }
@@ -325,12 +318,17 @@ public final class InboxViewModel {
         itemErrors[itemID] = nil
         do {
             try await operation()
-            if !holdUntilRemoved { inFlightItemIDs.remove(itemID) }
+            if let reload {
+                holdUntilConfirmed(itemID: itemID, reload: reload)
+            } else {
+                inFlightItemIDs.remove(itemID)
+            }
             return true
         } catch {
             inFlightItemIDs.remove(itemID)
             itemErrors[itemID] = error.localizedDescription
             actionErrorMessage = error.localizedDescription
+            if let reload { startReload(reload) }
             return false
         }
     }
@@ -340,20 +338,32 @@ public final class InboxViewModel {
         inFlightItemIDs.formIntersection(queueIDs)
     }
 
+    /// The reload started last for an accepted or refused request; reloads run on their own so a slow one never
+    /// holds up the countdown below.
+    public private(set) var pendingReload: Task<Void, Never>?
+
+    private func startReload(_ reload: @escaping @MainActor () async -> Void) {
+        pendingReload = Task { await reload() }
+    }
+
     /// RN's queue follows a live projection, so an accepted request leaves it on its own. This client has no workspace
-    /// event stream, so while the request is still listed the queue reloads again, `confirmReloads` times on the
-    /// scheduler's beat; after the last one the hold ends, and a second answer meets the host's own check that the
-    /// request is still open.
-    private func confirmRemoval(itemID: String, remaining: Int, reload: @escaping @MainActor () async -> Void) {
-        guard inFlightItemIDs.contains(itemID) else { return }
-        guard remaining > 0 else {
-            inFlightItemIDs.remove(itemID)
-            return
-        }
+    /// event stream, so the queue reloads now and `confirmReloads` more times on the scheduler's beat while the
+    /// request is still listed; one beat after the last reload the hold ends whether or not any reload returned, and a
+    /// second answer meets the host's own check that the request is still open.
+    private func holdUntilConfirmed(itemID: String, reload: @escaping @MainActor () async -> Void) {
+        startReload(reload)
+        scheduleConfirmBeat(itemID: itemID, remaining: Self.confirmReloads, reload: reload)
+    }
+
+    private func scheduleConfirmBeat(itemID: String, remaining: Int, reload: @escaping @MainActor () async -> Void) {
         scheduler.schedule(token: UUID()) { [weak self] in
             guard let self, self.inFlightItemIDs.contains(itemID) else { return }
-            await reload()
-            self.confirmRemoval(itemID: itemID, remaining: remaining - 1, reload: reload)
+            guard remaining > 0 else {
+                self.inFlightItemIDs.remove(itemID)
+                return
+            }
+            self.scheduleConfirmBeat(itemID: itemID, remaining: remaining - 1, reload: reload)
+            self.startReload(reload)
         }
     }
 }
