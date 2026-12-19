@@ -35,4 +35,16 @@ struct SettingsBotClientBindingTests {
         let cleared = try await client.loadSettingsBotProactive(environmentID: "studio")
         #expect(!cleared.discordTokenConfigured)
     }
+
+    @Test func previewCanUnmuteAndRecordManualRun() async throws {
+        let client = PreviewGoatCoreClient()
+        var settings = try await client.loadSettingsBotProactive(environmentID: "studio").settings
+        settings.mutedRepos = ["sample/repo"]
+        try await client.saveSettingsBotProactive(environmentID: "studio", settings: settings)
+        try await client.unmuteSettingsBotProactiveSource(environmentID: "studio", kind: "github", sourceID: "sample/repo")
+        _ = try await client.runSettingsBotProactive(environmentID: "studio")
+        let snapshot = try await client.loadSettingsBotProactive(environmentID: "studio")
+        #expect(snapshot.settings.mutedRepos.isEmpty)
+        #expect(snapshot.audit.first?.outcome == "nothing_to_do")
+    }
 }
