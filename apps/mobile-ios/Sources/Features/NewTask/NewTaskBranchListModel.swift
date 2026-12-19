@@ -253,18 +253,12 @@ public final class NewTaskBranchListModel {
     @discardableResult
     public func selectBranch(_ branch: NewTaskBranchRef) async -> Bool {
         guard let draftId = resolvedDraftId,
-              let record = activeRecord,
+              activeRecord != nil,
               !flow.isCheckingOut(draftId) else {
             return false
         }
-        let needsCheckout = shouldCheckoutNewTaskBranch(
-            branchIsCurrent: branch.current,
-            branchWorktreePath: branch.worktreePath,
-            workspaceMode: record.workspace.mode
-        )
-        if needsCheckout, !(flow.environment(for: record)?.canWriteSourceControl ?? false) {
-            return false
-        }
+        // The flow checks a fleet machine first ("stays on its branch"), then write scope, as RN does
+        // (NewTaskContextPickerScreens.tsx:402-419).
         checkingOutBranchName = branch.name
         defer { checkingOutBranchName = nil }
         return await flow.selectBranch(branch, draftId: draftId)
