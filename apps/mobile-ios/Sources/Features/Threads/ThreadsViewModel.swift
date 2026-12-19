@@ -70,6 +70,9 @@ public final class ThreadsViewModel {
     /// failed has no entry and shows no badge.
     public internal(set) var linkedPullRequests: [String: [ThreadLinkedPullRequestRecord]] = [:]
     @ObservationIgnored var linkedPullRequestGeneration: UInt64 = 0
+    /// Bumped when a sheet or pushed screen over the list closes, so the rows read their data again.
+    public internal(set) var rowDataToken: UInt64 = 0
+    @ObservationIgnored var navigationDepth = (presentations: 0, path: 0)
     public private(set) var terminalsLoaded = false
 
     public var alert: ThreadsAlert?

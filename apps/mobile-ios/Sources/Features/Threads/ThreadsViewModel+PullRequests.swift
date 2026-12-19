@@ -7,7 +7,15 @@ extension ThreadsViewModel {
     /// Changes whenever the rows' lifecycle and pull request links must be read again: other threads listed, or a
     /// workspace update (RN re-reads the thread shell on every update).
     public func rowDataKey(threads: [ThreadSummary]) -> String {
-        threads.map(\.id).joined(separator: ",") + "|\(hostRevision)"
+        threads.map(\.id).joined(separator: ",") + "|\(hostRevision)|\(rowDataToken)"
+    }
+
+    /// A sheet closed or a pushed screen popped: what it did (link or unlink a pull request, settle, rename) may not
+    /// reach the workspace snapshot, so the rows read their data again (RN re-reads the thread shell on every update).
+    public func noteNavigation(presentations: Int, pathDepth: Int) {
+        let previous = navigationDepth
+        navigationDepth = (presentations, pathDepth)
+        if presentations < previous.presentations || pathDepth < previous.path { rowDataToken &+= 1 }
     }
 
     /// Reads the listed rows' lifecycle and linked pull requests again (first load, workspace update, refresh).

@@ -119,7 +119,11 @@ public enum ThreadListPartition {
         default: break
         }
         if lifecycle.needsInput || lifecycle.hasChildAttention { return 0 }
-        if thread.status == .working || thread.status == .waiting || lifecycle.isWaiting { return 1 }
+        // A waiting runtime lifts only a thread the host calls ready; RN resolves Request before Waiting
+        // (`threadListPriority.ts:36-59`).
+        if thread.status == .working || thread.status == .waiting || (lifecycle.isWaiting && thread.status == .ready) {
+            return 1
+        }
         if thread.unreadCount > 0 || lifecycle.isWoke { return 2 }
         if let heldSettled, heldSettled == settled { return 2 }
         return nil

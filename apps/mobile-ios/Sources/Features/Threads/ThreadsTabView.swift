@@ -77,6 +77,9 @@ public struct ThreadsTabView: View {
         .task(id: viewModel.rowDataKey(threads: threads)) {
             await viewModel.refreshRowData(threads: threads, client: workspace.client)
         }
+        .onChange(of: [workspace.navigator.presentations.count, workspace.navigator.path.count], initial: true) { _, depth in
+            viewModel.noteNavigation(presentations: depth[0], pathDepth: depth[1])
+        }
         .task(id: viewModel.pageRequestKey) { await viewModel.loadPage(fetch: hostFetch) }
         .task(id: viewModel.nextSnoozeWake(threads: threads)) {
             // RN arms a timer for the earliest snooze so the row wakes on time (`HomeScreen.tsx:525-540`).
