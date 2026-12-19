@@ -237,3 +237,17 @@ extension SettingsChannelActionsTests {
         #expect(config.runtimeMode == "approval-required")
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func linkCodesRemainScopedToTheirConnections() async {
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { operation in
+            if case let .issueLinkCode(_, id) = operation { return .linkCode(code: id, expiresAt: "soon", deepLinkURL: nil) }
+            throw GoatCoreError.rpcFailure(message: "Unexpected")
+        })
+        await model.run(.issueLinkCode(platform: .slack, connectionID: "one"))
+        await model.run(.issueLinkCode(platform: .discord, connectionID: "two"))
+        #expect(model.linkCode(platform: .slack, connectionID: "one")?.code == "one")
+        #expect(model.linkCode(platform: .discord, connectionID: "two")?.code == "two")
+        #expect(model.linkCode(platform: .telegram, connectionID: "one")?.code == nil)
+    }
+}
