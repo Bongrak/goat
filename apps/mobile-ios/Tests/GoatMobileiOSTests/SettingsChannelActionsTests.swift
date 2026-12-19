@@ -287,8 +287,8 @@ private final class ChannelActionTestGate {
         if pending != nil { return }
         await withCheckedContinuation { ready = $0 }
     }
-    func release() {
-        pending?.resume(returning: .message("Done"))
+    func release(_ result: SettingsBotChannelOperationResult = .message("Done")) {
+        pending?.resume(returning: result)
         pending = nil
     }
 }
@@ -365,5 +365,29 @@ extension SettingsChannelActionsTests {
         await model.connect(.telegram)
         #expect(model.shouldRefreshAfterConnect(.telegram))
         #expect(!model.shouldRefreshAfterConnect(.slack))
+    }
+}
+
+
+extension SettingsChannelActionsTests {
+    @Test func staleActionCannotUpdateAnotherComputerAfterRefresh() async {
+        let gate = ChannelActionTestGate()
+        let old = SettingsBotChannelConnection(id: "old", platform: .slack, name: "Old", status: "connected")
+        var state = SettingsBotChannelsSnapshot.available(computer: "Studio", connections: [old])
+        let model = SettingsBotChannelsModel(load: { state }, run: { _ in await gate.hold() })
+        await model.refresh()
+        let action = Task { await model.run(.reconnect(platform: .slack, connectionID: "old")) }
+        await gate.waitUntilHeld()
+        state = .available(computer: "Laptop", connections: [])
+        await model.refresh()
+        gate.release(.connection(old))
+        _ = await action.value
+        guard case let .available(computer, connections) = model.snapshot else {
+            Issue.record("Expected the new computer")
+            return
+        }
+        #expect(computer == "Laptop")
+        #expect(connections.isEmpty)
+        #expect(model.feedback(platform: .slack, connectionID: "old") == nil)
     }
 }
