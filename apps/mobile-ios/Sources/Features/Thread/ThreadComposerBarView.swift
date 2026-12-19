@@ -145,42 +145,13 @@ public struct ThreadComposerBarView: View {
         )
     }
 
-    /// The caret for @ detection: the UITextView selection on iOS, the end of the draft for the macOS TextField.
-    private var mentionCursor: Int {
+    /// The caret for `@` and `/` detection: the UITextView selection on iOS, the end of the draft for macOS TextField.
+    private var composerCursor: Int {
         #if os(iOS)
         min(cursorUTF16, (viewModel.draftText as NSString).length)
         #else
         (viewModel.draftText as NSString).length
         #endif
-    }
-
-    private var slashContext: ComposerSlashContext {
-        viewModel.slashContext(
-            canOpenStatus: onOpenStatus != nil,
-            canOpenBoard: onOpenBoard != nil,
-            offersFork: onFork != nil,
-            canClear: onClear != nil && viewModel.connection.phase == .connected
-        )
-    }
-
-    private var slashSuggestions: [ComposerSlashCommand] {
-        viewModel.slashSuggestions(slashContext)
-    }
-
-    private func pickSlashCommand(id: String) {
-        guard let command = slashSuggestions.first(where: { "slash:\($0.name)" == id }) else { return }
-        let action = viewModel.applySlashCommand(command)
-        if case .openModelPicker = command.action {
-            ComposerPickerNavigation.open(for: viewModel, navigator: navigator)
-            return
-        }
-        switch action {
-        case .openStatus?: onOpenStatus?()
-        case .openBoard?: onOpenBoard?()
-        case .fork?: onFork?()
-        case .clear?: onClear?()
-        default: break
-        }
     }
 
     private var attachmentMenuItems: [ComposerAttachmentMenuModel.Item] {
@@ -228,16 +199,22 @@ public struct ThreadComposerBarView: View {
 
     private var composerStack: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ComposerMentionMenu(viewModel: viewModel, cursorUTF16: mentionCursor) { text, cursor in
+            ComposerMentionMenu(viewModel: viewModel, cursorUTF16: composerCursor) { text, cursor in
                 viewModel.draftText = text
                 cursorUTF16 = cursor
                 cursorRequest = cursor
             }
 
-            if !slashSuggestions.isEmpty {
-                ComposerAutocompletePanel(items: slashSuggestions.map(ThreadDetailViewModel.autocompleteItem(for:))) { item in
-                    pickSlashCommand(id: item.id)
-                }
+            ComposerSlashMenu(
+                viewModel: viewModel,
+                cursorUTF16: composerCursor,
+                onOpenStatus: onOpenStatus,
+                onOpenBoard: onOpenBoard,
+                onFork: onFork,
+                onClear: onClear
+            ) { cursor in
+                cursorUTF16 = cursor
+                cursorRequest = cursor
             }
 
             if let error = viewModel.sendErrorMessage ?? viewModel.draftPersistenceError {

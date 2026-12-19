@@ -50,7 +50,14 @@ public final class ThreadDetailViewModel {
     var snapshotRequestCounter: UInt64 = 0
     /// The request number of the newest snapshot whose outbox was applied; older snapshots do not replace it.
     var lastAppliedOutboxRequest: UInt64 = 0
-    public let preferences: ComposerPreferences
+    private let fixedPreferences: ComposerPreferences?
+    private let settingsPreferences: SettingsPreferences
+    public var preferences: ComposerPreferences {
+        fixedPreferences ?? ComposerPreferences(
+            followUpBehavior: ComposerFollowUpBehavior(rawValue: settingsPreferences.document.resolvedFollowUpBehavior.rawValue) ?? .default,
+            enterBehavior: settingsPreferences.document.resolvedComposerEnterBehavior
+        )
+    }
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
     var isRestoringDraft = false
@@ -89,10 +96,12 @@ public final class ThreadDetailViewModel {
         client: any GoatCoreClientProtocol,
         renderContract: ThreadFeedRenderContract = .nativeDefault,
         biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
-        preferences: ComposerPreferences = .load(),
+        preferences: ComposerPreferences? = nil,
+        settingsPreferences: SettingsPreferences = .app,
         draftStore: ComposerDraftStore? = nil
     ) {
-        self.preferences = preferences
+        self.fixedPreferences = preferences
+        self.settingsPreferences = settingsPreferences
         self.draftStore = draftStore
         self.threadID = threadID
         self.machineID = machineID
