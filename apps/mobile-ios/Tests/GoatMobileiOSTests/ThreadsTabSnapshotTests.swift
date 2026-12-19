@@ -36,6 +36,7 @@ final class ThreadsTabSnapshotTests: XCTestCase {
         await workspace.refresh()
         await ThreadListFixtures.loadHostPage(vm, client)
         await vm.loadLifecycle(threads: vm.listedThreads(snapshot: workspace.snapshot), client: client)
+        await vm.loadLinkedPullRequests(threads: vm.listedThreads(snapshot: workspace.snapshot), client: client)
         await vm.loadTerminals(client: client)
         return workspace
     }
@@ -50,7 +51,7 @@ final class ThreadsTabSnapshotTests: XCTestCase {
         #if canImport(UIKit)
         let size = CGSize(width: 390, height: 844)
         let destinations = ThreadsTabDestinations(newThread: {}, newTerminal: {}, openTerminal: { _ in },
-                                                  openMachines: {}, addConnection: {})
+                                                  openMachines: {}, addConnection: {}, canOpenRoute: { _ in true })
         var shots: [(String, AnyView)] = []
 
         let listVM = viewModel(expanded: true)

@@ -66,6 +66,13 @@ public final class ThreadsViewModel {
     public internal(set) var hostRevision: UInt64 = 0
     @ObservationIgnored var workspaceThreads: [ThreadSummary]?
     public private(set) var terminalSessions: [TerminalSessionItem] = []
+    /// Each listed thread's linked pull requests, loaded per thread (`FfiThreadSummary` has none); a thread whose load
+    /// failed has no entry and shows no badge.
+    public internal(set) var linkedPullRequests: [String: [ThreadLinkedPullRequestRecord]] = [:]
+    @ObservationIgnored var linkedPullRequestGeneration: UInt64 = 0
+    /// Bumped when a sheet or pushed screen over the list closes, so the rows read their data again.
+    public internal(set) var rowDataToken: UInt64 = 0
+    @ObservationIgnored var navigationDepth = (presentations: 0, path: 0)
     public private(set) var terminalsLoaded = false
 
     public var alert: ThreadsAlert?
@@ -156,12 +163,19 @@ public final class ThreadsViewModel {
             ? .newTerminal : .newThread
     }
 
-    /// Distinct projects of the listed threads, most recent first (RN `homeProjectFilterOptions`).
-    public func projectOptions(from threads: [ThreadSummary]) -> [String] {
+    /// Distinct projects of the listed threads, most recent first (RN `homeProjectFilterOptions`), keyed by project
+    /// id and shown by folder label; a project with no label (an id only) is not offered.
+    public func projectOptions(from threads: [ThreadSummary]) -> [ThreadProjectOption] {
         var seen = Set<String>()
-        return threads.filter { !$0.isArchived && !$0.projectName.isEmpty }
-            .map(\.projectName)
-            .filter { seen.insert($0).inserted }
+        return threads.filter { !$0.isArchived && !$0.projectKey.isEmpty }
+            .compactMap { thread in thread.projectLabel.map { ThreadProjectOption(key: thread.projectKey, label: $0) } }
+            .filter { seen.insert($0.key).inserted }
+    }
+
+    /// The chosen project's label; a key no listed thread carries reads as its own label unless it is an id.
+    public func selectedProjectLabel(in options: [ThreadProjectOption]) -> String? {
+        guard let key = selectedProjectName else { return nil }
+        return options.first { $0.key == key }?.label ?? ThreadProjectLabel.folderLabel(nil, key) ?? "Project"
     }
 
     // MARK: Search (RN ThreadsTabHeader.tsx:40-118)

@@ -40,7 +40,6 @@ enum ThreadListFixtures {
             projectName: project,
             machineName: machine,
             previewText: "preview \(id)",
-            updatedRelativeLabel: "2m",
             runState: runState,
             unreadCount: unread,
             isPinned: pinned,

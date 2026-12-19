@@ -11,7 +11,7 @@ final class MachinesSheetConfigurationTests: XCTestCase {
 
     private func waiting(on machineID: String) -> ThreadSummary {
         ThreadSummary(id: "t-\(machineID)", title: "t", projectName: "p", machineName: machineID, previewText: "",
-                      updatedRelativeLabel: "now", runState: .needsApproval, unreadCount: 0, isPinned: false, machineID: machineID)
+                      runState: .needsApproval, unreadCount: 0, isPinned: false, machineID: machineID)
     }
 
     func testLibraryGetsItsOrderPreserveOrderAndItsOwnMachineChecked() {

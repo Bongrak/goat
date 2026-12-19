@@ -104,7 +104,6 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     projectName: "goat",
                     machineName: "mac-studio",
                     previewText: "SQLite WAL quiesce verified across 50 cycles.",
-                    updatedRelativeLabel: "2m",
                     runState: .running,
                     unreadCount: 1,
                     isPinned: true
@@ -115,7 +114,6 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     projectName: "goat",
                     machineName: "mac-studio",
                     previewText: "Protected data gate ready for iOS 18.",
-                    updatedRelativeLabel: "18m",
                     runState: .needsApproval,
                     unreadCount: 0,
                     isPinned: false
