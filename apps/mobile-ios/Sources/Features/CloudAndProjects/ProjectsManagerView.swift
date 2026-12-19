@@ -13,18 +13,30 @@ enum AddProjectRoute: Hashable {
 public struct AddProjectSourceView: View {
     @Bindable public var viewModel: ProjectsManagerViewModel
     public var onConnectHub: () -> Void
+    public var onProjectCreated: (_ projectID: String, _ title: String) -> Void
     @State private var path: [AddProjectRoute] = []
 
-    public init(viewModel: ProjectsManagerViewModel, onConnectHub: @escaping () -> Void = {}) {
+    public init(
+        viewModel: ProjectsManagerViewModel,
+        onConnectHub: @escaping () -> Void = {},
+        onProjectCreated: @escaping (_ projectID: String, _ title: String) -> Void = { _, _ in }
+    ) {
         self.viewModel = viewModel
         self.onConnectHub = onConnectHub
+        self.onProjectCreated = onProjectCreated
     }
 
     public var body: some View {
         NavigationStack(path: $path) {
             AddProjectSourcePage(viewModel: viewModel, onConnectHub: onConnectHub)
                 .navigationDestination(for: AddProjectRoute.self) { route in
-                    addProjectDestination(route, viewModel: viewModel, path: $path, onConnectHub: onConnectHub)
+                    addProjectDestination(
+                        route,
+                        viewModel: viewModel,
+                        path: $path,
+                        onConnectHub: onConnectHub,
+                        onProjectCreated: onProjectCreated
+                    )
                 }
         }
     }
@@ -33,14 +45,22 @@ public struct AddProjectSourceView: View {
 public struct AddProjectNewView: View {
     @Bindable public var viewModel: ProjectsManagerViewModel
     public var onConnectHub: () -> Void
+    public var onProjectCreated: (_ projectID: String, _ title: String) -> Void
 
-    public init(viewModel: ProjectsManagerViewModel, onConnectHub: @escaping () -> Void = {}) {
+    public init(
+        viewModel: ProjectsManagerViewModel,
+        onConnectHub: @escaping () -> Void = {},
+        onProjectCreated: @escaping (_ projectID: String, _ title: String) -> Void = { _, _ in }
+    ) {
         self.viewModel = viewModel
         self.onConnectHub = onConnectHub
+        self.onProjectCreated = onProjectCreated
     }
 
     public var body: some View {
-        NavigationStack { AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub) }
+        NavigationStack {
+            AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub, onProjectCreated: onProjectCreated)
+        }
     }
 }
 
@@ -83,154 +103,13 @@ public struct AddProjectRepositoryView: View {
                 onConnectHub: onConnectHub
             )
             .navigationDestination(for: AddProjectRoute.self) { route in
-                addProjectDestination(route, viewModel: viewModel, path: $path, onConnectHub: onConnectHub)
+                addProjectDestination(
+                    route,
+                    viewModel: viewModel,
+                    path: $path,
+                    onConnectHub: onConnectHub
+                )
             }
-        }
-    }
-}
-
-// RN: AddProjectScreen.tsx:686-958.
-struct AddProjectNewPage: View {
-    @Environment(\.goatPalette) private var palette
-    @Environment(\.dismiss) private var dismiss
-    @Bindable var viewModel: ProjectsManagerViewModel
-    var onConnectHub: () -> Void = {}
-    @State private var name = ""
-    @State private var busy = false
-    @State private var awaitedLoad = false
-
-    private var options: [AddProjectEnvironment] {
-        viewModel.environments.filter { $0.newProjectsRoot != nil }
-    }
-
-    private var environment: AddProjectEnvironment? {
-        options.first { $0.id == viewModel.selectedEnvironmentID }
-    }
-
-    private var showMachines: Bool {
-        options.count > 1 || (environment == nil && !options.isEmpty)
-    }
-
-    private var trimmedName: String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var body: some View {
-        Form {
-            if environment == nil, options.isEmpty {
-                if awaitedLoad || !viewModel.environments.isEmpty {
-                    Section { AddProjectUnavailableEnvironment(onConnectHub: onConnectHub) }
-                }
-            } else {
-                if let environment { nameSection(environment) }
-                if showMachines { machineSection }
-                if environment != nil {
-                    createSection
-                    existingSection
-                }
-            }
-        }
-        .addProjectScreen("New project", palette: palette)
-        .projectFailureAlert(viewModel)
-        .task {
-            if viewModel.environments.isEmpty { await viewModel.refresh() }
-            awaitedLoad = true
-        }
-    }
-
-    private func nameSection(_ environment: AddProjectEnvironment) -> some View {
-        Section {
-            TextField("Project name", text: $name)
-                .font(.body)
-                .foregroundStyle(palette.foreground.color)
-                .autocorrectionDisabled()
-                .submitLabel(.done)
-                .onSubmit { create(environment) }
-            if let preview = newProjectPathPreview(
-                environment: environment,
-                name: trimmedName,
-                showMachines: showMachines
-            ) {
-                Text(preview)
-                    .font(.subheadline)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var machineSection: some View {
-        Section {
-            ForEach(options) { option in
-                let selected = option.id == environment?.id
-                Button {
-                    viewModel.selectedEnvironmentID = option.id
-                } label: {
-                    HStack {
-                        Text(option.label)
-                            .font(.body)
-                            .foregroundStyle(palette.foreground.color)
-                        Spacer()
-                        if selected {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(palette.icon.color)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-                }
-                .buttonStyle(.plain)
-                .disabled(busy)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-    }
-
-    private var createSection: some View {
-        Section {
-            GoatPrimaryButton("Create project", isFullWidth: true, isDisabled: busy || trimmedName.isEmpty) {
-                if let environment { create(environment) }
-            }
-            .projectActionRow()
-        }
-    }
-
-    // RN: AddProjectScreen.tsx:930-943.
-    private var existingSection: some View {
-        Section {
-            Button(action: dismiss.callAsFunction) {
-                HStack(spacing: 12) {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.body)
-                        .foregroundStyle(palette.icon.color)
-                        .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Add existing project")
-                            .font(.body)
-                            .foregroundStyle(palette.foreground.color)
-                        Text("Open a folder or clone a repository")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(palette.iconMuted.color)
-                }
-                .frame(minHeight: GoatTokens.Layout.minTouchTarget)
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private func create(_ environment: AddProjectEnvironment) {
-        guard !busy, !trimmedName.isEmpty else { return }
-        busy = true
-        let projectName = trimmedName
-        let environmentID = environment.id
-        Task {
-            await viewModel.createNewProject(environmentID: environmentID, name: projectName)
-            busy = false
         }
     }
 }
@@ -452,11 +331,12 @@ func addProjectDestination(
     _ route: AddProjectRoute,
     viewModel: ProjectsManagerViewModel,
     path: Binding<[AddProjectRoute]>,
-    onConnectHub: @escaping () -> Void
+    onConnectHub: @escaping () -> Void,
+    onProjectCreated: @escaping (_ projectID: String, _ title: String) -> Void = { _, _ in }
 ) -> some View {
     switch route {
     case .newProject:
-        AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub)
+        AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub, onProjectCreated: onProjectCreated)
     case .localFolder:
         AddProjectLocalPage(viewModel: viewModel, onConnectHub: onConnectHub)
     case .repository(let providerID):

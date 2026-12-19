@@ -1,15 +1,25 @@
 import SwiftUI
 
-// RN: AddProjectScreen.tsx:960-1022. Folder browsing stays out of this slice.
+// RN: AddProjectScreen.tsx:960-1022 (Local folder, with FolderBrowser at :1004-1016).
 struct AddProjectLocalPage: View {
     @Environment(\.goatPalette) private var palette
     @Bindable var viewModel: ProjectsManagerViewModel
     var onConnectHub: () -> Void = {}
-    @State private var path = ""
+    // RN use-browse-path-input.ts:30-43: each host keeps its own typed or browsed path, seeded from its base directory.
+    @State private var pathsByHost: [String: String] = [:]
     @State private var busy = false
     @State private var awaitedLoad = false
 
     private var environment: AddProjectEnvironment? { selectedAddEnvironment(viewModel) }
+    private var path: Binding<String> {
+        Binding(
+            get: { environment.map { pathsByHost[$0.id] ?? projectAddInitialQuery($0.baseDirectory) } ?? "" },
+            set: { value in if let id = environment?.id { pathsByHost[id] = value } }
+        )
+    }
+    private func folderBrowser(_ environment: AddProjectEnvironment) -> ProjectFolderBrowserViewModel {
+        viewModel.folderBrowser(for: environment, pinnedDirectoryName: "", cloning: false)
+    }
     private var canAdd: Bool {
         guard let environment else { return false }
         return addProjectSourceRows(for: environment).contains { $0.kind == .localFolder && $0.isEnabled }
@@ -25,7 +35,7 @@ struct AddProjectLocalPage: View {
                     Section { ProjectInlineMessage(text: pathError, tone: .danger) }
                 }
                 Section {
-                    TextField("~/projects/my-app", text: $path)
+                    TextField("~/projects/my-app", text: path)
                         .projectPathKeyboard()
                         .onSubmit { add(environment) }
                 }
@@ -35,6 +45,7 @@ struct AddProjectLocalPage: View {
                     }
                     .projectActionRow()
                 }
+                ProjectFolderBrowserSection(viewModel: folderBrowser(environment), path: path)
             } else if awaitedLoad || !viewModel.environments.isEmpty {
                 Section { AddProjectUnavailableEnvironment(onConnectHub: onConnectHub) }
             }
@@ -50,10 +61,14 @@ struct AddProjectLocalPage: View {
     private func add(_ environment: AddProjectEnvironment) {
         guard !busy else { return }
         busy = true
-        let raw = path
+        let raw = path.wrappedValue
         let environmentID = environment.id
+        let browser = folderBrowser(environment)
         Task {
-            await viewModel.addLocalProject(environmentID: environmentID, rawPath: raw)
+            // RN AddProjectScreen.tsx:987-991: a ~ path expands on the host only to find an existing project.
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lookup = trimmed.hasPrefix("~") ? await browser.resolveHomePath(trimmed) : nil
+            await viewModel.addLocalProject(environmentID: environmentID, rawPath: raw, lookupPath: lookup)
             busy = false
         }
     }
@@ -156,11 +171,26 @@ struct AddProjectDestinationPage: View {
     var remoteURL: String
     var repositoryTitle: String
     var onConnectHub: () -> Void = {}
-    @State private var path = ""
+    @State private var pathsByHost: [String: String] = [:]
     @State private var busy = false
     @State private var awaitedLoad = false
 
     private var environment: AddProjectEnvironment? { selectedAddEnvironment(viewModel) }
+    /// RN getCloneDirectoryName (operations/projects.ts:229-249): the clone's own folder, kept last.
+    private var cloneDirectoryName: String { projectCloneDirectoryName(remoteURL) }
+    private var path: Binding<String> {
+        Binding(
+            get: {
+                environment.map {
+                    pathsByHost[$0.id] ?? projectCloneDestinationPath(projectAddInitialQuery($0.baseDirectory), cloneDirectoryName)
+                } ?? ""
+            },
+            set: { value in if let id = environment?.id { pathsByHost[id] = value } }
+        )
+    }
+    private func folderBrowser(_ environment: AddProjectEnvironment) -> ProjectFolderBrowserViewModel {
+        viewModel.folderBrowser(for: environment, pinnedDirectoryName: cloneDirectoryName, cloning: true)
+    }
     private var canClone: Bool {
         guard let environment else { return false }
         return addProjectSourceRows(for: environment).contains { $0.kind == .gitURL && $0.isEnabled }
@@ -188,7 +218,7 @@ struct AddProjectDestinationPage: View {
                     Section { ProjectInlineMessage(text: pathError, tone: .danger) }
                 }
                 Section {
-                    TextField("~/projects/my-app", text: $path)
+                    TextField("~/projects/my-app", text: path)
                         .projectPathKeyboard()
                         .onSubmit { clone(environment) }
                 }
@@ -205,6 +235,8 @@ struct AddProjectDestinationPage: View {
                 if !canClone {
                     Section { ProjectInlineMessage(text: "This connection cannot clone projects.", tone: .muted) }
                 }
+                // RN AddProjectScreen.tsx:1179-1197
+                ProjectFolderBrowserSection(viewModel: folderBrowser(environment), path: path)
             } else if awaitedLoad || !viewModel.environments.isEmpty {
                 Section { AddProjectUnavailableEnvironment(onConnectHub: onConnectHub) }
             }
@@ -220,7 +252,7 @@ struct AddProjectDestinationPage: View {
     private func clone(_ environment: AddProjectEnvironment) {
         guard !busy, canClone, !remoteURL.isEmpty else { return }
         busy = true
-        let destination = path
+        let destination = path.wrappedValue
         let remote = remoteURL
         let environmentID = environment.id
         Task {
@@ -263,10 +295,15 @@ func newProjectPathPreview(environment: AddProjectEnvironment, name: String, sho
     if name.isEmpty {
         return showMachines ? "Goes in \(root) on \(environment.label)" : "Goes in \(root)"
     }
+    let path = newProjectWorkspacePath(root: root, name: name)
+    return showMachines ? "Creates \(path) on \(environment.label)" : "Creates \(path)"
+}
+
+/// RN getNewProjectPathPreview (client-runtime projects.ts:282-284): the folder the new project gets.
+func newProjectWorkspacePath(root: String, name: String) -> String {
     let folder = newProjectFolderName(name)
     let separator = root.contains("\\") && !root.contains("/") ? "\\" : "/"
-    let path = root.hasSuffix("/") || root.hasSuffix("\\") ? root + folder : root + separator + folder
-    return showMachines ? "Creates \(path) on \(environment.label)" : "Creates \(path)"
+    return root.hasSuffix("/") || root.hasSuffix("\\") ? root + folder : root + separator + folder
 }
 
 private func newProjectFolderName(_ name: String) -> String {

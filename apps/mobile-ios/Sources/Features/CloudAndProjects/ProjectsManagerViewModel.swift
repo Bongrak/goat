@@ -7,7 +7,7 @@ public final class ProjectsManagerViewModel {
     public let client: any ProjectsManagerClient
     public let now: @Sendable () -> Int64
 
-    public private(set) var projects: [ManagedProjectGroup] = []
+    public internal(set) var projects: [ManagedProjectGroup] = []
     public private(set) var environments: [AddProjectEnvironment] = []
     public var selectedEnvironmentID: String?
     public private(set) var alert: UserVisibleAlert?
@@ -19,14 +19,46 @@ public final class ProjectsManagerViewModel {
     public internal(set) var isLookingUpRepository = false
 
     private var generation: UInt64 = 0
+    private var queuedAlerts: [UserVisibleAlert] = []
+    /// The in-flight publish started by submitNewProject (RN fires it without awaiting, AddProjectScreen.tsx:782).
+    public internal(set) var pendingPublish: Task<Void, Never>?
+    public internal(set) var isCreatingProject = false
     private var removalMembers: [ManagedProjectMember]?
 
     public init(
         client: any ProjectsManagerClient,
+        folderBrowsingClient: (any ProjectFolderBrowsingClient)? = nil,
         now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) {
         self.client = client
+        self.folderBrowsingClient = folderBrowsingClient
         self.now = now
+    }
+
+    /// Host folder browsing for Local folder and Clone destination; nil until wired, which shows RN's refusal.
+    public let folderBrowsingClient: (any ProjectFolderBrowsingClient)?
+
+    @ObservationIgnored private var folderBrowsers: [String: ProjectFolderBrowserViewModel] = [:]
+
+    /// The browser for one environment and screen (RN FolderBrowser props: environment, pinnedDirectoryName, cloning),
+    /// kept so its listing and New folder sheet survive re-renders.
+    public func folderBrowser(for environment: AddProjectEnvironment, pinnedDirectoryName: String, cloning: Bool) -> ProjectFolderBrowserViewModel {
+        let key = [environment.id, pinnedDirectoryName, cloning ? "clone" : "local",
+                   environment.isConnected ? "on" : "off",
+                   environment.canReadFilesystem ? "r" : "-", environment.canWriteFilesystem ? "w" : "-"].joined(separator: "|")
+        if let existing = folderBrowsers[key] { return existing }
+        let browser = ProjectFolderBrowserViewModel(
+            client: folderBrowsingClient,
+            environmentID: environment.id,
+            isWindows: environment.isWindows,
+            canReadFiles: environment.canReadFilesystem,
+            canWriteFiles: environment.canWriteFilesystem,
+            isConnected: environment.isConnected,
+            pinnedDirectoryName: pinnedDirectoryName,
+            cloning: cloning
+        )
+        folderBrowsers[key] = browser
+        return browser
     }
 
     public func refresh() async {
@@ -47,7 +79,18 @@ public final class ProjectsManagerViewModel {
         }
     }
 
-    public func dismissAlert() { alert = nil }
+    /// RN Dialog.alert calls stack; the next queued alert shows once the current one is dismissed.
+    public func dismissAlert() {
+        alert = queuedAlerts.isEmpty ? nil : queuedAlerts.removeFirst()
+    }
+
+    func presentAlert(_ next: UserVisibleAlert) {
+        if alert == nil {
+            alert = next
+        } else {
+            queuedAlerts.append(next)
+        }
+    }
 
     public func requestRemoval(
         groupID: String,
@@ -205,7 +248,9 @@ public final class ProjectsManagerViewModel {
         }
     }
 
-    public func addLocalProject(environmentID: String, rawPath: String) async {
+    /// `lookupPath` is the home-expanded path used only to find an existing project; the create sends `rawPath`
+    /// as typed (RN AddProjectScreen.tsx:987-991).
+    public func addLocalProject(environmentID: String, rawPath: String, lookupPath: String? = nil) async {
         guard let environment = environments.first(where: { $0.id == environmentID }) else {
             alert = UserVisibleAlert(title: ProjectCopy.projectNotAdded, message: ProjectCopy.notAddedBody(workspaceRoot: rawPath))
             return
@@ -220,30 +265,23 @@ public final class ProjectsManagerViewModel {
                 alert = UserVisibleAlert(title: ProjectCopy.projectNotAdded, message: ProjectCopy.notAddedBody(workspaceRoot: path))
                 return
             }
-            if await openExisting(environmentID: environmentID, path: path, cloneCanonicalKey: nil) { return }
+            let existingPath: String
+            if let lookupPath, case .valid(let resolved) = resolveAddProjectPath(
+                lookupPath,
+                isWindowsHost: environment.isWindows,
+                activeProjectRoot: environment.activeProjectRoot
+            ) {
+                existingPath = resolved
+            } else {
+                existingPath = path
+            }
+            if await openExisting(environmentID: environmentID, path: existingPath, cloneCanonicalKey: nil) { return }
             do {
                 let created = try await client.addLocalProject(environmentID: environmentID, path: path)
                 projects.insert(created, at: 0)
             } catch {
                 alert = UserVisibleAlert(title: ProjectCopy.projectNotAdded, message: visible(error))
             }
-        }
-    }
-
-    public func createNewProject(environmentID: String, name: String) async {
-        guard let environment = environments.first(where: { $0.id == environmentID }) else { return }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let root = environment.newProjectsRoot ?? ""
-        let workspace = root.isEmpty ? trimmed : root + "/" + trimmed
-        if !environment.isConnected || !environment.canOperate {
-            alert = UserVisibleAlert(title: ProjectCopy.projectNotAdded, message: ProjectCopy.notAddedBody(workspaceRoot: workspace))
-            return
-        }
-        do {
-            let created = try await client.createNewProject(environmentID: environmentID, name: trimmed)
-            projects.insert(created, at: 0)
-        } catch {
-            alert = UserVisibleAlert(title: ProjectCopy.projectNotAdded, message: visible(error))
         }
     }
 

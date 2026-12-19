@@ -185,7 +185,14 @@ public protocol ProjectsManagerClient: Sendable {
     func setThreadEnvMode(groupID: String, mode: ProjectThreadEnvMode) async throws
     func setSubmoduleMode(groupID: String, mode: ProjectWorktreeSubmoduleMode) async throws
     func addLocalProject(environmentID: String, path: String) async throws -> ManagedProjectGroup
-    func createNewProject(environmentID: String, name: String) async throws -> ManagedProjectGroup
+    /// RN projectEnvironment.createNew: the host creates the folder and repository and reports a commit failure
+    /// without failing the create (AddProjectScreen.tsx:768-781).
+    func createNewProject(environmentID: String, name: String) async throws -> NewProjectCreation
+    /// RN sourceControlEnvironment.publishRepository with visibility "private" (AddProjectScreen.tsx:782-799).
+    func publishRepository(environmentID: String, cwd: String, providerID: String, repository: String) async throws
+    /// RN waitForProject: the project once its create event reached this device, or nil after the timeout
+    /// (AddProjectScreen.tsx:800-805).
+    func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup?
     func lookupRepository(environmentID: String, providerID: String, query: String) async throws -> AddProjectRepositoryRef
     func cloneRepository(environmentID: String, remoteURL: String, destinationPath: String) async throws -> ManagedProjectGroup
 }

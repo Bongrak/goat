@@ -141,9 +141,13 @@ actor RecProjects: ProjectsManagerClient {
         added.append(path)
         return sampleGroup(id: "added", title: path, root: path, environmentID: environmentID)
     }
-    func createNewProject(environmentID: String, name: String) async throws -> ManagedProjectGroup {
+    func createNewProject(environmentID: String, name: String) async throws -> NewProjectCreation {
         created.append(name)
-        return sampleGroup(id: "created", title: name, root: "/tmp/" + name, environmentID: environmentID)
+        return NewProjectCreation(projectID: "created", workspaceRoot: "/tmp/" + name)
+    }
+    func publishRepository(environmentID: String, cwd: String, providerID: String, repository: String) async throws {}
+    func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup? {
+        sampleGroup(id: projectID, title: projectID, root: "/tmp/" + projectID, environmentID: environmentID)
     }
     func lookupRepository(environmentID: String, providerID: String, query: String) async throws -> AddProjectRepositoryRef {
         AddProjectRepositoryRef(title: query, remoteURL: "https://example.dev/" + query)

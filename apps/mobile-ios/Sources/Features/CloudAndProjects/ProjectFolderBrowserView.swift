@@ -1,50 +1,164 @@
 import SwiftUI
 
-public enum ProjectFolderBrowserMode: Sendable {
-    case localFolder
-    case cloneDestination(repositoryName: String)
-    var repositoryName: String { if case .cloneDestination(let name) = self { return name }; return "" }
-}
-
-// RN: apps/mobile/src/features/projects/AddProjectScreen.tsx:546-680
-public struct ProjectFolderBrowserView: View {
+// RN: apps/mobile/src/features/projects/AddProjectScreen.tsx:546-680 (FolderBrowser) and
+// apps/mobile/src/components/NewFolderSheet.tsx (New folder sheet, \`nested: false\` for Add project).
+struct ProjectFolderBrowserSection: View {
+    @Environment(\.goatPalette) private var palette
     @Bindable var viewModel: ProjectFolderBrowserViewModel
     @Binding var path: String
-    let mode: ProjectFolderBrowserMode
-    public init(viewModel: ProjectFolderBrowserViewModel, path: Binding<String>, mode: ProjectFolderBrowserMode) {
-        self.viewModel = viewModel; self._path = path; self.mode = mode
-    }
-    public var body: some View {
-        Section("Browse folders") {
-            if let error = viewModel.error { Text(error) }
-            if let listing = viewModel.listing {
-                let parent = (listing.parentPath as NSString).deletingLastPathComponent
-                if !parent.isEmpty && parent != listing.parentPath {
-                    Button("..") { Task { await viewModel.navigate(parent: parent, repositoryName: mode.repositoryName); path = viewModel.path } }
+
+    private var browsePath: ProjectFolderBrowsePath { viewModel.browsePath(path) }
+
+    var body: some View {
+        Section {
+            if let accessError = viewModel.accessError {
+                ProjectInlineMessage(text: accessError, tone: .danger)
+            }
+            if let notice = viewModel.browseNotice {
+                ProjectInlineMessage(text: notice, tone: .muted)
+            }
+            if let error = viewModel.browseErrorMessage {
+                ProjectInlineMessage(text: error, tone: .danger)
+            }
+            if viewModel.isLoading && viewModel.listing == nil {
+                HStack {
+                    Spacer()
+                    ProgressView().tint(palette.iconMuted.color)
+                    Spacer()
                 }
-                if viewModel.canWrite {
-                    Button("New folder") { viewModel.openSheet(typed: viewModel.filterQuery == mode.repositoryName ? "" : viewModel.filterQuery, isWindows: viewModel.isWindows) }
-                }
-                ForEach(listing.names.filter { name in
-                    let query = viewModel.filterQuery == mode.repositoryName ? "" : viewModel.filterQuery
-                    return (query.hasPrefix(".") || !name.hasPrefix(".")) && (query.isEmpty || name.localizedCaseInsensitiveContains(query))
-                }, id: \.self) { name in
-                    Button(name) { Task { await viewModel.navigate(parent: listing.parentPath, name: name, repositoryName: mode.repositoryName); path = viewModel.path } }
+                .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+            }
+            if browsePath.canBrowseUp, let parent = browsePath.parentPath {
+                folderRow("..", symbol: "arrow.turn.left.up") {
+                    navigate(browseDirectoryPath: parent, selected: nil)
                 }
             }
+            if viewModel.canOpenNewFolder(pathInput: path) {
+                folderRow(ProjectFolderCopy.newFolder, symbol: "folder.badge.plus") {
+                    viewModel.openNewFolder(pathInput: path)
+                }
+            }
+            ForEach(viewModel.visibleEntries(pathInput: path)) { entry in
+                folderRow(entry.name, symbol: "folder") {
+                    navigate(browseDirectoryPath: browsePath.directoryPath, selected: entry.name)
+                }
+            }
+        } header: {
+            Text(ProjectFolderCopy.browseFolders)
         }
-        .onChange(of: path) { _, value in viewModel.invalidate(value) }
-        .task(id: path) { await viewModel.load(path) }
-        .sheet(isPresented: Binding(get: { viewModel.sheetName != nil }, set: { if !$0 { viewModel.closeSheet() } })) {
-            NavigationStack {
-                Form {
-                    Text("New folder in \(viewModel.listing?.parentPath ?? "")")
-                    TextField("Folder name", text: Binding(get: { viewModel.sheetName ?? "" }, set: { viewModel.sheetName = $0 }))
-                    Text("Use / for nested folders, like a/b.")
-                    if let error = viewModel.sheetError { Text(error) }
-                    Button("Create") { Task { await viewModel.create(name: viewModel.sheetName ?? "", repositoryName: mode.repositoryName); path = viewModel.path } }
-                }.navigationTitle("New folder")
+        .task(id: browsePath.directoryPath) {
+            await viewModel.load(pathInput: path)
+        }
+        .onChange(of: path) { _, _ in
+            viewModel.invalidateNavigation()
+        }
+        .sheet(item: Binding(get: { viewModel.newFolderDraft }, set: { if $0 == nil { viewModel.closeNewFolder() } })) { draft in
+            ProjectNewFolderSheet(viewModel: viewModel, draft: draft) { next in
+                path = next
+            }
+        }
+    }
+
+    private func folderRow(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.body)
+                    .foregroundStyle(palette.iconMuted.color)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(palette.foreground.color)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func navigate(browseDirectoryPath: String, selected: String?) {
+        Task {
+            if let next = await viewModel.navigate(browseDirectoryPath: browseDirectoryPath, selectedDirectoryName: selected) {
+                path = next
             }
         }
     }
 }
+
+private struct ProjectNewFolderSheet: View {
+    @Environment(\.goatPalette) private var palette
+    @Bindable var viewModel: ProjectFolderBrowserViewModel
+    let draft: ProjectNewFolderDraft
+    let onEntered: (String) -> Void
+    @State private var name: String
+
+    init(viewModel: ProjectFolderBrowserViewModel, draft: ProjectNewFolderDraft, onEntered: @escaping (String) -> Void) {
+        self.viewModel = viewModel
+        self.draft = draft
+        self.onEntered = onEntered
+        _name = State(initialValue: draft.initialName)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(ProjectFolderCopy.newFolderIn(draft.parentPath))
+                        .font(.subheadline)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                    TextField(ProjectFolderCopy.folderName, text: $name)
+                        .font(.body)
+                        .foregroundStyle(palette.foreground.color)
+                        .autocorrectionDisabled()
+                        .projectPathKeyboard()
+                        .submitLabel(.done)
+                        .disabled(viewModel.isCreatingFolder)
+                        .onSubmit(submit)
+                        .accessibilityLabel(ProjectFolderCopy.folderName)
+                    if let error = viewModel.newFolderError {
+                        ProjectInlineMessage(text: error, tone: .danger)
+                    }
+                }
+                Section {
+                    GoatPrimaryButton(
+                        ProjectFolderCopy.create,
+                        isFullWidth: true,
+                        isDisabled: viewModel.isCreatingFolder || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ) {
+                        submit()
+                    }
+                    .projectActionRow()
+                }
+            }
+            .addProjectScreen(ProjectFolderCopy.newFolder, palette: palette)
+        }
+        .projectFolderSheetDetents()
+    }
+
+    private func submit() {
+        let typed = name
+        Task {
+            if let next = await viewModel.submitNewFolder(name: typed) {
+                onEntered(next)
+            }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func projectFolderSheetDetents() -> some View {
+        #if os(iOS)
+        self.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        #else
+        self
+        #endif
+    }
+}
+

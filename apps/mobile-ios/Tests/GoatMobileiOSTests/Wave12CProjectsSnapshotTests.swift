@@ -7,6 +7,19 @@ import XCTest
 import UIKit
 #endif
 
+/// Test-only host listing for the folder browser snapshots (production has no fake listing).
+private actor SnapshotFolderClient: ProjectFolderBrowsingClient {
+    func browse(environmentID: String, partialPath: String) async throws -> ProjectFolderListing {
+        let names = ["goat2", "notes", "website", "go-tools"]
+        return ProjectFolderListing(
+            parentPath: partialPath,
+            entries: names.map { ProjectFolderBrowseEntry(name: $0, fullPath: partialPath + $0) }
+        )
+    }
+
+    func createFolder(environmentID: String, parentPath: String, name: String) async throws -> String { name }
+}
+
 @MainActor
 final class Wave12CProjectsSnapshotTests: XCTestCase {
     func testWriteProjectsSnapshots() async throws {
@@ -16,11 +29,27 @@ final class Wave12CProjectsSnapshotTests: XCTestCase {
         #if canImport(UIKit)
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let model = ProjectsManagerViewModel(client: PreviewProjectsManagerClient(), now: { 0 })
+        let model = ProjectsManagerViewModel(
+            client: PreviewProjectsManagerClient(),
+            folderBrowsingClient: SnapshotFolderClient(),
+            now: { 0 }
+        )
         await model.refresh()
+        if let environment = model.environments.first(where: { $0.id == model.selectedEnvironmentID }) {
+            await model.folderBrowser(for: environment, pinnedDirectoryName: "", cloning: false).load(pathInput: "~/src/")
+            await model.folderBrowser(for: environment, pinnedDirectoryName: "goat", cloning: true).load(pathInput: "~/src/goat")
+        }
         let shots: [(String, AnyView)] = [
             ("project-source", AnyView(AddProjectSourceView(viewModel: model))),
             ("project-local", AnyView(AddProjectLocalView(viewModel: model))),
+            (
+                "project-clone-destination",
+                AnyView(AddProjectDestinationView(
+                    viewModel: model,
+                    remoteURL: "https://github.com/goat-si/goat.git",
+                    repositoryTitle: "goat-si/goat"
+                ))
+            ),
             ("project-new", AnyView(AddProjectNewView(viewModel: model))),
             ("project-overview", AnyView(ProjectOverviewView(viewModel: model, groupID: "grp-goat"))),
             ("project-archived", AnyView(ProjectOverviewView(viewModel: model, groupID: "grp-archive"))),

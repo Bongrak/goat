@@ -65,6 +65,14 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
     public var isPenSocket: Bool
     public var providers: [AddProjectProviderOption]
     public var activeProjectRoot: String?
+    /// Ready, offered providers that can host a new repository, with the owner placement the host derived
+    /// (RN packages/client-runtime/src/operations/projects.ts:291-307, getNewProjectPublishTargets).
+    public var newProjectPublishTargets: [NewProjectPublishTarget]
+    /// RN EnvironmentOption.baseDirectory: seeds the path field (getAddProjectInitialQuery).
+    public var baseDirectory: String?
+    /// The connection's filesystem:read and filesystem:write scopes (folder browsing, New folder).
+    public var canReadFilesystem: Bool
+    public var canWriteFilesystem: Bool
 
     public init(
         id: String,
@@ -77,7 +85,11 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
         canWriteSourceControl: Bool,
         isPenSocket: Bool = false,
         providers: [AddProjectProviderOption] = [],
-        activeProjectRoot: String? = nil
+        activeProjectRoot: String? = nil,
+        newProjectPublishTargets: [NewProjectPublishTarget] = [],
+        baseDirectory: String? = nil,
+        canReadFilesystem: Bool = false,
+        canWriteFilesystem: Bool = false
     ) {
         self.id = id
         self.label = label
@@ -90,6 +102,24 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
         self.isPenSocket = isPenSocket
         self.providers = providers
         self.activeProjectRoot = activeProjectRoot
+        self.newProjectPublishTargets = newProjectPublishTargets
+        self.baseDirectory = baseDirectory
+        self.canReadFilesystem = canReadFilesystem
+        self.canWriteFilesystem = canWriteFilesystem
+    }
+}
+
+/// One place a new project's repository can be published (RN NewProjectPublishTarget, projects.ts:286-289).
+public struct NewProjectPublishTarget: Identifiable, Sendable, Equatable {
+    /// Source control provider kind, e.g. "github".
+    public var id: String
+    public var label: String
+    public var owner: String?
+
+    public init(id: String, label: String, owner: String?) {
+        self.id = id
+        self.label = label
+        self.owner = owner
     }
 }
 
@@ -212,17 +242,17 @@ private func isWindowsPlatform(_ platform: String) -> Bool {
     return regex.firstMatch(in: platform, range: range) != nil
 }
 
-private func isWindowsDrivePath(_ value: String) -> Bool {
+func isWindowsDrivePath(_ value: String) -> Bool {
     guard let regex = try? NSRegularExpression(pattern: "^[a-zA-Z]:([/\\\\]|$)" ) else { return false }
     let range = NSRange(value.startIndex..., in: value)
     return regex.firstMatch(in: value, range: range) != nil
 }
 
-private func isUncPath(_ value: String) -> Bool {
+func isUncPath(_ value: String) -> Bool {
     value.hasPrefix("\\\\")
 }
 
-private func isWindowsAbsolutePath(_ value: String) -> Bool {
+func isWindowsAbsolutePath(_ value: String) -> Bool {
     isUncPath(value) || isWindowsDrivePath(value)
 }
 
@@ -255,7 +285,7 @@ private func trimTrailingPathSeparators(_ value: String) -> String {
     return trimmed
 }
 
-private func normalizeProjectPathForDispatch(_ value: String) -> String {
+func normalizeProjectPathForDispatch(_ value: String) -> String {
     trimTrailingPathSeparators(value.trimmingCharacters(in: .whitespacesAndNewlines))
 }
 
@@ -289,13 +319,13 @@ private func resolveProjectPathForDispatch(_ value: String, cwd: String?) -> Str
     return normalizeProjectPathForDispatch(combined)
 }
 
-private struct AbsolutePathParts {
+struct AbsolutePathParts {
     var root: String
     var separator: String
     var segments: [String]
 }
 
-private func splitAbsolutePath(_ value: String) -> AbsolutePathParts? {
+func splitAbsolutePath(_ value: String) -> AbsolutePathParts? {
     if isWindowsDrivePath(value) {
         let root = String(value.prefix(2)) + "\\"
         let rest = String(value.dropFirst(root.count))

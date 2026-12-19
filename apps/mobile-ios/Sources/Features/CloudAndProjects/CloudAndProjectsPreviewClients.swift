@@ -227,7 +227,11 @@ public actor PreviewProjectsManagerClient: ProjectsManagerClient {
             providers: [
                 AddProjectProviderOption(id: "github", label: "GitHub", hint: "owner/repository", isReady: true),
             ],
-            activeProjectRoot: "/Users/jun/src/goat2"
+            activeProjectRoot: "/Users/jun/src/goat2",
+            newProjectPublishTargets: [NewProjectPublishTarget(id: "github", label: "GitHub", owner: "jun")],
+            baseDirectory: "~/src",
+            canReadFilesystem: true,
+            canWriteFilesystem: true
         ),
         AddProjectEnvironment(
             id: "env-win",
@@ -301,8 +305,15 @@ public actor PreviewProjectsManagerClient: ProjectsManagerClient {
         return group
     }
 
-    public func createNewProject(environmentID: String, name: String) async throws -> ManagedProjectGroup {
-        try await addLocalProject(environmentID: environmentID, path: "/Users/jun/src/" + name)
+    public func createNewProject(environmentID: String, name: String) async throws -> NewProjectCreation {
+        let group = try await addLocalProject(environmentID: environmentID, path: "/Users/jun/src/" + name)
+        return NewProjectCreation(projectID: group.id, workspaceRoot: "/Users/jun/src/" + name)
+    }
+
+    public func publishRepository(environmentID: String, cwd: String, providerID: String, repository: String) async throws {}
+
+    public func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup? {
+        projects.first { $0.id == projectID }
     }
 
     public func lookupRepository(environmentID: String, providerID: String, query: String) async throws -> AddProjectRepositoryRef {
