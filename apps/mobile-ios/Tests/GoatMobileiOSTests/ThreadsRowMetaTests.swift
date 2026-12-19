@@ -44,4 +44,17 @@ final class ThreadsRowMetaTests: XCTestCase {
         await vm.loadPage(fetch: host.fetch)
         XCTAssertEqual(host.queries.filter { $0.runStates == nil && $0.cursor == nil }.last?.limit, 60)
     }
+
+    /// Review P1 (34ee945bdd): the tab reloads when `pageRequestKey` changes, and RN's request key includes the project
+    /// refs (`useRustShellQueries.ts:350-363`); a project change at the default window must change the key, or the
+    /// list sits on a stale page that reads as loading.
+    @MainActor
+    func testAProjectChangeChangesTheRequestKey() async {
+        let host = ThreadsHostDouble { _ in ThreadPageResult(items: [], nextCursor: nil, hasMore: false, totalCount: 0) }
+        let vm = ThreadListFixtures.viewModel()
+        await vm.loadPage(fetch: host.fetch)
+        let key = vm.pageRequestKey
+        vm.selectProject("goat")
+        XCTAssertNotEqual(vm.pageRequestKey, key)
+    }
 }
