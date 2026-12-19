@@ -113,7 +113,7 @@ extension ThreadAgentsTests {
         XCTAssertEqual(roster.workflowGroups.count, 1)
         let remote = try XCTUnwrap(roster.agents.first { $0.remoteHost != nil })
         let hostMap = roster.hostEnvironments
-        XCTAssertEqual(resolveAgentOpenTarget(remote, environmentID: "env", resolveHost: { hostMap[$0] })?.environmentID, "preview-studio")
+        XCTAssertEqual(resolveAgentOpenTarget(remote, environmentID: "env", resolveHost: { hostMap[$0] })?.environmentID, "macbookpro2")
     }
 }
 
