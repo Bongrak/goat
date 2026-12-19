@@ -189,6 +189,27 @@ final class ThreadPendingQuestionsTests: XCTestCase {
     }
 
     /// RN keeps the accepted request on screen, locked, until the projection drops it (`:471-473`): no local close.
+
+    /// #6667 review P2: a host update can drop the question before the answer call returns; the text being sent is not
+    /// returned to the composer as though unsent.
+    @MainActor
+    func testAnAnswerStillInFlightIsNotReturnedToTheComposer() async throws {
+        let (viewModel, client) = await loadedViewModel(request: request())
+        guard case .loaded(let before) = viewModel.loadState else { return XCTFail("thread did not load") }
+        viewModel.pendingQuestionDrafts["dec-q"] = ["note": ThreadUserInputDraftAnswer(customAnswer: "Ship it Friday")]
+        ThreadDecisionInFlightBridge.shared.begin("dec-q", scopeKey: viewModel.loadTaskKey)
+        client.frozenThreadDetail = before.replacing(
+            messages: before.messages.map { $0.replacing(askRequest: .some(nil)) },
+            activeModelLabel: before.activeModelLabel, composerConfig: before.composerConfig,
+            outboxEntries: before.outboxEntries, isStreamingActive: before.isStreamingActive, runState: before.runState
+        )
+        await viewModel.refreshSilently()
+        ThreadDecisionInFlightBridge.shared.end("dec-q", scopeKey: viewModel.loadTaskKey)
+        client.frozenThreadDetail = nil
+        XCTAssertFalse(viewModel.draftText.contains("Ship it Friday"))
+        XCTAssertNil(viewModel.pendingQuestionDrafts["dec-q"])
+    }
+
     @MainActor
     func testAnAcceptedAnswerIsNotClosedLocally() async throws {
         let (viewModel, client) = await loadedViewModel(request: request())
