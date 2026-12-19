@@ -84,6 +84,32 @@ final class S8P11DiscardAndSendTests: XCTestCase {
         XCTAssertNotNil(firstValue(of: NewTaskClosingRoute.self, in: settings), "its settings route closes")
     }
 
+    /// Parity pass 14 P14C-09 (RN usePendingTaskListActions.ts:48-58): discarding a draft whose screen has a picker pushed
+    /// on it (branch, files) closes those routes and its sheets too, not only the draft's own screen.
+    func testDiscardingADraftClosesTheRoutesAndSheetsOnTopOfIt() async throws {
+        let store = makeStore()
+        let (workspace, _) = await makeWorkspace(store: store)
+        store.update("deep") {
+            $0.environmentId = "mac-studio"
+            $0.projectId = "proj-goat"
+            $0.text = "has pickers open"
+        }
+        let list = try XCTUnwrap(workspace.pendingNewTaskDrafts)
+        let draft = try XCTUnwrap(list.drafts.first { $0.draftId == "deep" })
+        let navigator = workspace.navigator
+        let before = navigator.path.count
+        list.open(draft)
+        navigator.path.append(.newTaskBranch)
+        navigator.path.append(.newTaskFiles)
+        navigator.presentations.append(GoatPresentedLayer(root: .newTaskThreadSettings))
+
+        list.discard(draft)
+        XCTAssertEqual(navigator.path.count, before, "the draft and everything pushed on it close: \(navigator.path)")
+        XCTAssertFalse(navigator.path.contains(.newTaskBranch))
+        XCTAssertFalse(navigator.path.contains(.newTaskFiles))
+        XCTAssertTrue(navigator.presentations.isEmpty, "its sheets close")
+    }
+
     /// Item 4: a change that is not the message (a branch load, the model, the machine) while the first message is in
     /// the outbox must not keep the sent text as a draft that a later tap sends again.
     func testAChangeBesideTheMessageDuringASendDoesNotKeepTheSentText() throws {

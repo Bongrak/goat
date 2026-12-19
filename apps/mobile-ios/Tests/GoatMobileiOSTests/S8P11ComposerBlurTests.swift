@@ -32,11 +32,7 @@ final class S8P11ComposerBlurTests: XCTestCase {
         XCTAssertTrue(try source("Sources/Features/Thread/ThreadComposerBarView.swift").contains("blurRequests: viewModel.composerBlurRequests"))
     }
 
-    func testATapOnNonInteractiveQuestionCardContentClosesTheKeyboard() throws {
-        let pending = try source("Sources/Features/Thread/ThreadPendingRequestsView.swift")
-        XCTAssertTrue(pending.contains("onCloseKeyboard: { viewModel.requestKeyboardDismissal() }"),
-                      "the question card's own tap (children with their own gestures keep theirs, as RN 'handled')")
-    }
+    // The question card's tap is a behaviour test now: S8P11ComposerSlotIOSTests (fix-check P1-3).
 
     func testTheGapBetweenCardsIsNotAFeedTap() throws {
         XCTAssertFalse(try source("Sources/Features/Thread/ThreadComposerColumn.swift").contains(".threadFeedTapArea()"),
