@@ -43,23 +43,4 @@ final class S1LinkedThreadTests: XCTestCase {
         XCTAssertEqual(navigator.path.last, .thread(.existing(other)))
         XCTAssertEqual(navigator.path.count, 3)
     }
-
-    /// Keeper walk (iPhone 17e): Back from a thread with the keyboard up left the keyboard over the next screen, which
-    /// hid its composer until a tap closed it. RN unmounts the popped screen's text input, so its keyboard goes with it.
-    func testBackDismissesTheKeyboard() {
-        var dismissals = 0
-        let navigator = GoatNavigator(
-            registry: GoatDestinationRegistry(),
-            effects: GoatNavigatorEffects(dismissKeyboard: { dismissals += 1 }, selectionHaptic: {}),
-            onUnregisteredRoute: { XCTFail("Unregistered route \($0.name.rawValue)") }
-        )
-        navigator.registry.register(.thread) { _ in Text("Thread") }
-        navigator.path = [.thread(.existing(main)), .thread(.existing(side))]
-        let before = dismissals
-        navigator.path.removeLast()
-        XCTAssertEqual(dismissals, before + 1, "The stack's own Back")
-        navigator.openLinkedThread(side)
-        navigator.goBack()
-        XCTAssertEqual(dismissals, before + 2, "The navigator's Back")
-    }
 }

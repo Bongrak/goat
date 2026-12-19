@@ -147,7 +147,8 @@ navigator every other lane mounts its screens through. Truth is the React Native
   `tablist` / `tab` roles (`:217-245`).
 - P10O2-07: the Files column's header has the project as its subtitle (iOS 26), the thread's project for a thread,
   else "Files" (`thread-file-navigator-pane.tsx:205-206`, `ThreadRouteScreen.tsx:746`).
-- Keyboard after Back: the navigator never closed the keyboard on Back, so it stayed over the page below and hid
-  its dock. A shrinking path now dismisses it.
+- Keyboard after Back: not reproduced on iPhone 17e (iOS 27.3) with a build of trunk 5c9f9d827f: Back button,
+  edge swipe, and Inbox, Open thread, composer, Back all closed the keyboard and brought the dock back (UIKit
+  resigns the popped page's text field). No change made.
 - P10T1-05: `GoatNavigator.openLinkedThread` follows RN `linkedThreadStep` (stay, pop, push). RN's tablet path that
   opens the linked thread in the inspector is not ported: the native inspector shows files only.
