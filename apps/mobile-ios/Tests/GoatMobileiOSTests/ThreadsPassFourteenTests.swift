@@ -35,12 +35,12 @@ final class ThreadsPassFourteenTests: XCTestCase {
         let client = PreviewGoatCoreClient()
         let vm = F.viewModel()
         var ahead = ThreadListLifecycle(remoteMachineName: "mbp", isWoke: true)
-        let future = Date().addingTimeInterval(3_600)
+        let future = F.now.addingTimeInterval(3_600)
         ahead.wokeAt = future
         await vm.perform(.markRead, on: row("thr-ci-nightly", ahead), client: client, destinations: destinations, refresh: {})
         XCTAssertEqual(visits(client).last?.visitedAt, future)
         var past = ahead
-        past.wokeAt = Date().addingTimeInterval(-3_600)
+        past.wokeAt = F.now.addingTimeInterval(-3_600)
         await vm.perform(.markRead, on: row("thr-ci-nightly", past), client: client, destinations: destinations, refresh: {})
         XCTAssertNil(visits(client).last?.visitedAt, "a past wake visits now")
     }

@@ -263,16 +263,18 @@ public final class ThreadsViewModel {
 
     /// RN `selectPriorityClear` (`threadListPriority.ts:256-291`): a held row with no rank of its own is released; a
     /// Priority row with an unseen completion or a wake (rank 2) is released and marked read where this connection
-    /// may operate it and the read call exists. Requests and work in progress stay.
+    /// may operate it and the read call exists. Requests and work in progress stay. Only the rows this layout's
+    /// Priority header shows are considered (`thread-list-v2-priority-header.tsx:32-47`).
     public func priorityClearPlan(threads: [ThreadSummary]) -> ThreadsPriorityClearPlan {
-        var release = Set(priorityHolds.keys.filter { id in
-            guard let thread = threads.first(where: { $0.id == id }) else { return true }
+        let priorityIDs = layout(threads: threads, selectedThreadID: nil).priorityThreadIDs
+        var release = Set(priorityIDs.filter { id in
+            guard priorityHolds[id] != nil, let thread = threads.first(where: { $0.id == id }) else { return false }
             let life = lifecycle.lifecycle(for: id)
             return ThreadListPartition.priorityRank(thread, lifecycle: life, settled: life.settled, heldSettled: nil) == nil
         })
         var markRead: [String] = []
         if lifecycle.calls.contains(.markRead) {
-            for id in layout(threads: threads, selectedThreadID: nil).priorityThreadIDs {
+            for id in priorityIDs {
                 guard let thread = threads.first(where: { $0.id == id }) else { continue }
                 let life = lifecycle.lifecycle(for: id)
                 guard life.canOperate,
@@ -318,12 +320,21 @@ public final class ThreadsViewModel {
         await runPriorityRead(priorityMarkAllPlan(threads: threads), client: client, refresh: refresh)
     }
 
+    /// RN `markPriorityRead` with the visit time RN's header picks (`thread-list-v2-priority-header.tsx:49-73`,
+    /// `threadListPriority.ts:294-310`): rows leave Priority at once, each is visited at the latest wake still ahead of
+    /// now (else now), and a row whose visit fails comes back.
     private func runPriorityRead(_ plan: ThreadsPriorityClearPlan, client: any GoatCoreClientProtocol,
                                  refresh: @escaping @MainActor () async -> Void) async {
+        let released = Dictionary(uniqueKeysWithValues: plan.releaseIDs.compactMap { id in priorityHolds[id].map { (id, $0) } })
         for id in plan.releaseIDs { priorityHolds[id] = nil }
         guard !plan.markReadIDs.isEmpty, let list = ThreadListClientResolver.resolve(client) else { return }
+        let start = now()
+        let visitedAt = plan.markReadIDs.compactMap { lifecycle.lifecycle(for: $0).wokeAt }.filter { $0 > start }.max()
         for id in plan.markReadIDs {
-            _ = await run("Mark thread as read", refresh) { try await list.markThreadRead(threadID: id, visitedAt: nil) }
+            let visited = await run("Mark thread as read", refresh) {
+                try await list.markThreadRead(threadID: id, visitedAt: visitedAt)
+            }
+            if !visited { priorityHolds[id] = released[id] ?? lifecycle.lifecycle(for: id).settled }
         }
     }
 
