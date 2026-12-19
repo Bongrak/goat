@@ -85,8 +85,8 @@ extension ThreadDetailViewModel {
 /// Local composer commands the send path treats as Send (RN `composerLocalCommand.ts:15-16`).
 public enum ComposerLocalCommand {
     public static func isLocal(_ draft: String) -> Bool {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.hasPrefix("/side ") || trimmed.hasPrefix("/btw ") || trimmed == "/side" || trimmed == "/btw"
+        // The same parser the send path uses (RN sideChatCommand.ts:5-8): case-insensitive, any whitespace.
+        ComposerSideChatCommand.parse(draft) != nil
     }
 }
 

@@ -45,7 +45,8 @@ extension ThreadDetailViewModel {
         // RN handles /side and /btw locally and never sends them into the parent thread; without a way to open
         // the side chat here, it is refused (RN title).
         guard canOpenSideChat else {
-            sideChatAlert = ComposerAlert(title: unavailable, message: "")
+            // Native only: RN always has a side chat route; this screen does not pass an opener yet.
+            sideChatAlert = ComposerAlert(title: unavailable, message: "This screen cannot open side chats yet.")
             return
         }
         if connection.phase != .connected || isMachineOffline {

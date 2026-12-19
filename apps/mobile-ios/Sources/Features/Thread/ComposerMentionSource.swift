@@ -40,6 +40,67 @@ public enum ComposerMentionSource {
         let parsed = parseMentionQuery(trigger.query)
         return parsed.prefix == nil || parsed.prefix == .file ? parsed.query : ""
     }
+
+    /// The file search this trigger runs, or nil for none. RN searches as soon as the prefix is `file:`, even with
+    /// nothing typed after it, and for any typed unprefixed text; bare `@` shows the categories only
+    /// (use-composer-command-menu.ts:575-582, 615-620).
+    public static func fileSearchQuery(for trigger: ComposerTrigger) -> String? {
+        let parsed = parseMentionQuery(trigger.query)
+        switch parsed.prefix {
+        case .file?:
+            return parsed.query
+        case nil:
+            return parsed.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : parsed.query
+        default:
+            return nil
+        }
+    }
+}
+
+/// File search behind the @ menu (RN useComposerPathSearch, state/queries.ts:477-530): results of the newest query,
+/// or its error with Retry. An error is shown as the error, never as an empty result.
+@MainActor
+@Observable
+final class ComposerMentionSearch {
+    private(set) var candidates: [ComposerTriggerCandidate] = []
+    private(set) var isLoading = false
+    private(set) var errorMessage: String?
+    private var lastQuery: String?
+    @ObservationIgnored private let search: @Sendable (String) async throws -> [FileSearchMatchItem]
+
+    init(search: @escaping @Sendable (String) async throws -> [FileSearchMatchItem]) {
+        self.search = search
+    }
+
+    var canRetry: Bool { errorMessage != nil && lastQuery != nil }
+
+    func load(_ query: String?) async {
+        lastQuery = query
+        // Results of an earlier query are never selectable while the new one loads.
+        candidates = []
+        errorMessage = nil
+        guard let query else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let matches = try await search(query)
+            guard !Task.isCancelled else { return }
+            candidates = ComposerMentionSource.fileCandidates(matches)
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func retry() async {
+        await load(lastQuery)
+    }
+
+    func emptyMessage(for trigger: ComposerTrigger) -> String {
+        errorMessage ?? composerTriggerEmptyMessage(kind: trigger.kind, isLoading: isLoading, query: trigger.query)
+    }
 }
 
 /// Mounts 12B's ComposerTriggerMenuView above the capsule while an @ trigger is active.
@@ -47,9 +108,19 @@ struct ComposerMentionMenu: View {
     @Bindable var viewModel: ThreadDetailViewModel
     let cursorUTF16: Int
     let onApply: (_ text: String, _ cursorUTF16: Int) -> Void
-    @State private var candidates: [ComposerTriggerCandidate] = []
-    @State private var isLoading = false
+    @State private var search: ComposerMentionSearch
     @State private var dismissedStart: Int?
+
+    init(viewModel: ThreadDetailViewModel, cursorUTF16: Int, onApply: @escaping (_ text: String, _ cursorUTF16: Int) -> Void) {
+        self.viewModel = viewModel
+        self.cursorUTF16 = cursorUTF16
+        self.onApply = onApply
+        let client = viewModel.client
+        let threadID = viewModel.threadID
+        _search = State(initialValue: ComposerMentionSearch { query in
+            try await client.searchFiles(threadID: threadID, query: query, limit: 20)
+        })
+    }
 
     private var trigger: ComposerTrigger? {
         ComposerMentionSource.mentionTrigger(text: viewModel.draftText, cursorUTF16: cursorUTF16)
@@ -60,16 +131,18 @@ struct ComposerMentionMenu: View {
             if let trigger, trigger.rangeStart != dismissedStart {
                 ComposerTriggerMenuView(
                     kind: trigger.kind,
-                    rows: ComposerMentionSource.rows(trigger: trigger, candidates: candidates),
-                    emptyMessage: composerTriggerEmptyMessage(kind: trigger.kind, isLoading: isLoading, query: trigger.query),
+                    rows: ComposerMentionSource.rows(trigger: trigger, candidates: search.candidates),
+                    emptyMessage: search.emptyMessage(for: trigger),
                     onSelect: { row in
                         let applied = applyComposerTriggerAction(row.action, trigger: trigger, text: viewModel.draftText)
                         onApply(applied.text, applied.cursorUTF16)
                     },
-                    onDismiss: { dismissedStart = trigger.rangeStart }
+                    onDismiss: { dismissedStart = trigger.rangeStart },
+                    onRetry: search.canRetry ? { Task { await search.retry() } } : nil
                 )
-                .task(id: ComposerMentionSource.fileQuery(for: trigger)) {
-                    await loadFiles(query: ComposerMentionSource.fileQuery(for: trigger))
+                // Keyed on prefix and query, so choosing the Files row (@file:) searches at once.
+                .task(id: MentionSearchKey(trigger: trigger)) {
+                    await search.load(ComposerMentionSource.fileSearchQuery(for: trigger))
                 }
             }
         }
@@ -79,17 +152,14 @@ struct ComposerMentionMenu: View {
         }
     }
 
-    private func loadFiles(query: String) async {
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            candidates = []
-            return
-        }
-        // Results of an earlier query are never selectable while the new one loads.
-        candidates = []
-        isLoading = true
-        defer { isLoading = false }
-        let matches = (try? await viewModel.client.searchFiles(threadID: viewModel.threadID, query: query, limit: 20)) ?? []
-        guard !Task.isCancelled else { return }
-        candidates = ComposerMentionSource.fileCandidates(matches)
+}
+
+private struct MentionSearchKey: Hashable {
+    let prefix: String?
+    let query: String?
+
+    init(trigger: ComposerTrigger) {
+        prefix = parseMentionQuery(trigger.query).prefix?.rawValue
+        query = ComposerMentionSource.fileSearchQuery(for: trigger)
     }
 }
