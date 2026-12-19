@@ -44,11 +44,27 @@ func freshUsageAccount(_ account: UsageLimitAccount, now: Date) -> UsageLimitAcc
 /// Pools same-key accounts for the Remaining board and its account route.
 func pooledUsageAccounts(_ environments: [UsageEnvironmentRecord], now: Date = Date()) -> [UsageLimitAccount] {
     var accounts: [UsageLimitAccount] = []
+    // The shown balance is the newest report that carries reset credits, chosen apart from the windows
+    // (usageLimits.ts:170-218 balanceSources, usageCreditSource.ts:23-34). An undated report is the oldest.
+    var creditCheckedAt: [String: Date?] = [:]
     for report in environments.flatMap(\.limits) {
         let account = freshUsageAccount(report, now: now)
         guard let index = accounts.firstIndex(where: { $0.id == account.id }) else {
             accounts.append(account)
+            if account.resetCredits != nil { creditCheckedAt[account.id] = .some(account.checkedAt) }
             continue
+        }
+        if let credits = account.resetCredits {
+            let newer: Bool
+            if let previous = creditCheckedAt[account.id] {
+                newer = account.checkedAt.map { next in previous.map { next > $0 } ?? true } ?? false
+            } else {
+                newer = true
+            }
+            if newer {
+                accounts[index].resetCredits = credits
+                creditCheckedAt[account.id] = .some(account.checkedAt)
+            }
         }
         if let checkedAt = account.checkedAt {
             if accounts[index].checkedAt.map({ checkedAt > $0 }) ?? true {
@@ -83,14 +99,18 @@ final class UsageAccountViewModel {
         self.snapshot = initialSnapshot
     }
 
-    var account: UsageLimitAccount? {
+    var account: UsageLimitAccount? { account(at: Date()) }
+
+    func account(at now: Date) -> UsageLimitAccount? {
         let ids = request.params["environmentIds"].map { Set($0.split(separator: ",").map(String.init)) }
         let environments = snapshot.environments.filter { environment in ids.map { $0.contains(environment.id) } ?? true }
         // RN rebuilds the selected board and resolves its group (UsageLimitsPooled.tsx:392-405).
-        return pooledUsageAccounts(environments).first { $0.id == request.params["accountKey"] }
+        return pooledUsageAccounts(environments, now: now).first { $0.id == request.params["accountKey"] }
     }
 
-    var window: UsageLimitWindow? {
+    var window: UsageLimitWindow? { window(of: account) }
+
+    func window(of account: UsageLimitAccount?) -> UsageLimitWindow? {
         guard let id = request.params["windowId"], let kind = request.params["windowKind"] else { return nil }
         return account?.windows.first { $0.id == id && $0.kind == kind }
     }
@@ -124,9 +144,17 @@ final class UsageAccountViewModel {
 struct UsageAccountPage: View {
     @State var model: UsageAccountViewModel
     var body: some View {
+        // Freshness and countdowns move with the minute, as RN useNowMinuteMs (UsageLimitsSection.tsx:323).
+        TimelineView(.everyMinute) { context in
+            content(now: context.date)
+        }
+    }
+
+    @ViewBuilder
+    private func content(now: Date) -> some View {
         Group {
-            if let account = model.account {
-                UsageAccountDetail(account: account, now: Date(), selectedWindow: model.window,
+            if let account = model.account(at: now) {
+                UsageAccountDetail(account: account, now: now, selectedWindow: model.window(of: account),
                                    creditStatus: model.creditStatus, redeeming: model.redeeming,
                                    onRedeem: { Task { await model.redeemCredit() } })
             } else if model.loading {

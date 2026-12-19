@@ -219,6 +219,13 @@ public final class UsageViewModel {
         return Task { await reload(service, refreshing: false) }
     }
 
+    /// The clock now, for limits: freshness and countdowns follow the minute (RN useNowMinuteMs), while the
+    /// usage window keeps the time it was chosen.
+    public var currentTime: Date { clock() }
+
+    /// Remaining's pooled accounts, judged fresh against the current time.
+    public var limitAccounts: [UsageLimitAccount] { pooledUsageAccounts(selectedEnvironments, now: currentTime) }
+
     public func selectMetric(_ metric: UsageChartMetric) {
         self.metric = metric
         selectedDayKey = nil

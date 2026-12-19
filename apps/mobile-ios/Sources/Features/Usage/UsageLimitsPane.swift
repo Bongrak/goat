@@ -8,7 +8,15 @@ struct UsageLimitsPane: View {
     @State private var pendingCredit: UsageLimitAccount?
 
     var body: some View {
-        let accounts = pooledUsageAccounts(viewModel.selectedEnvironments, now: viewModel.now)
+        // Freshness and countdowns move with the minute, as RN useNowMinuteMs (UsageLimitsSection.tsx:323).
+        TimelineView(.everyMinute) { _ in
+            pane
+        }
+    }
+
+    @ViewBuilder
+    private var pane: some View {
+        let accounts = viewModel.limitAccounts
         Group {
             if let message = viewModel.limitsMessage, accounts.isEmpty, viewModel.visibleLimitPeers.isEmpty {
                 ScrollView {
@@ -47,7 +55,7 @@ struct UsageLimitsPane: View {
                     // RN UsagePeerLimits.tsx:13-74: peer readings are read-only and remain under their machine.
                     ForEach(viewModel.visibleLimitPeers) { peer in
                         Section(peer.name.isEmpty ? peer.id : peer.name) {
-                            let readings = (viewModel.snapshot.peerLimits[peer.id] ?? []).map { freshUsageAccount($0, now: viewModel.now) }
+                            let readings = (viewModel.snapshot.peerLimits[peer.id] ?? []).map { freshUsageAccount($0, now: viewModel.currentTime) }
                             if !peer.online || readings.isEmpty {
                                 Text(peer.online ? "No reading" : "Offline")
                                     .foregroundStyle(palette.foregroundMuted.color)
@@ -123,7 +131,7 @@ struct UsageLimitsPane: View {
                         .foregroundStyle(palette.foreground.color)
                         .monospacedDigit()
                     if let resetsAt = window.resetsAt {
-                        let delay = resetsAt.timeIntervalSince(viewModel.now) * 1000
+                        let delay = resetsAt.timeIntervalSince(viewModel.currentTime) * 1000
                         if let suffix = UsageFormatting.quotaResetSuffix(delayMs: delay) {
                             Text(suffix)
                                 .font(GoatTokens.Typography.caption)
@@ -137,7 +145,7 @@ struct UsageLimitsPane: View {
                         Capsule().fill(palette.foregroundMuted.color.opacity(0.15))
                         Capsule().fill(usageProviderInk(account.provider, palette: palette))
                             .frame(width: geometry.size.width * CGFloat(remaining) / 100)
-                        if let pace = window.evenPaceRemaining(now: viewModel.now) {
+                        if let pace = window.evenPaceRemaining(now: viewModel.currentTime) {
                             Rectangle().fill(palette.foreground.color)
                                 .frame(width: 2, height: 12)
                                 .offset(x: min(max(0, geometry.size.width * CGFloat(pace) / 100 - 1), max(0, geometry.size.width - 2)))
@@ -155,7 +163,7 @@ struct UsageLimitsPane: View {
         if let plan = account.plan { parts.append(plan) }
         if account.status == .blocked {
             if let releaseAt = account.releaseAt {
-                parts.append(UsageFormatting.freesIn(durationMs: releaseAt.timeIntervalSince(viewModel.now) * 1000))
+                parts.append(UsageFormatting.freesIn(durationMs: releaseAt.timeIntervalSince(viewModel.currentTime) * 1000))
             } else {
                 parts.append(UsageFormatting.freesIn(releaseAt: nil))
             }
