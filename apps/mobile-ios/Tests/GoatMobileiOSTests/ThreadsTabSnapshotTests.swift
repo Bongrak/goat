@@ -32,13 +32,22 @@ final class ThreadsTabSnapshotTests: XCTestCase {
     }
 
     private func loadedWorkspace(_ client: PreviewGoatCoreClient, vm: ThreadsViewModel) async -> WorkspaceViewModel {
-        let workspace = WorkspaceViewModel(client: client, identity: .preview)
+        let workspace = isolatedWorkspace(client)
         await workspace.refresh()
         await ThreadListFixtures.loadHostPage(vm, client)
         await vm.loadLifecycle(threads: vm.listedThreads(snapshot: workspace.snapshot), client: client)
         await vm.loadLinkedPullRequests(threads: vm.listedThreads(snapshot: workspace.snapshot), client: client)
         await vm.loadTerminals(client: client)
         return workspace
+    }
+
+    /// Each state gets its own Machines sheet pick: `FleetUIStore` keeps the pick in its defaults, and the standard
+    /// suite would carry one state's pick into the others and into later runs on the same simulator.
+    private func isolatedWorkspace(_ client: PreviewGoatCoreClient) -> WorkspaceViewModel {
+        let suite = "threads-snapshot-fleet-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return WorkspaceViewModel(client: client, identity: .preview, fleetUI: FleetUIStore(defaults: defaults))
     }
 
     private func emptySnapshot(machines: [MachineSummary]) -> WorkspaceSnapshot {
@@ -118,7 +127,7 @@ final class ThreadsTabSnapshotTests: XCTestCase {
         shots.append(("empty-unavailable", AnyView(ThreadsTabView(workspace: await loadedWorkspace(offlineClient, vm: offlineVM), destinations: destinations, viewModel: offlineVM))))
 
         let loadingVM = viewModel(expanded: false)
-        shots.append(("empty-loading", AnyView(ThreadsTabView(workspace: WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview), destinations: destinations, viewModel: loadingVM))))
+        shots.append(("empty-loading", AnyView(ThreadsTabView(workspace: isolatedWorkspace(PreviewGoatCoreClient()), destinations: destinations, viewModel: loadingVM))))
 
         // Today's trunk: only registered routes, so no Terminals chip and no Scan QR code (pass 4 rule).
         let trunkVM = viewModel(expanded: false)
