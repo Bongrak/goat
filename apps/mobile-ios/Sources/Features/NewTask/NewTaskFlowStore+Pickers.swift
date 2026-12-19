@@ -154,10 +154,28 @@ extension NewTaskFlowStore {
             return .switched
         }
 
-        let projectsOnTarget = (context?.projects ?? []).filter { $0.environmentId == environmentId }
-        // A fleet machine takes the draft only to its one copy of the draft's project; otherwise the draft stays and
-        // Choose project lists that machine's projects (RN `new-task-flow-provider.tsx:539-566`).
-        if (client as? any GoatCoreNewTaskFleetClient)?.fleetTarget(environmentId: environmentId) != nil {
+        // A fleet machine is opened first (its projects load when it is picked), then takes the draft only to its one
+        // copy of the draft's project; otherwise the draft stays and Choose project lists that machine's projects
+        // (RN `new-task-flow-provider.tsx:539-566`).
+        if let fleet = client as? any GoatCoreNewTaskFleetClient,
+           let target = fleet.fleetTarget(environmentId: environmentId) {
+            let opened: [NewTaskProjectOption]
+            do {
+                opened = try await fleet.openFleetMachine(environmentId: environmentId)
+            } catch is CancellationError {
+                return .failed
+            } catch {
+                let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                alert = NewTaskFlowAlert(
+                    title: "Could not open \(target.machineLabel)",
+                    message: message.isEmpty ? "The machine's projects could not be loaded." : message
+                )
+                return .failed
+            }
+            // The draft may have moved while the machine opened; act on what it is now.
+            guard store.record(targetDraftId)?.environmentId == record.environmentId else { return .failed }
+            replaceProjects(opened, onMachine: environmentId)
+            let projectsOnTarget = opened.filter { $0.environmentId == environmentId }
             if let match = matchCarriedNewTaskFleetProject(projectsOnTarget: projectsOnTarget, selectedProject: selectedProject) {
                 store.retarget(targetDraftId, environmentId: match.environmentId, projectId: match.id)
                 return .switched
@@ -165,6 +183,7 @@ extension NewTaskFlowStore {
             pendingProjectPickerMachineId = environmentId
             return .chooseProject
         }
+        let projectsOnTarget = (context?.projects ?? []).filter { $0.environmentId == environmentId }
         if let match = resolveNewTaskEnvironmentProjectMatch(
             projectsOnTarget: projectsOnTarget,
             selectedProject: selectedProject

@@ -12,6 +12,10 @@ public struct NewTaskPendingDraft: Identifiable, Equatable, Sendable {
     public let updatedAt: Date
     /// The draft's first message was handed to the outbox and that has not been confirmed.
     public var isSending: Bool = false
+    /// The row's tag.
+    /// Nothing resends a first message the outbox never confirmed, so it promises no delivery: the person opens it and
+    /// sends again (with the same ids).
+    public var statusLabel: String { isSending ? "Not sent" : "Draft" }
     /// RN offers Discard on drafts only. A sending draft's saved attachments may still belong to the outbox, so it is
     /// reopened (its next send reuses the same ids) and never discarded from the list.
     public var canDiscard: Bool { !isSending }

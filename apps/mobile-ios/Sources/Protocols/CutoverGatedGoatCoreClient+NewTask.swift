@@ -80,6 +80,14 @@ extension CutoverGatedGoatCoreClient: GoatCoreNewTaskFleetClient {
         }
         return try await fleet.startFleetThread(request)
     }
+
+    public func openFleetMachine(environmentId: String) async throws -> [NewTaskProjectOption] {
+        try await ensureCutoverAllowed(operation: "opening a fleet machine")
+        guard let fleet = underlying as? any GoatCoreNewTaskFleetClient else {
+            throw GoatCoreError.coreBindingNotAttached(operation: "openFleetMachine")
+        }
+        return try await fleet.openFleetMachine(environmentId: environmentId)
+    }
 }
 
 private final class CutoverGatedProjectsManagerClient: ProjectsManagerClient, Sendable {
