@@ -68,8 +68,17 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
     }
 }
 
-/** Pages drawn by this suite. Legal is a full-screen modal of its own and registers separately. */
-internal val REGISTERED_PAGES: Set<SettingsRoute> = SettingsRoute.entries.toSet() - SettingsRoute.LEGAL
+/**
+ * Pages drawn by the generic page screen. Legal (full-screen modal) and Open source licenses (own screen)
+ * register separately above. Lane 12G owns SettingsDecisionInbox and SettingsProjectOverview (coordinator
+ * ruling N5-304): their hub rows appear when 12G registers them, through navigator.canOpen.
+ */
+internal val REGISTERED_PAGES: Set<SettingsRoute> = SettingsRoute.entries.toSet() - setOf(
+    SettingsRoute.LEGAL,
+    SettingsRoute.OPEN_SOURCE_LICENSES,
+    SettingsRoute.DECISION_INBOX,
+    SettingsRoute.PROJECT_OVERVIEW,
+)
 
 /** Settings actions backed by the running navigator and the system URL handler. */
 @Composable

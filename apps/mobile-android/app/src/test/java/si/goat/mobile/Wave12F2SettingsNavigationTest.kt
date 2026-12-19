@@ -68,10 +68,16 @@ class Wave12F2SettingsNavigationTest {
             registerSettingsSuite(PreviewGoatCoreClient())
             registerGoatBot(PreviewGoatCoreClient())
         }
-        val expected = SettingsRoute.entries.filter { it != SettingsRoute.LEGAL }.map(SettingsSuiteRoutes::nameOf) +
+        val twelveG = setOf(SettingsRoute.DECISION_INBOX, SettingsRoute.PROJECT_OVERVIEW)
+        val expected = SettingsRoute.entries.filter { it != SettingsRoute.LEGAL && it !in twelveG }.map(SettingsSuiteRoutes::nameOf) +
             listOf(GoatRouteName.Settings, GoatRouteName.SettingsProjectGrouping, GoatRouteName.GoatBot)
         expected.forEach { assertTrue("$it registered", registry.isRegistered(it)) }
         assertTrue("Legal modal is registered", registry.isRegistered(GoatRouteName.SettingsLegal))
+        // N5-304: lane 12G owns these two pages; registering them here would overwrite its screens.
+        assertFalse(registry.isRegistered(GoatRouteName.SettingsDecisionInbox))
+        assertFalse(registry.isRegistered(GoatRouteName.SettingsProjectOverview))
+        // Each name is registered once: the generic page loop skips the pages with their own screen.
+        assertFalse(si.goat.mobile.features.settingssuite.REGISTERED_PAGES.contains(SettingsRoute.OPEN_SOURCE_LICENSES))
         assertFalse(registry.isRegistered(GoatRouteName.SettingsUsage))
     }
 
