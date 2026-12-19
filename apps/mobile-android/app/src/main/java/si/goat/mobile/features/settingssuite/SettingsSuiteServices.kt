@@ -34,6 +34,12 @@ interface SettingsSuiteService {
     /** Reset agent theme and layout on host (RN ThemeAppearanceSection.tsx:387, hostAppearanceAction resetToDefault). */
     suspend fun resetHostAppearance(): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("resetHostAppearance"))
+    /** Request OS notification permission (RN GoatBotLocalNotificationsSettings.tsx:36, requestAgentNotificationPermission). */
+    suspend fun requestNotificationPermission(): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("requestNotificationPermission"))
+    /** Send local test notification (RN GoatBotLocalNotificationsSettings.tsx:59, sendTestNotification). */
+    suspend fun sendTestNotification(): M4CResult<Unit> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("sendTestNotification"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -72,6 +78,12 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun resetHostAppearance(): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("resetHostAppearance"))
+
+    override suspend fun requestNotificationPermission(): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("requestNotificationPermission"))
+
+    override suspend fun sendTestNotification(): M4CResult<Unit> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("sendTestNotification"))
 }
 
 class PreviewSettingsSuiteService(
@@ -185,6 +197,18 @@ class PreviewSettingsSuiteService(
         current = current.copy(appearance = current.appearance.copy(hostThemeCustomized = false))
         return M4CResult.Success(current)
     }
+
+    override suspend fun requestNotificationPermission(): M4CResult<SettingsSuiteSnapshot> {
+        current = current.copy(
+            notifications = current.notifications.copy(
+                permission = SettingsNotificationPermission.ENABLED,
+                botAlertsOnDevice = true,
+            ),
+        )
+        return M4CResult.Success(current)
+    }
+
+    override suspend fun sendTestNotification(): M4CResult<Unit> = M4CResult.Success(Unit)
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =
@@ -540,4 +564,5 @@ object SettingsSuiteFixtures {
 internal val PREVIEW_AREA_MUTATIONS: List<(SettingsSuiteSnapshot, SettingsMutation) -> M4CResult<SettingsSuiteSnapshot>?> = listOf(
     ::handleAccountAreaMutation,
     ::applyAppearancePreviewMutation,
+    ::applyNotificationsPreviewMutation,
 )

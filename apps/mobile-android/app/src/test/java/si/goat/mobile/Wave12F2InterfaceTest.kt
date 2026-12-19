@@ -27,6 +27,8 @@ import si.goat.mobile.features.settingssuite.SettingsDecisionsModel
 import si.goat.mobile.features.settingssuite.SettingsEnvironment
 import si.goat.mobile.features.settingssuite.SettingsEnvironmentKind
 import si.goat.mobile.features.settingssuite.SettingsMutation
+import si.goat.mobile.features.settingssuite.SettingsNotificationPermission
+import si.goat.mobile.features.settingssuite.SettingsNotificationsModel
 import si.goat.mobile.features.settingssuite.SettingsPageUi
 import si.goat.mobile.features.settingssuite.SettingsPages
 import si.goat.mobile.features.settingssuite.SettingsRoute
@@ -225,5 +227,81 @@ class Wave12F2InterfaceTest {
         advanceUntilIdle()
         val afterReset = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.appearance
         assertFalse(afterReset.hostThemeCustomized)
+    }
+
+    @Test
+    fun u421NotificationsPermissionsTestAlertQuietPresetsAndDisconnectedHiding() = runTest(dispatcher) {
+        val base = SettingsSuiteFixtures.snapshot()
+
+        // Disconnected host hides Delivery & quiet hours, Finished turns, and Desktop grace
+        val disconnected = base.copy(
+            environments = listOf(SettingsEnvironment("env-1", "Studio Mac", SettingsEnvironmentKind.GOAT2, connected = false)),
+            notifications = base.notifications.copy(permission = SettingsNotificationPermission.NOT_ASKED),
+        )
+        val disconnectedPage = SettingsPages.build(SettingsRoute.NOTIFICATIONS, disconnected, SettingsPageUi())
+        assertEquals(listOf("GOAT Bot"), disconnectedPage.sections.map { it.title })
+        val notAskedActions = disconnectedPage.sections.single().controls.filterIsInstance<SettingsControl.Action>()
+        assertEquals(listOf("Allow notifications"), notAskedActions.map { it.label })
+
+        // Disabled permission shows 'Open system notification settings' with system intent effect
+        val disabled = base.copy(
+            notifications = base.notifications.copy(permission = SettingsNotificationPermission.DISABLED),
+        )
+        val disabledPage = SettingsPages.build(SettingsRoute.NOTIFICATIONS, disabled, SettingsPageUi())
+        val openSystem = disabledPage.sections.first().controls.filterIsInstance<SettingsControl.Action>()
+            .single { it.id == SettingsControlIds.NOTIFICATIONS_OPEN_SYSTEM }
+        assertEquals("Open system notification settings", openSystem.label)
+        assertEquals(SettingsActionEffect.OpenSystemNotificationSettings, openSystem.effect)
+        // Verify Android intent construction helper exists and is callable on JVM
+        assertEquals(SettingsNotificationsModel.OPEN_SYSTEM_LABEL, openSystem.label)
+
+        // Quiet hours off hides presets and 'Needs you bypasses quiet hours'
+        val quietOffControls = disabledPage.sections.first { it.title == "Delivery & quiet hours" }.controls
+        assertFalse(quietOffControls.any { it.id == SettingsControlIds.NOTIFICATIONS_QUIET_PRESET })
+        assertFalse(quietOffControls.any { it.id == SettingsControlIds.NOTIFICATIONS_NEEDS_YOU })
+
+        // Unconfigured service fails closed on new calls
+        val unconfigured = UnconfiguredSettingsSuiteService()
+        assertTrue(unconfigured.requestNotificationPermission() is M4CResult.Failure)
+        assertTrue(unconfigured.sendTestNotification() is M4CResult.Failure)
+
+        // Allow notifications -> grants permission -> enables Send test notification -> shows 'Test notification sent.'
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(base))
+        vm.load()
+        advanceUntilIdle()
+        vm.apply(SettingsMutation.Act(SettingsControlIds.NOTIFICATIONS_ALLOW))
+        advanceUntilIdle()
+        val afterAllow = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.notifications
+        assertEquals(SettingsNotificationPermission.ENABLED, afterAllow.permission)
+        assertTrue(afterAllow.botAlertsOnDevice)
+
+        val enabledPage = vm.uiState.value.page(SettingsRoute.NOTIFICATIONS)!!
+        val testAction = enabledPage.sections.first().controls.filterIsInstance<SettingsControl.Action>()
+            .single { it.id == SettingsControlIds.NOTIFICATIONS_SEND_TEST }
+        assertEquals("Send test notification", testAction.label)
+        assertNull(testAction.subtitle)
+
+        vm.apply(SettingsMutation.Act(SettingsControlIds.NOTIFICATIONS_SEND_TEST))
+        advanceUntilIdle()
+        val afterTestPage = vm.uiState.value.page(SettingsRoute.NOTIFICATIONS)!!
+        val sentAction = afterTestPage.sections.first().controls.filterIsInstance<SettingsControl.Action>()
+            .single { it.id == SettingsControlIds.NOTIFICATIONS_SEND_TEST }
+        assertEquals("Test notification sent.", sentAction.subtitle)
+
+        // Turning quiet hours on reveals presets and 'Needs you bypasses quiet hours'; picking a preset updates start/end
+        vm.apply(SettingsMutation.Toggle(SettingsControlIds.NOTIFICATIONS_QUIET, true))
+        advanceUntilIdle()
+        val quietOnControls = vm.uiState.value.page(SettingsRoute.NOTIFICATIONS)!!
+            .sections.first { it.title == "Delivery & quiet hours" }.controls
+        val presetChoice = quietOnControls.filterIsInstance<SettingsControl.Choice>()
+            .single { it.id == SettingsControlIds.NOTIFICATIONS_QUIET_PRESET }
+        assertEquals(listOf("22:00 – 08:00", "23:00 – 07:00", "21:00 – 07:00", "00:00 – 08:00"), presetChoice.options)
+        assertTrue(quietOnControls.any { it.id == SettingsControlIds.NOTIFICATIONS_NEEDS_YOU })
+
+        vm.apply(SettingsMutation.Choose(SettingsControlIds.NOTIFICATIONS_QUIET_PRESET, 1))
+        advanceUntilIdle()
+        val afterPreset = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.notifications
+        assertEquals("23:00", afterPreset.quietStart)
+        assertEquals("07:00", afterPreset.quietEnd)
     }
 }

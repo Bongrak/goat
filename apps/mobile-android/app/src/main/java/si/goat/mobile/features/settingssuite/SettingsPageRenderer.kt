@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import si.goat.mobile.ui.theme.GoatTheme
@@ -119,6 +120,7 @@ private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewMo
             } }
         }
         is SettingsControl.Action -> {
+            val context = LocalContext.current
             val target = when (val effect = control.effect) {
                 is SettingsActionEffect.Navigate -> SettingsTarget.Page(effect.route)
                 is SettingsActionEffect.External -> resolveExternalTarget(effect)
@@ -132,6 +134,8 @@ private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewMo
                         SettingsActionEffect.Mutate -> vm.apply(SettingsMutation.Act(control.id))
                         is SettingsActionEffect.Confirm -> vm.request(effect.confirmation)
                         is SettingsActionEffect.Navigate, is SettingsActionEffect.External -> target?.let(actions.open)
+                        SettingsActionEffect.OpenSystemNotificationSettings ->
+                            SettingsNotificationsPlatform.openSystemNotificationSettings(context)
                     }
                 }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { ControlLabel(control.label, control.subtitle, Modifier.weight(1f), control.destructive) }
             }

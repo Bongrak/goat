@@ -43,6 +43,7 @@ data class SettingsSuiteUiState(
     val revokingAllWebSessions: Boolean = false,
     val webSessionNotice: String? = null,
     val deviceRevokeNotice: String? = null,
+    val testNotificationSent: Boolean = false,
 ) {
     val isMutating: Boolean get() = activeMutations > 0
 
@@ -81,6 +82,7 @@ data class SettingsSuiteUiState(
         archivedNewestFirst = archivedNewestFirst,
         licenseQuery = licenseQuery,
         scope = scope,
+        testNotificationSent = testNotificationSent,
     )
 }
 
@@ -184,6 +186,60 @@ class SettingsSuiteViewModel(
         }
     }
 
+    fun requestNotificationPermission() {
+        state.update { it.copy(activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.requestNotificationPermission()) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            val denied = result.value.notifications.permission == SettingsNotificationPermission.DISABLED
+                            state.update {
+                                it.copy(
+                                    loadState = SettingsSuiteLoadState.Loaded(result.value),
+                                    actionErrorMessage = if (denied) SettingsNotificationsModel.PERMISSION_DENIED_MESSAGE else null,
+                                )
+                            }
+                        }
+                        is M4CResult.Failure -> state.update {
+                            it.copy(actionErrorMessage = result.error.message.ifBlank { SettingsNotificationsModel.PERMISSION_FAILED_MESSAGE })
+                        }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
+
+    fun sendTestNotification() {
+        state.update { it.copy(testNotificationSent = false, activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (service.sendTestNotification()) {
+                        is M4CResult.Success -> state.update {
+                            it.copy(
+                                testNotificationSent = true,
+                                actionErrorMessage = null,
+                                statusBannerMessage = SettingsNotificationsModel.TEST_SENT_SUBTITLE,
+                            )
+                        }
+                        is M4CResult.Failure -> state.update {
+                            it.copy(
+                                testNotificationSent = false,
+                                actionErrorMessage = SettingsNotificationsModel.TEST_FAILED_MESSAGE,
+                            )
+                        }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
+
     fun request(confirmation: SettingsConfirmation) = state.update { it.copy(pendingConfirmation = confirmation) }
 
     fun cancelConfirmation() = state.update { it.copy(pendingConfirmation = null) }
@@ -209,6 +265,21 @@ class SettingsSuiteViewModel(
         }
         if (mutation is SettingsMutation.Act && mutation.id == SettingsControlIds.APPEARANCE_AGENT_RESET) {
             resetHostAppearance()
+            return
+        }
+        if (mutation is SettingsMutation.Act && mutation.id == SettingsControlIds.NOTIFICATIONS_ALLOW) {
+            requestNotificationPermission()
+            return
+        }
+        if (mutation is SettingsMutation.Toggle && mutation.id == SettingsControlIds.NOTIFICATIONS_BOT_ALERTS && mutation.value) {
+            val loaded = (state.value.loadState as? SettingsSuiteLoadState.Loaded)?.snapshot
+            if (loaded != null && loaded.notifications.permission != SettingsNotificationPermission.ENABLED) {
+                requestNotificationPermission()
+                return
+            }
+        }
+        if (mutation is SettingsMutation.Act && mutation.id == SettingsControlIds.NOTIFICATIONS_SEND_TEST) {
+            sendTestNotification()
             return
         }
         val busyAction = when ((mutation as? SettingsMutation.RunConfirmed)?.confirmation) {

@@ -5,6 +5,7 @@ sealed interface SettingsActionEffect {
     data class Confirm(val confirmation: SettingsConfirmation) : SettingsActionEffect
     data class Navigate(val route: SettingsRoute) : SettingsActionEffect
     data class External(val key: String) : SettingsActionEffect
+    data object OpenSystemNotificationSettings : SettingsActionEffect
 }
 
 sealed interface SettingsControl {
@@ -78,6 +79,7 @@ data class SettingsPageUi(
     val archivedNewestFirst: Boolean = true,
     val licenseQuery: String = "",
     val scope: SettingsScope = SettingsScope(),
+    val testNotificationSent: Boolean = false,
 )
 
 sealed interface SettingsMutation {
@@ -123,6 +125,10 @@ object SettingsControlIds {
     const val NOTIFICATIONS_ONLY_AWAY = "notifications.onlyWhenAway"
     const val NOTIFICATIONS_FINISHED = "notifications.finishedTurns"
     const val NOTIFICATIONS_GRACE = "notifications.desktopGrace"
+    const val NOTIFICATIONS_ALLOW = "notifications.allow"
+    const val NOTIFICATIONS_OPEN_SYSTEM = "notifications.openSystem"
+    const val NOTIFICATIONS_SEND_TEST = "notifications.sendTest"
+    const val NOTIFICATIONS_QUIET_PRESET = "notifications.quietPreset"
     const val GOAT_BOT_SHOW_THREADS = "goatBot.showThreads"
     const val GOAT_BOT_SEPARATE_MEMORY = "goatBot.separateMemory"
     const val GOAT_BOT_AUTO_WORKER = "goatBot.autoWorker"
@@ -150,7 +156,7 @@ object SettingsPages {
         SettingsRoute.ACCOUNT -> account(snapshot, ui)
         SettingsRoute.PAIRED_HOSTS -> machines(snapshot)
         SettingsRoute.HUB_DEVICES -> hubDevices(snapshot)
-        SettingsRoute.NOTIFICATIONS -> notifications(snapshot)
+        SettingsRoute.NOTIFICATIONS -> notifications(snapshot, ui)
         SettingsRoute.APPEARANCE -> appearance(snapshot)
         SettingsRoute.LANGUAGE -> language(snapshot)
         SettingsRoute.NAVIGATION_TABS -> navigation(snapshot)

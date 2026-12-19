@@ -2,32 +2,117 @@ package si.goat.mobile.features.settingssuite
 
 // Interface pages: notifications, appearance, language, navigation tabs, microphone.
 
-internal fun notifications(snapshot: SettingsSuiteSnapshot): SettingsPage {
+/**
+ * Notifications page (RN SettingsNotificationsRouteScreen.tsx:7-20,
+ * GoatBotLocalNotificationsSettings.tsx:40-110, HostNotificationSettingsSection.tsx:98-229).
+ */
+internal fun notifications(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi = SettingsPageUi()): SettingsPage {
     val prefs = snapshot.notifications
-    val quiet = if (prefs.quietHoursEnabled) prefs.quietStart + " – " + prefs.quietEnd else "Mute non-urgent alerts during your scheduled quiet window."
-    return page(
-        SettingsRoute.NOTIFICATIONS,
-        listOf(
-            section(
-toggle(SettingsControlIds.NOTIFICATIONS_BOT_ALERTS, "Bot alerts on this device", prefs.botAlertsOnDevice, "Show alerts from paired computers while GOAT is running."),
-title = "GOAT Bot"
-),
-            section(
-toggle(SettingsControlIds.NOTIFICATIONS_QUIET, "Quiet hours", prefs.quietHoursEnabled, quiet),
-toggle(SettingsControlIds.NOTIFICATIONS_NEEDS_YOU, "Needs you bypasses quiet hours", prefs.needsYouBypassesQuietHours, "Still alert for approvals, questions, and sign-in codes."),
-toggle(SettingsControlIds.NOTIFICATIONS_ONLY_AWAY, "Only notify phone when away", prefs.onlyWhenAway, "Avoid buzzing your phone while you are actively using GOAT on desktop."),
-title = "Delivery & quiet hours"
-),
-            section(
-choice(SettingsControlIds.NOTIFICATIONS_FINISHED, "Finished turns", SettingsFinishedTurnAlerts.entries.map { it.label }, selected(SettingsFinishedTurnAlerts.entries, prefs.finishedTurns)),
-title = "Finished turns"
-),
-            section(
-choice(SettingsControlIds.NOTIFICATIONS_GRACE, "Desktop grace before phone alert", SettingsDesktopGrace.entries.map { it.label }, selected(SettingsDesktopGrace.entries, prefs.desktopGrace)),
-title = "Desktop grace before phone alert"
-),
-        ),
-    )
+    val botAlertsEnabled = SettingsNotificationsModel.botAlertsEnabled(prefs)
+    val localControls = buildList {
+        add(
+            toggle(
+                SettingsControlIds.NOTIFICATIONS_BOT_ALERTS,
+                "Bot alerts on this device",
+                botAlertsEnabled,
+                "Show alerts from paired computers while GOAT is running.",
+            ),
+        )
+        if (prefs.permission == SettingsNotificationPermission.NOT_ASKED) {
+            add(
+                SettingsControl.Action(
+                    id = SettingsControlIds.NOTIFICATIONS_ALLOW,
+                    label = SettingsNotificationsModel.ALLOW_LABEL,
+                    subtitle = SettingsNotificationsModel.ALLOW_SUBTITLE,
+                    effect = SettingsActionEffect.Mutate,
+                ),
+            )
+        }
+        if (prefs.permission == SettingsNotificationPermission.DISABLED) {
+            add(
+                SettingsControl.Action(
+                    id = SettingsControlIds.NOTIFICATIONS_OPEN_SYSTEM,
+                    label = SettingsNotificationsModel.OPEN_SYSTEM_LABEL,
+                    subtitle = SettingsNotificationsModel.OPEN_SYSTEM_SUBTITLE,
+                    effect = SettingsActionEffect.OpenSystemNotificationSettings,
+                ),
+            )
+        }
+        if (botAlertsEnabled) {
+            add(
+                SettingsControl.Action(
+                    id = SettingsControlIds.NOTIFICATIONS_SEND_TEST,
+                    label = SettingsNotificationsModel.SEND_TEST_LABEL,
+                    subtitle = if (ui.testNotificationSent) SettingsNotificationsModel.TEST_SENT_SUBTITLE else null,
+                    effect = SettingsActionEffect.Mutate,
+                ),
+            )
+        }
+    }
+
+    val sections = buildList {
+        add(section(*localControls.toTypedArray(), title = "GOAT Bot"))
+        if (SettingsNotificationsModel.isHostConnected(snapshot)) {
+            val quietSubtitle = if (prefs.quietHoursEnabled) {
+                "${prefs.quietStart} – ${prefs.quietEnd}"
+            } else {
+                "Mute non-urgent alerts during your scheduled quiet window."
+            }
+            val deliveryControls = buildList {
+                add(toggle(SettingsControlIds.NOTIFICATIONS_QUIET, "Quiet hours", prefs.quietHoursEnabled, quietSubtitle))
+                if (prefs.quietHoursEnabled) {
+                    add(
+                        choice(
+                            SettingsControlIds.NOTIFICATIONS_QUIET_PRESET,
+                            SettingsNotificationsModel.QUIET_WINDOW_LABEL,
+                            SettingsNotificationsModel.QUIET_WINDOW_PRESETS.map { it.label },
+                            SettingsNotificationsModel.selectedQuietPresetIndex(prefs.quietStart, prefs.quietEnd),
+                        ),
+                    )
+                    add(
+                        toggle(
+                            SettingsControlIds.NOTIFICATIONS_NEEDS_YOU,
+                            "Needs you bypasses quiet hours",
+                            prefs.needsYouBypassesQuietHours,
+                            "Still alert for approvals, questions, and sign-in codes.",
+                        ),
+                    )
+                }
+                add(
+                    toggle(
+                        SettingsControlIds.NOTIFICATIONS_ONLY_AWAY,
+                        "Only notify phone when away",
+                        prefs.onlyWhenAway,
+                        "Avoid buzzing your phone while you are actively using GOAT on desktop.",
+                    ),
+                )
+            }
+            add(section(*deliveryControls.toTypedArray(), title = "Delivery & quiet hours"))
+            add(
+                section(
+                    choice(
+                        SettingsControlIds.NOTIFICATIONS_FINISHED,
+                        "Finished turns",
+                        SettingsFinishedTurnAlerts.entries.map { it.label },
+                        selected(SettingsFinishedTurnAlerts.entries, prefs.finishedTurns),
+                    ),
+                    title = "Finished turns",
+                ),
+            )
+            add(
+                section(
+                    choice(
+                        SettingsControlIds.NOTIFICATIONS_GRACE,
+                        "Desktop grace before phone alert",
+                        SettingsDesktopGrace.entries.map { it.label },
+                        selected(SettingsDesktopGrace.entries, prefs.desktopGrace),
+                    ),
+                    title = "Desktop grace before phone alert",
+                ),
+            )
+        }
+    }
+    return page(SettingsRoute.NOTIFICATIONS, sections)
 }
 
 /**
