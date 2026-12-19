@@ -65,4 +65,20 @@ struct SettingsBotProfileTests {
         await model.setArchived(botID: "main", archived: true, confirmed: true)
         #expect(actions == ["member:true", "old:false"])
     }
+
+    @Test func memoryResetRequiresConfirmationAndOnlyTargetsActiveBots() async {
+        var resets: [String] = []
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false),
+                .init(id: "old", name: "Old", isMain: false, archived: true)
+            ]) }, rename: { _, _, _ in }, resetMemory: { _, id in resets.append(id) }
+        )
+        await model.refresh()
+        await model.resetMemory(botID: "main", confirmed: false)
+        await model.resetMemory(botID: "old", confirmed: true)
+        #expect(resets.isEmpty)
+        await model.resetMemory(botID: "main", confirmed: true)
+        #expect(resets == ["main"])
+    }
 }
