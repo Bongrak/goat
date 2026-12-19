@@ -50,7 +50,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "Mac Studio",
             previewText: "Running checks",
-            updatedRelativeLabel: "1m",
             runState: .running,
             unreadCount: 1,
             isPinned: false,
@@ -239,11 +238,12 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     // MARK: - P1-1..P1-5: Design philosophy & presentation model contracts
 
     func testP1_1_And_P1_2_PurePresentationModelsEnforceMonochromeAndSilentDefaults() {
-        // Threads: idle is silent, running & failed are neutral ink, only needsApproval is attention.
-        XCTAssertNil(ThreadRowStatusPresentation.presentation(for: .idle))
-        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .running)?.tone, .neutral)
-        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .failed)?.tone, .neutral)
-        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .needsApproval)?.tone, .attention)
+        // Threads (pass 8 L8-03, RN thread-list-v2-row-meta.tsx:23-66): ready is silent, running work is muted
+        // ink, a failure is danger and an approval is warning.
+        XCTAssertNil(ThreadRowStatusPresentation.presentation(for: .ready))
+        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .working)?.tone, .muted)
+        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .failed)?.tone, .danger)
+        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .approval)?.tone, .warning)
 
         let workingBot = BotRosterItem(
             id: "m", name: "M", roleSummary: "ignored", machineName: "Studio",
@@ -292,8 +292,9 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     func testP1_1_And_P1_2_NoChromaticRunningFailedCompletedOrIdleNoise() throws {
         let threadRow = try readSource("Features/Threads/ThreadRowView.swift")
         XCTAssertFalse(threadRow.contains("palette.statusOnline"), "Thread rows must not use green statusOnline")
-        // Only RN's destructive swipe (Stop) is tinted danger; a failed row's status stays neutral ink.
-        XCTAssertEqual(threadRow.components(separatedBy: "palette.danger").count - 1, 1, "Failed thread rows must stay neutral ink, never red")
+        // RN tints the destructive swipe (Stop) and the Failed status word danger (pass 8 L8-03,
+        // thread-list-v2-row-meta.tsx:54-59); nothing else on the row is.
+        XCTAssertEqual(threadRow.components(separatedBy: "palette.danger").count - 1, 2, "Only Stop and Failed are danger")
         XCTAssertTrue(threadRow.contains("primary.destructive ? palette.danger.color"))
 
         let botsComponents = try readSource("Features/Bots/BotsComponents.swift")
@@ -411,7 +412,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Ready for review",
-            updatedRelativeLabel: "2m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -424,7 +424,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Part A",
-            updatedRelativeLabel: "3m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -437,7 +436,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Part B",
-            updatedRelativeLabel: "4m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -538,7 +536,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Hi",
-            updatedRelativeLabel: "Now",
             runState: .running,
             unreadCount: 0,
             isPinned: false,
@@ -636,7 +633,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "Mac Studio",
             previewText: "Host A",
-            updatedRelativeLabel: "1m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -648,7 +644,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "MacBook Pro",
             previewText: "Host B",
-            updatedRelativeLabel: "2m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -821,7 +816,6 @@ private final class CanonicalMachineIDLaunchClient: GoatCoreClientProtocol, @unc
                 projectName: "goat",
                 machineName: bot.machineName,
                 previewText: prompt,
-                updatedRelativeLabel: "Now",
                 runState: .running,
                 unreadCount: 0,
                 isPinned: false,

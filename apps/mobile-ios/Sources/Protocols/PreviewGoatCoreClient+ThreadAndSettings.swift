@@ -173,18 +173,10 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.rpcFailure(message: "Thread \(threadID) not found")
             }
             recordedSideChatPrompts.append(prompt)
-            let child = sideChatChildByParentID[threadID] ?? ThreadSummary(
-                id: "\(threadID)-side",
-                title: "Side chat: \(parent.title)",
-                projectName: parent.projectName,
-                machineName: parent.machineName,
-                previewText: prompt,
-                updatedRelativeLabel: "now",
-                runState: .running,
-                unreadCount: 0,
-                isPinned: false,
-                machineID: parent.machineID
-            )
+            let child = sideChatChildByParentID[threadID] ?? PreviewThreadRecord(
+                environmentID: parent.machineID, threadID: "\(threadID)-side", projectID: parent.projectID,
+                title: "Side chat: \(parent.title)", status: .working, updatedAtMs: PreviewGoatCoreFixtures.agoMs(0)
+            ).summary(projects: PreviewGoatCoreFixtures.sampleProjects, machines: snapshot.machines)
             sideChatChildByParentID[threadID] = child
             if !prompt.isEmpty {
                 messagesByThreadID[child.id, default: []].append(
