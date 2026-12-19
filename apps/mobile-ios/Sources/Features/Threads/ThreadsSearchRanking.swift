@@ -14,7 +14,7 @@ import Foundation
 ///
 /// previewText is not a ThreadSearchSubject field. RN ranks message hits on a separate path.
 ///
-/// Fields that are present: title, id (reference match only), projectName as projectTitle, and
+/// Fields that are present: title, id (reference match only), the project folder label as projectTitle, and
 /// machineName as environmentLabel. Both names use RN's context weight 0.25. RN's list passes
 /// projectTitle null and sets an environment label only when two or more environments exist. A
 /// native row always has the strings and has no environment count, so a non-empty project or
