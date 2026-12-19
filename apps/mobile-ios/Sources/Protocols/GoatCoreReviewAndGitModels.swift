@@ -125,17 +125,23 @@ public struct ThreadGitPullRequestInfo: Sendable, Equatable, Hashable {
     public let state: String?
     public let url: String?
     public let title: String?
+    public let repository: String?
+    public let projectId: String?
 
     public init(
         number: Int? = nil,
         state: String? = nil,
         url: String? = nil,
-        title: String? = nil
+        title: String? = nil,
+        repository: String? = nil,
+        projectId: String? = nil
     ) {
         self.number = number
         self.state = state
         self.url = url
         self.title = title
+        self.repository = repository
+        self.projectId = projectId
     }
 }
 
@@ -178,6 +184,7 @@ public struct ThreadGitStatusSnapshot: Sendable, Equatable, Hashable {
     public let pr: ThreadGitPullRequestInfo?
     public let sourceControlProviderKind: ThreadGitProviderKind?
     public let worktreePath: String?
+    public let projectId: String?
     public let capabilities: ThreadGitCapabilities
 
     public init(
@@ -194,6 +201,7 @@ public struct ThreadGitStatusSnapshot: Sendable, Equatable, Hashable {
         pr: ThreadGitPullRequestInfo? = nil,
         sourceControlProviderKind: ThreadGitProviderKind? = .github,
         worktreePath: String? = nil,
+        projectId: String? = nil,
         capabilities: ThreadGitCapabilities = ThreadGitCapabilities()
     ) {
         self.isRepo = isRepo
@@ -209,6 +217,7 @@ public struct ThreadGitStatusSnapshot: Sendable, Equatable, Hashable {
         self.pr = pr
         self.sourceControlProviderKind = sourceControlProviderKind
         self.worktreePath = worktreePath
+        self.projectId = projectId
         self.capabilities = capabilities
     }
 }

@@ -5,8 +5,8 @@ import Observation
 public enum GitOverviewMenuSelection: Equatable, Sendable {
     case none
     case navigate(GoatRoute)
+    case replaceAndNavigate(GoatRoute)
     case dismissAndRunAction(ThreadGitActionRequest)
-    case openURL(URL)
     case showAlert(title: String, message: String)
 }
 
@@ -82,6 +82,20 @@ public final class GitOverviewViewModel {
         ThreadGitActionsLogic.buildSheetMenuRows(status: status, isBusy: isBusy)
     }
 
+    public var openPullRequestRoute: GoatRoute? {
+        ThreadGitPullRequestRouting.route(thread: thread, status: status)
+    }
+
+    /// Hides the `View PR` row until the in-app `.pullRequest` route is registered and resolvable.
+    public func visibleMenuRows(canOpenPullRequest: Bool) -> [ThreadGitSheetMenuRow] {
+        menuRows.filter { row in
+            if row.item.kind == .openPR {
+                return canOpenPullRequest && openPullRequestRoute != nil
+            }
+            return true
+        }
+    }
+
     public var pullLatestRow: ThreadGitPullLatestRow? {
         guard behindCount > 0 else { return nil }
         return ThreadGitActionsLogic.pullLatestRow(
@@ -135,29 +149,23 @@ public final class GitOverviewViewModel {
         }
     }
 
-    /// Resolves a menu row tap into its RN-aligned navigation, URL, alert, or background action effect.
-    public func resolveSelection(for row: ThreadGitSheetMenuRow) -> GitOverviewMenuSelection {
+    /// Resolves a menu row tap into its RN-aligned navigation, alert, or background action effect.
+    /// Never falls back to Safari for `View PR` (P7T2a-02): navigates to `.pullRequest` when registered.
+    public func resolveSelection(
+        for row: ThreadGitSheetMenuRow,
+        canOpenPullRequest: Bool = false
+    ) -> GitOverviewMenuSelection {
         guard !row.item.disabled else { return .none }
 
         if row.item.kind == .openPR {
-            let pr = status?.pr
-            guard pr?.state == "open",
-                  let rawURL = pr?.url?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawURL.isEmpty else {
+            guard canOpenPullRequest else { return .none }
+            guard let route = openPullRequestRoute else {
                 return .showAlert(
                     title: "No open \(terminology.shortLabel)",
                     message: "This branch does not have an open \(terminology.singular)."
                 )
             }
-            guard let url = URL(string: rawURL),
-                  let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https" else {
-                return .showAlert(
-                    title: "Unable to open \(terminology.shortLabel)",
-                    message: "The \(terminology.singular) could not be opened."
-                )
-            }
-            return .openURL(url)
+            return .replaceAndNavigate(route)
         }
 
         guard canWriteSourceControl else { return .none }

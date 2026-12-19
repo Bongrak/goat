@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import GoatMobileiOSCore
 
@@ -508,5 +509,57 @@ final class ThreadReviewTests: XCTestCase {
             .appendingPathComponent("Sources/Features/Review/ThreadReviewScreen.swift")
         let source = try String(contentsOf: screenURL, encoding: .utf8)
         XCTAssertFalse(source.contains("compactChangedFilesPresented"))
+        XCTAssertFalse(source.contains("openURL"))
+    }
+
+    func testReviewViewPRQuickActionRoutesInAppWhenRegisteredAndHidesUntilThen() async throws {
+        let client = PreviewGoatCoreClient()
+        let status = ThreadGitStatusSnapshot(
+            isRepo: true,
+            refName: "feat/pr-route",
+            isDefaultRef: false,
+            hasPrimaryRemote: true,
+            hasUpstream: true,
+            hasWorkingTreeChanges: false,
+            aheadCount: 0,
+            behindCount: 0,
+            pr: ThreadGitPullRequestInfo(
+                number: 42,
+                state: "open",
+                url: "https://github.com/goat-si/goat/pull/42"
+            ),
+            projectId: "proj-goat"
+        )
+        client.configurePreviewGitStatus(status, for: sampleThread.threadId)
+        let (prefs, _) = makePreferences()
+        let vm = ThreadReviewViewModel(
+            thread: sampleThread,
+            client: client,
+            preferences: prefs,
+            reviewSelection: ThreadReviewSelection(),
+            selectionStore: ThreadReviewSelectionStore(),
+            commentStore: ThreadReviewCommentSelectionStore(),
+            feedbackStore: ThreadGitActionFeedbackStore()
+        )
+        await vm.load()
+        XCTAssertEqual(vm.quickGitAction.kind, .openPR)
+        XCTAssertFalse(vm.showsQuickGitAction(canOpenPullRequest: false))
+        XCTAssertTrue(vm.showsQuickGitAction(canOpenPullRequest: true))
+
+        let expectedRoute = GoatRoute.pullRequest(
+            environmentId: sampleThread.environmentId,
+            projectId: "proj-goat",
+            repository: "goat-si/goat",
+            number: 42
+        )
+        let unregisteredNav = GoatNavigator(registry: GoatDestinationRegistry())
+        await vm.runQuickGitAction(navigator: unregisteredNav)
+        XCTAssertTrue(unregisteredNav.path.isEmpty)
+
+        let registry = GoatDestinationRegistry()
+        registry.register(.pullRequest) { _ in EmptyView() }
+        let registeredNav = GoatNavigator(registry: registry)
+        await vm.runQuickGitAction(navigator: registeredNav)
+        XCTAssertEqual(registeredNav.path.last, expectedRoute)
     }
 }

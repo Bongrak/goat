@@ -28,7 +28,6 @@ public final class ThreadReviewViewModel {
 
     public var selectedFileID: String?
     public var isChangedFilesPresented: Bool = false
-    public var pendingExternalPRURL: URL?
 
     public init(
         thread: GoatThreadRef,
@@ -196,6 +195,18 @@ public final class ThreadReviewViewModel {
             isDefaultBranch: gitStatus?.isDefaultRef ?? false,
             hasOriginRemote: gitStatus?.hasPrimaryRemote ?? true
         )
+    }
+
+    public var openPullRequestRoute: GoatRoute? {
+        ThreadGitPullRequestRouting.route(thread: thread, status: gitStatus)
+    }
+
+    /// Hides the `View PR` quick action until the in-app `.pullRequest` route is registered (P7T2a-02).
+    public func showsQuickGitAction(canOpenPullRequest: Bool) -> Bool {
+        if quickGitAction.kind == .openPR {
+            return canOpenPullRequest && openPullRequestRoute != nil
+        }
+        return true
     }
 
     public var gitBranchLabel: String {
@@ -368,8 +379,10 @@ public final class ThreadReviewViewModel {
         case .showHint:
             return
         case .openPR:
-            if let urlString = gitStatus?.pr?.url, let url = URL(string: urlString) {
-                pendingExternalPRURL = url
+            if let route = openPullRequestRoute,
+               let navigator,
+               navigator.registry.canDraw(route) {
+                navigator.navigate(route)
             }
         case .runPull:
             guard gitStatus?.capabilities.canWriteSourceControl == true else {

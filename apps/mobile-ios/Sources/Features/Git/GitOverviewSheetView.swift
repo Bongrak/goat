@@ -4,7 +4,6 @@ import SwiftUI
 public struct GitOverviewSheetView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
 
     @State private var viewModel: GitOverviewViewModel
@@ -78,9 +77,13 @@ public struct GitOverviewSheetView: View {
         }
     }
 
+    private var canOpenPullRequest: Bool {
+        ThreadGitPullRequestRouting.canOpen(route: viewModel.openPullRequestRoute, navigator: navigator)
+    }
+
     private var overviewMenuCard: some View {
         VStack(spacing: 0) {
-            ForEach(viewModel.menuRows) { row in
+            ForEach(viewModel.visibleMenuRows(canOpenPullRequest: canOpenPullRequest)) { row in
                 GitOverviewRow(
                     symbol: row.item.icon.sfSymbol,
                     label: row.item.label,
@@ -163,27 +166,19 @@ public struct GitOverviewSheetView: View {
     }
 
     private func handleMenuRowTap(_ row: ThreadGitSheetMenuRow) {
-        switch viewModel.resolveSelection(for: row) {
+        switch viewModel.resolveSelection(for: row, canOpenPullRequest: canOpenPullRequest) {
         case .none:
             return
         case .navigate(let route):
             navigator?.navigate(route)
+        case .replaceAndNavigate(let route):
+            guard let navigator, navigator.registry.canDraw(route) else { return }
+            navigator.dismissPresentation()
+            navigator.navigate(route)
         case .dismissAndRunAction(let request):
             let model = viewModel
             closeSheet()
             Task { _ = await model.runAction(request) }
-        case .openURL(let url):
-            #if os(iOS)
-            openURL(url) { accepted in
-                if !accepted {
-                    Task { @MainActor in
-                        viewModel.reportOpenPRFailed()
-                    }
-                }
-            }
-            #else
-            openURL(url)
-            #endif
         case .showAlert(let title, let message):
             viewModel.presentAlert(title: title, message: message)
         }

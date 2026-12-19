@@ -6,7 +6,6 @@ import SwiftUI
 public struct ThreadReviewScreen: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.openURL) private var openURL
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
 
     @State private var viewModel: ThreadReviewViewModel
@@ -69,11 +68,6 @@ public struct ThreadReviewScreen: View {
                 preferences: viewModel.preferences
             )
             .environment(\.goatPalette, palette)
-        }
-        .onChange(of: viewModel.pendingExternalPRURL) { _, url in
-            guard let url else { return }
-            viewModel.pendingExternalPRURL = nil
-            openURL(url)
         }
         .task(id: viewModel.thread) {
             await viewModel.load()
@@ -297,16 +291,22 @@ public struct ThreadReviewScreen: View {
             .disabled(true)
 
             let quick = viewModel.quickGitAction
-            Button {
-                Task { await viewModel.runQuickGitAction(navigator: navigator) }
-            } label: {
-                Text(quick.label)
-                if let hint = quick.hint, !hint.isEmpty {
-                    Text(hint)
+            let canOpenPR = ThreadGitPullRequestRouting.canOpen(
+                route: viewModel.openPullRequestRoute,
+                navigator: navigator
+            )
+            if viewModel.showsQuickGitAction(canOpenPullRequest: canOpenPR) {
+                Button {
+                    Task { await viewModel.runQuickGitAction(navigator: navigator) }
+                } label: {
+                    Text(quick.label)
+                    if let hint = quick.hint, !hint.isEmpty {
+                        Text(hint)
+                    }
+                    Image(systemName: quick.sfSymbol)
                 }
-                Image(systemName: quick.sfSymbol)
+                .disabled(quick.disabled)
             }
-            .disabled(quick.disabled)
 
             Button {
                 Task { await viewModel.refresh() }
