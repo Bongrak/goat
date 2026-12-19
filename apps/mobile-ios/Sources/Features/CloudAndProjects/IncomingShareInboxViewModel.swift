@@ -15,6 +15,25 @@ public final class IncomingShareInboxViewModel {
     public private(set) var isSheetOpen = false
 
     private var generation: UInt64 = 0
+    private var operationActive = false
+    private var operationWaiters: [CheckedContinuation<Void, Never>] = []
+
+    // RN: apps/mobile/src/features/sharing/incoming-share-inbox.ts:54-55
+    private func acquireOperation() async {
+        if !operationActive {
+            operationActive = true
+            return
+        }
+        await withCheckedContinuation { operationWaiters.append($0) }
+    }
+
+    private func releaseOperation() {
+        if operationWaiters.isEmpty {
+            operationActive = false
+        } else {
+            operationWaiters.removeFirst().resume()
+        }
+    }
 
     public init(
         store: any IncomingShareStore,
@@ -32,6 +51,8 @@ public final class IncomingShareInboxViewModel {
     }
 
     public func refresh(ingestNative: Bool) async {
+        await acquireOperation()
+        defer { releaseOperation() }
         generation &+= 1
         let token = generation
         let loaded: [IncomingShareDraft]
@@ -100,6 +121,8 @@ public final class IncomingShareInboxViewModel {
     }
 
     public func consume(id: String) async {
+        await acquireOperation()
+        defer { releaseOperation() }
         do {
             try await store.remove(id: id)
             drafts.removeAll { $0.id == id }
@@ -113,6 +136,8 @@ public final class IncomingShareInboxViewModel {
     }
 
     public func reserve(id: String, destination: IncomingShareDestination) async throws {
+        await acquireOperation()
+        defer { releaseOperation() }
         var inbox = IncomingShareInbox(drafts: drafts)
         let before = inbox.drafts.first { $0.id == id }?.destination
         try inbox.reserve(id: id, destination: destination)
@@ -125,6 +150,8 @@ public final class IncomingShareInboxViewModel {
     }
 
     public func release(id: String, destination: IncomingShareDestination) async throws {
+        await acquireOperation()
+        defer { releaseOperation() }
         var inbox = IncomingShareInbox(drafts: drafts)
         let before = inbox.drafts.first { $0.id == id }?.destination
         try inbox.release(id: id, destination: destination)

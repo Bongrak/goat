@@ -60,7 +60,7 @@ actor LookupProjectsClient: ProjectsManagerClient {
     func createNewProject(environmentID: String, name: String) async throws -> ManagedProjectGroup {
         throw Boom(message: "unused")
     }
-    func cloneRepository(environmentID: String, remoteURL: String) async throws -> ManagedProjectGroup {
+    func cloneRepository(environmentID: String, remoteURL: String, destinationPath: String) async throws -> ManagedProjectGroup {
         throw Boom(message: "unused")
     }
 }

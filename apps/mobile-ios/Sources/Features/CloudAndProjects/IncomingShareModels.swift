@@ -53,13 +53,15 @@ public struct IncomingShareAttachment: Identifiable, Sendable, Equatable, Codabl
     public var name: String
     public var mimeType: String
     public var sizeBytes: Int
+    public var fileURI: String?
 
-    public init(id: String, type: String, name: String, mimeType: String, sizeBytes: Int) {
+    public init(id: String, type: String, name: String, mimeType: String, sizeBytes: Int, fileURI: String? = nil) {
         self.id = id
         self.type = type
         self.name = name
         self.mimeType = mimeType
         self.sizeBytes = sizeBytes
+        self.fileURI = fileURI
     }
 }
 
@@ -218,7 +220,9 @@ public func buildIncomingShareDraft(id: String, createdAtMs: Int64, payloads: [I
                 warnings.append("'\(name)' exceeds the 10 MB attachment limit.")
                 continue
             }
-            attachments.append(IncomingShareAttachment(id: "\(id)-image-\(index)", type: "image", name: name, mimeType: mime, sizeBytes: size))
+            // RN: apps/mobile/src/features/sharing/incoming-share-model.ts:415-445
+            // No image reader is available here; retain the source URI.
+            attachments.append(IncomingShareAttachment(id: "\(id)-image-\(index)", type: "image", name: name, mimeType: mime, sizeBytes: size, fileURI: payload.value))
             continue
         }
         guard let size = payload.sizeBytes else {
@@ -233,7 +237,8 @@ public func buildIncomingShareDraft(id: String, createdAtMs: Int64, payloads: [I
             warnings.append("'\(name)' exceeds the 50 MB attachment limit.")
             continue
         }
-        attachments.append(IncomingShareAttachment(id: "\(id)-file-\(index)", type: "file", name: name, mimeType: mime, sizeBytes: size))
+        // RN: apps/mobile/src/features/sharing/incoming-share-model.ts:369-376
+        attachments.append(IncomingShareAttachment(id: "\(id)-file-\(index)", type: "file", name: name, mimeType: mime, sizeBytes: size, fileURI: payload.value))
     }
     let text = textParts.joined(separator: "\n\n")
     if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty {

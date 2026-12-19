@@ -113,6 +113,7 @@ actor RecProjects: ProjectsManagerClient {
     var added: [String] = []
     var created: [String] = []
     var cloned: [String] = []
+    var cloneDestinations: [String] = []
     var failUnarchive = false
 
     init(projects: [ManagedProjectGroup], environments: [AddProjectEnvironment] = []) {
@@ -145,9 +146,10 @@ actor RecProjects: ProjectsManagerClient {
     func lookupRepository(environmentID: String, providerID: String, query: String) async throws -> AddProjectRepositoryRef {
         AddProjectRepositoryRef(title: query, remoteURL: "https://example.dev/" + query)
     }
-    func cloneRepository(environmentID: String, remoteURL: String) async throws -> ManagedProjectGroup {
+    func cloneRepository(environmentID: String, remoteURL: String, destinationPath: String) async throws -> ManagedProjectGroup {
+        cloneDestinations.append(destinationPath)
         cloned.append(remoteURL)
-        return sampleGroup(id: "cloned", title: remoteURL, root: "/tmp/clone", environmentID: environmentID)
+        return sampleGroup(id: "cloned", title: remoteURL, root: destinationPath, environmentID: environmentID)
     }
     func setOperate(_ id: String, _ value: Bool) {
         if let index = projects.firstIndex(where: { $0.id == id }) { projects[index].canOperate = value }

@@ -293,8 +293,8 @@ public actor PreviewProjectsManagerClient: ProjectsManagerClient {
         AddProjectRepositoryRef(title: query, remoteURL: "https://github.com/" + query + ".git")
     }
 
-    public func cloneRepository(environmentID: String, remoteURL: String) async throws -> ManagedProjectGroup {
-        try await addLocalProject(environmentID: environmentID, path: "/Users/jun/src/" + (remoteURL.split(separator: "/").last.map(String.init) ?? "repo"))
+    public func cloneRepository(environmentID: String, remoteURL: String, destinationPath: String) async throws -> ManagedProjectGroup {
+        try await addLocalProject(environmentID: environmentID, path: destinationPath)
     }
 }
 

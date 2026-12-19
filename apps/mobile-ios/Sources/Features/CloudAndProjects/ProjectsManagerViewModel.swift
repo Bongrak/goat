@@ -233,7 +233,8 @@ public final class ProjectsManagerViewModel {
             pathError = nil
             if await openExisting(environmentID: environmentID, path: path, cloneCanonicalKey: repositoryCanonicalKey) { return }
             do {
-                let created = try await client.cloneRepository(environmentID: environmentID, remoteURL: remoteURL)
+                // RN: apps/mobile/src/features/projects/AddProjectScreen.tsx:1148-1153
+                let created = try await client.cloneRepository(environmentID: environmentID, remoteURL: remoteURL, destinationPath: path)
                 projects.insert(created, at: 0)
             } catch {
                 alert = UserVisibleAlert(title: ProjectCopy.projectNotAdded, message: visible(error))

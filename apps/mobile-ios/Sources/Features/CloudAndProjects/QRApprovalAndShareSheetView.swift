@@ -310,7 +310,7 @@ public struct QrApprovalSheetView: View {
                 GoatSecondaryButton(
                     viewModel.isBindingKey ? QrApprovalCopy.requesting : QrApprovalCopy.requestBinding,
                     isFullWidth: true,
-                    isDisabled: viewModel.isBindingKey
+                    isDisabled: viewModel.isBindingKey || viewModel.phase == .submitting
                 ) {
                     Task { await viewModel.requestKeyBinding() }
                 }

@@ -186,7 +186,7 @@ public protocol ProjectsManagerClient: Sendable {
     func addLocalProject(environmentID: String, path: String) async throws -> ManagedProjectGroup
     func createNewProject(environmentID: String, name: String) async throws -> ManagedProjectGroup
     func lookupRepository(environmentID: String, providerID: String, query: String) async throws -> AddProjectRepositoryRef
-    func cloneRepository(environmentID: String, remoteURL: String) async throws -> ManagedProjectGroup
+    func cloneRepository(environmentID: String, remoteURL: String, destinationPath: String) async throws -> ManagedProjectGroup
 }
 
 public enum ProjectCopy {

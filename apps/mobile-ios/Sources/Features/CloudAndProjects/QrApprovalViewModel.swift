@@ -21,6 +21,8 @@ public final class QrApprovalViewModel {
     public private(set) var verifyCode = ""
 
     private var generation: UInt64 = 0
+    // RN: apps/mobile/src/features/qr-approval/QrApprovalSheet.tsx:458-476,712-727.
+    private var bindingGeneration: UInt64 = 0
 
     public init(
         request: QrApprovalRequest,
@@ -169,10 +171,10 @@ public final class QrApprovalViewModel {
         guard let hostID = selectedHostID, !isBindingKey else { return }
         isBindingKey = true
         errorMessage = nil
-        generation &+= 1
-        let token = generation
+        bindingGeneration &+= 1
+        let token = bindingGeneration
         let outcome = await authorizer.authorizeApproval(reason: QrApprovalCopy.bindBiometricReason)
-        guard token == generation else {
+        guard token == bindingGeneration else {
             isBindingKey = false
             return
         }
@@ -186,7 +188,7 @@ public final class QrApprovalViewModel {
         while true {
             do {
                 let result = try await client.requestKeyBinding(hostID: hostID, pairingGen: pairingGen)
-                guard token == generation else { break }
+                guard token == bindingGeneration else { break }
                 switch result {
                 case .alreadyBoundSameKey:
                     needsKeyBinding = false
@@ -196,7 +198,7 @@ public final class QrApprovalViewModel {
                 }
                 break
             } catch {
-                guard token == generation else { break }
+                guard token == bindingGeneration else { break }
                 if !retried,
                    let server = error as? QrApprovalServerError,
                    server.code == "pairing_gen_mismatch",
