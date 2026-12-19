@@ -52,7 +52,6 @@ public final class WorkspaceViewModel {
         get { selectedThreadRef.flatMap { $0.environmentId.isEmpty ? nil : $0.environmentId } }
         set { if newValue == nil { closeSelectedThread() } }
     }
-    public var pendingThreadsFilterScope: ThreadsFilterScope?
     public var pendingBotsComposeNonce: UInt64 = 0
     public var pendingThreadsComposeNonce: UInt64 = 0
     public private(set) var hasPendingBotsComposeRequest: Bool = false
@@ -417,11 +416,6 @@ public final class WorkspaceViewModel {
         if let index = navigator.path.firstIndex(where: { $0.name == .thread }) {
             navigator.path.removeSubrange(index...)
         }
-    }
-
-    public func openArchivedThreads() {
-        pendingThreadsFilterScope = .archived
-        selectedTab = .threads
     }
 
     /// Consumes a pending Bots compose request exactly once so remounting the tab never replays it.

@@ -441,9 +441,13 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
         await libraryVM.load(using: ws.client, identity: .productionCutover)
         XCTAssertNil(libraryVM.settings)
 
-        let threadsVM = ThreadsViewModel()
-        await threadsVM.executeSearch(using: ws.client)
-        XCTAssertTrue(threadsVM.pagedItems.isEmpty)
-        XCTAssertNotNil(threadsVM.actionErrorMessage)
+        let threadsVM = ThreadListFixtures.viewModel()
+        threadsVM.openSearch(entryOffset: nil)
+        threadsVM.searchQuery = "keychain"
+        await threadsVM.runSearch(using: ws.client)
+        XCTAssertTrue(threadsVM.searchMatches.isEmpty)
+        XCTAssertTrue(threadsVM.searchFailed)
+        await threadsVM.loadLifecycle(threads: [], client: ws.client)
+        XCTAssertEqual(threadsVM.lifecycle, .empty)
     }
 }
