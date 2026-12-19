@@ -81,3 +81,12 @@ extension SettingsConnectorActionsTests {
         #expect(model.error != nil)
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func approvalOriginUsesBotNameOrThread() {
+        let botOrigin = SettingsConnectorApprovalOrigin(threadID: "thread", botName: "Helper", role: nil, depth: 1)
+        let threadOrigin = SettingsConnectorApprovalOrigin(threadID: "thread", botName: nil, role: nil, depth: 0)
+        #expect(botOrigin.displayText == "Requested by Helper (subagent)")
+        #expect(threadOrigin.displayText == "Requested from thread thread")
+    }
+}
