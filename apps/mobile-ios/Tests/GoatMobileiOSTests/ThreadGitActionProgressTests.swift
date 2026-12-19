@@ -393,15 +393,25 @@ final class ThreadGitActionProgressTests: XCTestCase {
         await branches.load()
         let targetBranch = try XCTUnwrap(branches.branches.first(where: { !branches.isBranchDisabled($0) }))
 
-        preview.forcedError = .rpcFailure(message: "hook rejected")
+        preview.forcedError = .rpcFailure(message: "pull-err")
         _ = await overview.pullLatest()
-        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+        XCTAssertEqual(store.failure(for: threadA), .init(title: "Git action failed", description: "pull-err"))
+        store.dismiss(for: threadA)
+
+        preview.forcedError = .rpcFailure(message: "push-err")
         _ = await overview.runAction(ThreadGitActionRequest(action: .push))
-        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+        XCTAssertEqual(store.failure(for: threadA), .init(title: "Git action failed", description: "push-err"))
+        store.dismiss(for: threadA)
+
+        preview.forcedError = .rpcFailure(message: "commit-err")
         _ = await commit.submitCommit(featureBranch: false)
-        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+        XCTAssertEqual(store.failure(for: threadA), .init(title: "Git action failed", description: "commit-err"))
+        store.dismiss(for: threadA)
+
+        preview.forcedError = .rpcFailure(message: "branch-err")
         _ = await branches.checkoutBranch(targetBranch)
-        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+        XCTAssertEqual(store.failure(for: threadA), .init(title: "Git action failed", description: "branch-err"))
+        store.dismiss(for: threadA)
 
         let review = ThreadReviewViewModel(
             thread: threadA,
@@ -414,9 +424,29 @@ final class ThreadGitActionProgressTests: XCTestCase {
         )
         preview.forcedError = nil
         await review.load()
-        preview.forcedError = .rpcFailure(message: "pull rejected")
+        preview.forcedError = .rpcFailure(message: "review-commit-err")
         await review.runQuickGitAction(navigator: nil)
-        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+        XCTAssertEqual(store.failure(for: threadA), .init(title: "Git action failed", description: "review-commit-err"))
+        store.dismiss(for: threadA)
+
+        // Clean behind branch exercises Review's .runPull quick action.
+        preview.forcedError = nil
+        preview.configurePreviewGitStatus(
+            ThreadGitStatusSnapshot(
+                isRepo: true,
+                refName: "feat/x",
+                hasPrimaryRemote: true,
+                hasUpstream: true,
+                hasWorkingTreeChanges: false,
+                behindCount: 2,
+                capabilities: ThreadGitCapabilities(canWriteSourceControl: true, gitPullSupported: true)
+            ),
+            for: threadA.threadId
+        )
+        await review.refresh()
+        preview.forcedError = .rpcFailure(message: "review-pull-err")
+        await review.runQuickGitAction(navigator: nil)
+        XCTAssertEqual(store.failure(for: threadA), .init(title: "Git action failed", description: "review-pull-err"))
     }
 
     private func waitUntil(

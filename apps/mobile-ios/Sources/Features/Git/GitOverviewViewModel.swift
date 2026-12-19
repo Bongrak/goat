@@ -260,6 +260,7 @@ public final class GitOverviewViewModel {
         guard canWriteSourceControl, !isBusy else { return nil }
         isBusy = true
         defer { isBusy = false }
+        connectionErrorMessage = nil
         let token = feedbackStore.beginRunning(
             label: ThreadGitActionFeedbackStore.runningLabel(for: input.action),
             for: thread
@@ -302,6 +303,7 @@ public final class GitOverviewViewModel {
         guard let row = pullLatestRow, !row.disabled else { return nil }
         isBusy = true
         defer { isBusy = false }
+        connectionErrorMessage = nil
         let token = feedbackStore.beginRunning(label: "Pulling latest changes", for: thread)
         do {
             let outcome = try await client.pullThreadGitBranch(thread: thread)

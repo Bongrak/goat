@@ -29,13 +29,15 @@ public struct GitOverviewSheetView: View {
                 ThreadGitActionFailureBanner(thread: viewModel.thread, store: viewModel.feedbackStore)
 
                 if let connectionError = viewModel.connectionErrorMessage, !connectionError.isEmpty {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .center, spacing: 10) {
                         Image(systemName: "wifi.exclamationmark")
                             .font(.subheadline)
                             .foregroundStyle(palette.warning.color)
+                            .accessibilityHidden(true)
                         Text(connectionError)
                             .font(.subheadline)
                             .foregroundStyle(palette.foregroundMuted.color)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button {
                             viewModel.dismissConnectionError()
@@ -43,8 +45,15 @@ public struct GitOverviewSheetView: View {
                             Image(systemName: "xmark")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(palette.icon.color)
+                                .frame(
+                                    width: GoatTokens.Layout.minTouchTarget,
+                                    height: GoatTokens.Layout.minTouchTarget
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .padding(.trailing, -12)
+                        .padding(.vertical, -10)
                         .accessibilityLabel("Dismiss connection error")
                     }
                     .padding(.horizontal, 14)
