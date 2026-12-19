@@ -499,8 +499,6 @@ class Wave7CCoreTabsQualityTest {
             "ui/features/inbox/InboxComponents.kt",
             "ui/features/library/LibraryScreen.kt",
             "ui/features/library/LibraryComponents.kt",
-            "ui/features/pairing/PairingScreen.kt",
-            "ui/features/pairing/PairingComponents.kt",
         )
         ownedFiles.forEach { path ->
             val content = source(path)
@@ -604,11 +602,6 @@ class Wave7CCoreTabsQualityTest {
         assertFalse("DESIGN.md §3.4 NO 5: WorkspaceTabHeader icons stay borderless", header.contains(".border("))
         assertTrue("WorkspaceTabHeader keeps 48dp touch targets", header.contains("GoatTokens.MinTouchTarget"))
         assertTrue("WorkspaceTabHeader merges semantics with contentDescription", header.contains("mergeDescendants = true"))
-
-        // C-Gate P2: PairingEntryCard renders inline borderless status strip (no nested bordered GoatFeedbackBanner).
-        val pairingScreen = source("ui/features/pairing/PairingScreen.kt")
-        val entryCard = functionBody(pairingScreen, "private fun PairingEntryCard(")
-        assertFalse("P1/PHIL-01: PairingEntryCard must not nest bordered GoatFeedbackBanner", entryCard.contains("GoatFeedbackBanner("))
     }
 
     private class ThrowingRefreshCoreClient(

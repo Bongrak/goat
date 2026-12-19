@@ -16,6 +16,8 @@ class PreviewGoatCoreClient(
     override val penChannel: PenChannel = PenChannel.RELEASE,
 ) : GoatCoreClient {
 
+    override val pairingHost: si.goat.mobile.core.pairing.PairingHost = si.goat.mobile.core.pairing.PreviewPairingHost()
+
     private val sequence = AtomicInteger(100)
     private var loadedExtraPage = false
 
