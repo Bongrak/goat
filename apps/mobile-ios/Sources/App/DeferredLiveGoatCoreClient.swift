@@ -23,6 +23,10 @@ final class DeferredLiveGoatCoreClient: GoatCoreClientProtocol, LiveReconnectLif
         resolve()
     }
 
+    func resolvedClientIfReady() -> (any GoatCoreClientProtocol)? {
+        bootstrap?.resolvedLiveClientIfReady()
+    }
+
     func loadWorkspaceSnapshot() async throws -> WorkspaceSnapshot {
         try await resolve().loadWorkspaceSnapshot()
     }

@@ -164,6 +164,12 @@ public final class GoatAppBootstrap: @unchecked Sendable {
         }
     }
 
+    /// Returns the concrete post-cutover client ONLY if it has already been resolved, without
+    /// opening SQLite or reading Keychain. Safe for synchronous pre-cutover queries.
+    func resolvedLiveClientIfReady() -> (any GoatCoreClientProtocol)? {
+        existingLiveClientIfInitialized()
+    }
+
     /// Returns the already-initialized post-cutover client without triggering lazy SQLite startup.
     func existingLiveClientIfInitialized() -> (any GoatCoreClientProtocol)? {
         clientLock.withLock { resolvedPostCutoverClient }

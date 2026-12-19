@@ -27,6 +27,8 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     var pairHttpCalls: [(method: String, path: String, body: String?)] = []
     var rpcResponder: (@Sendable (_ method: String, _ paramsJSON: String) -> (ok: Bool, resultJSON: String?, error: String?))?
     var pairHttpResponder: (@Sendable (_ method: String, _ path: String, _ body: String?) -> PenPairingHttpResponse)?
+    var recordedPenHttpUploads: [PenHttpUploadRequest] = []
+    var penHttpUploadHandler: (@Sendable (_ request: PenHttpUploadRequest) throws -> PenHttpUploadResponse)?
     var shellCards: [NativeShellCardRecord] = []
     var shellSummaryResult: NativeShellSummaryRecord?
     var activityItems: [NativeActivityItemRecord] = []
@@ -251,7 +253,26 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     }
 
     func listOutbox(environmentID: String, scopeID: String) throws -> [NativeOutboxEntryRecord] {
-        lock.withLock { outboxEntries.filter { $0.environmentID == environmentID && $0.scopeID == scopeID } }
+        lock.withLock {
+            outboxEntries.filter {
+                $0.environmentID == environmentID && (scopeID.isEmpty || $0.scopeID == scopeID)
+            }
+        }
+    }
+
+    func penHttpUpload(
+        request: PenHttpUploadRequest,
+        progress: @escaping @Sendable (_ bytesSent: UInt64, _ totalBytes: UInt64) -> Void
+    ) async throws -> PenHttpUploadResponse {
+        let handler = lock.withLock { () -> (@Sendable (PenHttpUploadRequest) throws -> PenHttpUploadResponse)? in
+            recordedPenHttpUploads.append(request)
+            return penHttpUploadHandler
+        }
+        progress(100, 100)
+        if let handler {
+            return try handler(request)
+        }
+        return PenHttpUploadResponse(status: 204, contentType: "application/json", body: "")
     }
 
     func ackOutboxDelivered(clientRequestID: String) throws {
