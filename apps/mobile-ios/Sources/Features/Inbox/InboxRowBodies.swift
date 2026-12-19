@@ -156,7 +156,9 @@ struct InboxExpandedBody: View {
                 }
                 if presentation != .row {
                     Task {
-                        _ = await viewModel.respondApprovalNow(item: item, action: action, client: client, onAccepted: onRefresh)
+                        if await viewModel.respondApprovalNow(item: item, action: action, client: client) {
+                            await onRefresh()
+                        }
                     }
                 } else {
                     viewModel.stageApproval(
@@ -210,7 +212,7 @@ struct InboxExpandedBody: View {
                     title: waitingTitle(idle: "Submit answers"),
                     isEnabled: hasAnswer && !questionControlsDisabled
                 ) {
-                    Task { _ = await viewModel.submitAnswers(item: item, routes: routes, onAnswered: onRefresh) }
+                    Task { _ = await viewModel.submitAnswers(item: item, routes: routes) }
                 }
                 cannotOperateNote("This connection cannot submit answers.")
             }
@@ -255,7 +257,9 @@ struct InboxExpandedBody: View {
                 isEnabled: selected != nil && item.canOperate && !item.isPaused && !viewModel.inFlightItemIDs.contains(item.id)
             ) {
                 Task {
-                    _ = await viewModel.submitDecision(item: item, using: client, onAccepted: onRefresh)
+                    if await viewModel.submitDecision(item: item, using: client) {
+                        await onRefresh()
+                    }
                 }
             }
             cannotOperateNote("This connection cannot answer decisions.")

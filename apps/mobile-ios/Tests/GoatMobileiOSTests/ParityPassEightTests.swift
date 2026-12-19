@@ -68,34 +68,6 @@ final class ParityPassEightTests: XCTestCase {
         )
     }
 
-    /// P8A1-03: an answered question reloads the queue before the card leaves "Waiting for thread update…" (RN keeps it
-    /// busy until the projection drops the request, useDecisionInbox.ts:385-420, InboxTabScreen.tsx:1192,1541).
-    func testSubmittedAnswersRefreshTheQueueWhileStillWaiting() async {
-        let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
-        let item = ask()
-        let key = InboxViewModel.draftKey(itemID: item.id, questionID: "q")
-        model.questionSelections[key] = ["A"]
-        var refreshes = 0
-        var inFlightDuringRefresh = false
-        let sent = await model.submitAnswers(item: item, routes: routes { _, _ in }) {
-            refreshes += 1
-            inFlightDuringRefresh = model.inFlightItemIDs.contains(item.id)
-        }
-        await model.pendingReload?.value
-        XCTAssertTrue(sent)
-        XCTAssertEqual(refreshes, 1)
-        XCTAssertTrue(inFlightDuringRefresh)
-
-        let failing = InboxViewModel(scheduler: ManualInboxUndoScheduler())
-        failing.questionSelections[key] = ["A"]
-        let failed = await failing.submitAnswers(item: item, routes: routes { _, _ in throw GoatCoreError.rpcFailure(message: "no") }) {
-            refreshes += 1
-        }
-        await failing.pendingReload?.value
-        XCTAssertFalse(failed)
-        XCTAssertEqual(refreshes, 2, "A refused answer reloads too, so a request settled elsewhere can leave")
-        XCTAssertFalse(failing.inFlightItemIDs.contains(item.id), "A failed answer can be sent again")
-    }
 
     /// P8A1-04: options, the custom answer and Submit answers are off while paused, when this connection cannot
     /// answer, and while the answer is being sent (InboxTabScreen.tsx:1161-1168,1185-1191,1510-1539;

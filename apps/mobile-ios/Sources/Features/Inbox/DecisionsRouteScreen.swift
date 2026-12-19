@@ -85,7 +85,6 @@ public struct DecisionsRouteScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .onDisappear { Task { await viewModel.inboxHidden() } }
-        .onChange(of: Set(items.map(\.id)), initial: true) { _, ids in viewModel.releaseRemoved(keeping: ids) }
     }
 
     @ViewBuilder

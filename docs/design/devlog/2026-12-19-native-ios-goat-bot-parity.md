@@ -69,8 +69,8 @@ NOT RUN: interactive simulator capture (evidence is headless renders from the iO
 Red first: `swift test --filter ParityPassEightTests` on the seam commit ran 10 tests with 30 failures; each fix
 commit closes one row.
 
-- P8A1-03: an answered Inbox or Decisions question reloads the queue while the card still reads "Waiting for thread
-  update…" (RN `useDecisionInbox.ts:385-420`, `InboxTabScreen.tsx:1192,1541`).
+- P8A1-03: moved to its own pull request (see below); in this one an answered question frees its card when the
+  send returns, as on the trunk.
 - P8A1-04: options, the custom answer and Submit answers are off while paused, unoperable or sending
   (`InboxTabScreen.tsx:1161-1168,1185-1191,1510-1539`, `PendingUserInputBody.tsx:110-114`). RN also turns them off
   for a `not_resumable` request with its own notice; the native Inbox item has no such flag yet.
@@ -97,24 +97,13 @@ to `.decision`; `pending_request` with kind `approval` (or a `pending.approval`)
 are thread-list statuses (Failed, Working, unread).
 
 
-Review (codex gpt-6.1-terra xhigh): round 1 failed with three P1s, round 2 with two more, and a bounded fix-check with
-one; each was fixed red first:
-- An accepted approval, answer or decision stays busy until the request leaves the queue (RN
-  `useDecisionInbox.ts:229-235,284-321`). With no workspace event stream, the queue reloads now and three more times on
-  the Inbox scheduler's 3.5 s beat; one beat after the last reload the hold ends whether or not a reload returned. A
-  refused send also reloads, so a request settled elsewhere leaves.
-- An Inbox request opens its thread on its own machine (the scoped ref goes straight to the navigator).
-- Every member tap names the bot's machine; the native GoatBot screen has no session lookup, unlike RN.
+Review (codex gpt-6.1-terra xhigh): round 1, round 2 and three bounded checks failed on P1s. Fixed in this pull
+request: an Inbox request opens its thread on its own machine (the scoped ref goes straight to the navigator), and
+every member tap names the bot's machine (the native GoatBot screen has no session lookup, unlike RN).
 
-
-Hold model after the third check (`f9b2aa8f75`): one record per item id carries the token of the send that holds the
-card and is the only busy state. The send's success, refusal and failure, each beat and each reload a beat starts check
-the token and do nothing otherwise; the queue observer's release removes the record (RN `runResponse` checks the same
-submission, `useDecisionInbox.ts:295-305`).
-
-Deviation from RN, to delete when the client has a workspace event stream: RN's queue follows a live projection, so an
-accepted request leaves when the host settles it. The native client has no workspace event stream, so the Inbox reloads
-the queue after an accepted send and three more times on the 3.5 s beat, and one beat after the last reload the card is
-freed even if the host may still hold the request; a second send then meets the host's own check that the request is
-still open.
-
+Taken out, by the coordinator's ruling after the last check failed: the Inbox hold that kept an accepted approval,
+answer or decision busy until it left the queue, with reloads on a beat. Each round found another ordering where a
+continuation of an earlier send (a timer, then a result, then a reload already in flight inside
+`WorkspaceViewModel.refresh`) acted on a later send of the same request. Without a workspace event stream the hold
+needs a reload whose result is tied to the send that started it, which belongs with P8A1-03 in its own pull request.
+Here the card frees when the send returns, as on the trunk.

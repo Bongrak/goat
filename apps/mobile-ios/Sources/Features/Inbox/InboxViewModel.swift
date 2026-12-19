@@ -30,22 +30,13 @@ public final class InboxViewModel {
     public var secretAuthenticators: [String: String] = [:]
     /// Card field drafts keyed by item id, then RN CARD_FIELDS id.
     public var secretCardFields: [String: [String: String]] = [:]
-    /// The one record of "this card is busy": the item id and the token of the send that holds it. Every continuation a
-    /// send starts (its success, refusal or failure, each beat, each reload a beat starts) carries that token and does
-    /// nothing unless the record still holds it, so nothing an earlier send left running can touch a later one (RN
-    /// runResponse checks the same submission, useDecisionInbox.ts:295-305).
-    private var holds: [String: UUID] = [:]
-    public var inFlightItemIDs: Set<String> { Set(holds.keys) }
+    public private(set) var inFlightItemIDs: Set<String> = []
     public private(set) var actionErrorMessage: String?
     public private(set) var itemErrors: [String: String] = [:]
 
     public let staged: InboxStagedApprovals
-    /// Times the queue reloads again while an accepted request is still listed (see `holdUntilConfirmed`).
-    public static let confirmReloads = 3
-    private let scheduler: any InboxUndoScheduling
 
     public init(scheduler: any InboxUndoScheduling = TaskInboxUndoScheduler()) {
-        self.scheduler = scheduler
         staged = InboxStagedApprovals(scheduler: scheduler)
     }
 
@@ -214,10 +205,9 @@ public final class InboxViewModel {
     public func respondApprovalNow(
         item: InboxDecisionItem,
         action: InboxDecisionAction,
-        client: any GoatCoreClientProtocol,
-        onAccepted: @escaping @MainActor () async -> Void = {}
+        client: any GoatCoreClientProtocol
     ) async -> Bool {
-        await perform(itemID: item.id, holdingWith: onAccepted) {
+        await perform(itemID: item.id) {
             try await client.resolveDecision(decisionID: item.id, action: action)
         }
     }
@@ -228,42 +218,38 @@ public final class InboxViewModel {
 
     public func submitDecision(
         item: InboxDecisionItem,
-        using client: any GoatCoreClientProtocol,
-        onAccepted: @escaping @MainActor () async -> Void = {}
+        using client: any GoatCoreClientProtocol
     ) async -> Bool {
         let optionID = decisionOptionIDs[item.id] ?? item.decision?.recommendedOptionID
         guard let optionID, !optionID.isEmpty else {
             itemErrors[item.id] = "Choose an option before submitting."
             return false
         }
-        return await perform(itemID: item.id, holdingWith: onAccepted) {
+        return await perform(itemID: item.id) {
             try await client.answerDecision(decisionID: item.id, answer: optionID)
         }
     }
 
     public func submitAnswers(
         item: InboxDecisionItem,
-        routes: InboxRoutes,
-        onAnswered: @escaping @MainActor () async -> Void = {}
+        routes: InboxRoutes
     ) async -> Bool {
         guard let answers = inboxAnswerPayload(for: item, selections: questionSelections, customAnswers: customAnswers) else {
             itemErrors[item.id] = "Choose or type an answer before submitting."
             return false
         }
         guard let answerUserInput = routes.answerUserInput else { return false }
-        // RN keeps the card on "Waiting for thread update…" until the projection drops the answered request
-        // (useDecisionInbox.ts:385-420), so the queue reloads before the request leaves flight.
-        // The drafts clear only while this send still owns the card, so a late answer never clears a later draft.
-        return await perform(itemID: item.id, holdingWith: onAnswered, whenAccepted: { [weak self] in
-            guard let self else { return }
-            for question in item.questions {
-                let key = Self.draftKey(itemID: item.id, questionID: question.id)
-                self.questionSelections[key] = nil
-                self.customAnswers[key] = nil
-            }
-        }) {
+        let sent = await perform(itemID: item.id) {
             try await answerUserInput(item.id, answers)
         }
+        if sent {
+            for question in item.questions {
+                let key = Self.draftKey(itemID: item.id, questionID: question.id)
+                questionSelections[key] = nil
+                customAnswers[key] = nil
+            }
+        }
+        return sent
     }
 
     public func submitSecret(
@@ -310,78 +296,18 @@ public final class InboxViewModel {
         }
     }
 
-    /// RN `runResponse` (useDecisionInbox.ts:284-321): an accepted approval, answer or decision keeps its card busy
-    /// until the request leaves the queue (`releaseRemoved`, :229-235), so it cannot be sent twice. A failure frees it
-    /// and, for those requests, reloads the queue: RN frees a request settled elsewhere and its projection drops it.
-    private func perform(
-        itemID: String,
-        holdingWith reload: (@MainActor () async -> Void)? = nil,
-        whenAccepted: (@MainActor () -> Void)? = nil,
-        operation: () async throws -> Void
-    ) async -> Bool {
-        guard holds[itemID] == nil else { return false }
-        let token = UUID()
-        holds[itemID] = token
+    private func perform(itemID: String, operation: () async throws -> Void) async -> Bool {
+        guard !inFlightItemIDs.contains(itemID) else { return false }
+        inFlightItemIDs.insert(itemID)
         itemErrors[itemID] = nil
+        defer { inFlightItemIDs.remove(itemID) }
         do {
             try await operation()
-            // The request may have left the queue meanwhile; a later send of it then owns the card.
-            guard holds[itemID] == token else { return true }
-            whenAccepted?()
-            if let reload {
-                holdUntilConfirmed(itemID: itemID, token: token, reload: reload)
-            } else {
-                holds[itemID] = nil
-            }
             return true
         } catch {
-            guard holds[itemID] == token else { return false }
-            holds[itemID] = nil
             itemErrors[itemID] = error.localizedDescription
             actionErrorMessage = error.localizedDescription
-            if let reload { startReload(reload) }
             return false
         }
     }
-
-    /// Frees every request that has left the queue (RN `isDecisionItemRemoved`, useDecisionInbox.ts:229-235). Removing
-    /// the record turns every continuation of its send into a no-op; a later listing of the same id starts clean.
-    public func releaseRemoved(keeping queueIDs: Set<String>) {
-        holds = holds.filter { queueIDs.contains($0.key) }
-    }
-
-    /// The reload started last for an accepted or refused request; reloads run on their own so a slow one never
-    /// holds up the countdown below.
-    public private(set) var pendingReload: Task<Void, Never>?
-
-    private func startReload(_ reload: @escaping @MainActor () async -> Void) {
-        pendingReload = Task { await reload() }
-    }
-
-    /// RN's queue follows a live projection, so an accepted request leaves it on its own. This client has no workspace
-    /// event stream, so the queue reloads now and `confirmReloads` more times on the scheduler's beat while the
-    /// request is still listed; one beat after the last reload the hold ends whether or not any reload returned, and a
-    /// second answer meets the host's own check that the request is still open.
-    private func holdUntilConfirmed(itemID: String, token: UUID, reload: @escaping @MainActor () async -> Void) {
-        startReload(reload)
-        scheduleConfirmBeat(itemID: itemID, token: token, remaining: Self.confirmReloads, reload: reload)
-    }
-
-    private func scheduleConfirmBeat(
-        itemID: String,
-        token: UUID,
-        remaining: Int,
-        reload: @escaping @MainActor () async -> Void
-    ) {
-        scheduler.schedule(token: UUID()) { [weak self] in
-            guard let self, self.holds[itemID] == token else { return }
-            guard remaining > 0 else {
-                self.holds[itemID] = nil
-                return
-            }
-            self.scheduleConfirmBeat(itemID: itemID, token: token, remaining: remaining - 1, reload: reload)
-            self.startReload(reload)
-        }
-    }
 }
-
