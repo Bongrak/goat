@@ -20,7 +20,7 @@ struct SettingsChannelsEntryTests {
             preferences: SettingsPreferences(storage: MemoryPreferenceStorage()),
             permissionReader: NoPermission(),
             probeBotHome: probe,
-            canOpen: { $0 == .settingsChannels || $0 == .settingsConnectors },
+            canOpen: { $0 == .settingsGoatBot || $0 == .settingsChannels || $0 == .settingsConnectors },
             onOpen: { _ in }
         )
     }
@@ -30,7 +30,7 @@ struct SettingsChannelsEntryTests {
         await model.load()
         let titles = model.sections.flatMap(\.rows).map(\.title)
         #expect(titles.contains("Channels") && titles.contains("Connectors"))
-        #expect(!titles.contains("GOAT Bot"), "GOAT Bot is not registered in this slice")
+        #expect(titles.contains("GOAT Bot"))
     }
 
     @Test func rowsStayHiddenWhenTheHostSaysNo() async {
@@ -51,11 +51,11 @@ struct SettingsChannelsEntryTests {
         #expect(!model.sections.flatMap(\.rows).contains { $0.title == "Channels" })
     }
 
-    @Test func theAppRegistersChannelsAndConnectorsOnly() {
+    @Test func theAppRegistersBotChannelsAndConnectors() {
         let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
         GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
         #expect(workspace.navigator.canOpen(.settingsChannels))
         #expect(workspace.navigator.canOpen(.settingsConnectors))
-        #expect(!workspace.navigator.canOpen(.settingsGoatBot))
+        #expect(workspace.navigator.canOpen(.settingsGoatBot))
     }
 }

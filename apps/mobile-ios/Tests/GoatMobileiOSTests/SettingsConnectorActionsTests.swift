@@ -73,12 +73,17 @@ extension SettingsConnectorActionsTests {
 extension SettingsConnectorActionsTests {
     @Test func callbackRejectsRawCredentialsAndRefreshesOnValidReturn() async {
         var refreshes = 0
-        let model = SettingsBotConnectorsModel(load: { refreshes += 1; return .noComputer }, canOpen: { _ in false }, onOpen: { _ in })
-        await model.handleOAuthReturn(URL(string: "goat2://oauth/connector-callback?state=fixture&code=fixture")!)
-        #expect(refreshes == 0)
-        await model.handleOAuthReturn(URL(string: "goat2://oauth/connector-callback?state=fixture&result=error")!)
+        let model = SettingsBotConnectorsModel(load: { refreshes += 1; return .noComputer }, canOpen: { _ in false }, onOpen: { _ in }, perform: { _ in URL(string: "https://example.invalid/authorize?state=fixture")! }, openURL: { _ in })
+        _ = await model.perform(.startOAuth(server: "mail", mobileScheme: "goat2"))
         #expect(refreshes == 1)
+        await model.handleOAuthReturn(URL(string: "goat2://oauth/connector-callback?state=fixture&code=fixture")!)
+        await model.handleOAuthReturn(URL(string: "goat2://oauth/connector-callback?state=foreign&result=error")!)
+        #expect(refreshes == 1)
+        await model.handleOAuthReturn(URL(string: "goat2://oauth/connector-callback?state=fixture&result=error")!)
+        #expect(refreshes == 2)
         #expect(model.error != nil)
+        await model.handleOAuthReturn(URL(string: "goat2://oauth/connector-callback?state=fixture&result=ok")!)
+        #expect(refreshes == 2)
     }
 }
 
@@ -92,10 +97,10 @@ extension SettingsConnectorActionsTests {
 }
 
 extension SettingsConnectorActionsTests {
-    @Test func successfulMutationIsNotReportedAsFailedWhenRefreshFails() async {
+    @Test func failedRefreshDoesNotReportMutationSuccess() async {
         let model = SettingsBotConnectorsModel(load: { throw GoatCoreError.rpcFailure(message: "offline") }, canOpen: { _ in false }, onOpen: { _ in }, perform: { _ in nil })
         let succeeded = await model.perform(.saveSecret(connectorID: "mail", slotName: "slot", value: "fixture"))
-        #expect(succeeded)
+        #expect(!succeeded)
         #expect(model.error != nil)
     }
 }
@@ -131,7 +136,7 @@ extension SettingsConnectorActionsTests {
     }
     @Test func validOAuthURLIsOpenedInSystemBrowser() async {
         var opened: [URL] = []
-        let expected = URL(string: "https://example.invalid/authorize")!
+        let expected = URL(string: "https://example.invalid/authorize?state=fixture")!
         let model = SettingsBotConnectorsModel(load: { .noComputer }, canOpen: { _ in false }, onOpen: { _ in }, perform: { _ in expected }, openURL: { opened.append($0) })
         await model.perform(.startOAuth(server: "mail", mobileScheme: "goat2"))
         #expect(opened == [expected])

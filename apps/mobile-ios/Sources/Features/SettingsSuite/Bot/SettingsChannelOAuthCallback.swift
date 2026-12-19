@@ -11,7 +11,7 @@ enum SettingsChannelOAuthCallback {
         for (x, y) in zip(a, b) { difference |= x ^ y }
         return difference == 0
     }
-    static func parse(_ url: URL, expectedScheme: String, expectedState: String) throws -> (state: String, handoff: String) {
+    static func parse(_ url: URL, expectedScheme: String, expectedState: String, expectedStateRef: String? = nil) throws -> (state: String, handoff: String) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == expectedScheme.lowercased(), parts.host?.lowercased() == "oauth",
               parts.path == "/callback", parts.user == nil, parts.password == nil,
@@ -32,12 +32,17 @@ enum SettingsChannelOAuthCallback {
         guard value("error") == nil, handoffs.count == 1,
               let handoff = handoffs[0].value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !handoff.isEmpty else { throw GoatCoreError.rpcFailure(message: "Invalid OAuth result") }
+        if let stateRef = value("state_ref") {
+            guard let expectedStateRef, !expectedStateRef.isEmpty, equalState(stateRef, expectedStateRef) else {
+                throw GoatCoreError.rpcFailure(message: "OAuth state mismatch")
+            }
+        }
         if let state = value("state"), !state.isEmpty {
             guard equalState(state, expectedState) else { throw GoatCoreError.rpcFailure(message: "OAuth state mismatch") }
             return (state, handoff)
         }
-        guard let stateRef = value("state_ref"), !stateRef.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              expectedState.count >= 16 else { throw GoatCoreError.rpcFailure(message: "Missing OAuth state") }
+        guard let stateRef = value("state_ref"), let expectedStateRef, !expectedStateRef.isEmpty,
+              equalState(stateRef, expectedStateRef) else { throw GoatCoreError.rpcFailure(message: "Missing OAuth state") }
         return (expectedState, handoff)
     }
 }

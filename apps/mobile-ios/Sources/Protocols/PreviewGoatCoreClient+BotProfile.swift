@@ -5,7 +5,7 @@ extension PreviewGoatCoreClient {
         try checkForcedError()
         return lock.withLock {
             .init(environmentID: environmentID, connected: true, writable: true, supportsProfileEditing: true, canManage: true,
-                  supportsMemoryIsolation: true, supportsAvatarUpload: true, supportsColor: true, supportsInstructions: true, supportsTools: true, bots: previewBotProfiles)
+                  supportsMemoryIsolation: true, supportsAvatarUpload: true, supportsColor: true, supportsInstructions: true, supportsTools: true, imageModels: ["preview::image"], bots: previewBotProfiles)
         }
     }
     public func renameBotProfile(environmentID: String, botID: String, name: String) async throws {
@@ -72,7 +72,8 @@ extension PreviewGoatCoreClient {
     public func loadSettingsBotAvatar(environmentID: String, path: String) async throws -> Data {
         try checkForcedError()
         return try lock.withLock {
-            guard path == "/preview/avatar", let data = previewBotAvatarData else {
+            let data = path == "/preview/avatar" ? previewBotAvatarData : path == "/preview/candidate" ? previewBotAvatarCandidate : nil
+            guard let data else {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview avatar not found")
             }
             return data

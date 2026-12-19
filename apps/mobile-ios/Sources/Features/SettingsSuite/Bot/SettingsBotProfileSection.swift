@@ -1,6 +1,5 @@
 import SwiftUI
 #if os(iOS)
-import PhotosUI
 import UIKit
 #endif
 
@@ -22,7 +21,6 @@ struct SettingsBotProfileHost: View {
 
 // RN: SettingsGoatBotRouteScreen.tsx:369-410; MobileBotProfile.tsx.
 struct SettingsBotProfileSection: View {
-    @Environment(\.goatPalette) private var palette
     @Bindable var model: SettingsBotProfileModel
     @State private var editing = false
     @State private var name = ""
@@ -39,7 +37,7 @@ struct SettingsBotProfileSection: View {
     @State private var crop = "circle"
     @State private var clearAvatarImage = false
     #if os(iOS)
-    @State private var photo: PhotosPickerItem?
+    @State private var choosingPhoto = false
     #endif
     var body: some View {
         Section("Profile") {
@@ -54,7 +52,7 @@ struct SettingsBotProfileSection: View {
                         avatar = main.avatar ?? "goat"; originalAvatar = main.avatar ?? "goat"
                         crop = main.avatarCrop ?? "circle"; clearAvatarImage = false
                         #if os(iOS)
-                        photo = nil
+                        choosingPhoto = false
                         #endif
                         editing = true
                     } label: {
@@ -63,7 +61,7 @@ struct SettingsBotProfileSection: View {
                                 SettingsBotAvatarPreview(model: model, path: path, size: 24, crop: main.avatarCrop ?? "circle")
                                 Text(main.name)
                             } else {
-                                GoatBotGlyphView(size: 24, inkColor: palette.icon.color, eyeColor: palette.screen.color)
+                                SettingsBotFace(avatar: main.avatar ?? "goat", color: main.color, size: 24)
                                 Text(main.name)
                             }
                             Spacer()
@@ -104,8 +102,8 @@ struct SettingsBotProfileSection: View {
                                 }
                                 if let path = avatarPath ?? (clearAvatarImage ? nil : original.avatarImageURL) {
                                     SettingsBotAvatarPreview(model: model, path: path, size: 80, crop: crop)
-                                } else if avatar == "goat" {
-                                    GoatBotGlyphView(size: 80, inkColor: palette.icon.color, eyeColor: palette.screen.color)
+                                } else {
+                                    SettingsBotFace(avatar: avatar, color: color, size: 80)
                                 }
                                 if (original.avatarImageURL != nil && !clearAvatarImage) || avatarPath != nil {
                                     Picker("Image crop", selection: $crop) {
@@ -115,26 +113,17 @@ struct SettingsBotProfileSection: View {
                                 }
                                 #if os(iOS)
                                 if snapshot.supportsAvatarUpload {
-                                    PhotosPicker(selection: $photo, matching: .images) {
+                                    Button { choosingPhoto = true } label: {
                                         Label(avatarPath == nil ? "Choose photo" : "Photo selected", systemImage: "photo")
                                     }.disabled(model.busy)
-                                    .onChange(of: photo) { _, picked in
-                                        guard let picked else { return }
-                                        Task {
-                                            do {
-                                                guard let data = try await picked.loadTransferable(type: Data.self), !data.isEmpty else {
-                                                    model.photoReadFailed(); return
+                                    .sheet(isPresented: $choosingPhoto) {
+                                        SettingsBotPhotoPicker { data in
+                                            guard let data, !data.isEmpty else { model.photoReadFailed(); return }
+                                            Task {
+                                                if let path = await model.uploadAvatar(data: data, mimeType: "image/jpeg") {
+                                                    avatarPath = path; clearAvatarImage = false
                                                 }
-                                                let supplied = picked.supportedContentTypes.first?.preferredMIMEType ?? ""
-                                                clearAvatarImage = false
-                                                let accepted = ["image/png", "image/jpeg", "image/webp", "image/gif"]
-                                                let normalized = supplied == "image/jpg" ? "image/jpeg" : supplied
-                                                if accepted.contains(normalized) {
-                                                    avatarPath = await model.uploadAvatar(data: data, mimeType: normalized)
-                                                } else if let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
-                                                    avatarPath = await model.uploadAvatar(data: jpeg, mimeType: "image/jpeg")
-                                                } else { model.photoReadFailed() }
-                                            } catch { model.photoReadFailed() }
+                                            }
                                         }
                                     }
                                 }
