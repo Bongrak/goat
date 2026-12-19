@@ -181,7 +181,8 @@ public struct ThreadDetailView: View {
     private var feedBody: some View {
         switch viewModel.loadState {
         case .idle, .loading:
-            GoatLoadingSkeletonView(label: "Loading conversation", rowCount: 3)
+            // RN ThreadFeed.tsx:737-753.
+            ThreadFeedPlaceholderView(title: ThreadFeedPlaceholderView.syncing.title, detail: ThreadFeedPlaceholderView.syncing.detail, loading: true)
         case .failed(let message):
             GoatErrorStateView(
                 title: "Could not load thread",
@@ -189,54 +190,12 @@ public struct ThreadDetailView: View {
                 onRetry: { Task { await viewModel.load() } }
             )
         case .loaded(let detail):
-            if detail.messages.isEmpty {
-                GoatEmptyStateView(
-                    symbolName: "bubble.left.and.bubble.right",
-                    title: "Start the conversation",
-                    subtitle: "Type a message, @mention an agent, or run a /slash command below."
-                )
+            // RN ThreadFeed.tsx:965-984: an empty, ready thread with no work running shows RN's placeholder.
+            if let placeholder = ThreadFeedPlaceholderView.loadedContent(for: detail) {
+                ThreadFeedPlaceholderView(title: placeholder.title, detail: placeholder.detail)
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(detail.messages) { message in
-                            let askDecisionID = message.askRequest?.decisionID ?? message.id
-                            ThreadMessageCardView(
-                                message: message,
-                                streamingTail: message.isStreaming ? viewModel.streamingTail : nil,
-                                askDraftText: Binding(
-                                    get: { viewModel.inlineAskDrafts[askDecisionID] ?? "" },
-                                    set: { viewModel.inlineAskDrafts[askDecisionID] = $0 }
-                                ),
-                                onResolveApproval: { decisionID, action in
-                                    Task { await viewModel.resolveInlineApproval(decisionID: decisionID, action: action) }
-                                },
-                                onAnswerAsk: { decisionID, answer in
-                                    Task { await viewModel.answerInlineAsk(decisionID: decisionID, answer: answer) }
-                                }
-                            )
-                            .id(message.id)
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .padding(GoatTokens.Layout.screenHorizontalPadding)
-                }
-                .defaultScrollAnchor(.bottom)
-                .scrollPosition(id: $scrolledMessageID, anchor: .bottom)
-                .onScrollGeometryChange(for: Bool.self) { geometry in
-                    let bottomOffset = geometry.contentOffset.y + geometry.containerSize.height
-                    let threshold = max(0, geometry.contentSize.height - 48)
-                    return bottomOffset >= threshold
-                } action: { _, isNearBottom in
-                    viewModel.updateScrollPinnedToBottom(isNearBottom)
-                }
-                .onScrollPhaseChange { _, newPhase in
-                    viewModel.updateScrollDragging(newPhase == .interacting)
-                }
-                .onChange(of: detail.messages.last?.id) { _, newLastID in
-                    if viewModel.scrollState.isPinnedToBottom, let newLastID {
-                        scrolledMessageID = newLastID
-                    }
-                }
+                // Feed hook (lane s7 owns ThreadFeedScrollView).
+                ThreadFeedScrollView(viewModel: viewModel, detail: detail, scrolledRowID: $scrolledMessageID)
             }
         }
     }
