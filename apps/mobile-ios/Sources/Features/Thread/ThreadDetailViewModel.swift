@@ -138,27 +138,6 @@ public final class ThreadDetailViewModel {
         return nil
     }
 
-    public var autocompleteSuggestions: [ComposerAutocompleteItem] {
-        guard let token = activeAutocompleteToken, case .loaded(let detail) = loadState else {
-            return []
-        }
-        return detail.autocompleteItems.filter { item in
-            guard item.trigger == token.trigger else { return false }
-            if token.query.isEmpty { return true }
-            return item.title.localizedCaseInsensitiveContains(token.query)
-                || item.subtitle.localizedCaseInsensitiveContains(token.query)
-        }
-    }
-
-    public func applyAutocompleteItem(_ item: ComposerAutocompleteItem) {
-        let triggerChar: Character = item.trigger == .mention ? "@" : "/"
-        if let range = draftText.range(of: String(triggerChar), options: .backwards) {
-            draftText.replaceSubrange(range.lowerBound..<draftText.endIndex, with: item.insertText)
-        } else {
-            draftText += item.insertText
-        }
-    }
-
     public func load() async {
         loadGeneration &+= 1
         let gen = loadGeneration
@@ -554,7 +533,9 @@ public final class ThreadDetailViewModel {
                 isMachineOffline: existing.isMachineOffline,
                 runState: runState,
                 connection: existing.connection,
-                pendingApprovalSupportsFeedback: existing.pendingApprovalSupportsFeedback
+                pendingApprovalSupportsFeedback: existing.pendingApprovalSupportsFeedback,
+                attachmentCapabilities: existing.attachmentCapabilities,
+                providerSlashCommands: existing.providerSlashCommands
             )
             loadState = .loaded(updated)
             if !scrollState.isPinnedToBottom {

@@ -9,15 +9,35 @@ public struct ThreadComposerBarView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable public var viewModel: ThreadDetailViewModel
     public let onMessageSent: () -> Void
+    /// Destinations outside the composer go out as closures until the shell route table lands (coordinator ruling);
+    /// a nil closure omits its row instead of showing a dead one.
+    private let onOpenMediaStudio: (() -> Void)?
+    private let onOpenStatus: (() -> Void)?
+    private let onOpenBoard: (() -> Void)?
+    private let onFork: (() -> Void)?
+    private let onClear: (() -> Void)?
     @State private var isFileImporterPresented: Bool = false
+    @State private var isPhotoPickerPresented: Bool = false
+    @State private var isCameraPresented: Bool = false
+    @State private var cameraRefusal: ComposerCameraRefusal?
     @State private var measuredEditorHeight: CGFloat = 0
     @State private var wrappedCompactLatchLength: Int?
 
     public init(
         viewModel: ThreadDetailViewModel,
+        onOpenMediaStudio: (() -> Void)? = nil,
+        onOpenStatus: (() -> Void)? = nil,
+        onOpenBoard: (() -> Void)? = nil,
+        onFork: (() -> Void)? = nil,
+        onClear: (() -> Void)? = nil,
         onMessageSent: @escaping () -> Void
     ) {
         self.viewModel = viewModel
+        self.onOpenMediaStudio = onOpenMediaStudio
+        self.onOpenStatus = onOpenStatus
+        self.onOpenBoard = onOpenBoard
+        self.onFork = onFork
+        self.onClear = onClear
         self.onMessageSent = onMessageSent
     }
 
@@ -71,25 +91,89 @@ public struct ThreadComposerBarView: View {
         .onChange(of: viewModel.draftText) { _, newDraft in
             updateWrapLatch(draftLength: newDraft.count, editorHeight: measuredEditorHeight)
         }
-        .fileImporter(
-            isPresented: $isFileImporterPresented,
-            allowedContentTypes: [.item],
-            allowsMultipleSelection: true
-        ) { result in
-            switch result {
-            case .success(let urls):
-                viewModel.stageImportedFileURLs(urls)
-            case .failure(let error):
-                viewModel.sendErrorMessage = error.localizedDescription
+        .modifier(
+            ComposerAttachmentPickers(
+                viewModel: viewModel,
+                isPhotoPickerPresented: $isPhotoPickerPresented,
+                isCameraPresented: $isCameraPresented,
+                isFileImporterPresented: $isFileImporterPresented,
+                cameraRefusal: $cameraRefusal
+            )
+        )
+    }
+
+    private var slashContext: ComposerSlashContext {
+        viewModel.slashContext(
+            canOpenStatus: onOpenStatus != nil,
+            canOpenBoard: onOpenBoard != nil,
+            offersFork: onFork != nil,
+            canClear: onClear != nil && viewModel.connection.phase == .connected
+        )
+    }
+
+    private var slashSuggestions: [ComposerSlashCommand] {
+        viewModel.slashSuggestions(slashContext)
+    }
+
+    private func pickSlashCommand(id: String) {
+        guard let command = slashSuggestions.first(where: { "slash:\($0.name)" == id }) else { return }
+        switch viewModel.applySlashCommand(command) {
+        case .openStatus?: onOpenStatus?()
+        case .openBoard?: onOpenBoard?()
+        case .fork?: onFork?()
+        case .clear?: onClear?()
+        default: break
+        }
+    }
+
+    private var attachmentMenuItems: [ComposerAttachmentMenuModel.Item] {
+        let model = viewModel.availableModels.first { $0.id == viewModel.composerConfig.modelID }
+        let descriptors = model?.optionDescriptors ?? []
+        return ComposerAttachmentMenuModel.items(
+            ComposerAttachmentMenuModel.Context(
+                fileAttachments: viewModel.attachmentCapabilities.fileAttachments,
+                isDraft: false,
+                hasMediaStudio: onOpenMediaStudio != nil,
+                offersPersistence: ComposerProviderOptions.showsPersistence(descriptors),
+                persistenceEnabled: ComposerProviderOptions.isPersistent(
+                    descriptors: descriptors,
+                    selections: viewModel.composerConfig.optionSelections
+                )
+            )
+        )
+    }
+
+    private func handleAttachmentAction(_ action: ComposerAttachmentAction) {
+        switch action {
+        case .photoLibrary:
+            isPhotoPickerPresented = true
+        case .takePhoto:
+            Task {
+                if let refusal = await ComposerAttachmentPickers.cameraRefusalBeforePresenting() {
+                    cameraRefusal = refusal
+                } else {
+                    isCameraPresented = true
+                }
             }
+        case .chooseFiles:
+            isFileImporterPresented = true
+        case .mediaStudio:
+            onOpenMediaStudio?()
+        case .persistence:
+            let model = viewModel.availableModels.first { $0.id == viewModel.composerConfig.modelID }
+            let next = ComposerAttachmentMenuModel.togglingPersistence(
+                viewModel.composerConfig,
+                descriptors: model?.optionDescriptors ?? []
+            )
+            Task { await viewModel.updateComposerConfiguration(next) }
         }
     }
 
     private var composerStack: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if !viewModel.autocompleteSuggestions.isEmpty {
-                ComposerAutocompletePanel(items: viewModel.autocompleteSuggestions) { item in
-                    viewModel.applyAutocompleteItem(item)
+            if !slashSuggestions.isEmpty {
+                ComposerAutocompletePanel(items: slashSuggestions.map(ThreadDetailViewModel.autocompleteItem(for:))) { item in
+                    pickSlashCommand(id: item.id)
                 }
             }
 
@@ -201,20 +285,11 @@ public struct ThreadComposerBarView: View {
     }
 
     private var attachmentButton: some View {
-        Button {
-            isFileImporterPresented = true
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 20, weight: .regular))
-                .foregroundStyle(palette.icon.color)
-                .frame(
-                    width: GoatTokens.Layout.minTouchTarget,
-                    height: GoatTokens.Layout.minTouchTarget
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Add attachment")
+        ComposerAttachmentMenu(
+            items: attachmentMenuItems,
+            isLocked: viewModel.isSending || !isThreadLoaded,
+            onSelect: handleAttachmentAction
+        )
     }
 
     private func modelPickerTrigger(iconOnly: Bool) -> some View {

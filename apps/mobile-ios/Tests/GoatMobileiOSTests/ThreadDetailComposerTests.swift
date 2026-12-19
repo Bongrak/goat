@@ -71,18 +71,10 @@ final class ThreadDetailComposerTests: XCTestCase {
         await vm.answerInlineAsk(decisionID: "dec-ask-2", answer: "Grouped by project")
         XCTAssertEqual(vm.messages.last?.askRequest?.answeredText, "Grouped by project")
 
-        // @mention & /slash autocomplete
-        vm.draftText = "Please inspect @rev"
-        XCTAssertEqual(vm.activeAutocompleteToken?.trigger, .mention)
-        XCTAssertEqual(vm.autocompleteSuggestions.map(\.title), ["@reviewer"])
-        vm.applyAutocompleteItem(vm.autocompleteSuggestions[0])
-        XCTAssertEqual(vm.draftText, "Please inspect @reviewer ")
-
-        vm.draftText = "/pl"
+        // /slash autocomplete from the RN catalog (TICKET-09); @ rows belong to lane 12B
+        vm.draftText = "/mo"
         XCTAssertEqual(vm.activeAutocompleteToken?.trigger, .slash)
-        XCTAssertEqual(vm.autocompleteSuggestions.map(\.title), ["/plan"])
-        vm.applyAutocompleteItem(vm.autocompleteSuggestions[0])
-        XCTAssertEqual(vm.draftText, "/plan ")
+        XCTAssertEqual(vm.autocompleteSuggestions.first?.title, "/model")
 
         // Model / effort / mode picker persistence
         let nextConfig = ComposerConfiguration(

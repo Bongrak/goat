@@ -84,3 +84,28 @@ public struct ComposerDispatchResult: Sendable, Equatable {
     }
 }
 
+
+/// What the host accepts as composer attachments (RN `serverConfig.environment.capabilities.fileAttachments`,
+/// `attachmentUploads.maxUploadBytes`).
+public struct ComposerAttachmentCapabilities: Sendable, Equatable, Hashable {
+    public var fileAttachments: Bool
+    public var attachmentUploads: Bool
+    public var maxUploadBytes: Int?
+
+    public init(fileAttachments: Bool = true, attachmentUploads: Bool = true, maxUploadBytes: Int? = nil) {
+        self.fileAttachments = fileAttachments
+        self.attachmentUploads = attachmentUploads
+        self.maxUploadBytes = maxUploadBytes
+    }
+}
+
+/// A provider slash command for the thread's cwd, in host order (RN `slashCommands`).
+public struct ComposerProviderSlashCommand: Sendable, Equatable, Hashable {
+    public let name: String
+    public let description: String
+
+    public init(name: String, description: String) {
+        self.name = name
+        self.description = description
+    }
+}

@@ -509,6 +509,8 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
     public let connection: ComposerConnectionState
     /// Whether the open approval accepts decline feedback (RN `supportsFeedback`); nil when the host does not say.
     public let pendingApprovalSupportsFeedback: Bool?
+    public let attachmentCapabilities: ComposerAttachmentCapabilities
+    public let providerSlashCommands: [ComposerProviderSlashCommand]
 
     public init(
         summary: ThreadSummary,
@@ -522,7 +524,9 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         isMachineOffline: Bool = false,
         runState: ComposerRunState? = nil,
         connection: ComposerConnectionState? = nil,
-        pendingApprovalSupportsFeedback: Bool? = nil
+        pendingApprovalSupportsFeedback: Bool? = nil,
+        attachmentCapabilities: ComposerAttachmentCapabilities = ComposerAttachmentCapabilities(),
+        providerSlashCommands: [ComposerProviderSlashCommand] = []
     ) {
         self.summary = summary
         self.messages = messages
@@ -536,5 +540,7 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         self.runState = runState ?? (isStreamingActive ? .running : .idle)
         self.connection = connection ?? (isMachineOffline ? ComposerConnectionState(phase: .offline) : .connected)
         self.pendingApprovalSupportsFeedback = pendingApprovalSupportsFeedback
+        self.attachmentCapabilities = attachmentCapabilities
+        self.providerSlashCommands = providerSlashCommands
     }
 }

@@ -32,7 +32,7 @@ extension PreviewGoatCoreClient {
                 activeModelLabel: config.modelLabel,
                 composerConfig: config,
                 availableModels: PreviewGoatCoreFixtures.sampleModels,
-                autocompleteItems: PreviewGoatCoreFixtures.sampleAutocompleteItems,
+                autocompleteItems: [],
                 outboxEntries: outbox,
                 isStreamingActive: streamingActiveByThreadID[threadID] ?? false,
                 isMachineOffline: simulateOfflineForThreadIDsUnsafe.contains(threadID),
@@ -43,7 +43,13 @@ extension PreviewGoatCoreClient {
                         machineLabel: snapshot.machines.first(where: { $0.id == summary.machineID })?.name,
                         snapshotCapturedAt: previewSnapshotCapturedAt
                     )
-                    : .connected
+                    : .connected,
+                attachmentCapabilities: ComposerAttachmentCapabilities(
+                    fileAttachments: true,
+                    attachmentUploads: true,
+                    maxUploadBytes: 50 * 1024 * 1024
+                ),
+                providerSlashCommands: PreviewGoatCoreFixtures.sampleProviderSlashCommands
             )
         }
     }
