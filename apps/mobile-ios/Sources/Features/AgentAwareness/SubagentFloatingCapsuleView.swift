@@ -37,6 +37,9 @@ public struct AgentCapsuleStopButtonStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(ink == .danger ? palette.danger.color : palette.foreground.color)
             .opacity(isEnabled ? 1 : 0.5)
+            // RN's Stop is a 44 pt pressable with pl-3 pr-4 (floating-working-control.tsx:691-715). The label's padding
+            // and 44 pt frame are transparent, so without a content shape only the glyphs took the tap (27 x 14 pt).
+            .contentShape([.interaction, .accessibility], Rectangle())
     }
 }
 
