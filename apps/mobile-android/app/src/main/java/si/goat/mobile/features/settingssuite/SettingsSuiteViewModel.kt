@@ -645,22 +645,6 @@ class SettingsSuiteViewModel(
 
     /** Persists Setup checklist collapsed state (RN MobileSetupChecklistSection.tsx:220-224). */
     fun setChecklistDismissed(dismissed: Boolean) {
-    fun undoMemoryRemove() = runMemoryUndoOp { current -> MemoryUndoRunner.runUndoOrQueue(service, memoryUndoStore, current) }
-
-    fun cancelQueuedMemoryUndo() {
-        memoryUndoStore.clear()
-        state.update { it.copy(memoryUndo = null) }
-    }
-
-    private fun reconcileQueuedMemoryUndo(snapshot: SettingsSuiteSnapshot) {
-        when (MemoryUndoController.reconnectAction(state.value.memoryUndo, snapshot)) {
-            MemoryReconnectAction.CANCEL_DEVICE_MISMATCH -> cancelQueuedMemoryUndo()
-            MemoryReconnectAction.RUN_RESTORE -> undoMemoryRemove()
-            MemoryReconnectAction.NONE -> Unit
-        }
-    }
-
-    private fun runMemoryUndoOp(op: suspend (SettingsSuiteUiState) -> SettingsSuiteUiState) {
         state.update { it.copy(activeMutations = it.activeMutations + 1) }
         viewModelScope.launch {
             try {
@@ -712,6 +696,33 @@ class SettingsSuiteViewModel(
                         }
                         is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
                     }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
+
+    fun undoMemoryRemove() = runMemoryUndoOp { current -> MemoryUndoRunner.runUndoOrQueue(service, memoryUndoStore, current) }
+
+    fun cancelQueuedMemoryUndo() {
+        memoryUndoStore.clear()
+        state.update { it.copy(memoryUndo = null) }
+    }
+
+    private fun reconcileQueuedMemoryUndo(snapshot: SettingsSuiteSnapshot) {
+        when (MemoryUndoController.reconnectAction(state.value.memoryUndo, snapshot)) {
+            MemoryReconnectAction.CANCEL_DEVICE_MISMATCH -> cancelQueuedMemoryUndo()
+            MemoryReconnectAction.RUN_RESTORE -> undoMemoryRemove()
+            MemoryReconnectAction.NONE -> Unit
+        }
+    }
+
+    private fun runMemoryUndoOp(op: suspend (SettingsSuiteUiState) -> SettingsSuiteUiState) {
+        state.update { it.copy(activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
                     val next = op(state.value)
                     if (next.loadState !== state.value.loadState) ++loadGeneration
                     state.value = next

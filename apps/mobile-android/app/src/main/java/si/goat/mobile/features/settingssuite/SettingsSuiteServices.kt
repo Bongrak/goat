@@ -583,7 +583,8 @@ object SettingsSuiteFixtures {
                 SettingsEnvironmentCache("env-build", "Build Box", 2048),
             ),
             hubInputs = SettingsHubInputs(pairedCount = 2, fleetCount = 2),
-            memory = listOf(SettingsMemoryItem("mem-1", "Prefers concise diffs", "machine")),
+            memory = listOf(SettingsMemoryItem("mem-1", "Prefers concise diffs", "machine", environmentId = "env-studio", path = "USER.md")),
+            voiceModelsByEnvironment = SettingsMicrophoneModel.previewVoiceStates(),
             webSessions = listOf(
                 SettingsWebSession(
                     sessionId = "web-1",
@@ -682,9 +683,6 @@ object SettingsSuiteFixtures {
                 sourceUrl = "https://github.com/java-native-access/jna",
                 noticeText = "Java Native Access (JNA) is dual-licensed under the Apache License, Version 2.0 and the GNU Lesser General Public License, Version 2.1 or later.",
             ),
-            memory = listOf(SettingsMemoryItem("mem-1", "Prefers concise diffs", "machine", environmentId = "env-studio")),
-            memory = listOf(SettingsMemoryItem("mem-1", "Prefers concise diffs", "machine", environmentId = "env-studio", path = "USER.md")),
-            voiceModelsByEnvironment = SettingsMicrophoneModel.previewVoiceStates(),
         )
     }
 }
