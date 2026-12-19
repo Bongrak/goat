@@ -301,4 +301,105 @@ data class GoatBotFullSnapshot(
     val isOnline: Boolean,
     val entries: List<GoatBotEntry>,
     val routines: List<GoatBotRoutine>,
+    val isMember: Boolean = false,
+    val chatTabsSupported: Boolean = false,
+    val canReopenClosedChat: Boolean = false,
+    val canFindInChat: Boolean = true,
+    val libraryFiles: List<GoatBotLibraryFile> = emptyList(),
+    val memoryNotes: List<GoatBotMemoryNote> = emptyList(),
+    val librarySupported: Boolean = true,
+    val notesSupported: Boolean = true,
 )
+
+/** Active tab inside the bot Home sheet (`MobileBotWork.tsx:286-288`). */
+enum class GoatBotHomeTab(val label: String) {
+    HOME("Home"),
+    LIBRARY("Library"),
+}
+
+/** File saved by the bot's workers (`MobileBotLibrary.tsx:95-198`). */
+data class GoatBotLibraryFile(
+    val relativePath: String,
+    val sizeBytes: Long,
+    val updatedAtMillis: Long,
+) {
+    val fileName: String
+        get() = relativePath.substringAfterLast('/')
+
+    val folderLabel: String
+        get() = relativePath.substringBeforeLast('/', missingDelimiterValue = "")
+
+    val isMedia: Boolean
+        get() {
+            val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            return ext in setOf("png", "jpg", "jpeg", "gif", "webp", "heic", "mp4", "mov")
+        }
+
+    val sizeLabel: String
+        get() = formatByteSize(sizeBytes)
+}
+
+/** Standing note kept by the bot (`MobileBotMemory.tsx:161-247`). */
+data class GoatBotMemoryNote(
+    val id: String,
+    val text: String,
+    val dateLabel: String,
+)
+
+/**
+ * Visibility rules for the Android GOAT Bot chat header and Home sheet
+ * (`MobileBotHomeChip.tsx:27-79`, `GoatBotScreen.tsx:320-331,569-572,1007`, `MobileBotWork.tsx:878-889`).
+ */
+data class GoatBotHeaderVisibility(
+    val showNewChat: Boolean,
+    val showReopen: Boolean,
+    val showFind: Boolean,
+    val showEditBot: Boolean,
+) {
+    companion object {
+        fun resolve(
+            snapshot: GoatBotFullSnapshot?,
+            hasEditBotDestination: Boolean,
+        ): GoatBotHeaderVisibility {
+            val tabs = snapshot?.chatTabsSupported == true
+            return GoatBotHeaderVisibility(
+                showNewChat = tabs,
+                showReopen = tabs && snapshot?.canReopenClosedChat == true,
+                showFind = snapshot?.canFindInChat == true,
+                showEditBot = hasEditBotDestination,
+            )
+        }
+    }
+}
+
+/** Case-insensitive match finder across chat entries (`ConversationFindBar.tsx:85-100`). */
+object GoatBotFindMatches {
+    fun matchingEntryIds(entries: List<GoatBotEntry>, query: String): List<String> {
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        val ordered = entries.sortedBy { it.createdAtMillis }
+        return ordered.mapNotNull { entry ->
+            val searchable = when (entry) {
+                is GoatBotEntry.User -> entry.text
+                is GoatBotEntry.Bot -> entry.text
+                is GoatBotEntry.Artifact -> entry.displayTitle
+                is GoatBotEntry.Event -> entry.text
+                is GoatBotEntry.Proposal -> "${entry.proposal.name} ${entry.proposal.purpose}"
+                is GoatBotEntry.Approval -> "${entry.request.presentation.title} ${entry.request.detail}"
+            }
+            if (searchable.contains(needle, ignoreCase = true)) entry.id else null
+        }
+    }
+
+    fun stepIndex(current: Int, count: Int, delta: Int): Int {
+        if (count <= 0) return -1
+        val base = if (current in 0 until count) current else count - 1
+        return ((base + delta) % count + count) % count
+    }
+}
+
+internal fun formatByteSize(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> "${(bytes + 512L) / 1024L} KB"
+    else -> String.format(Locale.US, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+}

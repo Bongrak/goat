@@ -21,6 +21,14 @@ interface GoatBotFullService {
     suspend fun setRoutineEnabled(routineId: String, enabled: Boolean): M4CResult<GoatBotFullSnapshot>
 
     suspend fun runRoutineNow(routineId: String): M4CResult<GoatBotFullSnapshot>
+
+    /** Opens a fresh chat tab for this bot (`MobileBotChatSwitcher.tsx:119-122`, `channel.botChatTab` op=open). */
+    suspend fun openNewChat(): M4CResult<GoatBotFullSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("openNewChat"))
+
+    /** Reopens the most recently closed chat tab (`MobileBotChatSwitcher.tsx:129`, `channel.botChatTab` op=reopen). */
+    suspend fun reopenClosedChat(): M4CResult<GoatBotFullSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("reopenClosedChat"))
 }
 
 class UnconfiguredGoatBotFullService : GoatBotFullService {
@@ -45,6 +53,10 @@ class UnconfiguredGoatBotFullService : GoatBotFullService {
         missing<GoatBotFullSnapshot>("setRoutineEnabled")
 
     override suspend fun runRoutineNow(routineId: String) = missing<GoatBotFullSnapshot>("runRoutineNow")
+
+    override suspend fun openNewChat() = missing<GoatBotFullSnapshot>("openNewChat")
+
+    override suspend fun reopenClosedChat() = missing<GoatBotFullSnapshot>("reopenClosedChat")
 
     private fun <T> missing(operation: String): M4CResult<T> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached(operation))
@@ -80,6 +92,23 @@ object GoatBotFullFixtures {
                 lastError = null,
             ),
         ),
+        chatTabsSupported = true,
+        canReopenClosedChat = false,
+        canFindInChat = true,
+        libraryFiles = listOf(
+            GoatBotLibraryFile(
+                relativePath = "reports/morning-digest.md",
+                sizeBytes = 4_200L,
+                updatedAtMillis = nowMillis,
+            ),
+        ),
+        memoryNotes = listOf(
+            GoatBotMemoryNote(
+                id = "note-1",
+                text = "Keep daily summaries short and bulleted.",
+                dateLabel = "Today",
+            ),
+        ),
     )
 }
 
@@ -89,6 +118,7 @@ class PreviewGoatBotFullService(
 ) : GoatBotFullService {
     private var current = initial
     private var sequence = 0
+    private val closedChats = ArrayDeque<List<GoatBotEntry>>()
 
     override suspend fun loadSnapshot(): M4CResult<GoatBotFullSnapshot> = M4CResult.Success(current)
 
@@ -176,6 +206,27 @@ class PreviewGoatBotFullService(
                 item.copy(lastRunAtMillis = now, lastRunLabel = "Completed", lastFailed = false, lastError = null)
             }
         })
+        return M4CResult.Success(current)
+    }
+
+    override suspend fun openNewChat(): M4CResult<GoatBotFullSnapshot> {
+        if (current.entries.isNotEmpty()) {
+            closedChats.addLast(current.entries)
+        }
+        current = current.copy(
+            entries = emptyList(),
+            canReopenClosedChat = closedChats.isNotEmpty(),
+        )
+        return M4CResult.Success(current)
+    }
+
+    override suspend fun reopenClosedChat(): M4CResult<GoatBotFullSnapshot> {
+        val previous = closedChats.removeLastOrNull()
+            ?: return M4CResult.Failure(M4CServiceError.NotFound("Closed chat"))
+        current = current.copy(
+            entries = previous,
+            canReopenClosedChat = closedChats.isNotEmpty(),
+        )
         return M4CResult.Success(current)
     }
 

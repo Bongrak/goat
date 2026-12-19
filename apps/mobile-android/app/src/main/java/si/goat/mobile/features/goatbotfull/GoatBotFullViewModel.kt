@@ -38,6 +38,13 @@ data class GoatBotFullUiState(
     val visibleRoutines: List<GoatBotRoutine> = emptyList(),
     /** Injected-clock reading taken when this state was rendered; screens format relative times with it. */
     val nowMillis: Long = 0L,
+    val homeSheetOpen: Boolean = false,
+    val homeTab: GoatBotHomeTab = GoatBotHomeTab.HOME,
+    val isSwitchingChat: Boolean = false,
+    val findOpen: Boolean = false,
+    val findQuery: String = "",
+    val findMatchEntryIds: List<String> = emptyList(),
+    val findSelectedIndex: Int = -1,
 ) {
     val snapshot: GoatBotFullSnapshot?
         get() = (loadState as? GoatBotLoadState.Loaded)?.snapshot
@@ -274,6 +281,89 @@ class GoatBotFullViewModel(
         edit { it.copy(actionErrorMessage = null, statusBannerMessage = null) }
     }
 
+    fun openHomeSheet() {
+        edit { it.copy(homeSheetOpen = true, findOpen = false) }
+    }
+
+    fun closeHomeSheet() {
+        edit { it.copy(homeSheetOpen = false) }
+    }
+
+    fun selectHomeTab(tab: GoatBotHomeTab) {
+        edit { it.copy(homeTab = tab) }
+    }
+
+    fun openNewChat() {
+        val state = _uiState.value
+        if (state.isSwitchingChat || state.snapshot?.chatTabsSupported != true) return
+        edit { it.copy(isSwitchingChat = true, actionErrorMessage = null) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.openNewChat()) {
+                        is M4CResult.Failure -> edit { it.copy(actionErrorMessage = result.error.message) }
+                        is M4CResult.Success -> applySnapshot(result.value)
+                    }
+                }
+            } finally {
+                edit { it.copy(isSwitchingChat = false) }
+            }
+        }
+    }
+
+    fun reopenClosedChat() {
+        val state = _uiState.value
+        val snap = state.snapshot ?: return
+        if (state.isSwitchingChat || !snap.chatTabsSupported || !snap.canReopenClosedChat) return
+        edit { it.copy(isSwitchingChat = true, actionErrorMessage = null) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.reopenClosedChat()) {
+                        is M4CResult.Failure -> edit { it.copy(actionErrorMessage = result.error.message) }
+                        is M4CResult.Success -> applySnapshot(result.value)
+                    }
+                }
+            } finally {
+                edit { it.copy(isSwitchingChat = false) }
+            }
+        }
+    }
+
+    fun openFind() {
+        if (_uiState.value.snapshot?.canFindInChat != true) return
+        edit { it.copy(findOpen = true) }
+    }
+
+    fun closeFind() {
+        edit {
+            it.copy(
+                findOpen = false,
+                findQuery = "",
+                findMatchEntryIds = emptyList(),
+                findSelectedIndex = -1,
+            )
+        }
+    }
+
+    fun updateFindQuery(query: String) {
+        edit { state ->
+            val matches = GoatBotFindMatches.matchingEntryIds(state.snapshot?.entries.orEmpty(), query)
+            state.copy(
+                findQuery = query,
+                findMatchEntryIds = matches,
+                findSelectedIndex = if (matches.isEmpty()) -1 else matches.lastIndex,
+            )
+        }
+    }
+
+    fun stepFind(delta: Int) {
+        edit { state ->
+            val next = GoatBotFindMatches.stepIndex(state.findSelectedIndex, state.findMatchEntryIds.size, delta)
+            state.copy(findSelectedIndex = next)
+        }
+    }
+
     private suspend fun passedBiometric(request: GoatBotApprovalRequest, option: GoatBotApprovalOption): Boolean {
         if (!option.approves || !request.requiresBiometric) return true
         return when (val outcome = biometricAuthorizer.authorize(GoatBotApprovalCopy.reason(request.presentation.title))) {
@@ -342,11 +432,23 @@ class GoatBotFullViewModel(
         val now = clock()
         val snap = (state.loadState as? GoatBotLoadState.Loaded)?.snapshot
         val sorted = GoatBotRoutineFormat.sort(snap?.routines.orEmpty())
+        val findMatches = if (state.findOpen && state.findQuery.isNotBlank()) {
+            GoatBotFindMatches.matchingEntryIds(snap?.entries.orEmpty(), state.findQuery)
+        } else {
+            emptyList()
+        }
+        val selectedFind = when {
+            findMatches.isEmpty() -> -1
+            state.findSelectedIndex in findMatches.indices -> state.findSelectedIndex
+            else -> findMatches.lastIndex
+        }
         return state.copy(
             rows = GoatBotTimeline.build(snap?.entries.orEmpty(), zone, now, locale),
             nowMillis = now,
             canSubmit = snap?.isOnline == true && GoatBotComposerRules.canSubmit(state.composerText, true),
             visibleRoutines = if (state.showAllRoutines) sorted else sorted.take(GoatBotRoutineFormat.VISIBLE_LIMIT),
+            findMatchEntryIds = findMatches,
+            findSelectedIndex = selectedFind,
         )
     }
 }
