@@ -164,9 +164,10 @@ public final class GoatBotFullViewModel {
         return !bots.contains { $0.id == requestedBotID && (requestedMachineName == nil || $0.machineName == requestedMachineName) }
     }
 
-    /// P6G3-03: the header, chat tabs and composer belong to an open bot; the roster retry and the unavailable notice
-    /// stand alone (GoatBotRouteScreen.tsx:266-286).
-    public var showsChatChrome: Bool { !showsRosterRetry && !botUnavailable }
+    /// P6G3-03, P8A1-08: the header, chat tabs and composer belong to an open bot. While the roster loads, when it lists
+    /// no bot, and for the roster retry and the unavailable notice, the screen shows no chrome
+    /// (GoatBotRouteScreen.tsx:266-286).
+    public var showsChatChrome: Bool { bot != nil && !showsRosterRetry && !botUnavailable }
 
     /// The bot list could not be read, so no bot is open: RN's syncing line with Try again.
     public var showsRosterRetry: Bool {
