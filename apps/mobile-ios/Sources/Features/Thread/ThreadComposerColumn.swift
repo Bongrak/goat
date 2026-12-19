@@ -22,30 +22,37 @@ enum ThreadPendingRequestsLayout {
 
 /// The thread screen's column: the feed, the pending approval and question cards, and the composer, top to bottom.
 /// The composer keeps its own height, the cards scroll inside `ThreadPendingRequestsLayout.cap`, the feed takes the rest.
+/// The cap is taken from the height the column is offered, never from the column's own size: when the composer grows
+/// after the cards were sized (an '@' or '/' menu opening), the stack briefly overflows, and measuring that overflow
+/// would keep the cards' slot as tall as before and push the composer under the keyboard.
 struct ThreadComposerColumn<Feed: View, Pending: View, Composer: View>: View {
     @ViewBuilder let feed: () -> Feed
     @ViewBuilder let pending: () -> Pending
     @ViewBuilder let composer: () -> Composer
 
-    @State private var columnHeight: CGFloat = 0
     @State private var composerHeight: CGFloat = 0
     @State private var pendingContentHeight: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
-            feed()
-                .frame(maxHeight: .infinity)
-            ScrollView(.vertical) {
-                VStack(spacing: 0) { pending() }
-                    .frame(maxWidth: .infinity)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pendingContentHeight = $0 }
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
+                feed()
+                    .frame(maxHeight: .infinity)
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) { pending() }
+                        .frame(maxWidth: .infinity)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pendingContentHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(
+                    pendingContentHeight,
+                    ThreadPendingRequestsLayout.cap(available: proxy.size.height, composerHeight: composerHeight)
+                ))
+                VStack(spacing: 0) { composer() }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(pendingContentHeight, ThreadPendingRequestsLayout.cap(available: columnHeight, composerHeight: composerHeight)))
-            VStack(spacing: 0) { composer() }
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { columnHeight = $0 }
     }
 }

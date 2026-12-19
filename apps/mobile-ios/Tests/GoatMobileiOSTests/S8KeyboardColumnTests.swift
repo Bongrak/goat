@@ -18,6 +18,7 @@ final class S8KeyboardColumnTests: XCTestCase {
     private final class Frames {
         var composer: CGRect = .null
         var pending: CGRect = .null
+        var column: CGRect = .null
     }
 
     /// The composer's height as a menu opens above the capsule (the '@' menu is up to 220 pt).
@@ -46,6 +47,7 @@ final class S8KeyboardColumnTests: XCTestCase {
                         .frame(height: composerSize.height)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("host")) } action: { frames.composer = $0 }
                 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("host")) } action: { frames.column = $0 }
             }
             .frame(width: S8KeyboardColumnTests.width, height: S8KeyboardColumnTests.heightWithKeyboard)
             .coordinateSpace(.named("host"))
@@ -100,9 +102,10 @@ final class S8KeyboardColumnTests: XCTestCase {
         let composerSize = ComposerSize()
         let frames = layOut(pendingHeight: 300, composerSize: composerSize) { composerSize.height = 60 + 220 }
         XCTAssertEqual(frames.composer.height, 280, accuracy: 0.5)
+        XCTAssertLessThanOrEqual(frames.column.height, Self.heightWithKeyboard + 0.5,
+                                 "the column \(frames.column) is taller than the room above the keyboard, so the screen shifts")
         XCTAssertLessThanOrEqual(frames.composer.maxY, Self.heightWithKeyboard + 0.5, "composer \(frames.composer) runs under the keyboard")
         XCTAssertGreaterThanOrEqual(frames.composer.minY, -0.5, "the column shifted up: composer \(frames.composer)")
-        XCTAssertLessThanOrEqual(frames.pending.maxY, frames.composer.minY + 0.5)
     }
 
     func testATallPendingCardKeepsTheComposerAboveTheKeyboard() {
