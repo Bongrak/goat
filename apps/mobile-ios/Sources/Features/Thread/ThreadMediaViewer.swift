@@ -140,11 +140,12 @@ struct ThreadMediaViewer: View {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 20)
                     .onChanged { value in
-                        guard !zoomed, abs(value.translation.height) > abs(value.translation.width) else { return }
+                        // A PDF scrolls vertically itself; its page does not swipe to close.
+                        guard !zoomed, current?.kind != .pdf, abs(value.translation.height) > abs(value.translation.width) else { return }
                         dragOffset = value.translation.height
                     }
                     .onEnded { value in
-                        if !zoomed, abs(value.translation.height) > 120 { dismiss() } else { withAnimation(.snappy) { dragOffset = 0 } }
+                        if !zoomed, current?.kind != .pdf, abs(value.translation.height) > 120 { dismiss() } else { withAnimation(.snappy) { dragOffset = 0 } }
                     }
             )
             ThreadMediaViewerHeader(
@@ -158,7 +159,12 @@ struct ThreadMediaViewer: View {
     @ViewBuilder
     private func page(_ item: ThreadMediaItem) -> some View {
         Group {
-            if let url = loader.url(for: item), item.kind == .video {
+            if item.kind == .pdf || item.kind == .audio {
+                // The Files lane's viewers (#6651) on the app's surface, as RN's file preview modal shows them.
+                ThreadDocumentPage(item: item, url: loader.url(for: item), failed: loader.hasFailed(item)) {
+                    Task { await loader.retry(item) }
+                }
+            } else if let url = loader.url(for: item), item.kind == .video {
                 #if canImport(AVKit)
                 ThreadVideoPage(url: url, title: item.title)
                 #endif
@@ -306,5 +312,35 @@ private struct ThreadMediaViewerPresenter: ViewModifier {
 extension View {
     func threadMediaViewer(isPresented: Binding<Bool>, items: [ThreadMediaItem], index: Int, loader: ThreadMediaLoader) -> some View {
         modifier(ThreadMediaViewerPresenter(isPresented: isPresented, items: items, index: index, loader: loader))
+    }
+}
+
+/// A PDF or audio page of the viewer: the Files lane's `FilePdfPreview` and `FileAudioPreview` (#6651) on the app's
+/// surface, under the viewer's header.
+private struct ThreadDocumentPage: View {
+    @Environment(\.goatPalette) private var palette
+    let item: ThreadMediaItem
+    let url: URL?
+    let failed: Bool
+    let onRetry: () -> Void
+
+    var body: some View {
+        Group {
+            if item.kind == .audio {
+                FileAudioPreview(url: failed ? nil : url, onRetry: onRetry)
+            } else if let url {
+                FilePdfPreview(url: url)
+            } else if failed {
+                VStack(spacing: 8) {
+                    Text("Preview failed").bold()
+                    Button("Retry", action: onRetry)
+                }
+            } else {
+                ProgressView("Preparing preview…")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.screen.color)
+        .padding(.top, 56)
     }
 }

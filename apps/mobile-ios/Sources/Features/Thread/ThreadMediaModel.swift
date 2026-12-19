@@ -1,8 +1,9 @@
 import Foundation
 
 /// The kind of media a path names, by extension (RN `resolveMarkdownMediaPreview`, `lib/markdownMedia.ts:38-86`, with the
-/// extension lists of `packages/goat2-client/src/shared/mediaPreview.ts:27-70` and `video.ts:3-11`). Images and video open
-/// the media viewer, PDF and audio their own previews, anything else is a file.
+/// extension lists of `packages/goat2-client/src/shared/mediaPreview.ts:27-70` and `video.ts:3-11`). Images, video, PDF and
+/// audio open the media viewer (PDF and audio through the Files lane's `FilePdfPreview` and `FileAudioPreview`), anything
+/// else is a file.
 enum ThreadMediaKind: Equatable {
     case image, video, pdf, audio, file
 
@@ -10,7 +11,7 @@ enum ThreadMediaKind: Equatable {
     private static let videoExtensions: Set<String> = ["avi", "m4v", "mkv", "mov", "mp4", "ogv", "webm"]
     private static let audioExtensions: Set<String> = ["mp3", "wav", "ogg", "oga", "flac", "aac", "m4a", "opus", "aiff", "webm-audio", "weba"]
     /// RN kinds the native viewer cannot draw yet: SVG and icon images (`AsyncImage` decodes neither) and video containers
-    /// AVFoundation does not play. PDF and audio wait for the Files lane's viewers.
+    /// AVFoundation does not play.
     private static let withoutNativePreview: Set<String> = ["svg", "ico", "avi", "mkv", "ogv"]
 
     init(path: String) {
@@ -32,7 +33,8 @@ enum ThreadMediaKind: Equatable {
     static func hasNativePreview(path: String) -> Bool {
         switch ThreadMediaKind(path: path) {
         case .image, .video: !withoutNativePreview.contains(fileExtension(path))
-        case .pdf, .audio, .file: false
+        case .pdf, .audio: true
+        case .file: false
         }
     }
 
@@ -76,7 +78,8 @@ enum ThreadFeedLinkTarget: Equatable {
         let isMedia = kind != .file || webDocumentExtensions.contains(ext)
         guard isMedia else { return .link }
         if isLoopback(url) { return .inert }
-        if (kind == .image || kind == .video) && ThreadMediaKind.hasNativePreview(path: url.path) { return .media(kind) }
+        if kind != .file && ThreadMediaKind.hasNativePreview(path: url.path) { return .media(kind) }
+        // Office and delimited documents: RN previews them in its file modal; the native feed has no viewer for them yet.
         return .inert
     }
 
@@ -137,6 +140,9 @@ struct ThreadMediaItem: Identifiable, Equatable {
     let title: String
     let source: Source
     let kind: ThreadMediaKind
+
+    /// An embedded PDF, audio file or video shows as a file row that opens its viewer; only an image draws a thumbnail.
+    var drawsAsFileRow: Bool { kind != .image }
 
     /// What the loader caches by: the same image loads once whatever its position in a gallery.
     var sourceKey: String {
@@ -244,18 +250,16 @@ struct ThreadMediaItem: Identifiable, Equatable {
             let kind = ThreadMediaKind(path: url.path)
             switch kind {
             case .file: return ThreadMediaItem(id: id, title: image.alt, source: .web(url), kind: .image)
-            case .image, .video:
+            case .image, .video, .pdf, .audio:
                 return ThreadMediaKind.hasNativePreview(path: url.path) ? ThreadMediaItem(id: id, title: image.alt, source: .web(url), kind: kind) : nil
-            case .pdf, .audio: return nil
             }
         }
         guard canLoadWorkspace, case .file(let path, _) = ThreadFeedLink.classify(image.source) else { return nil }
         let kind = ThreadMediaKind(path: path)
         switch kind {
         case .file: return ThreadMediaItem(id: id, title: image.alt, source: .workspace(path: path), kind: .image)
-        case .image, .video:
+        case .image, .video, .pdf, .audio:
             return ThreadMediaKind.hasNativePreview(path: path) ? ThreadMediaItem(id: id, title: image.alt, source: .workspace(path: path), kind: kind) : nil
-        case .pdf, .audio: return nil
         }
     }
 }
