@@ -14,7 +14,12 @@ final class FileScreenViewModel {
     let presentation: FilePresentation
     var mode: FilePresentation.Mode
     var state: State = .loading
-    var wordWrap = false
+    /// RN keeps word wrap in the appearance preferences (`appearance.codeWordBreak`, `ThreadFilesRouteScreen.tsx:779`),
+    /// so it carries to every file and to Settings > Appearance.
+    var wordWrap: Bool {
+        didSet { preferences.update { $0.codeWordBreak = wordWrap } }
+    }
+    @ObservationIgnored private let preferences: SettingsPreferences
     var selectingText = false
     var imageRevision = 0
     var imagePresented = false
@@ -55,10 +60,19 @@ final class FileScreenViewModel {
         return MarkdownBlockParser.parseCached(file.contents, preserveSoftBreaks: false)
     }
 
-    init(scope: FilesScope, client: any GoatCoreClientProtocol, path: String, line: Int?, context: GoatFilesContext? = nil) {
+    init(
+        scope: FilesScope,
+        client: any GoatCoreClientProtocol,
+        path: String,
+        line: Int?,
+        context: GoatFilesContext? = nil,
+        preferences: SettingsPreferences = .app
+    ) {
         self.scope = scope
         self.context = context
         self.client = client
+        self.preferences = preferences
+        wordWrap = preferences.document.resolvedCodeWordBreak
         self.path = path
         presentation = FilePresentation(path: path, line: line)
         mode = presentation.mode

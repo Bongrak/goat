@@ -18,6 +18,18 @@ final class FilesPresentationTests: XCTestCase {
         }
     }
 
+    /// P6G2-09: word wrap is the appearance preference RN keeps (codeWordBreak, ThreadFilesRouteScreen.tsx:779).
+    @MainActor
+    func testWordWrapIsTheSharedAppearancePreference() {
+        let preferences = SettingsPreferences(storage: MemoryPreferenceStorage())
+        let first = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "a.swift", line: nil, preferences: preferences)
+        XCTAssertFalse(first.wordWrap)
+        first.wordWrap = true
+        XCTAssertEqual(preferences.document.codeWordBreak, true)
+        let reopened = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "b.swift", line: nil, preferences: preferences)
+        XCTAssertTrue(reopened.wordWrap)
+    }
+
     /// P6G2-06: keyboard Return in New folder (RN NewFolderSheet.tsx:37-58): empty closes, the unchanged start folder asks
     /// for a name after it, a ready name is created.
     @MainActor
