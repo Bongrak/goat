@@ -57,3 +57,58 @@ Decisions:
 
 Results are filled in below as they run.
 
+- Red first: the window-math tests (`AdaptiveWorkspaceMetricsTest`, `AdaptiveWorkspacePanesTest`,
+  `AdaptiveSplitStackTest`) were committed before the code and failed to compile against the trunk (observed).
+- Workers (antigravity `gemini-4-neon`, thought level high, disjoint files, no Gradle): W1 palette search port,
+  W2 hardware chords, W3 launcher shortcuts. Lead fixes after integration: `GoatDeepLink.parse(path)` resolved to the
+  one-argument URL overload (shortcuts never opened); the chord host moved from `onPreviewKeyEvent` to the window
+  callback (Ctrl+K never arrived with nothing focused).
+- Pass-3 N1-02 (coordinator, 2026-12-19): the app-level test opens a thread at 700dp, widens to 1280dp, folds to
+  400dp and unfolds, and asserts one thread screen and the same route each time.
+- The Android and iOS string catalogs must keep one key set (`Wave8FLocalizationCompletenessTest`), so the 40 new
+  keys are also in `apps/mobile-ios/Resources/Localizable.xcstrings` (additions only), with RN's translations from
+  `apps/mobile/src/i18n/translations/*.json` in both.
+- After the trunk moved to `5454b173fc` (A1 #6547, 12F #6545) the branch merged it without conflicts.
+
+Proof (observed, head `704c6c3203`, `:app:testDebugUnitTest :app:assemblePreviewDebug --rerun-tasks`, exit 0):
+preview 421 tests, dev 421, production 421, `contactSheetPreviewDebug` 3 (including
+`AdaptiveWorkspaceRobolectricTest`), 0 failures; `:app:assemblePreviewDebug` passed (AAR metadata check included);
+`node --experimental-strip-types scripts/check-discipline.ts origin/goat2_native_android_trunk HEAD`: 0 findings.
+The Kotlin daemon ran out of heap on the first `--rerun-tasks` run (three flavors at once); the passing run used
+`-Pkotlin.daemon.jvmargs=-Xmx4g` on the command line only.
+
+Review: Codex `gpt-6.1-terra` xhigh, round 1 (read-only, no build). Three P1s, rebutted:
+1. "Not mounted": by design. Lane A1 owns `WorkspaceShell.kt`; the mount hook is below, and the coordinator told A1
+   to wait for it.
+2. "Terminal capture unwired": the native terminal is a line-input text field (`features/terminal/TerminalScreen.kt`),
+   not a key-capturing emulator, so app chords there behave as in any text field. `Modifier.capturesHardwareKeys`
+   is the hook for whoever ships the emulator.
+3. "Host calls not live": the lane rules give the live client to M3-INT (PR #6485); the calls are listed for it.
+P2 (fix forward): two overlapping chord hosts disposed out of order could restore a stale window callback; only one
+host is mounted.
+
+NOT RUN: emulator or device (none on this host; evidence is headless Robolectric); a real foldable hinge (the fold
+observer is covered by the fake fold source, the Jetpack path by compile only); IME visibility for U6-17 under
+Robolectric (the rule is covered by `AdaptiveWorkspacePanesTest`).
+
+## Hooks for other lanes
+
+- A1 (`ui/workspace/WorkspaceShell.kt`, in `GoatWorkspaceApp`): replace the direct
+  `GoatNavigationHost(navigator = navigator, modifier = modifier) { ... }` with
+  `AdaptiveWorkspaceRoot(navigator, coreClient, inboxBadgeCount = snapshot.needsYouCount, onStartNewTask = <RN startNewTask, or null>,
+  sidebar = { tab -> <Bots or Threads list with its header> }, homeContent = { tab -> <Bots, Inbox or Library page> },
+  compactContent = { GoatNavigationHost(navigator) { <phone shell> } }, modifier = modifier)`; then delete the width-based
+  rail and split (`AdaptiveRailWorkspace`, `WorkspaceWindowLayout`, `WorkspaceSideRail`, `SplitDetailEmptyPane`) and the
+  second `ThreadDetailScreen` it composes (pass-3 N1-02).
+- A3 (thread screen): `Modifier.goatChatColumn()` on the feed and composer (U6-21); open Diff, Files, Terminal and
+  PRs through the navigator routes (`ThreadFiles`, `ThreadTerminal`, `ThreadReview`, `ThreadPullRequests`) and register
+  them, so the split keeps them in the detail stack (U6-12); registering Thread drafts turns on the palette's project rows.
+- A2 (lists): `HardwareKeyboardCommandEffect(THREAD_JUMP_COMMANDS)` in the thread list (Ctrl+1..9),
+  `HardwareKeyboardCommandEffect(listOf(HardwareKeyboardCommand.FocusSearch))` in list toolbars, `CycleHost` in the
+  machine pill.
+- Terminal emulator owner: `Modifier.capturesHardwareKeys(registry)` on the emulator view.
+- 12F: registering `Settings` and `SettingsEnvironmentNew` shows the rail Settings item and the Scan QR code button.
+- A4: a shared plain screen title bar (RN AndroidScreenHeader); the Threads empty detail uses a private one meanwhile.
+- M3-INT: implement `GoatCoreClient.loadPaletteProjects` (RN `useProjects`) and `searchThreadMessages` (RN `useThreadSearch`).
+
+
