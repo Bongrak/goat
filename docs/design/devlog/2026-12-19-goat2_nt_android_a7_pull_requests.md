@@ -90,3 +90,21 @@ Proof (observed on head `a3ed2b7c1c`, trunk `b592a305e5` merged; this devlog com
 
 NOT RUN: emulator or device capture (no emulator on this host; evidence is headless Robolectric).
 NOT RUN: live host calls (the live client, M3-INT, does not implement `PullRequestCoreCalls` yet).
+
+## Fix-checks after the PR opened (#6616)
+
+- Fix-check 1 (gpt-6.1-terra xhigh, continued from round 2, scope: the round-2 fixes): all five round-2 findings
+  FIXED; one new P1: with the client out of the retained keys, a debug demo recreation (new Preview client per
+  activity) left holders on the old client. Fixed in `62bbe0fde1`: `retainedKey()` includes the client's identity.
+  `PullRequestRetainedClientTest` fails with the client removed from the key (observed).
+- Fix-check 2 (same reviewer, scope: `62bbe0fde1`): FIXED, and one new P0: in demo mode that rebuilt the edit and
+  inline comment holders on rotation and dropped unsaved text. Fixed in `a7cfcfbb47` at the source:
+  `MainActivity` keeps the debug demo client in a ViewModel (as the application keeps the real client).
+  `DemoLaunchDebugTest.theDemoClientSurvivesActivityRecreation` fails without it (observed);
+  `PullRequestSheetRecreationTest` types into both sheets, rebuilds the activity and finds the text.
+- Robolectric note: after a DropdownMenu selection the main window stops recomposing in this harness (an inline
+  tab tap is also ignored), so the sheet test hosts the sheets directly instead of opening Edit title from the menu.
+- Proof on `a7cfcfbb47`: preview, dev and production 849 tests each, 0 failed (production re-run with
+  `--rerun`); contactSheetPreviewDebug 9 / 0; `assemblePreviewDebug` built; check-discipline 0 findings.
+- Hooks added: `MainActivity.kt` (DemoClientHolder), `DemoLaunchDebugTest.kt`, lane A1's `ComposeWindowDriver.kt`
+  (`typeInto`, `editableText`).
