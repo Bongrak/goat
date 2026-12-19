@@ -29,6 +29,7 @@ final class PreviewBackgroundWorkStopTests: XCTestCase {
 
     @MainActor
     private func waitUntil(_ condition: @MainActor () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        // discipline-allow: test-fixed-sleep bounded poll of a condition (at most 2 s), no read after a fixed sleep
         for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), "condition not met within 2 s", file: file, line: line)
     }
