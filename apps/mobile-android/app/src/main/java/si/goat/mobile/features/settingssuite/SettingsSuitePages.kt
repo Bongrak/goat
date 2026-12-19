@@ -195,21 +195,54 @@ internal fun <T> selected(items: List<T>, value: T): Int = items.indexOf(value).
 
 private fun deletion(snapshot: SettingsSuiteSnapshot): SettingsPage {
     val pending = snapshot.account.deletionPending
-    return SettingsPage(
-        SettingsRoute.ACCOUNT_DELETE,
-        SettingsAccountDeletion.title(pending),
-        listOf(
+    val runs = snapshot.account.activeRunsCount
+    // RN SettingsAccountDeleteRouteScreen.tsx:222-276: warning, deleted, kept and active-run blocks.
+    // Info labels are the bullet lines; the delete form draws them as a list.
+    val blocks = buildList {
+        add(
             section(
-info("account.delete.phrase", SettingsAccountDeletion.PHRASE_LABEL, SettingsAccountDeletion.REQUIRED_PHRASE),
-title = "Before you delete",
-footer = if (pending) {
+                title = "Before you delete",
+                footer = if (pending) {
                     "Your previous cloud account deletion did not finish. Confirm below to retry completing it."
                 } else {
                     "Deleting your GOAT Cloud account is permanent and cannot be undone."
-                }
-),
-        ),
-    )
+                },
+            ),
+        )
+        add(
+            section(
+                info("account.delete.deleted.identity", "GOAT Cloud account and linked sign-in identity", ""),
+                info("account.delete.deleted.entitlement", "Early Access and managed E2EE relay entitlement", ""),
+                info("account.delete.deleted.push", "Remote push tokens and mesh account binding", ""),
+                info(
+                    "account.delete.deleted.offline",
+                    "Offline computers may keep local sessions until they reconnect or you sign out locally.",
+                    "",
+                ),
+                title = "Permanently deleted",
+            ),
+        )
+        add(
+            section(
+                info("account.delete.kept.projects", "Local projects and git repositories", ""),
+                info(
+                    "account.delete.kept.history",
+                    "Local thread history in ~/.goat2 (unless you delete local files separately)",
+                    "",
+                ),
+                title = "Stays on your computer",
+            ),
+        )
+        if (runs > 0) {
+            add(
+                section(
+                    title = "$runs active agent run(s) on this computer",
+                    footer = "Active runs will keep working locally, but cloud relay and remote sync will disconnect immediately.",
+                ),
+            )
+        }
+    }
+    return SettingsPage(SettingsRoute.ACCOUNT_DELETE, SettingsAccountDeletion.title(pending), blocks)
 }
 
 private fun account(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi): SettingsPage {

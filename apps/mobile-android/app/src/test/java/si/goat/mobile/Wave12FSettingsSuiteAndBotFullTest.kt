@@ -101,6 +101,22 @@ class Wave12FSettingsSuiteAndBotFullTest {
     }
 
     @Test
+    fun accountDeletionPageCarriesTheRnBlocksAndActiveRunWarning() {
+        val snapshot = si.goat.mobile.features.settingssuite.SettingsSuiteFixtures.snapshot()
+        val ui = si.goat.mobile.features.settingssuite.SettingsSuiteUiState().pageUi()
+        val route = si.goat.mobile.features.settingssuite.SettingsRoute.ACCOUNT_DELETE
+        val titles = si.goat.mobile.features.settingssuite.SettingsPages.build(route, snapshot, ui).sections.map { it.title }
+        org.junit.Assert.assertEquals(listOf("Before you delete", "Permanently deleted", "Stays on your computer"), titles)
+        val busy = snapshot.copy(account = snapshot.account.copy(activeRunsCount = 2))
+        val busyPage = si.goat.mobile.features.settingssuite.SettingsPages.build(route, busy, ui)
+        org.junit.Assert.assertEquals("2 active agent run(s) on this computer", busyPage.sections.last().title)
+        org.junit.Assert.assertEquals(
+            "Active runs will keep working locally, but cloud relay and remote sync will disconnect immediately.",
+            busyPage.sections.last().footer,
+        )
+    }
+
+    @Test
     fun interactiveIconsCarryTalkBackLabels() {
         val hits = featureFiles().flatMap { f ->
             val lines = f.readLines()

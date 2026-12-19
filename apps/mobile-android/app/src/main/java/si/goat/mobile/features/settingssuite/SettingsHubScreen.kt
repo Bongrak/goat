@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -119,7 +121,7 @@ private fun SettingsHubRowItem(row: SettingsHubRow, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Text(row.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = colors.foreground)
         row.value?.let { Text(it, Modifier.widthIn(max = 140.dp), style = MaterialTheme.typography.bodyMedium, color = colors.foregroundMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.foregroundMuted)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = colors.foregroundMuted)
     }
 }
 
@@ -133,7 +135,7 @@ private fun settingsIcon(route: SettingsRoute?): ImageVector = when (route) {
     SettingsRoute.NAVIGATION_TABS -> Icons.Outlined.Menu
     SettingsRoute.GOAT_BOT, SettingsRoute.CHANNELS -> Icons.Outlined.ChatBubbleOutline
     SettingsRoute.CONNECTORS -> Icons.Outlined.GridView
-    SettingsRoute.DECISION_INBOX -> Icons.Outlined.HelpOutline
+    SettingsRoute.DECISION_INBOX -> Icons.AutoMirrored.Outlined.HelpOutline
     SettingsRoute.SCHEDULED_TASKS -> Icons.Outlined.Schedule
     SettingsRoute.PROJECT_OVERVIEW, SettingsRoute.PROJECT_GROUPING, SettingsRoute.ARCHIVED_THREADS -> Icons.Outlined.Folder
     SettingsRoute.THREAD_BEHAVIOR, SettingsRoute.FOLLOW_UPS -> Icons.Outlined.Forum
