@@ -39,7 +39,8 @@ public struct GitBranchesSheetView: View {
                         GitSheetLoadErrorCard(
                             title: "Could not load branches",
                             message: errorMessage,
-                            isLoading: viewModel.isLoadingBranches
+                            isLoading: viewModel.isLoadingBranches,
+                            allowsRetry: viewModel.allowsLoadRetry
                         ) {
                             Task { await viewModel.load() }
                         }

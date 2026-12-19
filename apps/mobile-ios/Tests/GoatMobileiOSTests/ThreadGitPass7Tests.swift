@@ -157,4 +157,46 @@ final class ThreadGitPass7Tests: XCTestCase {
         XCTAssertTrue(unlinked)
         XCTAssertFalse(vm.linkedPullRequests.contains(where: { $0.number == 102 }))
     }
+
+    // MARK: - P7T2a-08: Suppress Looping Retry When Core Binding Is Not Attached
+
+    func testGitViewModelsSuppressRetryOnCoreBindingNotAttachedAndAllowRetryOnTransientError() async {
+        let unattached = UnconfiguredGoatCoreClient()
+        let feedback = ThreadGitActionFeedbackStore()
+
+        let overview = GitOverviewViewModel(thread: thread, client: unattached, feedbackStore: feedback)
+        await overview.load()
+        XCTAssertFalse(overview.allowsLoadRetry)
+
+        let commit = GitCommitViewModel(thread: thread, client: unattached, feedbackStore: feedback)
+        await commit.load()
+        XCTAssertFalse(commit.allowsLoadRetry)
+
+        let branches = GitBranchesViewModel(thread: thread, client: unattached, feedbackStore: feedback)
+        await branches.load()
+        XCTAssertFalse(branches.allowsLoadRetry)
+
+        let confirm = GitConfirmViewModel(thread: thread, confirmAction: .push, client: unattached, feedbackStore: feedback)
+        await confirm.load()
+        XCTAssertFalse(confirm.allowsLoadRetry)
+
+        // Transient error keeps Retry available.
+        let transient = PreviewGoatCoreClient()
+        transient.forcedError = GoatCoreError.environmentOffline(environmentID: thread.environmentId)
+        let overviewOffline = GitOverviewViewModel(thread: thread, client: transient, feedbackStore: feedback)
+        await overviewOffline.load()
+        XCTAssertTrue(overviewOffline.allowsLoadRetry)
+
+        let commitOffline = GitCommitViewModel(thread: thread, client: transient, feedbackStore: feedback)
+        await commitOffline.load()
+        XCTAssertTrue(commitOffline.allowsLoadRetry)
+
+        let branchesOffline = GitBranchesViewModel(thread: thread, client: transient, feedbackStore: feedback)
+        await branchesOffline.load()
+        XCTAssertTrue(branchesOffline.allowsLoadRetry)
+
+        let confirmOffline = GitConfirmViewModel(thread: thread, confirmAction: .push, client: transient, feedbackStore: feedback)
+        await confirmOffline.load()
+        XCTAssertTrue(confirmOffline.allowsLoadRetry)
+    }
 }

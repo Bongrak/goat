@@ -39,7 +39,8 @@ public struct GitCommitSheetView: View {
                         GitSheetLoadErrorCard(
                             title: "Could not load changed files",
                             message: errorMessage,
-                            isLoading: viewModel.isLoading
+                            isLoading: viewModel.isLoading,
+                            allowsRetry: viewModel.allowsLoadRetry
                         ) {
                             Task { await viewModel.load() }
                         }

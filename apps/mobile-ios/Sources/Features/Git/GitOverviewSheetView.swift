@@ -40,7 +40,8 @@ public struct GitOverviewSheetView: View {
                         GitSheetLoadErrorCard(
                             title: "Could not load git status",
                             message: errorMessage,
-                            isLoading: viewModel.isLoading
+                            isLoading: viewModel.isLoading,
+                            allowsRetry: viewModel.allowsLoadRetry
                         ) {
                             Task { await viewModel.load() }
                         }
@@ -379,12 +380,13 @@ private struct GitOverviewRow: View {
     }
 }
 
-/// Fail-closed load error card with explicit retry button shared across Git sheets.
+/// Fail-closed load error card shared across Git sheets; omits Retry when the core bridge is unattached (P7T2a-08).
 struct GitSheetLoadErrorCard: View {
     @Environment(\.goatPalette) private var palette
     let title: String
     let message: String
     let isLoading: Bool
+    var allowsRetry: Bool = true
     let onRetry: () -> Void
 
     var body: some View {
@@ -402,13 +404,15 @@ struct GitSheetLoadErrorCard: View {
                 .font(.footnote)
                 .foregroundStyle(palette.foregroundMuted.color)
                 .fixedSize(horizontal: false, vertical: true)
-            GoatPrimaryButton(
-                "Retry",
-                systemImage: "arrow.clockwise",
-                isFullWidth: true,
-                isDisabled: isLoading,
-                action: onRetry
-            )
+            if allowsRetry {
+                GoatPrimaryButton(
+                    "Retry",
+                    systemImage: "arrow.clockwise",
+                    isFullWidth: true,
+                    isDisabled: isLoading,
+                    action: onRetry
+                )
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

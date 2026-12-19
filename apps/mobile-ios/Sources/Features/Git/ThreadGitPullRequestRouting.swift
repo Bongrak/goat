@@ -108,4 +108,12 @@ public enum ThreadGitPullRequestRouting {
         guard let route, let navigator else { return false }
         return navigator.registry.canDraw(route)
     }
+
+    /// Returns `true` when `error` is `GoatCoreError.coreBindingNotAttached` (P7T2a-08).
+    public static func isUnattachedClientError(_ error: any Error) -> Bool {
+        if case .coreBindingNotAttached = error as? GoatCoreError {
+            return true
+        }
+        return false
+    }
 }

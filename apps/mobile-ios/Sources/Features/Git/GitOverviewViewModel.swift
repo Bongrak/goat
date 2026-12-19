@@ -23,6 +23,7 @@ public final class GitOverviewViewModel {
     public private(set) var isRefreshing = false
     public private(set) var isBusy = false
     public private(set) var loadErrorMessage: String?
+    public private(set) var allowsLoadRetry = true
 
     public var alertTitle: String?
     public var alertMessage: String?
@@ -147,11 +148,14 @@ public final class GitOverviewViewModel {
             isLoading = true
         }
         loadErrorMessage = nil
+        allowsLoadRetry = true
         do {
             status = try await client.loadThreadGitStatus(thread: thread)
             loadErrorMessage = nil
+            allowsLoadRetry = true
         } catch {
             loadErrorMessage = error.localizedDescription
+            allowsLoadRetry = !ThreadGitPullRequestRouting.isUnattachedClientError(error)
         }
         isLoading = false
     }
