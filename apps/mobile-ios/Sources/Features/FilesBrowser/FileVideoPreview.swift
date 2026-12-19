@@ -377,7 +377,6 @@ public struct FileVideoPreview: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.sheet.color)
-        .fileMediaActionsAlert(actions)
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase != .active && !controller.isFullscreen {
                 controller.pause()
