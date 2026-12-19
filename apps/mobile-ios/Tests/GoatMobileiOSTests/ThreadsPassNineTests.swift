@@ -38,4 +38,22 @@ final class ThreadsPassNineTests: XCTestCase {
         XCTAssertTrue(vm.fleetUI === workspace.fleetUI)
         XCTAssertEqual(vm.pagerScope.machineID, "cc-linux-01")
     }
+
+    /// RN's row prints the workspace folder first and the title only without one (`thread-list-v2-row-meta.tsx:119`);
+    /// the project filter prints the project title (`homeThreadList.ts:170-180`).
+    func testTheRowPrintsTheFolderAndTheFilterTheTitle() {
+        let renamed = ThreadSummary(id: "t", title: "T", projectName: "p1", machineName: "mac-studio", previewText: "",
+                                    runState: .idle, unreadCount: 0, isPinned: false, machineID: "mac-studio",
+                                    projectID: "p1", projectTitle: "GOAT app", projectWorkspaceRoot: "/Users/j/dev/goat")
+        XCTAssertEqual(ThreadRowOrigin.text(for: renamed, remoteMachineName: nil), "goat · mac-studio")
+        XCTAssertEqual(ThreadListFixtures.viewModel().projectOptions(from: [renamed]).map(\.label), ["GOAT app"])
+        let titleOnly = ThreadSummary(id: "u", title: "U", projectName: "p2", machineName: "mac-studio", previewText: "",
+                                      runState: .idle, unreadCount: 0, isPinned: false, machineID: "mac-studio",
+                                      projectID: "p2", projectTitle: "Scratch")
+        XCTAssertEqual(ThreadRowOrigin.text(for: titleOnly, remoteMachineName: nil), "Scratch · mac-studio")
+        let uuidTitle = ThreadSummary(id: "v", title: "V", projectName: "p3", machineName: "mac-studio", previewText: "",
+                                      runState: .idle, unreadCount: 0, isPinned: false, machineID: "mac-studio",
+                                      projectID: "p3", projectTitle: "0b9a3f1e-7c2d-4e8a-9f10-2b3c4d5e6f70")
+        XCTAssertEqual(ThreadRowOrigin.text(for: uuidTitle, remoteMachineName: nil), "mac-studio", "never an id")
+    }
 }
