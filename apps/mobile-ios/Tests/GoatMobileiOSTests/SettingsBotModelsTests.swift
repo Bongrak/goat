@@ -88,4 +88,16 @@ struct SettingsBotModelsTests {
         await model.addBackup(backup, consented: false)
         #expect(calls == 0)
     }
+
+    @Test func modelPermissionDoesNotImplySettingsPermission() async {
+        var writes = 0
+        let choice = SettingsBotModelChoice(instanceID: "one", model: "main", label: "Main", providerLabel: "One")
+        let model = SettingsBotModelsModel(load: {
+            .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                  selected: choice, choices: [choice], backupsSupported: false, fallbacks: [], sessionRouting: "session")
+        }, saveFallbacks: { _, _, _ in }, saveRouting: { _, _ in writes += 1 })
+        await model.refresh()
+        await model.setSessionRouting(false)
+        #expect(writes == 0)
+    }
 }
