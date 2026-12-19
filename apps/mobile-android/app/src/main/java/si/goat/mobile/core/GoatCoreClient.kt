@@ -14,6 +14,9 @@ import si.goat.mobile.features.pullrequests.data.PullRequestCoreCalls
 interface GoatCoreClient : PullRequestCoreCalls {
     val penChannel: PenChannel
 
+    /** Host calls of the RN pairing and connection pages; not attached until the live client provides them. */
+    val pairingHost: si.goat.mobile.core.pairing.PairingHost get() = si.goat.mobile.core.pairing.PairingHost.NotAttached
+
     val workspace: StateFlow<WorkspaceSnapshot>
 
     val pairingState: StateFlow<PairingState>
@@ -164,4 +167,18 @@ interface GoatCoreClient : PullRequestCoreCalls {
     suspend fun setPullRequestWatched(prId: String, watched: Boolean): CoreValueResult<PrSummaryItem>
 
     suspend fun performPullRequestAction(prId: String, action: PrActionKind): CoreValueResult<PrDetailItem>
+
+    // Command palette (lane A10). Defaults fail as not attached until the live client implements them.
+
+    /** RN useProjects (features/keyboard/CommandPalette.tsx:214): every project of the paired machines. */
+    suspend fun loadPaletteProjects(): CoreValueResult<List<PaletteProject>> = PALETTE_HOST_NOT_ATTACHED
+
+    /**
+     * RN useThreadSearch(environmentIds, query) (state/queries.ts, CommandPalette.tsx:310-314): message matches
+     * of a palette query on the connected machines.
+     */
+    suspend fun searchThreadMessages(
+        environmentIds: List<String>,
+        query: String,
+    ): CoreValueResult<List<ThreadMessageSearchMatch>> = PALETTE_HOST_NOT_ATTACHED
 }

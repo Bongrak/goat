@@ -1,12 +1,17 @@
 package si.goat.mobile.ui.workspace
 
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.features.devicepreview.DevicePreviewDestination
+import si.goat.mobile.features.devicepreview.DevicePreviewSource
 import si.goat.mobile.features.pullrequests.registerPullRequestDestinations
+import si.goat.mobile.features.remotebrowser.RemoteBrowserDestination
+import si.goat.mobile.features.remotebrowser.RemoteBrowserSource
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.navigation.LocalGoatNavigator
+import si.goat.mobile.ui.features.pairing.registerPairingDestinations
 import si.goat.mobile.ui.features.thread.ThreadDetailScreen
 import si.goat.mobile.ui.features.thread.ThreadDraftStore
 
@@ -14,11 +19,16 @@ import si.goat.mobile.ui.features.thread.ThreadDraftStore
  * The native screens behind RN routes. A lane mounts its screen with one line here, for example
  * `registry.register(GoatRouteName.SettingsUsage) { UsageScreen(coreClient) }`. A route without a line stays
  * closed: the navigator refuses it and entry points gated on `canOpen` stay hidden.
+ *
+ * `ThreadBrowserPreview` and `ThreadDevicePreview` open only with a host source for their streams. The Android
+ * core client carries none yet, so the shell passes none and both stay closed until a transport provides one.
  */
 internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     coreClient: GoatCoreClient,
     draftStore: ThreadDraftStore,
     isPreviewDemoActive: Boolean,
+    remoteBrowserSource: RemoteBrowserSource? = null,
+    devicePreviewSource: DevicePreviewSource? = null,
     lastOpenedThreadId: () -> String?,
 ) {
     // Existing threads only; drafts belong to the thread lane (A3) and stay closed until it registers them.
@@ -38,5 +48,18 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
                 ?.let { sheet -> { navigator.navigate(sheet) } },
         )
     }
+    registerPairingDestinations(coreClient)
     registerPullRequestDestinations(coreClient, draftStore)
+    if (remoteBrowserSource != null) {
+        register(GoatRouteName.ThreadBrowserPreview) { route ->
+            val navigator = LocalGoatNavigator.current
+            RemoteBrowserDestination(checkNotNull(route.threadRef).threadId, remoteBrowserSource) { navigator.goBack() }
+        }
+    }
+    if (devicePreviewSource != null) {
+        register(GoatRouteName.ThreadDevicePreview) { route ->
+            val navigator = LocalGoatNavigator.current
+            DevicePreviewDestination(checkNotNull(route.threadRef).threadId, devicePreviewSource) { navigator.goBack() }
+        }
+    }
 }

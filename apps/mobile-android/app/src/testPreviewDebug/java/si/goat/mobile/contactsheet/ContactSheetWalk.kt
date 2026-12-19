@@ -24,6 +24,7 @@ internal val WALK: List<WalkStep> = listOf(
     { ui, shot, _ -> ui.click("Android inline review and decisions"); ui.assertShows("Overview"); shot("06-pull-request-detail") },
     { ui, shot, _ -> ui.click("Activity"); ui.assertShows("Could the word diff skip whitespace-only changes?"); shot("07-pull-request-activity") },
     { ui, shot, back -> back(); back(); ui.click("Archive"); ui.assertShows("Legacy SecureStore AES-GCM key verification"); shot("08-archive") },
-    { ui, shot, _ -> ui.click("Account and connections"); ui.assertShows("Pair a machine"); shot("14-pairing") },
+    // The demo has a saved hub, so RN titles the pairing page "Change machine" (connectHubIntent.ts:6-16).
+    { ui, shot, _ -> ui.click("Account and connections"); ui.assertShows("Change machine"); shot("14-pairing") },
     { ui, _, back -> back(); ui.assertShows("Load older threads") },
 )
