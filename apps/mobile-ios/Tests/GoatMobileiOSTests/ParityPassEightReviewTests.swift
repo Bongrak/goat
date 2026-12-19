@@ -51,7 +51,44 @@ final class ParityPassEightReviewTests: XCTestCase {
                        .goatBot(botId: "bot-review", rosterEnvironmentId: "env-b"))
         let withSession = BotRosterItem(id: "bot-review", name: "Review", roleSummary: "", machineID: "env-b",
                                         activityState: .idle, needsYou: false, unreadCount: 0, activeThreadID: "thr-1")
-        XCTAssertEqual(BotsOpenRouting.goatBotRoute(kind: .member, bot: withSession), .goatBot(botId: "bot-review"))
+        // Round 2: RN finds a member with a session through that session's machine; the native screen has no session
+        // lookup, so the roster machine travels with every member tap.
+        XCTAssertEqual(BotsOpenRouting.goatBotRoute(kind: .member, bot: withSession),
+                       .goatBot(botId: "bot-review", rosterEnvironmentId: "env-b"))
+    }
+
+    /// Round 2: a held request that a stale or failed reload still lists is reloaded again, a bounded number of times,
+    /// then freed, so it never waits forever (the native client has no workspace event stream to drop it).
+    func testAHeldRequestIsReloadedUntilItLeavesOrTheRetriesRunOut() async {
+        let scheduler = ManualInboxUndoScheduler()
+        let model = InboxViewModel(scheduler: scheduler)
+        let item = ask()
+        let key = InboxViewModel.draftKey(itemID: item.id, questionID: "q")
+        model.questionSelections[key] = ["A"]
+        var reloads = 0
+        let settledOnReload = 3
+        let reload: @MainActor () async -> Void = {
+            reloads += 1
+            if reloads >= settledOnReload { model.releaseRemoved(keeping: []) }
+        }
+        _ = await model.submitAnswers(item: item, routes: routes { _, _ in }, onAnswered: reload)
+        XCTAssertEqual(reloads, 1)
+        XCTAssertTrue(model.inFlightItemIDs.contains(item.id))
+        await scheduler.fireAll()
+        XCTAssertEqual(reloads, 2, "a stale reload is followed by another")
+        await scheduler.fireAll()
+        XCTAssertEqual(reloads, 3)
+        XCTAssertFalse(model.inFlightItemIDs.contains(item.id), "the request left the queue")
+        await scheduler.fireAll()
+        XCTAssertEqual(reloads, 3, "nothing reloads once it has left")
+
+        let stuck = InboxViewModel(scheduler: scheduler)
+        stuck.questionSelections[key] = ["A"]
+        var stuckReloads = 0
+        _ = await stuck.submitAnswers(item: item, routes: routes { _, _ in }, onAnswered: { stuckReloads += 1 })
+        for _ in 0..<10 { await scheduler.fireAll() }
+        XCTAssertFalse(stuck.inFlightItemIDs.contains(item.id), "the hold ends after the last reload")
+        XCTAssertEqual(stuckReloads, 4, "the first reload and three more, then it stops")
     }
 
     /// Finding 3: a request opens its thread on its own machine, even when that machine is not in the machine list and
