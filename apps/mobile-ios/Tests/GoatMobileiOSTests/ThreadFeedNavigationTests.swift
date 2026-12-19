@@ -42,9 +42,10 @@ final class ThreadFeedNavigationTests: XCTestCase {
     }
 
     func testTheCallersClosureWins() throws {
-        var opened: [String] = []
-        let open = try XCTUnwrap(ThreadFeedNavigation.openThread(caller: { opened.append($0) }, navigator: nil, environmentID: ""))
+        final class Opened: @unchecked Sendable { var ids: [String] = [] }
+        let opened = Opened()
+        let open = try XCTUnwrap(ThreadFeedNavigation.openThread(caller: { opened.ids.append($0) }, navigator: nil, environmentID: ""))
         open("thr-2")
-        XCTAssertEqual(opened, ["thr-2"])
+        XCTAssertEqual(opened.ids, ["thr-2"])
     }
 }

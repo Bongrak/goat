@@ -49,6 +49,9 @@ public struct ThreadDetailView: View {
                 findBar
             }
 
+            // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView).
+            ThreadPendingRequestsView(viewModel: viewModel)
+
             Divider().overlay(palette.border.color)
 
             ThreadComposerBarView(viewModel: viewModel) {

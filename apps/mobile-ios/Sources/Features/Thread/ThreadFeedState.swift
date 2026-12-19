@@ -35,7 +35,8 @@ public enum ThreadFeedSourceResolver {
                 phase: message.phase,
                 createdAt: message.createdAt,
                 updatedAt: message.updatedAt,
-                checkpoint: message.checkpoint
+                checkpoint: message.checkpoint,
+                artifacts: message.artifacts
             ))
         }
         let tailDate = feed.entries.last.map(entryDate) ?? Date(timeIntervalSinceReferenceDate: 0)
@@ -98,7 +99,14 @@ public enum ThreadFeedSourceResolver {
             label: ThreadWorkLogText.compact(call.toolName),
             callText: call.argumentsPreview.isEmpty ? nil : call.argumentsPreview,
             detail: call.outputPreview.isEmpty ? nil : call.outputPreview,
-            indicatesFailure: call.status == .failed
+            indicatesFailure: call.status == .failed,
+            // RN reads the saved artifact from the completed call's input and output (turnArtifactCards.logic.ts:34-55).
+            savedArtifact: call.status == .succeeded
+                ? ThreadTurnArtifactProjection.savedArtifact(
+                    toolName: call.toolName, inputJSON: call.argumentsPreview, outputJSON: call.outputPreview,
+                    sourceItemID: "\(messageID):tool:\(call.id)"
+                )
+                : nil
         )
     }
 

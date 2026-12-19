@@ -4,7 +4,7 @@ import SwiftUI
 /// headers and rows, subagents, the thinking row) in one bottom-anchored scroll view.
 ///
 /// Navigation the feed starts goes through the caller's closures when given, otherwise through the app's
-/// `GoatNavigator` when it can open the destination (RN routes `Thread` and `ThreadReview`). A control whose
+/// `GoatNavigator` when it can open the destination (RN routes `Thread`, `ThreadReview`, `ArtifactViewer`). A control whose
 /// destination cannot open is drawn without its tap, never as a button that does nothing.
 public struct ThreadFeedScrollView: View {
     @Environment(\.goatPalette) private var palette
@@ -12,8 +12,9 @@ public struct ThreadFeedScrollView: View {
     @Bindable public var viewModel: ThreadDetailViewModel
     public let detail: ThreadDetailSnapshot
     @Binding public var scrolledRowID: String?
-    public let onOpenThread: ((String) -> Void)?
+    public let onOpenThread: (@MainActor @Sendable (String) -> Void)?
     public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
+    public let onOpenArtifact: ((GoatTurnArtifactItem) -> Void)?
     @State private var disclosureSettling = false
     @State private var settleTask: Task<Void, Never>?
 
@@ -21,32 +22,54 @@ public struct ThreadFeedScrollView: View {
         viewModel: ThreadDetailViewModel,
         detail: ThreadDetailSnapshot,
         scrolledRowID: Binding<String?>,
-        onOpenThread: ((String) -> Void)? = nil,
-        onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)? = nil
+        onOpenThread: (@MainActor @Sendable (String) -> Void)? = nil,
+        onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)? = nil,
+        onOpenArtifact: ((GoatTurnArtifactItem) -> Void)? = nil
     ) {
         self.viewModel = viewModel
         self.detail = detail
         self._scrolledRowID = scrolledRowID
         self.onOpenThread = onOpenThread
         self.onOpenTurnDiff = onOpenTurnDiff
+        self.onOpenArtifact = onOpenArtifact
     }
 
     private var feedState: ThreadFeedState { viewModel.feedState }
 
-    private var openThread: ((String) -> Void)? {
-        ThreadFeedNavigation.openThread(caller: onOpenThread, navigator: navigator, environmentID: viewModel.machineID ?? "")
+    private var environmentID: String { viewModel.machineID ?? "" }
+
+    /// A tapped thread link or child agent opens that thread (RN `useOpenLinkedThread`, U3-19).
+    private var openThread: (@MainActor @Sendable (String) -> Void)? {
+        ThreadFeedNavigation.openThread(caller: onOpenThread, navigator: navigator, environmentID: environmentID)
     }
 
     private var openTurnDiff: ((ThreadFeedCheckpoint) -> Void)? {
         ThreadFeedNavigation.openTurnDiff(
             caller: onOpenTurnDiff, navigator: navigator,
-            thread: GoatThreadRef(environmentId: viewModel.machineID ?? "", threadId: viewModel.threadID)
+            thread: GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
         )
+    }
+
+    /// A chip pushes the artifact viewer (RN `TurnArtifactChip.tsx:22`, U3-30); without a viewer no chip shows.
+    private var openArtifact: ((GoatTurnArtifactItem) -> Void)? {
+        if let onOpenArtifact { return onOpenArtifact }
+        guard let navigator, navigator.canOpen(.artifactViewer) else { return nil }
+        let environmentID = environmentID
+        return { item in
+            guard let artifactID = item.artifactId else { return }
+            var params = ["environmentId": environmentID, "artifactId": artifactID]
+            if let machine = item.machineName { params["machineLabel"] = machine }
+            if let version = item.version { params["version"] = String(version) }
+            _ = navigator.navigate(.artifactViewer(GoatRouteParams(params)))
+        }
     }
 
     public var body: some View {
         let openThread = openThread
         let openTurnDiff = openTurnDiff
+        let openArtifact = openArtifact
+        // Rows take a plain closure; nil keeps child rows from drawing a tap that opens nothing.
+        let rowOpenThread: ((String) -> Void)? = openThread == nil ? nil : { threadID in openThread?(threadID) }
         let resolved = ThreadFeedSourceResolver.resolve(
             feed: detail.feed,
             messages: detail.messages,
@@ -60,8 +83,9 @@ public struct ThreadFeedScrollView: View {
                         row: row,
                         viewModel: viewModel,
                         disclose: disclose,
-                        onOpenThread: openThread,
-                        onOpenTurnDiff: openTurnDiff
+                        onOpenThread: rowOpenThread,
+                        onOpenTurnDiff: openTurnDiff,
+                        onOpenArtifact: openArtifact
                     )
                     .id(row.id)
                 }
@@ -92,6 +116,10 @@ public struct ThreadFeedScrollView: View {
         .onChange(of: resolved.source.latestRun, initial: true) { _, latest in
             feedState.observeLatestRun(latest)
         }
+        // goat-thread links and thread chips open the thread in the app (RN `useThreadFeedMarkdown.tsx:181-194`, U3-19).
+        .environment(\.goatOpenThreadReference, openThread.map { open in
+            { @Sendable threadID in Task { @MainActor in open(threadID) } }
+        })
     }
 
     /// Holds the toggled row in place while the opened or closed rows lay out (RN pauses end-following for
@@ -114,7 +142,9 @@ public struct ThreadFeedScrollView: View {
 enum ThreadFeedNavigation {
     /// A child agent's row opens its thread (RN `thread-work-log.tsx:1297-1309`, `thread-subagent-group.tsx:94-235`).
     @MainActor
-    static func openThread(caller: ((String) -> Void)?, navigator: GoatNavigator?, environmentID: String) -> ((String) -> Void)? {
+    static func openThread(
+        caller: (@MainActor @Sendable (String) -> Void)?, navigator: GoatNavigator?, environmentID: String
+    ) -> (@MainActor @Sendable (String) -> Void)? {
         if let caller { return caller }
         guard let navigator, navigator.canOpen(.thread) else { return nil }
         return { threadID in
@@ -140,19 +170,22 @@ public struct ThreadFeedRowView: View {
     public let disclose: (() -> Void) -> Void
     public let onOpenThread: ((String) -> Void)?
     public let onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
+    public let onOpenArtifact: ((GoatTurnArtifactItem) -> Void)?
 
     public init(
         row: ThreadFeedRow,
         viewModel: ThreadDetailViewModel,
         disclose: @escaping (() -> Void) -> Void,
         onOpenThread: ((String) -> Void)?,
-        onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?
+        onOpenTurnDiff: ((ThreadFeedCheckpoint) -> Void)?,
+        onOpenArtifact: ((GoatTurnArtifactItem) -> Void)? = nil
     ) {
         self.row = row
         self.viewModel = viewModel
         self.disclose = disclose
         self.onOpenThread = onOpenThread
         self.onOpenTurnDiff = onOpenTurnDiff
+        self.onOpenArtifact = onOpenArtifact
     }
 
     private var feedState: ThreadFeedState { viewModel.feedState }
@@ -244,6 +277,23 @@ public struct ThreadFeedRowView: View {
             )
             if model.showsAssistantMeta, let checkpoint = model.checkpoint {
                 ThreadTurnDiffStatView(checkpoint: checkpoint, onOpen: onOpenTurnDiff)
+            }
+            if model.showsAssistantMeta, !model.artifacts.isEmpty, let onOpenArtifact {
+                // RN mounts the turn's artifact chips under its last reply (`renderMessageEntry.tsx:691`).
+                TurnArtifactCardsStackView(
+                    items: model.artifacts.map { ref in
+                        GoatTurnArtifactItem(
+                            id: ref.id,
+                            artifactId: ref.artifactID,
+                            title: ref.title,
+                            version: ref.version,
+                            threadId: viewModel.threadID,
+                            pendingSourceItemId: ref.pendingSourceItemID
+                        )
+                    },
+                    threadId: viewModel.threadID,
+                    onOpen: onOpenArtifact
+                )
             }
         }
         .padding(.top, message.role == .user ? 8 : 0)

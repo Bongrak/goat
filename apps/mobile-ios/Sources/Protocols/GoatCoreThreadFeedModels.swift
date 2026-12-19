@@ -163,6 +163,8 @@ public struct ThreadFeedActivity: Identifiable, Sendable, Equatable, Hashable {
     public let delegatedChildID: String?
     /// A notification that names a child agent thread opens that thread on tap.
     public let notifiedChildThreadID: String?
+    /// The artifact a completed tool saved (RN `turnArtifactCards.logic.ts:34-69` reads it from the tool output).
+    public let savedArtifact: ThreadFeedArtifactRef?
 
     public init(
         id: String,
@@ -188,7 +190,8 @@ public struct ThreadFeedActivity: Identifiable, Sendable, Equatable, Hashable {
         isStreaming: Bool = false,
         deferredWork: Bool = false,
         delegatedChildID: String? = nil,
-        notifiedChildThreadID: String? = nil
+        notifiedChildThreadID: String? = nil,
+        savedArtifact: ThreadFeedArtifactRef? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -214,6 +217,7 @@ public struct ThreadFeedActivity: Identifiable, Sendable, Equatable, Hashable {
         self.deferredWork = deferredWork
         self.delegatedChildID = delegatedChildID
         self.notifiedChildThreadID = notifiedChildThreadID
+        self.savedArtifact = savedArtifact
     }
 
     /// A failed provider error (RN `item.type === "error" && item.status === "failed"`).
@@ -278,6 +282,39 @@ public enum ThreadFeedAnswerPhase: String, Sendable, Equatable, Hashable, Codabl
     case commentary
 }
 
+/// RN `ProviderApprovalDecision`.
+public enum ThreadApprovalDecision: String, Sendable, Equatable, Hashable, Codable {
+    case accept
+    case acceptForSession
+    case acceptAlways
+    case decline
+    case cancel
+
+    /// The native decision call this choice sends; each provider decision keeps its own value.
+    public var action: InboxDecisionAction {
+        switch self {
+        case .accept: return .approve
+        case .acceptForSession: return .approveForSession
+        case .acceptAlways: return .approveAlways
+        case .decline: return .deny
+        case .cancel: return .cancel
+        }
+    }
+}
+
+/// One choice a provider offers on an approval (RN `ProviderApprovalOption`).
+public struct ThreadApprovalOption: Sendable, Equatable, Hashable {
+    public let decision: ThreadApprovalDecision
+    public let label: String
+    public let warning: String?
+
+    public init(decision: ThreadApprovalDecision, label: String, warning: String? = nil) {
+        self.decision = decision
+        self.label = label
+        self.warning = warning
+    }
+}
+
 /// Files a turn changed, for its +N −N stat (RN `ThreadCheckpointSummary`).
 public struct ThreadFeedCheckpoint: Sendable, Equatable, Hashable {
     public let runID: String
@@ -301,6 +338,8 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
     public let createdAt: Date
     public let updatedAt: Date
     public let checkpoint: ThreadFeedCheckpoint?
+    /// Artifacts the turn saved, shown as chips under its last reply (RN `TurnArtifactCards`).
+    public let artifacts: [ThreadFeedArtifactRef]
     /// Files and images the message carries; a message with no text and none of these is not shown.
     public let attachmentCount: Int
 
@@ -314,6 +353,7 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
         createdAt: Date,
         updatedAt: Date? = nil,
         checkpoint: ThreadFeedCheckpoint? = nil,
+        artifacts: [ThreadFeedArtifactRef] = [],
         attachmentCount: Int = 0
     ) {
         self.item = item
@@ -323,7 +363,25 @@ public struct ThreadFeedMessage: Identifiable, Sendable, Equatable, Hashable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? createdAt
         self.checkpoint = checkpoint
+        self.artifacts = artifacts
         self.attachmentCount = attachmentCount
+    }
+}
+
+/// A saved artifact a turn produced; `artifactID` is nil until the kept tool output names it.
+public struct ThreadFeedArtifactRef: Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let artifactID: String?
+    public let title: String
+    public let version: Int?
+    public let pendingSourceItemID: String?
+
+    public init(id: String, artifactID: String?, title: String, version: Int? = nil, pendingSourceItemID: String? = nil) {
+        self.id = id
+        self.artifactID = artifactID
+        self.title = title
+        self.version = version
+        self.pendingSourceItemID = pendingSourceItemID
     }
 }
 
