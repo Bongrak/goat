@@ -86,14 +86,16 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, actions: SettingsAction
                     SettingsChecklistStep.PROVIDERS -> snapshot.providers.any { it.signedIn }
                     SettingsChecklistStep.COMPUTER_USE -> SettingsChecklist.computerUseCompleted(computerUse)
                 }
+                // The checklist draws, and counts, only steps whose screen is registered (N5-303, N6-303).
+                val shownSteps = openableChecklistSteps(steps, computerUse?.id, actions)
                 LazyColumn(contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + dock.bottomClearance), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (SettingsChecklist.visibleWhenQuery(state.query) && steps.isNotEmpty()) item {
+                    if (SettingsChecklist.visibleWhenQuery(state.query) && shownSteps.isNotEmpty()) item {
                         var reviewOpen by remember { mutableStateOf(false) }
-                        val doneCount = steps.count(::completed)
+                        val doneCount = shownSteps.count { completed(it.first) }
                         val isCollapsed = SettingsChecklist.isCollapsed(
                             dismissed = snapshot.checklist.dismissed,
                             done = doneCount,
-                            total = steps.size,
+                            total = shownSteps.size,
                             reviewOpen = reviewOpen,
                         )
                         val recoveryCopy = SettingsChecklist.recoveryMessage(snapshot.checklist.recoveryAction)
@@ -102,7 +104,7 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, actions: SettingsAction
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(SettingsChecklist.HEADER, style = MaterialTheme.typography.titleMedium, color = colors.foreground)
-                                        Text(SettingsChecklist.progress(doneCount, steps.size), style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
+                                        Text(SettingsChecklist.progress(doneCount, shownSteps.size), style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
                                     }
                                     TextButton(onClick = {
                                         val collapseNext = !isCollapsed
@@ -123,7 +125,7 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, actions: SettingsAction
                                             }
                                         }
                                     }
-                                    openableChecklistSteps(steps, computerUse?.id, actions).forEachIndexed { index, (step, stepTarget) ->
+                                    shownSteps.forEachIndexed { index, (step, stepTarget) ->
                                         if (index > 0) HorizontalDivider(color = colors.divider)
                                         val skipped = step.id in snapshot.checklist.skippedStepIds ||
                                             (step == SettingsChecklistStep.NOTIFICATIONS && snapshot.notifications.permission == SettingsNotificationPermission.DISABLED)
