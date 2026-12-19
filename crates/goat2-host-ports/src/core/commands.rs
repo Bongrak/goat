@@ -427,6 +427,9 @@ pub fn execute_part(frame: &Command) -> u8 {
         | Command::TestWebhookTask { .. }
         | Command::ReplayWebhookDelivery { .. }
         | Command::RotateWebhookToken { .. }
+        | Command::ListAppEventCatalog { .. }
+        | Command::TestAppEventTask { .. }
+        | Command::ListAppEventAttempts { .. }
         | Command::ListBotWaits { .. }
         | Command::CancelBotWait { .. }
         | Command::ListTeamRoutines { .. } => 12,

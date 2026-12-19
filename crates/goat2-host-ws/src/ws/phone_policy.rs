@@ -808,6 +808,10 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         | ClientFrame::TestWebhookTask { .. }
         | ClientFrame::ReplayWebhookDelivery { .. }
         | ClientFrame::RotateWebhookToken { .. }
+        // - App event routine catalog (connections), test events and attempt history
+        | ClientFrame::ListAppEventCatalog { .. }
+        | ClientFrame::TestAppEventTask { .. }
+        | ClientFrame::ListAppEventAttempts { .. }
         | ClientFrame::ListBotWaits { .. }
         | ClientFrame::CancelBotWait { .. }
         | ClientFrame::ListTeamRoutines { .. }
