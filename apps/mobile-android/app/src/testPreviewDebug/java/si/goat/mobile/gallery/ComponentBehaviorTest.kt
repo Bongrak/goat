@@ -2,8 +2,12 @@ package si.goat.mobile.gallery
 
 import android.text.InputType
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Inbox
@@ -17,7 +21,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
@@ -91,6 +97,7 @@ class ComponentBehaviorTest {
         stateViewsHaveHeadingsAndActions()
         errorStateWrapsItsActionsWhenNarrow()
         floatingDockLayoutHidesForTheKeyboardAndPadsForIt()
+        floatingDockLayoutCountsAncestorConsumptionOnce()
     }
 
     private fun segmentedControlAndDockKeepTouchTargetsWhenNarrow() {
@@ -168,6 +175,47 @@ class ComponentBehaviorTest {
             val button = node(label)
             assertTrue("$label is ${button.widthDp()}dp wide", button.widthDp() >= 47.5f && button.heightDp() >= 47.5f)
         }
+    }
+
+    private fun floatingDockLayoutCountsAncestorConsumptionOnce() {
+        val navigationOnly = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 96))
+            .build()
+        // An ancestor already took 24dp of the 48dp navigation bar: the dock pads the other 24dp.
+        show {
+            Box(
+                Modifier.fillMaxWidth().height(400.dp)
+                    .semantics { contentDescription = "Container" }
+                    .consumeWindowInsets(PaddingValues(bottom = 24.dp)),
+            ) {
+                GoatFloatingDockLayout(dock = { GoatCapsuleDock(items = dockItems(), selectedKey = "bots", onSelect = {}) }) {
+                    Text("Row")
+                }
+            }
+        }
+        host.dispatchInsets(navigationOnly)
+        val containerBottom = node("Container").boundsInRoot.bottom / host.density
+        val tabBottom = node("Bots").boundsInRoot.bottom / host.density
+        // 24dp remaining inset + 6dp dock inset + 7dp dock padding below the tab row.
+        val gap = containerBottom - tabBottom
+        assertTrue("dock sits ${gap}dp above the bottom, expected 37dp", gap in 36f..38f)
+        // An ancestor that applied imePadding() consumed the keyboard; the dock still hides for it.
+        show {
+            Box(Modifier.fillMaxWidth().height(400.dp).consumeWindowInsets(WindowInsets.ime)) {
+                GoatFloatingDockLayout(dock = { GoatCapsuleDock(items = dockItems(), selectedKey = "bots", onSelect = {}) }) {
+                    Text("Row")
+                }
+            }
+        }
+        host.dispatchInsets(
+            WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 600))
+                .setVisible(WindowInsetsCompat.Type.ime(), true)
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 96))
+                .build(),
+        )
+        assertTrue("dock hides under an ancestor's imePadding", host.nodes().none { n -> n.labels().contains("Bots") })
+        host.dispatchInsets(navigationOnly)
     }
 
     private fun floatingDockLayoutHidesForTheKeyboardAndPadsForIt() {
