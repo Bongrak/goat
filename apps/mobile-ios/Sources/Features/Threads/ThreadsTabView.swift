@@ -258,6 +258,7 @@ public struct ThreadsTabView: View {
             pullRequest: ThreadRowPullRequest.resolve(for: row.thread, links: viewModel.linkedPullRequests[row.thread.id] ?? [],
                                                       canOpen: destinations.canOpenRoute),
             onOpenPullRequest: destinations.openRoute,
+            showsMachineLabel: machines.count > 1,
             onOpen: { open(row.thread) },
             onAction: { action in
                 Task {
