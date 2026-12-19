@@ -1,5 +1,11 @@
 import Foundation
 
+public struct SettingsBotAvatarCandidate: Equatable, Sendable {
+    public let mediaID: String
+    public let previewURL: String
+    public init(mediaID: String, previewURL: String) { self.mediaID = mediaID; self.previewURL = previewURL }
+}
+
 // RN: SettingsGoatBotRouteScreen.tsx:285-322, 369-408.
 public struct SettingsBotProfile: Identifiable, Equatable, Sendable {
     public let id: String
@@ -23,11 +29,13 @@ public struct SettingsBotProfileSnapshot: Equatable, Sendable {
     public let canManage: Bool
     public let supportsMemoryIsolation: Bool
     public let supportsAvatarUpload: Bool
+    public let imageModels: [String]
     public let bots: [SettingsBotProfile]
     public init(environmentID: String, connected: Bool, writable: Bool, canManage: Bool = false,
-                supportsMemoryIsolation: Bool = false, supportsAvatarUpload: Bool = false, bots: [SettingsBotProfile]) {
+                supportsMemoryIsolation: Bool = false, supportsAvatarUpload: Bool = false,
+                imageModels: [String] = [], bots: [SettingsBotProfile]) {
         self.environmentID = environmentID; self.connected = connected; self.writable = writable
         self.canManage = canManage; self.supportsMemoryIsolation = supportsMemoryIsolation
-        self.supportsAvatarUpload = supportsAvatarUpload; self.bots = bots
+        self.supportsAvatarUpload = supportsAvatarUpload; self.imageModels = imageModels; self.bots = bots
     }
 }

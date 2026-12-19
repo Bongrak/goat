@@ -92,6 +92,8 @@ public protocol GoatCoreClientProtocol: Sendable {
     func setSettingsBotMemoryIsolation(environmentID: String, botID: String, excluded: Bool) async throws
     func uploadSettingsBotAvatar(environmentID: String, data: Data, mimeType: String) async throws -> String
     func updateSettingsBotProfile(environmentID: String, botID: String, name: String, avatarImageURL: String) async throws
+    func generateSettingsBotAvatar(environmentID: String, prompt: String, model: String?) async throws -> SettingsBotAvatarCandidate
+    func adoptSettingsBotAvatar(environmentID: String, mediaID: String) async throws -> String
 }
 
 public extension GoatCoreClientProtocol {

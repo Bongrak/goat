@@ -69,6 +69,7 @@ struct SettingsBotProfileSection: View {
                                     }
                                 }
                                 #endif
+                                SettingsBotAvatarGeneration(model: model, name: name, avatarPath: $avatarPath)
                                 if let error = model.error { Text(error) }
                             }
                                 .navigationTitle("Edit profile")

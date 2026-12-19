@@ -12,6 +12,8 @@ final class SettingsBotProfileModel {
     private let changeIsolation: @MainActor (String, String, Bool) async throws -> Void
     private let upload: @MainActor (String, Data, String) async throws -> String
     private let updateProfile: @MainActor (String, String, String, String) async throws -> Void
+    private let generate: @MainActor (String, String, String?) async throws -> SettingsBotAvatarCandidate
+    private let adopt: @MainActor (String, String) async throws -> String
     private var savedIsolation: [String: (value: Bool, readSerial: UInt)] = [:]
     private var readSerial: UInt = 0
     private(set) var snapshot: SettingsBotProfileSnapshot?
@@ -32,10 +34,15 @@ final class SettingsBotProfileModel {
              throw GoatCoreError.coreBindingNotAttached(operation: "uploadSettingsBotAvatar")
          }, updateProfile: @escaping @MainActor (String, String, String, String) async throws -> Void = { _, _, _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "updateSettingsBotProfile")
+         }, generateAvatar: @escaping @MainActor (String, String, String?) async throws -> SettingsBotAvatarCandidate = { _, _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "generateSettingsBotAvatar")
+         }, adoptAvatar: @escaping @MainActor (String, String) async throws -> String = { _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "adoptSettingsBotAvatar")
          }) {
         self.load = load; self.rename = rename; self.archive = setArchived
         self.reset = resetMemory; self.clearSession = resetSession; self.changeIsolation = setMemoryIsolation
         self.upload = uploadAvatar; self.updateProfile = updateProfile
+        self.generate = generateAvatar; self.adopt = adoptAvatar
     }
     func refresh() async {
         readSerial += 1
@@ -108,4 +115,19 @@ final class SettingsBotProfileModel {
         catch { self.error = "Couldn't upload image. Try again."; return nil }
     }
     func photoReadFailed() { error = "Could not read the selected photo." }
+    func generateAvatar(prompt: String, model: String?) async -> SettingsBotAvatarCandidate? {
+        guard let snapshot, snapshot.connected, snapshot.writable, !busy, !snapshot.imageModels.isEmpty,
+              model.map({ snapshot.imageModels.contains($0) }) ?? true else { return nil }
+        busy = true; error = nil
+        defer { busy = false }
+        do { return try await generate(snapshot.environmentID, prompt, model) }
+        catch { self.error = "Couldn't generate image. Try again."; return nil }
+    }
+    func adoptAvatar(mediaID: String) async -> String? {
+        guard let snapshot, snapshot.connected, snapshot.writable, !busy, !snapshot.imageModels.isEmpty else { return nil }
+        busy = true; error = nil
+        defer { busy = false }
+        do { return try await adopt(snapshot.environmentID, mediaID) }
+        catch { self.error = "Couldn't apply generated image. Try again."; return nil }
+    }
 }
