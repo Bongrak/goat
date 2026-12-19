@@ -403,6 +403,19 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await underlying.appendReviewCommentDraft(thread: thread, formattedComment: formattedComment)
     }
 
+    public func appendReviewCommentDraft(
+        thread: GoatThreadRef,
+        formattedComment: String,
+        attachments: [ThreadReviewCommentImageAttachment]
+    ) async throws {
+        try await ensureCutoverAllowed(operation: "saving review comment")
+        try await underlying.appendReviewCommentDraft(
+            thread: thread,
+            formattedComment: formattedComment,
+            attachments: attachments
+        )
+    }
+
     public func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
         try await ensureCutoverAllowed(operation: "loading git status")
         return try await underlying.loadThreadGitStatus(thread: thread)
@@ -436,6 +449,21 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
     public func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot {
         try await ensureCutoverAllowed(operation: "creating worktree")
         return try await underlying.createThreadGitWorktree(thread: thread, input: input)
+    }
+
+    public func linkThreadPullRequest(thread: GoatThreadRef, reference: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "linking pull request")
+        return try await underlying.linkThreadPullRequest(thread: thread, reference: reference)
+    }
+
+    public func unlinkThreadPullRequest(thread: GoatThreadRef, url: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "unlinking pull request")
+        return try await underlying.unlinkThreadPullRequest(thread: thread, url: url)
+    }
+
+    public func setThreadPullRequestWatch(thread: GoatThreadRef, url: String, watching: Bool) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "updating pull request watch")
+        return try await underlying.setThreadPullRequestWatch(thread: thread, url: url, watching: watching)
     }
 
     public func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
