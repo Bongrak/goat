@@ -53,12 +53,9 @@ public struct ThreadDetailView: View {
                 findBar
             }
         } pending: {
-            VStack(spacing: 0) {
-                // Queued messages end the thread (RN renderMessageEntry.tsx:550-585), then the pending cards.
-                ThreadQueuedMessagesView(viewModel: viewModel)
-                // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView).
-                ThreadPendingRequestsView(viewModel: viewModel)
-            }
+            // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView). Queued messages are in the
+            // feed (ThreadQueuedMessages), so many long ones never take this capped slot from the feed.
+            ThreadPendingRequestsView(viewModel: viewModel)
         } composer: {
             // Composer hooks (P8B1-03, P8B1-11). Media Studio comes from the composer's own navigator read (#6652);
             // Status, Fork and Clear stay nil until their screens and client calls exist, which hides their rows.
@@ -259,7 +256,9 @@ public struct ThreadDetailView: View {
                 message: message,
                 onRetry: { Task { await viewModel.load() } }
             )
-        case .loaded(let detail):
+        case .loaded(let loaded):
+            // Queued outbox messages end the thread inside the feed (RN renderMessageEntry.tsx:550-585).
+            let detail = viewModel.feedDetail ?? loaded
             // RN ThreadFeed.tsx:965-984: an empty, ready thread with no work running shows RN's placeholder.
             if let placeholder = ThreadFeedPlaceholderView.loadedContent(for: detail) {
                 ThreadFeedPlaceholderView(title: placeholder.title, detail: placeholder.detail)

@@ -142,11 +142,15 @@ public final class ThreadDetailViewModel {
         streamingTail.text
     }
 
+    /// The loaded thread as the feed shows it: queued outbox messages end it (RN renderMessageEntry.tsx:550-585).
+    public var feedDetail: ThreadDetailSnapshot? {
+        guard case .loaded(let detail) = loadState else { return nil }
+        return ThreadQueuedMessages.feedDetail(detail, outbox: outboxEntries)
+    }
+
+    /// The feed's messages, queued ones last.
     public var messages: [ThreadMessageItem] {
-        if case .loaded(let detail) = loadState {
-            return detail.messages
-        }
-        return []
+        feedDetail?.messages ?? []
     }
 
     public var availableModels: [ComposerModelOption] {

@@ -70,7 +70,29 @@ public struct QueuedMessageStatusView: View {
                 .goatTabularDigits()
                 .lineLimit(1)
 
-            if !acknowledged, let reasonText = QueuedMessagePresentation.waitReasonText(for: entry.waitReason) {
+            if !acknowledged {
+                QueuedMessageWaitReasonView(entry: entry, onRetry: onRetry)
+            }
+        }
+    }
+}
+
+/// The wait reason under a queued message and, for a failed upload, Retry (RN PendingMessageWaitReason.tsx:62-139).
+/// The feed's message footer already shows "Pending", so the queued bubble adds only this.
+public struct QueuedMessageWaitReasonView: View {
+    @Environment(\.goatPalette) private var palette
+    public let entry: OutboxMessageEntry
+    public let onRetry: (() -> Void)?
+
+    public init(entry: OutboxMessageEntry, onRetry: (() -> Void)? = nil) {
+        self.entry = entry
+        self.onRetry = onRetry
+    }
+
+    public var body: some View {
+        let metaColor = ThreadRNFeedStyle.footerSecondaryInk(for: palette).color
+        VStack(alignment: .trailing, spacing: 4) {
+            if let reasonText = QueuedMessagePresentation.waitReasonText(for: entry.waitReason) {
                 Text(reasonText)
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(metaColor)

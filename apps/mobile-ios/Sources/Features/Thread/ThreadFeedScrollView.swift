@@ -316,6 +316,9 @@ public struct ThreadFeedRowView: View {
                 },
                 onAnswerAsk: { decisionID, answer in
                     Task { await viewModel.answerInlineAsk(decisionID: decisionID, answer: answer) }
+                },
+                onRetryQueued: { outboxID in
+                    Task { await viewModel.retryOutboxEntry(id: outboxID) }
                 }
             )
             if model.showsAssistantMeta, let checkpoint = model.checkpoint {
