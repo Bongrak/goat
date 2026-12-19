@@ -73,12 +73,14 @@ final class ThreadsPagingTests: XCTestCase {
     }
 }
 
-/// Records host thread queries; a gated double holds the first request until released (no sleeps).
+/// Records host thread queries; a gated double holds the first request (or the next one after `gateNext()`)
+/// until released (no sleeps).
 @MainActor
 final class ThreadsHostDouble {
     private(set) var queries: [ThreadSearchQuery] = []
     private let respond: (ThreadSearchQuery) throws -> ThreadPageResult
     private var gated: Bool
+    private var armedAt = 0
     private var gate: CheckedContinuation<Void, Never>?
     private var requested: CheckedContinuation<Void, Never>?
 
@@ -101,8 +103,14 @@ final class ThreadsHostDouble {
     }
 
     func waitUntilRequested() async {
-        if !queries.isEmpty { return }
+        if queries.count > armedAt { return }
         await withCheckedContinuation { requested = $0 }
+    }
+
+    /// Holds the next request until `release()`.
+    func gateNext() {
+        gated = true
+        armedAt = queries.count
     }
 
     func release() {
