@@ -1,25 +1,41 @@
 import Foundation
 
-/// The row's spoken label and title weight, kept apart from the view so tests can read them.
+/// The row's spoken label, status and title weight (RN `ThreadListV2Row`), kept apart from the view so tests can
+/// read them.
 enum ThreadRowVoiceOver {
-    /// The status the row shows and speaks.
+    /// RN `resolveThreadListRowStatus`: the host status, or Waiting while the runtime is idle or blocked on another
+    /// thread, which the lifecycle reports for a row the host still calls ready.
     static func status(_ row: ThreadListRowModel) -> ThreadListStatus {
-        row.thread.status
+        row.thread.status == .ready && row.lifecycle.isWaiting ? .waiting : row.thread.status
     }
 
-    /// Whether the title is drawn bold as unread.
+    /// RN `isUnread` (`thread-list-v2-items.tsx:481-482`): an unseen completion on a ready row only.
     static func isUnread(_ row: ThreadListRowModel) -> Bool {
-        row.thread.unreadCount > 0
+        status(row) == .ready && row.thread.unreadCount > 0
     }
 
-    /// The row's VoiceOver label. `timeLabel` is the relative time, or the wake label of a snoozed row.
+    /// RN `showsWoke` (`thread-list-v2-items.tsx:486`).
+    static func showsWoke(_ row: ThreadListRowModel) -> Bool {
+        status(row) == .ready && row.lifecycle.isWoke
+    }
+
+    /// RN `threadListV2RowAccessibilityLabel` (`thread-list-v2-label.ts:6-21`) with the status word chosen at
+    /// `thread-list-v2-items.tsx:538-555`. `timeLabel` is the relative time, or the wake label of a snoozed row.
+    /// RN's provider name (only an unofficial ACP registry instance, `modelOptions.ts:23-34`), title regeneration and
+    /// worktree parts need fields `ThreadSummary` does not carry.
     static func label(_ row: ThreadListRowModel, timeLabel: String) -> String {
-        let thread = row.thread
-        var parts = [thread.title, thread.rowProjectLabel ?? "", thread.machineName]
-        if let status = ThreadRowStatusPresentation.presentation(for: status(row)) { parts.append(status.label) }
-        if row.pinned { parts.append("Pinned") }
-        if isUnread(row) { parts.append("Unread") }
-        parts.append(timeLabel)
-        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+        let word: String?
+        if showsWoke(row) {
+            word = "Woke"
+        } else if let presentation = ThreadRowStatusPresentation.presentation(for: status(row)) {
+            word = presentation.label
+        } else {
+            word = isUnread(row) ? "Unread" : nil
+        }
+        var label = row.thread.title
+        if let word { label += ", \(word)" }
+        if !timeLabel.isEmpty { label += ", \(timeLabel)" }
+        if row.lifecycle.hasQueuedSend { label += ", messages queued to send" }
+        return label
     }
 }
