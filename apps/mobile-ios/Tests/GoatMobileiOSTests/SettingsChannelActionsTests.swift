@@ -199,3 +199,12 @@ extension SettingsChannelActionsTests {
         #expect(connections.first?.status == "connected")
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func oauthRejectsConflictingHandoffParameters() {
+        let url = URL(string: "goat2://oauth/callback?state=fixture&handoff=one&code=two")!
+        #expect(throws: GoatCoreError.self) {
+            _ = try SettingsChannelOAuthCallback.parse(url, expectedScheme: "goat2", expectedState: "fixture")
+        }
+    }
+}
