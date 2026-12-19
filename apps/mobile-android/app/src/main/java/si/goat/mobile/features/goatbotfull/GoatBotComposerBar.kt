@@ -2,6 +2,7 @@ package si.goat.mobile.features.goatbotfull
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -51,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +67,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.util.UUID
+import si.goat.mobile.ui.features.thread.CameraCaptureUriStore
 import si.goat.mobile.ui.features.thread.ComposerModelChip
 import si.goat.mobile.ui.features.thread.ComposerModelPickerSheet
 import si.goat.mobile.ui.theme.GoatTheme
@@ -103,22 +106,18 @@ internal fun GoatBotComposerBar(
             viewModel.addAttachments(uris.map { resolveAttachmentFromUri(context, it, isImage = true) })
         }
     }
+    // Full-resolution capture into an owned pending MediaStore row (lane A3 CameraCaptureUriStore): the
+    // attachment carries the photo's content URI and real size for the uploader (review round 1 #3).
+    var pendingCaptureUri by rememberSaveable { mutableStateOf<String?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview(),
-    ) { bitmap ->
-        if (bitmap != null) {
-            val bytes = bitmap.allocationByteCount.toLong().coerceAtLeast(1024L)
-            viewModel.addAttachments(
-                listOf(
-                    GoatBotDraftAttachment(
-                        id = "camera-${UUID.randomUUID()}",
-                        name = "photo.jpg",
-                        mimeType = "image/jpeg",
-                        sizeBytes = bytes,
-                        isImage = true,
-                    ),
-                ),
-            )
+        contract = ActivityResultContracts.TakePicture(),
+    ) { saved ->
+        val uri = pendingCaptureUri?.let(Uri::parse) ?: return@rememberLauncherForActivityResult
+        pendingCaptureUri = null
+        if (saved && CameraCaptureUriStore.finalizePendingCaptureUri(context, uri)) {
+            viewModel.addAttachments(listOf(resolveAttachmentFromUri(context, uri, isImage = true)))
+        } else {
+            CameraCaptureUriStore.deletePendingCaptureUri(context, uri)
         }
     }
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -198,7 +197,10 @@ internal fun GoatBotComposerBar(
                         (!canSend && snapshot?.attachmentsSupported == true)
                     if (showPlusButton) {
                         GoatBotComposerPlusMenu(
-                            actions = state.composerMenuActions,
+                            // Take Photo needs a pending MediaStore row, which Android offers from API 29.
+                            actions = state.composerMenuActions.filter {
+                                it != GoatBotComposerMenuAction.TAKE_PHOTO || Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                            },
                             disabled = !canSend,
                             onAction = { action ->
                                 when (action) {
@@ -209,10 +211,18 @@ internal fun GoatBotComposerBar(
                                     }.onFailure {
                                         viewModel.reportAttachmentError("Could not open Photo Library.")
                                     }
-                                    GoatBotComposerMenuAction.TAKE_PHOTO -> runCatching {
-                                        cameraLauncher.launch(null)
-                                    }.onFailure {
-                                        viewModel.reportAttachmentError("Camera is unavailable on this device.")
+                                    GoatBotComposerMenuAction.TAKE_PHOTO -> {
+                                        val uri = CameraCaptureUriStore.createPendingCaptureUri(context)
+                                        if (uri == null) {
+                                            viewModel.reportAttachmentError("Camera is unavailable on this device.")
+                                        } else {
+                                            pendingCaptureUri = uri.toString()
+                                            runCatching { cameraLauncher.launch(uri) }.onFailure {
+                                                pendingCaptureUri = null
+                                                CameraCaptureUriStore.deletePendingCaptureUri(context, uri)
+                                                viewModel.reportAttachmentError("Camera is unavailable on this device.")
+                                            }
+                                        }
                                     }
                                     GoatBotComposerMenuAction.CHOOSE_FILES -> runCatching {
                                         filePickerLauncher.launch(arrayOf("*/*"))
