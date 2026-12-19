@@ -475,5 +475,11 @@ sealed interface SettingsConfirmation {
                 append("\n\nLaptops sleep when closed. Hub works best on an always-on machine like a Mac Studio, Mac mini, or Linux server.")
             }
         }
+    /** RN goat2SessionActions.ts:72-95 (confirmResetMobileBotMemory). */
+    data class ResetBotMemory(val botId: String, val name: String) : SettingsConfirmation {
+        override val title: String = "Reset $name's memory?"
+        override val confirmLabel: String = "Reset bot memory"
+        override val message: String =
+            "Wipes $name's MEMORY.md, bot-scoped episodic and semantic memory records, search index entries, and live injected memory.\n\nKeeps bot configuration, instructions, routines, shared global memory, other bots' memory, and your chat transcript."
     }
 }

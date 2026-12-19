@@ -198,7 +198,14 @@ data class SettingsBackupModel(
     val allowed: Boolean = false,
 )
 
-data class SettingsBotMember(val id: String, val name: String, val archived: Boolean = false)
+data class SettingsBotMember(
+    val id: String,
+    val name: String,
+    val archived: Boolean = false,
+    val purpose: String = "",
+    val excludeSharedMemory: Boolean = false,
+    val canManage: Boolean = true,
+)
 
 data class SettingsGoatBotPrefs(
     val homeComputer: String? = null,
@@ -210,6 +217,18 @@ data class SettingsGoatBotPrefs(
     val backupModels: List<SettingsBackupModel> = emptyList(),
     val backupLimit: Int = 3,
     val members: List<SettingsBotMember> = emptyList(),
+    val mainBotId: String = "bot-main",
+    val mainBotName: String = "GOAT Bot",
+    val mainBotPurpose: String = "",
+    val homeEnvironmentId: String? = null,
+    val modelProvider: String = "",
+    val modelChoices: List<SettingsModelChoice> = emptyList(),
+    val sessionRouting: Boolean = true,
+    val backupModelsSupported: Boolean = true,
+    val canEditProfile: Boolean = true,
+    val canManageMembers: Boolean = true,
+    val canEditModel: Boolean = true,
+    val writableEnvironmentIds: Set<String>? = null,
 )
 
 enum class SettingsChannelPlatform { SLACK, DISCORD, TELEGRAM }
@@ -218,6 +237,11 @@ data class SettingsChannel(
     val platform: SettingsChannelPlatform,
     val connected: Boolean,
     val workspaceLabel: String = "",
+    val connectionId: String = platform.name.lowercase(),
+    val status: SettingsChannelStatus = if (connected) SettingsChannelStatus.CONNECTED else SettingsChannelStatus.DISABLED,
+    val modeLabel: String = "1-Click OAuth",
+    val accessLabel: String = "Linked accounts only",
+    val lastError: String? = null,
 )
 
 enum class SettingsConnectorStatus(val label: String) {
@@ -236,9 +260,35 @@ data class SettingsConnector(
     val name: String,
     val status: SettingsConnectorStatus,
     val access: SettingsConnectorAccess,
+    val enabled: Boolean = status != SettingsConnectorStatus.DISABLED,
+    val healthDetail: String? = null,
+    val oauthSupported: Boolean = false,
 )
 
-data class SettingsConnectorApproval(val id: String, val name: String)
+data class SettingsConnectorApproval(
+    val id: String,
+    val name: String,
+    val kind: SettingsConnectorApprovalKind = SettingsConnectorApprovalKind.INSTALL,
+    val approvalHash: String = "",
+    val connectorId: String = "",
+    val originBotName: String? = null,
+    val originRole: String? = null,
+    val originThreadId: String? = null,
+    val fromLabel: String = "",
+    val to: List<String> = emptyList(),
+    val cc: List<String> = emptyList(),
+    val bcc: List<String> = emptyList(),
+    val attachmentNames: List<String> = emptyList(),
+    val subject: String = "",
+    val bodyPreview: String = "",
+    val serverUrl: String? = null,
+    val command: String? = null,
+    val allowedDomains: List<String> = emptyList(),
+    val scopes: List<String> = emptyList(),
+    val readToolCount: Int = 0,
+    val writeToolCount: Int = 0,
+    val externalSendToolCount: Int = 0,
+)
 
 data class SettingsScheduledTask(val id: String, val title: String, val scheduleLabel: String, val enabled: Boolean)
 

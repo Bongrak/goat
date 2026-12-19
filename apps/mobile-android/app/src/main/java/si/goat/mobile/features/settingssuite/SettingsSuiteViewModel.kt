@@ -50,6 +50,7 @@ data class SettingsSuiteUiState(
     val voiceBusy: Boolean = false,
     val memoryUndo: MemoryPendingUndo? = null,
     val interruptedMemoryUndo: MemoryInterruptedUndoNotice? = null,
+    val channelPlatformFilter: SettingsChannelPlatform? = null,
 ) {
     val isMutating: Boolean get() = activeMutations > 0
 
@@ -103,6 +104,7 @@ data class SettingsSuiteUiState(
         voiceBusy = voiceBusy,
         memoryUndo = memoryUndo,
         interruptedMemoryUndo = interruptedMemoryUndo,
+        channelPlatformFilter = channelPlatformFilter,
     )
 }
 
@@ -167,6 +169,9 @@ class SettingsSuiteViewModel(
     fun setLicenseQuery(query: String) = state.update { it.copy(licenseQuery = query) }
 
     fun setArchivedNewestFirst(newestFirst: Boolean) = state.update { it.copy(archivedNewestFirst = newestFirst) }
+
+    fun setChannelPlatformFilter(platform: SettingsChannelPlatform?) =
+        state.update { it.copy(channelPlatformFilter = platform) }
 
     fun dismissBanners() = state.update { it.copy(actionErrorMessage = null, statusBannerMessage = null) }
 

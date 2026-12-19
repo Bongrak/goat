@@ -87,6 +87,8 @@ fun SettingsSubScreen(
             val seen = remember { state.deletionCompletions }
             LaunchedEffect(state.deletionCompletions) { if (state.deletionCompletions > seen) actions.back() }
             SettingsAccountDeleteForm(viewModel, state)
+        } else if (isCustomAutomationOrProjectRoute(route)) {
+            SettingsAutomationOrProjectBody(route, viewModel, state, actions)
         } else {
             page?.let { SettingsPageContent(it, viewModel, actions) }
         }

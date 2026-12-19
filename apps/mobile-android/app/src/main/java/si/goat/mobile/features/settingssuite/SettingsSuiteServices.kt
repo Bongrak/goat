@@ -227,6 +227,7 @@ class PreviewSettingsSuiteService(
             is SettingsMutation.Step -> applyStep(current, mutation.id, mutation.value)
             is SettingsMutation.RunConfirmed -> applyConfirmed(current, mutation.confirmation)
             is SettingsMutation.SubmitText -> unknown(mutation.id)
+            else -> unknown(mutation.toString())
         }
         if (result is M4CResult.Success) current = result.value
         return result
@@ -660,6 +661,7 @@ private fun applyConfirmed(snapshot: SettingsSuiteSnapshot, confirmation: Settin
                 hubFailover = SettingsHubFailoverState(),
             )
         }
+        is SettingsConfirmation.ResetBotMemory -> snapshot
     }
     return M4CResult.Success(next)
 }
@@ -830,4 +832,5 @@ internal val PREVIEW_AREA_MUTATIONS: List<(SettingsSuiteSnapshot, SettingsMutati
     ::handleAccountAreaMutation,
     ::applyAppearancePreviewMutation,
     ::applyNotificationsPreviewMutation,
+    ::applyAutomationAndProjectPreviewMutation,
 )

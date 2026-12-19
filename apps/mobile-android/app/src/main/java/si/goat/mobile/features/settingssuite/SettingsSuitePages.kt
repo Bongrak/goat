@@ -97,6 +97,7 @@ data class SettingsPageUi(
     val memoryEnvironmentId: String? = null,
     val memoryUndo: MemoryPendingUndo? = null,
     val interruptedMemoryUndo: MemoryInterruptedUndoNotice? = null,
+    val channelPlatformFilter: SettingsChannelPlatform? = null,
 )
 
 sealed interface SettingsMutation {
@@ -106,6 +107,11 @@ sealed interface SettingsMutation {
     data class Step(val id: String, val value: Int) : SettingsMutation
     data class RunConfirmed(val confirmation: SettingsConfirmation) : SettingsMutation
     data class SubmitText(val id: String, val text: String) : SettingsMutation
+    data class UpdateBotProfile(val name: String, val purpose: String) : SettingsMutation
+    data class SelectBotModel(val model: String, val provider: String) : SettingsMutation
+    data class AddBackupModel(val id: String, val model: String, val provider: String) : SettingsMutation
+    data class RemoveBackupModel(val id: String) : SettingsMutation
+    data class SetConnectorAccess(val connectorId: String, val access: SettingsConnectorAccess) : SettingsMutation
 }
 
 object SettingsControlIds {
@@ -166,6 +172,21 @@ object SettingsControlIds {
     const val STORAGE_CLEAR_ALL = "storage.clearAll"
     const val DECISIONS_SHOW_ANSWERED = "decisions.showAnswered"
     const val DECISIONS_REFRESH = "decisions.refresh"
+    const val GOAT_BOT_SESSION_ROUTING = "goatBot.sessionRouting"
+    const val GOAT_BOT_MODEL_PICKER = "goatBot.modelPicker"
+    const val GOAT_BOT_HOME_PREFIX = "goatBot.home."
+    const val GOAT_BOT_BACKUP_ADD_PREFIX = "goatBot.backup.add."
+    const val GOAT_BOT_BACKUP_REMOVE_PREFIX = "goatBot.backup.remove."
+    const val GOAT_BOT_RESET_SESSION_PREFIX = "goatBot.resetSession."
+    const val GOAT_BOT_RESTORE_BOT_PREFIX = "goatBot.restoreBot."
+    const val GOAT_BOT_MEMORY_ISOLATE_PREFIX = "goatBot.memoryIsolate."
+    const val CHANNEL_REFRESH = "channel.refresh"
+    const val CHANNEL_CONNECT_PREFIX = "channel.connect."
+    const val CHANNEL_DISCONNECT_PREFIX = "channel.disconnect."
+    const val CONNECTOR_REFRESH = "connector.refresh"
+    const val CONNECTOR_ACCESS_PREFIX = "connector.access."
+    const val CONNECTOR_TOGGLE_PREFIX = "connector.toggle."
+    const val CONNECTOR_RECONSENT_PREFIX = "connector.reconsent."
 }
 
 object SettingsPages {
@@ -180,7 +201,7 @@ object SettingsPages {
         SettingsRoute.NAVIGATION_TABS -> navigation(snapshot)
         SettingsRoute.MICROPHONE -> microphone(snapshot, ui)
         SettingsRoute.GOAT_BOT -> goatBot(snapshot)
-        SettingsRoute.CHANNELS -> channels(snapshot)
+        SettingsRoute.CHANNELS -> channels(snapshot, ui)
         SettingsRoute.CONNECTORS -> connectors(snapshot)
         SettingsRoute.DECISION_INBOX -> decisions(snapshot, ui)
         SettingsRoute.SCHEDULED_TASKS -> scheduled(snapshot)
