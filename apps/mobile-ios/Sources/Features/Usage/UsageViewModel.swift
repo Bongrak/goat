@@ -148,8 +148,16 @@ public final class UsageViewModel {
         return makeTokensPhase(snapshot: snapshot, selected: selectedEnvironments, isLoading: isLoading, loadError: loadError)
     }
 
+    public var visibleLimitPeers: [UsagePeer] {
+        if let selectedPeer { return [selectedPeer] }
+        return selectedEnvironmentIDs == nil ? snapshot.peers : []
+    }
+
     public var limitsMessage: String? {
-        if let selectedPeer { return selectedPeer.online ? "This machine's limits are unavailable." : "Offline" }
+        if let selectedPeer {
+            if !(snapshot.peerLimits[selectedPeer.id] ?? []).isEmpty { return nil }
+            return selectedPeer.online ? "No reading" : "Offline"
+        }
         return makeLimitsMessage(selected: selectedEnvironments)
     }
 

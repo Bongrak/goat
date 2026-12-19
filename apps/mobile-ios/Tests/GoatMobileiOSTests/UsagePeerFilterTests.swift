@@ -23,7 +23,7 @@ struct UsagePeerFilterTests {
         #expect(model.selectedPeer == peer)
         #expect(model.selectedEnvironmentIDs == nil)
         #expect(!model.environmentIsOn("a"))
-        #expect(model.limitsMessage == "This machine's limits are unavailable.")
+        #expect(model.limitsMessage == "No reading")
         model.toggleEnvironment("b")
         #expect(model.selectedPeer == nil)
         #expect(model.selectedEnvironmentIDs == ["b"])

@@ -394,6 +394,8 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var fleetHourly: [UsageBucket]
     /// Scoped machine ledgers, keyed by machine ID (RN ledger/UsageLedgerScope.tsx:180-210).
     public var peerLedgers: [String: UsageEnvironmentRecord]
+    /// Fleet readings have no local account actions (RN UsagePeerLimits.tsx:13-15).
+    public var peerLimits: [String: [UsageLimitAccount]]
 
     public init(
         environments: [UsageEnvironmentRecord] = [],
@@ -409,7 +411,8 @@ public struct UsageSnapshot: Sendable, Equatable {
         fleetProviders: [UsageProviderAmount] = [],
         fleetDaily: [UsageBucket] = [],
         fleetHourly: [UsageBucket] = [],
-        peerLedgers: [String: UsageEnvironmentRecord] = [:]
+        peerLedgers: [String: UsageEnvironmentRecord] = [:],
+        peerLimits: [String: [UsageLimitAccount]] = [:]
     ) {
         self.environments = environments
         self.peers = peers
@@ -425,6 +428,7 @@ public struct UsageSnapshot: Sendable, Equatable {
         self.fleetDaily = fleetDaily
         self.fleetHourly = fleetHourly
         self.peerLedgers = peerLedgers
+        self.peerLimits = peerLimits
     }
 
     public static let noEnvironments = UsageSnapshot()

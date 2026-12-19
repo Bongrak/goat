@@ -10,7 +10,7 @@ struct UsageLimitsPane: View {
     var body: some View {
         let accounts = viewModel.selectedEnvironments.flatMap(\.limits)
         Group {
-            if let message = viewModel.limitsMessage, accounts.isEmpty {
+            if let message = viewModel.limitsMessage, accounts.isEmpty, viewModel.visibleLimitPeers.isEmpty {
                 ScrollView {
                     VStack(spacing: 24) {
                         UsageTabPicker(viewModel: viewModel)
@@ -41,6 +41,23 @@ struct UsageLimitsPane: View {
                             }
                             if let credits = account.resetCredits {
                                 resetCredits(account, credits)
+                            }
+                        }
+                    }
+                    // RN UsagePeerLimits.tsx:13-74: peer readings are read-only and remain under their machine.
+                    ForEach(viewModel.visibleLimitPeers) { peer in
+                        Section(peer.name.isEmpty ? peer.id : peer.name) {
+                            let readings = viewModel.snapshot.peerLimits[peer.id] ?? []
+                            if !peer.online || readings.isEmpty {
+                                Text(peer.online ? "No reading" : "Offline")
+                                    .foregroundStyle(palette.foregroundMuted.color)
+                            }
+                            ForEach(readings) { account in
+                                if !peer.online && !account.windows.isEmpty {
+                                    Text("Last known limits")
+                                        .foregroundStyle(palette.foregroundMuted.color)
+                                }
+                                limitRow(account)
                             }
                         }
                     }
