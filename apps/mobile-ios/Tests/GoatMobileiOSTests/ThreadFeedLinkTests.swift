@@ -67,6 +67,6 @@ final class ThreadFeedLinkTests: XCTestCase {
         registry.register(.threadFile) { _ in Text("File") }
         let open = try XCTUnwrap(ThreadFeedNavigation.openFile(navigator: navigator, thread: thread))
         open("src/a.swift", 9)
-        XCTAssertEqual(navigator.path.last, .threadFile(thread, path: "src/a.swift"))
+        XCTAssertEqual(navigator.path.last, .threadFile(GoatFilesContext(thread), path: "src/a.swift", line: 9))
     }
 }

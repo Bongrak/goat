@@ -146,7 +146,7 @@ enum ThreadFeedNavigation {
     @MainActor
     static func openFile(navigator: GoatNavigator?, thread: GoatThreadRef) -> (@MainActor @Sendable (String, Int?) -> Void)? {
         guard let navigator, navigator.canOpen(.threadFile) else { return nil }
-        return { path, _ in _ = navigator.navigate(.threadFile(thread, path: path)) }
+        return { path, line in _ = navigator.navigate(.threadFile(GoatFilesContext(thread), path: path, line: line)) }
     }
     /// A child agent's row opens its thread (RN `thread-work-log.tsx:1297-1309`, `thread-subagent-group.tsx:94-235`).
     @MainActor
