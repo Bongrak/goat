@@ -257,10 +257,13 @@ public struct ThreadsTabView: View {
 
     private func listEmpty() -> ThreadsListEmptyState? {
         let machineLabel = viewModel.selectedMachineID.map { id in machines.first { $0.id == id }?.name ?? "this environment" }
+        // The host search page is RN's paging; native has no separate message search, so "Search failed" (RN
+        // `threadSearch.failed`) has no source until the host reports message matches apart from titles.
         return ThreadsListEmptyState.derive(
             query: viewModel.isSearchPresented ? viewModel.searchQuery : "",
+            pagingFailed: viewModel.searchFailed,
             searchPending: viewModel.isSearchPending,
-            searchFailed: viewModel.searchFailed,
+            searchFailed: false,
             projectTitle: viewModel.selectedProjectName,
             machineLabel: machineLabel
         )
