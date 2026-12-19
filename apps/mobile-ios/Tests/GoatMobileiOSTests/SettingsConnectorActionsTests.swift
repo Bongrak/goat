@@ -115,3 +115,26 @@ extension SettingsConnectorActionsTests {
         }
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func grantsScopesAndConsentCarryTheirIdentifiers() async {
+        var sent: [SettingsConnectorAction] = []
+        let model = SettingsBotConnectorsModel(load: { .noComputer }, canOpen: { _ in false }, onOpen: { _ in }, perform: { action in sent.append(action); return nil })
+        let expected: [SettingsConnectorAction] = [
+            .reconsent(id: "mail", expectedSurfaceHash: "surface"),
+            .setBotAccess(botID: "bot", connectorID: "mail", access: .readOnly),
+            .revokeGrant(id: "grant"),
+            .revokeOAuth(server: "mail"),
+        ]
+        for action in expected { await model.perform(action) }
+        #expect(sent == expected)
+    }
+    @Test func validOAuthURLIsOpenedInSystemBrowser() async {
+        var opened: [URL] = []
+        let expected = URL(string: "https://example.invalid/authorize")!
+        let model = SettingsBotConnectorsModel(load: { .noComputer }, canOpen: { _ in false }, onOpen: { _ in }, perform: { _ in expected }, openURL: { opened.append($0) })
+        await model.perform(.startOAuth(server: "mail", mobileScheme: "goat2"))
+        #expect(opened == [expected])
+        #expect(model.error == nil)
+    }
+}
