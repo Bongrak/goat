@@ -97,3 +97,21 @@ navigator every other lane mounts its screens through. Truth is the React Native
   runtime), Inbox, codesign approval expanded: Phone Use listed the four dock buttons in both states.
   On iPhone 17e it reported 56 elements both collapsed and expanded, which points at the bridge's
   element limit seen earlier on Inbox.
+
+## App link schemes (trunk d2becc1c1a, branch `goat2_nt_ios_s1_link_schemes`)
+
+- Each native build registers one scheme from `GOAT_URL_SCHEME` (`Configs/*.xcconfig` into
+  `CFBundleURLTypes`): Preview `goat2-native`, Dev `goat2-native-dev`, production cutover `goat2`. The
+  Preview and Dev schemes differ from RN's `goat2-dev` and `goat2-preview` (`mobileAppIdentity.ts:20-41`)
+  so both apps can be installed on one device.
+- `GoatDeepLink.schemes` was RN's three, so no link reached the Preview or Dev build. `GoatNavigator.open(url:)`
+  now takes `GoatDeepLink.appSchemes`, read from the bundle's own URL types.
+- RN accepts all three of its schemes in every build (`App.tsx:264`) because its widgets always use `goat2`
+  and iOS hands a widget URL to its own app (`mobileAppIdentity.ts:50-54`). The native app has no widget,
+  so it takes only what it registers; a native widget would need `goat2` added here.
+- `GoatDeepLink.acceptsScheme(_:)` is the one check against the build's schemes. The Settings OAuth checks
+  still list RN's schemes (`SettingsBotSettingsModels.swift:86,324`, `SettingsConnectorOAuthReturn.swift:6`),
+  so OAuth stays off in the Preview and Dev builds until the Settings lane calls it.
+- Device: `xcrun simctl openurl` with a `goat2-native-dev` thread link and pair link makes iOS ask "Open in
+  GOAT 2 Native Dev?". Phone Use refuses that SpringBoard alert (`target_covered`), and Return or Escape do
+  not answer it, so the links were not followed into the app on the device. Filed in `docs/backlog/P2.md`.
