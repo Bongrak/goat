@@ -193,6 +193,14 @@ final class FileScreenViewModel {
                     state = .image(data)
                 }
             } else {
+                // RN resolves a browser file's asset URL in either mode (`ThreadFilesRouteScreen.tsx:636-649`), so Open in
+                // Safari and Open PDF stay in Source, even when the text itself cannot be read (a PDF). The text does not
+                // depend on it; without a URL RN simply omits those two actions (`:826-849`).
+                if presentation.isBrowser,
+                   let url = try? await client.fileAssetURL(scope: scope, path: path) {
+                    guard current() else { return }
+                    assetURL = FileAssetState.revised(url, revision: previewRevision)
+                }
                 let content = try await client.loadFileContent(scope: scope, path: path)
                 guard current() else { return }
                 state = .content(content)

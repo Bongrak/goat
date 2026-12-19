@@ -281,5 +281,23 @@ final class FilesPresentationTests: XCTestCase {
         guard case .failed = image.state else { return XCTFail("the reload fails") }
         XCTAssertEqual(image.mediaActions?.canReadMedia, false)
     }
+
+    /// O1-6651-04: RN resolves the asset URL whatever the mode (`ThreadFilesRouteScreen.tsx:636-649,683-686`), so
+    /// Open in Safari and Open PDF stay in the menu after switching to Source (`:826-849`).
+    @MainActor
+    func testSourceModeKeepsOpenInSafariAndOpenPDF() async throws {
+        let html = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "fixtures/example.html", line: nil)
+        await html.load()
+        XCTAssertTrue(html.actions.contains(.openSafari))
+        html.mode = .source
+        await html.load()
+        guard case .content = html.state else { return XCTFail("Source shows the file's text") }
+        XCTAssertTrue(html.actions.contains(.openSafari), "Open in Safari stays in Source")
+
+        let pdf = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "fixtures/example.pdf", line: nil)
+        pdf.mode = .source
+        await pdf.load()
+        XCTAssertTrue(pdf.actions.contains(.openPDF), "Open PDF stays in Source")
+    }
 }
 
