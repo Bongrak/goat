@@ -7,7 +7,6 @@ import Observation
 @MainActor
 public final class SettingsMachinesViewModel {
     public private(set) var catalogReady = false
-    public private(set) var removePrompt: SettingsMachineRemovePrompt?
     public private(set) var routingSaveAlert: SettingsNotice?
     public private(set) var actionError: String?
 
@@ -150,24 +149,6 @@ public final class SettingsMachinesViewModel {
     }
 
     public func openFleet() { onOpenFleet() }
-
-    public func requestRemove(_ id: String) {
-        guard let record = records.first(where: { $0.id == id }) else { return }
-        removePrompt = SettingsMachineRemoval.prompt(for: record)
-    }
-
-    public func cancelRemove() { removePrompt = nil }
-
-    public func confirmRemove() async {
-        guard let id = removePrompt?.machineID else { return }
-        removePrompt = nil
-        do {
-            try await client.removeMachine(id: id)
-            records.removeAll { $0.id == id }
-        } catch {
-            actionError = SettingsHostErrorText.message(error)
-        }
-    }
 
     public func reconnect(_ id: String) async {
         do {

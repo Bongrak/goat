@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Machines (SettingsEnvironmentsRouteScreen.tsx:60-411). System inset-grouped list.
-/// The RN row stays collapsed (expanded is false at :390), so Remove is a trailing swipe with the same confirm.
+/// The RN row stays collapsed (expanded is false at :390): Remove lives in the machine's detail page
+/// (SettingsEnvironmentDetailRouteScreen.tsx:290-296), never on this list.
 /// The diagnostics banner is omitted: MachineSummary has no connectionError string (:179-188). Try again stays for an auth-expired machine.
 public struct SettingsMachinesPage: View {
     @Environment(\.goatPalette) private var palette
@@ -76,10 +77,6 @@ public struct SettingsMachinesPage: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(row.accessibilityLabel)
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button("Remove", role: .destructive) { model.requestRemove(row.id) }
-                                .accessibilityLabel("Remove environment")
-                        }
                         .listRowBackground(palette.groupedCard.color)
                     }
                 }
@@ -120,22 +117,12 @@ public struct SettingsMachinesPage: View {
                 .accessibilityLabel(model.pairingLabel)
             }
         }
-        .alert(model.removePrompt?.title ?? "", isPresented: promptPresented) {
-            Button(model.removePrompt?.cancelTitle ?? "Cancel", role: .cancel) { model.cancelRemove() }
-            Button(model.removePrompt?.confirmTitle ?? "Remove", role: .destructive) { Task { await model.confirmRemove() } }
-        } message: {
-            Text(model.removePrompt?.message ?? "")
-        }
         .alert(model.routingSaveAlert?.title ?? "", isPresented: routingAlertPresented) {
             Button("OK", role: .cancel) { model.dismissRoutingAlert() }
         } message: {
             Text(model.routingSaveAlert?.message ?? "")
         }
         .task { await model.load() }
-    }
-
-    private var promptPresented: Binding<Bool> {
-        Binding(get: { model.removePrompt != nil }, set: { if !$0 { model.cancelRemove() } })
     }
 
     private var routingAlertPresented: Binding<Bool> {
