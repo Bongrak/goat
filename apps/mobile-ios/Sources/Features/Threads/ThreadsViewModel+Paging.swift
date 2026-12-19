@@ -12,7 +12,10 @@ extension ThreadsViewModel {
 
     /// Changes whenever the list must ask the host again.
     public var pageRequestKey: String {
-        "\(pagerScope.machineID ?? "*")|\(pagerScope.query)|\(pageLimit)|\(pager.extra)|\(reloadToken)|\(hostRevision)"
+        // RN's request key carries the whole scope, project refs included (`useRustShellQueries.ts:350-363`).
+        let scope = pagerScope
+        return "\(scope.machineID ?? "*")|\(scope.projectKey ?? "*")|\(scope.query)|\(pageLimit)|\(pager.extra)|"
+            + "\(reloadToken)|\(hostRevision)"
     }
 
     /// The workspace's threads changed: ask the host again, keeping the page on screen (RN `storeRevision` in the
