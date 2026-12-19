@@ -296,7 +296,9 @@ public final class NewTaskDraftViewModel {
     }
 
     public var isInteractionLocked: Bool {
-        isSubmitting || isVoiceRecording || isCheckingOut
+        _ = storeRevision
+        // The drafts file could not be read: nothing can be typed until Retry reads it (an edit would not be kept).
+        return isSubmitting || isVoiceRecording || isCheckingOut || flow.store.hydrationFailed
     }
 
     public var environmentModels: NewTaskEnvironmentModels? {

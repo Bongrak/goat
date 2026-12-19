@@ -189,8 +189,10 @@ public final class NewTaskDraftStore: @unchecked Sendable {
         if should { scheduler(ComposerDraftStore.debounceSeconds) { [weak self] in self?.flush() } }
     }
     public func update(_ draftId: String, _ mutate: (inout NewTaskDraftRecord) -> Void) {
-        lock.withLock {
-            guard quarantine[draftId] == nil else { return }
+        // Nothing is written, not even in memory, before the file has been read: a draft made while it was unreadable
+        // would shadow the saved one and be saved over it (RN state/use-composer-drafts.ts:1047-1059, 1080-1095).
+        let changed: Bool = lock.withLock {
+            guard !failedHydration, quarantine[draftId] == nil else { return false }
             var value = drafts[draftId] ?? NewTaskDraftRecord(draftId: draftId, text: "", attachments: [], environmentId: nil, projectId: nil, workspace: .init(), configuration: nil, revision: 0, pendingSubmission: nil, updatedAt: now())
             let previous = value
             deletedFolders.remove(draftId)
@@ -202,7 +204,9 @@ public final class NewTaskDraftStore: @unchecked Sendable {
                 value.revision = previous.revision + 1; value.updatedAt = now()
             } else { value.revision = previous.revision }
             drafts[draftId] = value
+            return true
         }
+        guard changed else { notify(); return }
         schedule(); notify()
     }
     public func retarget(_ draftId: String, environmentId: String, projectId: String) {
@@ -235,15 +239,23 @@ public final class NewTaskDraftStore: @unchecked Sendable {
         return saved
     }
     public func remove(_ draftId: String) {
-        lock.withLock {
+        let removed: Bool = lock.withLock {
+            guard !failedHydration else { return false }
             if drafts.removeValue(forKey: draftId) != nil { deletedFolders.insert(draftId) }
+            return true
         }
-        schedule()
+        if removed { schedule() }
     }
     public var stickyConfiguration: NewTaskStoredConfiguration? { lock.withLock { sticky } }
-    public func setStickyConfiguration(_ c: NewTaskStoredConfiguration?) { lock.withLock { sticky = c }; schedule() }
+    public func setStickyConfiguration(_ c: NewTaskStoredConfiguration?) {
+        guard lock.withLock({ () -> Bool in guard !failedHydration else { return false }; sticky = c; return true }) else { return }
+        schedule()
+    }
     public var lastThreadProject: NewTaskProjectRef? { lock.withLock { project } }
-    public func setLastThreadProject(_ p: NewTaskProjectRef?) { lock.withLock { project = p }; schedule() }
+    public func setLastThreadProject(_ p: NewTaskProjectRef?) {
+        guard lock.withLock({ () -> Bool in guard !failedHydration else { return false }; project = p; return true }) else { return }
+        schedule()
+    }
     private func writeLocked() throws {
         scheduled = false
         do {
