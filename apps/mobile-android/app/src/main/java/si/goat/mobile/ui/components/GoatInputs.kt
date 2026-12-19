@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,7 +71,8 @@ private const val DisabledAlpha = 0.5f
  * pairing code and terminal command fields; [secure] masks input like iOS `SecureField`.
  *
  * Android deviations: the border turns to the focus ink while focused (and danger ink with
- * [errorMessage], also exposed as a TalkBack error), and the well keeps a 48dp minimum height.
+ * [errorMessage], shown under the well and exposed as a TalkBack error), the well keeps a 48dp
+ * minimum height, and [secure] also asks for a password keyboard without autocorrect.
  */
 @Composable
 fun GoatTextField(
@@ -100,6 +102,7 @@ fun GoatTextField(
         else -> colors.border
     }
 
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -110,10 +113,10 @@ fun GoatTextField(
         textStyle = baseStyle.copy(color = if (enabled) colors.foreground else colors.iconMuted),
         cursorBrush = SolidColor(colors.focus),
         visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = keyboardOptions,
+        keyboardOptions = goatTextFieldKeyboardOptions(keyboardOptions, secure),
         keyboardActions = keyboardActions,
         interactionSource = interactionSource,
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = GoatLayout.MinTouchTarget)
             .semantics {
@@ -144,7 +147,21 @@ fun GoatTextField(
             }
         },
     )
+    if (errorMessage != null) {
+        // Visible as well as announced, so the error never rests on the red border alone.
+        Text(
+            text = errorMessage,
+            style = GoatType.Caption,
+            color = colors.danger,
+            modifier = Modifier.padding(horizontal = 4.dp).clearAndSetSemantics { },
+        )
+    }
+    }
 }
+
+/** Keyboard for [GoatTextField]: a secure field gets a password keyboard with autocorrect off. */
+internal fun goatTextFieldKeyboardOptions(base: KeyboardOptions, secure: Boolean): KeyboardOptions =
+    if (secure) base.copy(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) else base
 
 /**
  * Monochrome switch: a 48x28 capsule track (`primary` when on, the recessed `screen` well with a
@@ -152,8 +169,8 @@ fun GoatTextField(
  *
  * Mirrors iOS `GitMonochromeToggleStyle` (`GitWriteComponents.swift:5-44`); the GOAT Bot
  * routine switch (`GoatBotRoutineRowView.swift:148-183`) and the settings toggles take the same
- * monochrome look. With [onCheckedChange] null the switch only draws state, for use inside a
- * [GoatSwitchRow] that owns the toggle.
+ * monochrome look. [contentDescription] names the switch for TalkBack; inside a labelled row use
+ * [GoatSwitchRow], which owns the toggle and the label.
  *
  * Android deviations: the off track is the `screen` well instead of iOS `groupedCard`, so it stays
  * visible on grouped sections (the iOS fill vanished there in Dark); TalkBack `Role.Switch` with
@@ -162,15 +179,15 @@ fun GoatTextField(
 @Composable
 fun GoatSwitch(
     checked: Boolean,
-    onCheckedChange: ((Boolean) -> Unit)?,
+    onCheckedChange: (Boolean) -> Unit,
+    contentDescription: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    contentDescription: String? = null,
 ) {
-    val toggle = if (onCheckedChange != null) {
-        Modifier
+    Box(
+        modifier = modifier
             .sizeIn(minWidth = GoatLayout.MinTouchTarget, minHeight = GoatLayout.MinTouchTarget)
-            .then(if (contentDescription != null) Modifier.semantics { this.contentDescription = contentDescription } else Modifier)
+            .semantics { this.contentDescription = contentDescription }
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -178,11 +195,9 @@ fun GoatSwitch(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = false, radius = GoatLayout.MinTouchTarget / 2),
                 onValueChange = onCheckedChange,
-            )
-    } else {
-        Modifier
-    }
-    Box(modifier = modifier.then(toggle), contentAlignment = Alignment.Center) {
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         GoatSwitchTrack(checked = checked, enabled = enabled)
     }
 }
@@ -252,7 +267,7 @@ fun GoatSwitchRow(
             }
         }
         Box(modifier = Modifier.clearAndSetSemantics { }) {
-            GoatSwitch(checked = checked, onCheckedChange = null, enabled = enabled)
+            GoatSwitchTrack(checked = checked, enabled = enabled)
         }
     }
 }

@@ -53,6 +53,7 @@ import si.goat.mobile.ui.theme.icon
 import si.goat.mobile.ui.theme.iconMuted
 
 private const val DOCK_PILL_ANIMATION_MS = 220
+private val OverflowItemWidth = 64.dp
 
 /**
  * Tab descriptor for [GoatCapsuleDock], mirroring an item in iOS `WorkspaceTabStrip`
@@ -191,7 +192,8 @@ private fun GoatDockTabStrip(
         // Equal slots while each keeps the 48dp floor; below that the strip scrolls sideways.
         val shareWidth = maxWidth / items.size
         val overflows = shareWidth < GoatLayout.MinTouchTarget
-        val itemWidth = if (overflows) GoatLayout.MinTouchTarget else shareWidth
+        // Overflowing tabs take 64dp so the label and the attention dot fit inside the pill clip.
+        val itemWidth = if (overflows) OverflowItemWidth else shareWidth
 
         Box(
             modifier = Modifier

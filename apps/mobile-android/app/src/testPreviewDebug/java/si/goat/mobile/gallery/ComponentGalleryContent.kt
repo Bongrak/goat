@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Inbox
@@ -296,15 +297,15 @@ internal val gallerySections: List<GallerySection> = listOf(
             GoatComposerCapsule(
                 leading = { GoatComposerAttachButton(onClick = {}) },
                 field = { GoatComposerFieldText(value = "", onValueChange = {}, placeholder = "Message") },
-                trailing = { GoatComposerSendButton(canSend = false, isRunning = false, onSend = {}, onStop = {}) },
+                action = { GoatComposerSendButton(canSend = false, isRunning = false, onSend = {}, onStop = {}) },
             )
             Label("Composer, draft")
             GoatComposerCapsule(
                 leading = { GoatComposerAttachButton(onClick = {}) },
                 field = { GoatComposerFieldText(value = "Ship the Android look", onValueChange = {}, placeholder = "Message") },
-                trailing = { GoatComposerSendButton(canSend = true, isRunning = false, onSend = {}, onStop = {}) },
+                action = { GoatComposerSendButton(canSend = true, isRunning = false, onSend = {}, onStop = {}) },
             )
-            Label("Composer, expanded while running")
+            Label("Composer, expanded, draft while a run streams (Send)")
             GoatComposerCapsule(
                 expanded = true,
                 leading = { GoatComposerAttachButton(onClick = {}) },
@@ -315,10 +316,19 @@ internal val gallerySections: List<GallerySection> = listOf(
                         placeholder = "Message",
                     )
                 },
-                trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        GoatChip(label = "Opus · High", onClick = {})
-                        GoatComposerSendButton(canSend = true, isRunning = true, onSend = {}, onStop = {})
+                rail = { GoatChip(label = "Opus · High", onClick = {}) },
+                action = { GoatComposerSendButton(canSend = true, isRunning = true, onSend = {}, onStop = {}) },
+            )
+            Label("Composer, expanded with a staged attachment")
+            GoatComposerCapsule(
+                expanded = true,
+                leading = { GoatComposerAttachButton(onClick = {}) },
+                field = { GoatComposerFieldText(value = "", onValueChange = {}, placeholder = "Add a message") },
+                rail = { GoatChip(label = "Opus · High", onClick = {}) },
+                action = { GoatComposerSendButton(canSend = true, isRunning = false, onSend = {}, onStop = {}) },
+                accessory = {
+                    Row(modifier = Modifier.padding(start = 12.dp, top = 8.dp)) {
+                        GoatChip(label = "screenshot.png", onClick = {}, trailingIcon = Icons.Rounded.Close)
                     }
                 },
             )
@@ -326,7 +336,7 @@ internal val gallerySections: List<GallerySection> = listOf(
             GoatComposerCapsule(
                 leading = { GoatComposerAttachButton(onClick = {}) },
                 field = { GoatComposerFieldText(value = "", onValueChange = {}, placeholder = "Message") },
-                trailing = { GoatComposerSendButton(canSend = false, isRunning = true, onSend = {}, onStop = {}) },
+                action = { GoatComposerSendButton(canSend = false, isRunning = true, onSend = {}, onStop = {}) },
             )
         }
     },

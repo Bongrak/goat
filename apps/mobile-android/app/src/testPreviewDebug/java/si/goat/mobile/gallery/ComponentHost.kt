@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -18,6 +19,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.time.Duration
 import org.robolectric.Robolectric
@@ -93,6 +96,18 @@ internal class ComponentHost : AutoCloseable {
         }
 
     val density: Float get() = activity.resources.displayMetrics.density
+
+    /** Delivers window insets to the Compose view the way the system does, then lets frames settle. */
+    fun dispatchInsets(insets: WindowInsetsCompat) {
+        ViewCompat.dispatchApplyWindowInsets(composeView(), insets)
+        settle(200)
+    }
+
+    /** The EditorInfo the focused text field hands the keyboard, or null without an input session. */
+    fun focusedEditorInfo(): EditorInfo? {
+        val info = EditorInfo()
+        return composeView().onCreateInputConnection(info)?.let { info }
+    }
 
     /** Height of the last shown content in dp, as its wrapping box measured it. */
     val contentHeightDp: Float get() = contentHeightPx / density

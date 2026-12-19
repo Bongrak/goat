@@ -4,7 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -113,6 +114,7 @@ fun GoatLoadingSkeleton(
  * Mirrors iOS `GoatErrorStateView` (`GoatChromeComponents.swift:691-742`): 26pt warning glyph,
  * row-title heading, caption message capped at 310pt, 12pt spacing and 24pt padding.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GoatErrorState(
     title: String,
@@ -133,7 +135,12 @@ fun GoatErrorState(
         messageMaxWidth = 310.dp,
         modifier = modifier,
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Wraps to a second line when both do not fit (narrow window, large font) instead of
+        // squeezing the secondary action.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             GoatPrimaryButton(text = retryLabel, onClick = onRetry)
             if (secondaryLabel != null && onSecondary != null) {
                 GoatSecondaryButton(text = secondaryLabel, onClick = onSecondary)

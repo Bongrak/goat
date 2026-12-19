@@ -1,16 +1,17 @@
 package si.goat.mobile.gallery
 
+import android.text.InputType
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -19,6 +20,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -36,6 +39,7 @@ import si.goat.mobile.ui.components.GoatComposerFieldText
 import si.goat.mobile.ui.components.GoatComposerSendButton
 import si.goat.mobile.ui.components.GoatEmptyState
 import si.goat.mobile.ui.components.GoatErrorState
+import si.goat.mobile.ui.components.GoatFloatingDockLayout
 import si.goat.mobile.ui.components.GoatSegmentedControl
 import si.goat.mobile.ui.components.GoatSwitch
 import si.goat.mobile.ui.components.GoatSwitchRow
@@ -85,6 +89,8 @@ class ComponentBehaviorTest {
         textFieldsExposeErrorAndPassword()
         switchesAreSwitchesAndToggle()
         stateViewsHaveHeadingsAndActions()
+        errorStateWrapsItsActionsWhenNarrow()
+        floatingDockLayoutHidesForTheKeyboardAndPadsForIt()
     }
 
     private fun segmentedControlAndDockKeepTouchTargetsWhenNarrow() {
@@ -108,36 +114,90 @@ class ComponentBehaviorTest {
                 GoatComposerCapsule(
                     leading = { GoatComposerAttachButton(onClick = {}) },
                     field = { GoatComposerFieldText(value = "", onValueChange = {}, placeholder = "Message") },
-                    trailing = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            GoatChip(label = "Claude Opus 5.5 · Extra high reasoning · Full access", onClick = {})
-                            GoatComposerSendButton(canSend = false, isRunning = false, onSend = {}, onStop = {})
-                        }
-                    },
+                    rail = { GoatChip(label = "Claude Opus 5.5 · Extra high reasoning · Full access", onClick = {}) },
+                    action = { GoatComposerSendButton(canSend = false, isRunning = false, onSend = {}, onStop = {}) },
                 )
             }
         }
         val field = node("Message")
         assertTrue("editor is ${field.widthDp()}dp wide", field.widthDp() >= 79.5f)
+        val send = node("Send message")
+        assertTrue("send is ${send.widthDp()}dp wide", send.widthDp() >= 47.5f && send.heightDp() >= 47.5f)
+        val chip = host.nodes().first { n -> n.labels().any { it.startsWith("Claude Opus") } }
+        assertTrue("model chip is ${chip.widthDp()}dp wide", chip.widthDp() >= 47.5f)
+        assertTrue("chip ends before send", chip.boundsInRoot.right <= send.boundsInRoot.left + 0.5f)
     }
 
     private fun expandedComposerKeepsItsRailInsideABoundedHeight() {
         val longDraft = (1..12).joinToString("\n") { "Line $it of a long draft" }
         show {
-            Box(Modifier.width(320.dp).height(160.dp)) {
+            Box(Modifier.width(320.dp).height(200.dp)) {
                 GoatComposerCapsule(
                     expanded = true,
                     leading = { GoatComposerAttachButton(onClick = {}) },
                     field = { GoatComposerFieldText(value = longDraft, onValueChange = {}, placeholder = "Message") },
-                    trailing = { GoatComposerSendButton(canSend = true, isRunning = false, onSend = {}, onStop = {}) },
+                    action = { GoatComposerSendButton(canSend = true, isRunning = false, onSend = {}, onStop = {}) },
+                    // Staged attachments taller than the space left: they must not push the rail out.
+                    accessory = { Box(Modifier.fillMaxWidth().height(180.dp)) { Text("Staged photos") } },
                 )
             }
         }
         val send = node("Send message")
         val attach = node("Add attachment")
-        assertTrue("send bottom ${send.bottomDp()}dp is inside 160dp", send.bottomDp() <= 160.5f)
-        assertTrue("attach bottom ${attach.bottomDp()}dp is inside 160dp", attach.bottomDp() <= 160.5f)
+        assertTrue("send bottom ${send.bottomDp()}dp is inside 200dp", send.bottomDp() <= 200.5f)
+        assertTrue("attach bottom ${attach.bottomDp()}dp is inside 200dp", attach.bottomDp() <= 200.5f)
         assertTrue(send.heightDp() >= 47.5f)
+        assertTrue(attach.heightDp() >= 47.5f)
+        assertTrue("editor keeps a visible line", node("Message").heightDp() >= 20f)
+    }
+
+    private fun errorStateWrapsItsActionsWhenNarrow() {
+        show {
+            Box(Modifier.width(200.dp)) {
+                GoatErrorState(
+                    title = "Could not load",
+                    message = "Try again.",
+                    onRetry = {},
+                    retryLabel = "Try again now",
+                    secondaryLabel = "Open host settings",
+                    onSecondary = {},
+                )
+            }
+        }
+        listOf("Try again now", "Open host settings").forEach { label ->
+            val button = node(label)
+            assertTrue("$label is ${button.widthDp()}dp wide", button.widthDp() >= 47.5f && button.heightDp() >= 47.5f)
+        }
+    }
+
+    private fun floatingDockLayoutHidesForTheKeyboardAndPadsForIt() {
+        var bottomPadding = -1f
+        show {
+            Box(Modifier.fillMaxWidth().height(400.dp)) {
+                GoatFloatingDockLayout(dock = { GoatCapsuleDock(items = dockItems(), selectedKey = "bots", onSelect = {}) }) { padding ->
+                    bottomPadding = padding.calculateBottomPadding().value
+                    Text("Row")
+                }
+            }
+        }
+        assertTrue("dock shows", host.nodes().any { n -> n.labels().contains("Bots") })
+        assertTrue("content clears the dock: $bottomPadding", bottomPadding >= 48f)
+        // Keyboard up (300dp at xhdpi) over a 48dp navigation bar.
+        host.dispatchInsets(
+            WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 600))
+                .setVisible(WindowInsetsCompat.Type.ime(), true)
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 96))
+                .build(),
+        )
+        assertTrue("dock hides for the keyboard", host.nodes().none { n -> n.labels().contains("Bots") })
+        assertEquals("content pads for the keyboard", 300f, bottomPadding, 0.5f)
+        host.dispatchInsets(
+            WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, 96))
+                .build(),
+        )
+        assertTrue("dock returns", host.nodes().any { n -> n.labels().contains("Bots") })
     }
 
     private fun dockAnnouncesTheAttentionDot() {
@@ -158,8 +218,20 @@ class ComponentBehaviorTest {
         branch.config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString("dev"))
         host.settle(200)
         assertEquals("dev", text)
-        assertNotNull(node("Passphrase").config.getOrNull(SemanticsProperties.Password))
+        val passphrase = node("Passphrase")
+        assertNotNull(passphrase.config.getOrNull(SemanticsProperties.Password))
+        // The keyboard the system would open: a password variation with no autocorrect.
+        passphrase.config[SemanticsActions.RequestFocus].action!!.invoke()
+        host.settle(200)
+        val info = assertNotNull_(host.focusedEditorInfo(), "secure field opened no input connection")
+        assertEquals(
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            info.inputType and InputType.TYPE_MASK_VARIATION,
+        )
+        assertEquals(0, info.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
     }
+
+    private fun <T> assertNotNull_(value: T?, message: String): T = value ?: throw AssertionError(message)
 
     private fun switchesAreSwitchesAndToggle() {
         var amend by mutableStateOf(false)

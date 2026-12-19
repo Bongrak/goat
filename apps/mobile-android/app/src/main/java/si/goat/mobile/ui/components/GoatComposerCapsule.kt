@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -49,6 +49,10 @@ private val ExpandedFieldTopPaddingDefault = 10.dp
 
 // The compact rail never takes the editor's last 80dp (ThreadComposerComponents.swift:233).
 private val CompactMinEditorWidth = 80.dp
+
+// Expanded: the rail keeps 8pt clear of the action (:313) and the editor at least 36pt (:244).
+private val RailGap = 8.dp
+private val ExpandedMinEditorHeight = 36.dp
 private val ExpandedFieldBottomGap = 4.dp
 private val ComposerFieldVerticalPadding = 8.dp
 private val SendArrowIconSize = 18.dp
@@ -60,51 +64,39 @@ private val AttachIconSize = 20.dp
  * Floating composer capsule mirroring the native iOS composer bar in both 1-row compact and 2-row
  * expanded layouts.
  *
- * Mirrors `ComposerCapsuleStyle` (`ThreadComposerComponents.swift:153-200`), `composerCapsule`
- * (`ThreadComposerComponents.swift:464-499`), and `ComposerCapsuleLayout`
- * (`ThreadComposerComponents.swift:215-335`):
- * - Keeps `GoatRadius.ComposerCompact` (27dp) in both compact and expanded modes (`:186`, `:466`).
- * - Surface `GoatComposerStyle.surface(colors)` (`groupedCard` in dark, `card` in light, `:183`).
- * - 1dp `colors.border` at `BorderAlphaDark` / `BorderAlphaLight` (`:189`, `:488-492`).
- * - Outside drop shadow via [goatDropShadow] matching `:190-192`, `:493-498`.
- * - Vertical padding `GoatLayout.ComposerVerticalPadding` (2dp, `:155`, `:484`).
- * - Single-identity [Layout] repositions `[leading, field, trailing]` between compact 1-row
- *   (vertically centered, min height 48dp) and expanded 2-row (field on top with 14dp horizontal
- *   padding, `[leading, Spacer, trailing]` below) without remounting [field] or dropping IME focus.
+ * Mirrors iOS `ThreadComposerBarView.composerCapsule` (`ThreadComposerComponents.swift:464-499`) and
+ * `ComposerCapsuleLayout` (`ThreadComposerComponents.swift:215-335`), whose four pieces are the attach
+ * button ([leading]), the editor ([field]), the model phrase ([rail]) and Send or Stop ([action]):
+ * - Keeps `GoatRadius.ComposerCompact` (27dp) in both modes (`:186`, `:466`), surface
+ *   `GoatComposerStyle.surface(colors)` (`:183`), 1dp border at the iOS alphas (`:189`) and the
+ *   outside shadow (`:190-192`).
+ * - [action] is measured first and always keeps its size; [rail] gets what is left after the editor's
+ *   80dp in compact mode (`:233`), so a long model phrase truncates instead of pushing Send out.
+ * - Expanded: [field] on top (14dp side padding, top pad 10dp or 6dp with an [accessory], `:243`),
+ *   the rail row below. Under a bounded height (keyboard open) the rail keeps its height first, then
+ *   the [accessory] (staged attachments) and the editor share the rest; the editor scrolls inside it.
+ * - One [Layout] repositions the pieces between modes without remounting [field] or dropping IME focus.
  *
- * Android deviation: enforces Android's 48dp row floor (`GoatLayout.MinTouchTarget`, iOS uses 44pt
- * at `GoatTokens.swift:208`), uses [goatDropShadow] for outside-only shadow rendering, and keeps
- * layout direction RTL-aware via `placeRelative`.
+ * Android deviation: 48dp row floor (iOS 44pt, `GoatTokens.swift:208`) and RTL-aware placement.
  */
 @Composable
 fun GoatComposerCapsule(
-    modifier: Modifier = Modifier,
-    expanded: Boolean = false,
     leading: @Composable () -> Unit,
     field: @Composable () -> Unit,
-    trailing: @Composable () -> Unit,
+    action: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    expanded: Boolean = false,
+    rail: (@Composable () -> Unit)? = null,
     accessory: (@Composable () -> Unit)? = null,
 ) {
     val colors = GoatTheme.colors
     val shape = RoundedCornerShape(GoatRadius.ComposerCompact)
     val surface = GoatComposerStyle.surface(colors)
-    val borderAlpha = if (colors.isDark) {
-        GoatComposerStyle.BorderAlphaDark
-    } else {
-        GoatComposerStyle.BorderAlphaLight
-    }
-    val shadowAlpha = if (colors.isDark) {
-        GoatComposerStyle.ShadowAlphaDark
-    } else {
-        GoatComposerStyle.ShadowAlphaLight
-    }
-    val shadowRadius = if (colors.isDark) {
-        GoatComposerStyle.ShadowRadiusDark
-    } else {
-        GoatComposerStyle.ShadowRadiusLight
-    }
+    val borderAlpha = if (colors.isDark) GoatComposerStyle.BorderAlphaDark else GoatComposerStyle.BorderAlphaLight
+    val shadowAlpha = if (colors.isDark) GoatComposerStyle.ShadowAlphaDark else GoatComposerStyle.ShadowAlphaLight
+    val shadowRadius = if (colors.isDark) GoatComposerStyle.ShadowRadiusDark else GoatComposerStyle.ShadowRadiusLight
 
-    Column(
+    Box(
         modifier = modifier
             .goatDropShadow(
                 shape = shape,
@@ -114,23 +106,17 @@ fun GoatComposerCapsule(
             )
             .clip(shape)
             .background(surface, shape)
-            .border(
-                width = GoatLayout.BorderWidth,
-                color = colors.border.copy(alpha = borderAlpha),
-                shape = shape,
-            )
+            .border(width = GoatLayout.BorderWidth, color = colors.border.copy(alpha = borderAlpha), shape = shape)
             .padding(vertical = GoatLayout.ComposerVerticalPadding),
     ) {
         CompositionLocalProvider(LocalContentColor provides colors.foreground) {
-            if (accessory != null) {
-                accessory()
-            }
             ComposerCapsuleLayout(
                 expanded = expanded,
-                hasAccessory = accessory != null,
                 leading = leading,
                 field = field,
-                trailing = trailing,
+                action = action,
+                rail = rail,
+                accessory = accessory,
             )
         }
     }
@@ -139,153 +125,107 @@ fun GoatComposerCapsule(
 @Composable
 private fun ComposerCapsuleLayout(
     expanded: Boolean,
-    hasAccessory: Boolean,
     leading: @Composable () -> Unit,
     field: @Composable () -> Unit,
-    trailing: @Composable () -> Unit,
+    action: @Composable () -> Unit,
+    rail: (@Composable () -> Unit)?,
+    accessory: (@Composable () -> Unit)?,
 ) {
     Layout(
         content = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                leading()
-            }
-            Box(contentAlignment = Alignment.CenterStart) {
-                field()
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                trailing()
-            }
+            Row(verticalAlignment = Alignment.CenterVertically) { leading() }
+            Box(contentAlignment = Alignment.CenterStart) { field() }
+            Box(contentAlignment = Alignment.Center) { action() }
+            Row(verticalAlignment = Alignment.CenterVertically) { rail?.invoke() }
+            Box { accessory?.invoke() }
         },
     ) { measurables, constraints ->
-        val leadingMeasurable = measurables[0]
-        val fieldMeasurable = measurables[1]
-        val trailingMeasurable = measurables[2]
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val boundedWidth = constraints.hasBoundedWidth
+        val boundedHeight = constraints.hasBoundedHeight
+        val maxWidth = constraints.maxWidth
+        val rowMin = GoatLayout.MinTouchTarget.roundToPx()
+        fun widthLeft(vararg used: Int): Int =
+            if (boundedWidth) (maxWidth - used.sum()).coerceAtLeast(0) else Constraints.Infinity
 
-        val rowMinHeightPx = GoatLayout.MinTouchTarget.roundToPx()
-        val hasBoundedWidth = constraints.hasBoundedWidth
-
-        if (!expanded) {
-            val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
-            val leadingPlaceable = leadingMeasurable.measure(looseConstraints)
-            val trailingMaxWidth = if (hasBoundedWidth) {
-                (constraints.maxWidth - leadingPlaceable.width - CompactMinEditorWidth.roundToPx())
-                    .coerceAtLeast(0)
-            } else {
-                Constraints.Infinity
-            }
-            val trailingPlaceable = trailingMeasurable.measure(
-                looseConstraints.copy(maxWidth = trailingMaxWidth),
-            )
-            val fieldMaxWidth = if (hasBoundedWidth) {
-                (constraints.maxWidth - leadingPlaceable.width - trailingPlaceable.width)
-                    .coerceAtLeast(0)
-            } else {
-                Constraints.Infinity
-            }
-            val fieldMinWidth = if (hasBoundedWidth) fieldMaxWidth else 0
-            val fieldPlaceable = fieldMeasurable.measure(
-                looseConstraints.copy(minWidth = fieldMinWidth, maxWidth = fieldMaxWidth),
-            )
-
-            val width = if (hasBoundedWidth) {
-                constraints.maxWidth
-            } else {
-                (leadingPlaceable.width + fieldPlaceable.width + trailingPlaceable.width)
-                    .coerceIn(constraints.minWidth, constraints.maxWidth)
-            }
-            val height = maxOf(
-                rowMinHeightPx,
-                leadingPlaceable.height,
-                fieldPlaceable.height,
-                trailingPlaceable.height,
-            ).coerceIn(constraints.minHeight, constraints.maxHeight)
-
-            layout(width, height) {
-                leadingPlaceable.placeRelative(
-                    x = 0,
-                    y = (height - leadingPlaceable.height) / 2,
-                )
-                fieldPlaceable.placeRelative(
-                    x = leadingPlaceable.width,
-                    y = (height - fieldPlaceable.height) / 2,
-                )
-                val trailingX = (width - trailingPlaceable.width)
-                    .coerceAtLeast(leadingPlaceable.width + fieldPlaceable.width)
-                trailingPlaceable.placeRelative(
-                    x = trailingX,
-                    y = (height - trailingPlaceable.height) / 2,
-                )
-            }
+        // The action first: it always keeps its size. The rail takes what the editor leaves.
+        val leadingP = measurables[0].measure(loose)
+        val actionP = measurables[2].measure(loose.copy(maxWidth = widthLeft(leadingP.width)))
+        val railReserve = if (expanded) RailGap.roundToPx() else CompactMinEditorWidth.roundToPx()
+        val railP = measurables[3].measure(
+            loose.copy(maxWidth = widthLeft(leadingP.width, actionP.width, railReserve)),
+        )
+        val railHeight = maxOf(rowMin, leadingP.height, actionP.height, railP.height)
+        val hasAccessory = accessory != null
+        val topPad = if (!expanded) 0 else if (hasAccessory) {
+            ExpandedFieldTopPaddingWithAccessory.roundToPx()
         } else {
-            val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
-            val horizontalPadPx = ExpandedFieldHorizontalPadding.roundToPx()
-            val topPadPx = if (hasAccessory) {
-                ExpandedFieldTopPaddingWithAccessory.roundToPx()
-            } else {
-                ExpandedFieldTopPaddingDefault.roundToPx()
-            }
-            val gapPx = ExpandedFieldBottomGap.roundToPx()
+            ExpandedFieldTopPaddingDefault.roundToPx()
+        }
+        val gap = if (expanded) ExpandedFieldBottomGap.roundToPx() else 0
+        val editorFloor = if (expanded) ExpandedMinEditorHeight.roundToPx() else 0
+        val fullWidth = if (boundedWidth) maxWidth else 0
 
-            val leadingPlaceable = leadingMeasurable.measure(looseConstraints)
-            val trailingMaxWidth = if (hasBoundedWidth) {
-                (constraints.maxWidth - leadingPlaceable.width).coerceAtLeast(0)
-            } else {
-                Constraints.Infinity
-            }
-            val trailingPlaceable = trailingMeasurable.measure(
-                looseConstraints.copy(maxWidth = trailingMaxWidth),
-            )
-            val railHeight = maxOf(rowMinHeightPx, leadingPlaceable.height, trailingPlaceable.height)
+        // Then the accessory, after the rail and the editor's floor are set aside.
+        val accessoryMaxHeight = if (boundedHeight) {
+            (constraints.maxHeight - railHeight - topPad - gap - editorFloor).coerceAtLeast(0)
+        } else {
+            Constraints.Infinity
+        }
+        val accessoryP = measurables[4].measure(
+            loose.copy(minWidth = fullWidth, maxHeight = accessoryMaxHeight),
+        )
 
-            val fieldMaxWidth = if (hasBoundedWidth) {
-                (constraints.maxWidth - horizontalPadPx * 2).coerceAtLeast(0)
-            } else {
-                Constraints.Infinity
-            }
-            val fieldMinWidth = if (hasBoundedWidth) fieldMaxWidth else 0
-            // Under a bounded height (keyboard open, short window) the editor scrolls inside what is
-            // left after the rail, so the attach and send buttons always stay on screen.
-            val fieldMaxHeight = if (constraints.hasBoundedHeight) {
-                (constraints.maxHeight - topPadPx - gapPx - railHeight).coerceAtLeast(0)
-            } else {
-                Constraints.Infinity
-            }
-            val fieldPlaceable = fieldMeasurable.measure(
-                looseConstraints.copy(
-                    minWidth = fieldMinWidth,
-                    maxWidth = fieldMaxWidth,
-                    maxHeight = fieldMaxHeight,
-                ),
-            )
+        // The editor gets the rest; under a bounded height it scrolls inside it.
+        val fieldWidth = if (expanded) {
+            widthLeft(ExpandedFieldHorizontalPadding.roundToPx() * 2)
+        } else {
+            widthLeft(leadingP.width, actionP.width, railP.width)
+        }
+        val fieldMaxHeight = if (boundedHeight) {
+            val rows = if (expanded) railHeight else 0
+            (constraints.maxHeight - accessoryP.height - topPad - gap - rows).coerceAtLeast(0)
+        } else {
+            Constraints.Infinity
+        }
+        val fieldP = measurables[1].measure(
+            loose.copy(
+                minWidth = if (boundedWidth) fieldWidth else 0,
+                maxWidth = fieldWidth,
+                maxHeight = fieldMaxHeight,
+            ),
+        )
 
-            val bottomRowHeight = railHeight
-            val width = if (hasBoundedWidth) {
-                constraints.maxWidth
-            } else {
-                maxOf(
-                    fieldPlaceable.width + horizontalPadPx * 2,
-                    leadingPlaceable.width + trailingPlaceable.width,
-                ).coerceIn(constraints.minWidth, constraints.maxWidth)
-            }
-            val height = (topPadPx + fieldPlaceable.height + gapPx + bottomRowHeight)
-                .coerceIn(constraints.minHeight, constraints.maxHeight)
+        val width = if (boundedWidth) {
+            maxWidth
+        } else {
+            maxOf(accessoryP.width, leadingP.width + fieldP.width + railP.width + actionP.width)
+                .coerceIn(constraints.minWidth, constraints.maxWidth)
+        }
+        val rowTop: Int
+        val height: Int
+        if (expanded) {
+            rowTop = accessoryP.height + topPad + fieldP.height + gap
+            height = rowTop + railHeight
+        } else {
+            rowTop = accessoryP.height
+            height = rowTop + maxOf(railHeight, fieldP.height)
+        }
+        val layoutHeight = height.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val rowHeight = if (expanded) railHeight else height - rowTop
 
-            layout(width, height) {
-                fieldPlaceable.placeRelative(
-                    x = horizontalPadPx,
-                    y = topPadPx,
-                )
-                val bottomRowTop = topPadPx + fieldPlaceable.height + gapPx
-                leadingPlaceable.placeRelative(
-                    x = 0,
-                    y = bottomRowTop + (bottomRowHeight - leadingPlaceable.height) / 2,
-                )
-                val trailingX = (width - trailingPlaceable.width)
-                    .coerceAtLeast(leadingPlaceable.width)
-                trailingPlaceable.placeRelative(
-                    x = trailingX,
-                    y = bottomRowTop + (bottomRowHeight - trailingPlaceable.height) / 2,
-                )
+        layout(width, layoutHeight) {
+            accessoryP.placeRelative(0, 0)
+            fun centerY(p: Placeable) = rowTop + (rowHeight - p.height) / 2
+            leadingP.placeRelative(0, centerY(leadingP))
+            val actionX = width - actionP.width
+            actionP.placeRelative(actionX, centerY(actionP))
+            if (expanded) {
+                fieldP.placeRelative(ExpandedFieldHorizontalPadding.roundToPx(), accessoryP.height + topPad)
+                railP.placeRelative(leadingP.width, centerY(railP))
+            } else {
+                fieldP.placeRelative(leadingP.width, rowTop + (rowHeight - fieldP.height) / 2)
+                railP.placeRelative(actionX - railP.width, centerY(railP))
             }
         }
     }

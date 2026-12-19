@@ -140,6 +140,20 @@ legacy `#181818` iOS still uses), and Material You dynamic colour stays opt-in.
   height), and the off switch track vanished on grouped sections in Dark (the off track is now the
   `screen` well instead of iOS `groupedCard`, deviation).
 
+- 2026-12-19: review round 2 (same reviewer, last round) at `df499938df`: the six round-1 P1s were
+  confirmed closed except the composer, plus new findings. Fixed after the round, each with a test:
+  - Composer: Send or Stop is now its own `action` slot, measured first, and the model phrase is the
+    `rail` slot that gets what is left; staged attachments (`accessory`) are measured inside the same
+    layout after the rail, so they cannot push the rail out under a bounded height.
+  - `GoatTextField(secure = true)` asks for a password keyboard with autocorrect off (checked on the
+    `EditorInfo` the field opens), and `errorMessage` shows as text under the well.
+  - `GoatFloatingDockLayout` counts only insets no ancestor consumed, pads for the keyboard or the
+    navigation bar when the dock hides, and marks that padding consumed for its content.
+  - The interactive `GoatSwitch` requires a TalkBack label; the decorative track is private.
+  - `GoatErrorState` wraps its actions instead of squeezing the secondary one.
+  - P2: overflowing dock tabs are 64dp so the label and attention dot fit.
+  No third review round (the lane limit is two); the fixes are proven by the gate below.
+
 ## Look table: what each stock Material surface calls
 
 Coordinator parity pass 3, table "A4 look table", trunk `5454b173fc`. Paths are under
@@ -164,7 +178,7 @@ Coordinator parity pass 3, table "A4 look table", trunk `5454b173fc`. Paths are 
 | 15 | `LibraryComponents.kt:167` hosts divider | `GoatInsetSection(modifier, title, footer, trailing) { GoatListRow(title, modifier, subtitle, leading, trailing, selected, showDivider = true, enabled, onClick) }` | A2 |
 | 16 | `LibraryComponents.kt:178-289` host and pair actions | Pair machine: `GoatPrimaryButton(...)`; host actions: `GoatPillButton(...)` | A2 |
 | 17 | `ThreadComposerComponents.kt:102` outbox retry | `GoatSecondaryButton(text = "Retry", onClick)` | A3 |
-| 18 | `ThreadComposerComponents.kt:243,256` composer bar | `GoatComposerCapsule(modifier, expanded, leading, field, trailing, accessory)` with `GoatComposerAttachButton(onClick, modifier, contentDescription = "Add attachment", enabled)`, `GoatComposerFieldText(value, onValueChange, placeholder, modifier, maxLines = 6, enabled)`, `GoatChip(label, modifier, selected, enabled, glass, trailingIcon, leading, onClick)` for the model phrase, `GoatComposerSendButton(canSend, isRunning, onSend, onStop, modifier, sendContentDescription, stopContentDescription = "Stop run", stopPending)` | A3 |
+| 18 | `ThreadComposerComponents.kt:243,256` composer bar | `GoatComposerCapsule(leading, field, action, modifier, expanded = false, rail = null, accessory = null)` with `leading = { GoatComposerAttachButton(onClick, modifier, contentDescription = "Add attachment", enabled) }`, `field = { GoatComposerFieldText(value, onValueChange, placeholder, modifier, maxLines = 6, enabled) }`, `rail = { GoatChip(label, onClick = ...) }` for the model phrase, `action = { GoatComposerSendButton(canSend, isRunning, onSend, onStop, modifier, sendContentDescription, stopContentDescription = "Stop run", stopPending) }`, staged attachments in `accessory` | A3 |
 | 19 | `ThreadFeedComponents.kt:500` loading | `GoatLoadingSkeleton(label, modifier, rowCount)` | A3 |
 | 20 | `ThreadFeedComponents.kt:532` load error | `GoatErrorState(title, message, onRetry, ...)` | A3 |
 | 21 | `ThreadFeedComponents.kt:672` code copy | `GoatChip(label = "Copy" / "Copied", leading = { Icon(...) }, onClick)` | A3 (A12 if code blocks move to the renderers) |
@@ -203,7 +217,7 @@ Coordinator parity pass 3, table "A4 look table", trunk `5454b173fc`. Paths are 
 | 54 | `PullRequestsComponents.kt:427-642` detail actions, review note | `GoatPrimaryButton(...)`, `GoatSecondaryButton(...)`, `GoatTextField(..., singleLine = false)` | A7 |
 | 55 | `TerminalScreen.kt:307-431` reconnect, queue, command bar | `GoatPrimaryButton(...)`, `GoatTextField(..., monospace = true)` | A6 |
 | 56 | `GoatBotChatScreen.kt:61,120` chat header | `GoatTabHeader(leading, trailing = { GoatHeaderCircleButton(Icons.Rounded.Add, "New chat", onClick) }, center = { GoatFloatingSurface(modifier, shape, elevated) { bot pill } })`, no divider | 12F |
-| 57 | `GoatBotChatChrome.kt:148,192` chat composer | `GoatComposerCapsule(...)` with `GoatComposerFieldText(...)` and `GoatComposerSendButton(...)` | 12F |
+| 57 | `GoatBotChatChrome.kt:148,192` chat composer | `GoatComposerCapsule(leading, field = { GoatComposerFieldText(...) }, action = { GoatComposerSendButton(...) })` | 12F |
 | 58 | `GoatBotChatCards.kt:51-230` card actions | `GoatPrimaryButton(...)`, `GoatPillButton(...)` | 12F |
 | 59 | `GoatBotRoutineRows.kt:77` routine switch | `GoatSwitch(checked, onCheckedChange, modifier, enabled, contentDescription)` | 12F |
 | 60 | `GoatBotRoutineRows.kt:94` Run now | `GoatChip(label = "Run now", onClick)` | 12F |
@@ -265,4 +279,3 @@ restyles it.
 | A4 | `ui/features/pairing/LiveQRScannerView.kt` | IconButton:688, OutlinedButton:842, OutlinedButton:868, Surface:902, Surface:947, Button:980, OutlinedButton:997 |
 | A4 | `ui/features/pairing/PairingComponents.kt` | Surface:110, Button:162, Button:185, ModalBottomSheet:212, Surface:254 |
 | A4 | `ui/features/pairing/PairingScreen.kt` | IconButton:118, HorizontalDivider:135, Surface:196, OutlinedTextField:267, Button:283, Surface:313, IconButton:330, Surface:356, Button:377 |
-
