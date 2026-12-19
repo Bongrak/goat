@@ -57,7 +57,7 @@ final class PreviewNewTaskBacking: @unchecked Sendable {
                 ),
             ],
             modelsByEnvironment: ["mac-studio": models, "macbookpro2": models],
-            supportsAttachmentImport: false,
+            supportsAttachmentImport: true,
             maxAttachments: 10
         )
     }

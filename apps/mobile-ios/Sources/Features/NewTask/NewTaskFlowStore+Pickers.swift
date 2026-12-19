@@ -84,17 +84,43 @@ extension NewTaskFlowStore {
             return .failed
         }
     }
+}
 
+/// Outcome of switching the active draft's machine from `NewTaskEnvironmentScreen` (P11N-07).
+public enum NewTaskEnvironmentSelectionOutcome: Sendable, Equatable {
+    case switched
+    case chooseProject
+    case failed
+}
+
+extension NewTaskFlowStore {
     /// Switches the active (or specified) draft to `environmentId`, keeping the same draft record and picking
     /// the matching project checkout on the target machine (`new-task-flow-provider.tsx:522-607`).
+    /// When the target machine has no matching project, keeps the draft intact and opens `.newTaskProject` (P11N-07).
     @discardableResult
     public func selectEnvironment(environmentId: String, draftId: String? = nil) async -> Bool {
-        guard let targetDraftId = draftId ?? activeDraftId,
-              let record = store.record(targetDraftId) else {
+        switch await selectEnvironmentOutcome(environmentId: environmentId, draftId: draftId) {
+        case .switched:
+            return true
+        case .chooseProject:
+            openRoute(.newTaskProject(defaultMachine: false))
+            return false
+        case .failed:
             return false
         }
+    }
+
+    /// Detailed outcome for switching the active draft to `environmentId`.
+    public func selectEnvironmentOutcome(
+        environmentId: String,
+        draftId: String? = nil
+    ) async -> NewTaskEnvironmentSelectionOutcome {
+        guard let targetDraftId = draftId ?? activeDraftId,
+              let record = store.record(targetDraftId) else {
+            return .failed
+        }
         if record.environmentId == environmentId {
-            return true
+            return .switched
         }
 
         let selectedProject = project(for: record)
@@ -107,9 +133,9 @@ extension NewTaskFlowStore {
             do {
                 let location = try await client.openScratchLocation(environmentId: environmentId)
                 store.retarget(targetDraftId, environmentId: location.environmentId, projectId: location.projectId)
-                return true
+                return .switched
             } catch is CancellationError {
-                return false
+                return .failed
             } catch {
                 let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
                 alert = NewTaskFlowAlert(
@@ -118,13 +144,13 @@ extension NewTaskFlowStore {
                         ? "The folder for threads without a project could not be created."
                         : message
                 )
-                return false
+                return .failed
             }
         }
 
         if isFolderPathDraft, let folderProjectId = record.projectId {
             store.retarget(targetDraftId, environmentId: environmentId, projectId: folderProjectId)
-            return true
+            return .switched
         }
 
         let projectsOnTarget = (context?.projects ?? []).filter { $0.environmentId == environmentId }
@@ -133,13 +159,8 @@ extension NewTaskFlowStore {
             selectedProject: selectedProject
         ) {
             store.retarget(targetDraftId, environmentId: match.environmentId, projectId: match.id)
-        } else {
-            store.update(targetDraftId) { draft in
-                draft.environmentId = environmentId
-                draft.projectId = nil
-                draft.workspace = .init()
-            }
+            return .switched
         }
-        return true
+        return .chooseProject
     }
 }
