@@ -116,9 +116,11 @@ public final class ComposerDraftStore: @unchecked Sendable {
     ) {
         let shouldSchedule = lock.withLock { () -> Bool in
             if text.isEmpty && attachments.isEmpty {
-                // Saved attachment bytes stay: a send clears the draft before dispatch or the outbox reads them.
-                // They are pruned when this thread saves its next draft.
-                guard drafts.removeValue(forKey: key) != nil else { return false }
+                let removed = drafts.removeValue(forKey: key) != nil
+                if pruneUnlisted {
+                    pruneAttachmentDirectories(key: key, keeping: [])
+                }
+                guard removed else { return false }
             } else {
                 let previous = drafts[key]?.attachments ?? []
                 _attachmentError = nil
@@ -194,6 +196,15 @@ public final class ComposerDraftStore: @unchecked Sendable {
         for entry in entries where !keep.contains(entry) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(entry))
         }
+        removeEmptyKeyDirectory(key)
+    }
+
+    /// Caller holds the lock.
+    private func removeEmptyKeyDirectory(_ key: String) {
+        let directory = keyDirectory(key)
+        if let remaining = try? FileManager.default.contentsOfDirectory(atPath: directory.path), remaining.isEmpty {
+            try? FileManager.default.removeItem(at: directory)
+        }
     }
 
     /// Keeps these attachments' saved copies while a send or an outbox entry reads them (RN defers attachment cleanup
@@ -208,11 +219,24 @@ public final class ComposerDraftStore: @unchecked Sendable {
     public func unpinAttachments(_ ids: [String], for key: String) {
         guard !ids.isEmpty else { return }
         lock.withLock {
+            var released: [String] = []
             for id in ids {
                 guard let count = pinnedAttachmentIDs[key]?[id] else { continue }
-                pinnedAttachmentIDs[key]?[id] = count > 1 ? count - 1 : nil
+                if count > 1 {
+                    pinnedAttachmentIDs[key]?[id] = count - 1
+                } else {
+                    pinnedAttachmentIDs[key]?[id] = nil
+                    released.append(id)
+                }
             }
             if pinnedAttachmentIDs[key]?.isEmpty == true { pinnedAttachmentIDs[key] = nil }
+            guard !released.isEmpty else { return }
+            let draftIDs = Set((drafts[key]?.attachments ?? []).map(\.id))
+            let directory = keyDirectory(key)
+            for id in released where !draftIDs.contains(id) {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(safeComponent(id)))
+            }
+            removeEmptyKeyDirectory(key)
         }
     }
 

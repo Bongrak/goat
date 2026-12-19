@@ -53,7 +53,8 @@ public final class ThreadDetailViewModel {
     public let preferences: ComposerPreferences
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
-    nonisolated(unsafe) let draftNotificationCenter: NotificationCenter
+    let draftNotificationCenter: NotificationCenter
+    @ObservationIgnored nonisolated(unsafe) var draftStoreErrorObserver: (any NSObjectProtocol)?
     var isRestoringDraft = false
     public internal(set) var sideChatAlert: ComposerAlert?
     public internal(set) var openedSideChat: ThreadSummary?
@@ -104,6 +105,12 @@ public final class ThreadDetailViewModel {
         self.biometricAuthorizer = biometricAuthorizer
         restoreDraft()
         observeDraftStoreErrors()
+    }
+
+    deinit {
+        if let observer = draftStoreErrorObserver {
+            draftNotificationCenter.removeObserver(observer)
+        }
     }
 
     /// Composite machine + thread identity used by SwiftUI `.task(id:)` so switching to an identical
