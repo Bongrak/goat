@@ -24,26 +24,77 @@ import si.goat.mobile.ui.theme.GoatTokens
 internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteViewModel, actions: SettingsActions) {
     val colors = GoatTheme.colors
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        if (page.sections.isEmpty()) item {
-            Column { page.emptyTitle?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = colors.foreground) }; page.emptyDetail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) } }
-        }
-        if (page.sections.isNotEmpty() && (page.emptyTitle != null || page.emptyDetail != null)) item {
-            SettingsPageEmptyCard(page.emptyTitle, page.emptyDetail)
-        }
-        page.sections.forEach { section -> item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                section.title?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = colors.foregroundMuted) }
-                Surface(color = colors.card, shape = RoundedCornerShape(GoatTokens.SheetRadius)) {
-                    Column { section.controls.forEachIndexed { index, control ->
-                        if (index > 0) HorizontalDivider(color = colors.divider)
-                        SettingsControlRow(control, viewModel, actions)
-                    } }
-                }
-                section.footer?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
+        if (shouldShowEmptyState(page)) item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                page.emptyTitle?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = colors.foreground) }
+                page.emptyDetail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
             }
-        } }
+        }
+        page.sections.forEach { section ->
+            val controls = visibleControls(section, actions)
+            if (controls.isNotEmpty() || section.title != null || section.footer != null) item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    section.title?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = colors.foregroundMuted) }
+                    if (controls.isNotEmpty()) {
+                        Surface(color = colors.card, shape = RoundedCornerShape(GoatTokens.SheetRadius)) {
+                            Column { controls.forEachIndexed { index, control ->
+                                if (index > 0) HorizontalDivider(color = colors.divider)
+                                SettingsControlRow(control, viewModel, actions)
+                            } }
+                        }
+                    }
+                    section.footer?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
+                }
+            }
+        }
     }
 }
+
+/**
+ * Renders [SettingsPage.emptyTitle] / [SettingsPage.emptyDetail] whenever the page supplies them and carries
+ * no data rows, even when filter toggles or standalone action sections are present (N3-03; RN
+ * SettingsEnvironmentsRouteScreen.tsx:145-156, SettingsDecisionInboxRouteScreen.tsx:170,
+ * SettingsHubNodesRouteScreen.tsx:439-445).
+ */
+internal fun shouldShowEmptyState(page: SettingsPage): Boolean {
+    if (page.emptyTitle == null && page.emptyDetail == null) return false
+    val hasDataRows = page.sections.any { section ->
+        section.controls.any { control ->
+            control is SettingsControl.Info ||
+                control is SettingsControl.Navigate ||
+                control is SettingsControl.Choice ||
+                control is SettingsControl.Stepper
+        }
+    }
+    return !hasDataRows
+}
+
+internal fun resolveExternalTarget(effect: SettingsActionEffect.External): SettingsTarget? = when {
+    effect.key.startsWith(ENVIRONMENT_DETAIL_EXTERNAL_PREFIX) -> {
+        val id = effect.key.removePrefix(ENVIRONMENT_DETAIL_EXTERNAL_PREFIX)
+        if (id.isBlank()) null else SettingsTarget.EnvironmentDetail(id)
+    }
+    else -> effect.target()
+}
+
+internal fun visibleControls(section: SettingsPageSection, actions: SettingsActions): List<SettingsControl> =
+    section.controls.filter { control ->
+        when (control) {
+            is SettingsControl.Action -> {
+                val target = when (val effect = control.effect) {
+                    is SettingsActionEffect.Navigate -> SettingsTarget.Page(effect.route)
+                    is SettingsActionEffect.External -> resolveExternalTarget(effect)
+                    else -> null
+                }
+                val leaves = control.effect is SettingsActionEffect.Navigate || control.effect is SettingsActionEffect.External
+                if (!leaves) true else target != null && actions.canOpen(target)
+            }
+            is SettingsControl.Navigate -> actions.canOpen(SettingsTarget.Page(control.route))
+            else -> true
+        }
+    }
+
+internal const val ENVIRONMENT_DETAIL_EXTERNAL_PREFIX = "environment:"
 
 @Composable
 private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewModel, actions: SettingsActions) {
@@ -62,7 +113,7 @@ private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewMo
         is SettingsControl.Action -> {
             val target = when (val effect = control.effect) {
                 is SettingsActionEffect.Navigate -> SettingsTarget.Page(effect.route)
-                is SettingsActionEffect.External -> effect.target()
+                is SettingsActionEffect.External -> resolveExternalTarget(effect)
                 else -> null
             }
             // A control that leads to an unregistered screen is not shown (rule c); an unknown external key neither.

@@ -117,13 +117,21 @@ internal fun deviceControls(snapshot: SettingsSuiteSnapshot): Array<SettingsCont
 }
 
 internal fun machines(snapshot: SettingsSuiteSnapshot): SettingsPage {
+    // RN SettingsEnvironmentsRouteScreen.tsx:111,145-156: unpaired empty copy + Pair a machine action.
     if (snapshot.machines.isEmpty()) {
         return page(
             SettingsRoute.PAIRED_HOSTS,
-            listOf(section(
-SettingsControl.Action(SettingsControlIds.PAIR_MACHINE, "Pair a machine", effect = SettingsActionEffect.External("pair.machine"))
-)),
+            listOf(
+                section(
+                    SettingsControl.Action(
+                        SettingsControlIds.PAIR_MACHINE,
+                        "Pair a machine",
+                        effect = SettingsActionEffect.External("pair.machine"),
+                    ),
+                ),
+            ),
             emptyTitle = "No machine paired",
+            emptyDetail = "Pair this phone with a computer running GOAT to reach its bots, threads, and approvals here.",
         )
     }
     val online = snapshot.machines.count { it.online }
@@ -143,14 +151,27 @@ footer = "Always-on primary machine that coordinates your fleet, mobile sync, an
 }
 
 internal fun hubDevices(snapshot: SettingsSuiteSnapshot): SettingsPage {
+    // RN SettingsHubNodesRouteScreen.tsx:131-141,278,439-445: empty state copy when no hub or no devices.
     val rows = snapshot.hubDevices.map { device ->
         info("hub." + device.id, device.label, if (device.connected) "Connected" else "Not connected")
     }
+    val hasConnectedHub = snapshot.environments.any { it.connected }
     return page(
         SettingsRoute.HUB_DEVICES,
-        listOf(section(
-*rows.toTypedArray()
-)),
+        listOf(
+            section(
+                *rows.toTypedArray(),
+            ),
+        ),
         emptyTitle = if (rows.isEmpty()) "No devices added yet." else null,
+        emptyDetail = if (rows.isEmpty()) {
+            if (hasConnectedHub) {
+                "Add devices from the hub's Settings on desktop or web."
+            } else {
+                "Select a connected hub in Settings to see its devices."
+            }
+        } else {
+            null
+        },
     )
 }
