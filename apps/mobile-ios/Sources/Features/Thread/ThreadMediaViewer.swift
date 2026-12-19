@@ -377,9 +377,17 @@ private struct ThreadDelimitedTablePage: View {
         .task(id: attempt) {
             guard contents == nil else { return }
             do {
-                let (data, response) = try await URLSession.shared.data(from: url)
+                // Reads no more than the first megabyte, however large the file is.
+                let (bytes, response) = try await URLSession.shared.bytes(from: url)
                 if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw URLError(.badServerResponse) }
-                contents = String(decoding: data.prefix(Self.byteLimit), as: UTF8.self)
+                var data = Data()
+                data.reserveCapacity(Self.byteLimit)
+                for try await byte in bytes {
+                    data.append(byte)
+                    if data.count >= Self.byteLimit { break }
+                }
+                bytes.task.cancel()
+                contents = String(decoding: data, as: UTF8.self)
             } catch {
                 if !Task.isCancelled { failed = true }
             }
