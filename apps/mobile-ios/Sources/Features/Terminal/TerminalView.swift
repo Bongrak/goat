@@ -6,6 +6,8 @@ import UIKit
 /// Pushed terminal screen; RN TerminalHeader.tsx and TerminalOverlayControls.tsx.
 public struct TerminalView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.threadHeaderLayout) private var headerLayout
     @Bindable public var viewModel: TerminalViewModel
     private let attachOutput: (() -> Void)?
     @State private var showClose = false
@@ -34,6 +36,11 @@ public struct TerminalView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    if headerLayout?.usesSplitView == true {
+                        Button("Back to chat", systemImage: "chevron.left") { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
                         Text("Terminal").font(.headline).foregroundStyle(theme.foregroundColor.color)
@@ -143,14 +150,6 @@ public struct TerminalView: View {
                 Text(message).font(.caption).foregroundStyle(palette.foregroundMuted.color)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
-            HStack {
-                Spacer()
-                if let grid = localGrid, session.dimensions != grid, viewModel.access.canOperate {
-                    Button("Tap to fit (\(grid.cols)×\(grid.rows))") {
-                        Task { await viewModel.fitTerminal(cols: grid.cols, rows: grid.rows) }
-                    }.padding(8).terminalGlass(palette: palette)
-                }
-            }.frame(height: 44)
             ZStack(alignment: .topLeading) {
             #if canImport(UIKit) && canImport(GhosttyKit)
             if terminalVisible {
@@ -172,6 +171,13 @@ public struct TerminalView: View {
                     let count = viewModel.queuedReconnectInputCount
                     Label(count > 0 ? "Reconnecting… (\(count) queued)" : "Reconnecting…", systemImage: "arrow.clockwise")
                         .font(.caption).padding(8).terminalGlass(palette: palette).padding(8)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let grid = localGrid, session.dimensions != grid, viewModel.access.canOperate {
+                    Button("Tap to fit (\(grid.cols)×\(grid.rows))") {
+                        Task { await viewModel.fitTerminal(cols: grid.cols, rows: grid.rows) }
+                    }.padding(8).terminalGlass(palette: palette).padding(8)
                 }
             }
             if viewModel.browseMode {
