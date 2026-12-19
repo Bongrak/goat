@@ -106,3 +106,15 @@ one; each was fixed red first:
 - An Inbox request opens its thread on its own machine (the scoped ref goes straight to the navigator).
 - Every member tap names the bot's machine; the native GoatBot screen has no session lookup, unlike RN.
 
+
+Hold model after the third check (`f9b2aa8f75`): one record per item id carries the token of the send that holds the
+card and is the only busy state. The send's success, refusal and failure, each beat and each reload a beat starts check
+the token and do nothing otherwise; the queue observer's release removes the record (RN `runResponse` checks the same
+submission, `useDecisionInbox.ts:295-305`).
+
+Deviation from RN, to delete when the client has a workspace event stream: RN's queue follows a live projection, so an
+accepted request leaves when the host settles it. The native client has no workspace event stream, so the Inbox reloads
+the queue after an accepted send and three more times on the 3.5 s beat, and one beat after the last reload the card is
+freed even if the host may still hold the request; a second send then meets the host's own check that the request is
+still open.
+
