@@ -82,7 +82,7 @@ public struct SubagentRowView: View {
                 .buttonStyle(.plain)
                 .disabled(stop.stopping)
                 .accessibilityLabel(stop.confirmation.accessibilityLabel(stopping: stop.stopping))
-                .confirmationDialog(stop.confirmation.title, isPresented: $confirming, titleVisibility: .visible) {
+                .alert(stop.confirmation.title, isPresented: $confirming) {
                     Button(stop.confirmation.confirmLabel, role: .destructive) { stop.perform() }
                     Button("Cancel", role: .cancel) {}
                 } message: {
