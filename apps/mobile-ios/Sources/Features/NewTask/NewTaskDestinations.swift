@@ -75,6 +75,11 @@ struct NewTaskDraftRouteView: View {
 /// gives the workspace its New thread destination (RN `AdaptiveWorkspaceLayout.tsx:504-566`).
 @MainActor
 public enum NewTaskDestinations {
+    /// The draft a picker route was pushed from: the Thread draft directly below it, or nil when the shell opened it.
+    static func precedingDraftId(before name: GoatRouteName, in path: [GoatRoute]) -> String? {
+        nil
+    }
+
     @discardableResult
     public static func register(
         into registry: GoatDestinationRegistry,

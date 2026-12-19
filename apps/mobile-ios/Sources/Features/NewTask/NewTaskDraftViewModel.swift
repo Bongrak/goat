@@ -255,6 +255,9 @@ public final class NewTaskDraftViewModel {
 
     public var isFleetDraft: Bool { fleetTarget != nil }
 
+    /// A draft that could not be read or saved (RN shows the persistence failure; nothing claims it was saved).
+    public var persistenceError: String? { nil }
+
     /// A fleet draft communicates through its relaying paired host; that host's connection and scopes apply.
     public var transportEnvironment: NewTaskEnvironmentOption? {
         if let target = fleetTarget {

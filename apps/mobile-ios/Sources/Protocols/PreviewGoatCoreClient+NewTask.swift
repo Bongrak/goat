@@ -14,6 +14,10 @@ final class PreviewNewTaskBacking: @unchecked Sendable {
     var contextLoadCount = 0
     var pageSize = 20
     var projectsClient: (any ProjectsManagerClient)? = PreviewProjectsManagerClient()
+    /// Test control: the next enqueue commits, then reports a lost answer (a crash or timeout after the commit).
+    var failNextEnqueueAfterCommit = false
+    /// Test control: `newThreadEnqueueStatus` throws (the outbox cannot be asked).
+    var enqueueStatusError: GoatCoreError?
 
     static var sampleContext: NewTaskContextSnapshot {
         let models = NewTaskEnvironmentModels(models: PreviewGoatCoreFixtures.sampleModels)
@@ -126,17 +130,22 @@ extension PreviewGoatCoreClient {
 
     public func enqueueNewThread(_ request: NewTaskEnqueueRequest) async throws -> GoatThreadRef {
         if let forcedError { throw forcedError }
-        return newTask.lock.withLock {
-            if let existing = newTask.enqueuedByMessageID[request.messageId] { return existing.0 }
+        let (ref, lostAnswer) = newTask.lock.withLock { () -> (GoatThreadRef, Bool) in
+            if let existing = newTask.enqueuedByMessageID[request.messageId] { return (existing.0, false) }
             let ref = GoatThreadRef(environmentId: request.environmentId, threadId: request.threadId)
             newTask.enqueuedByMessageID[request.messageId] = (ref, request)
             newTask.enqueueOrder.append(request.messageId)
-            return ref
+            let lost = newTask.failNextEnqueueAfterCommit
+            newTask.failNextEnqueueAfterCommit = false
+            return (ref, lost)
         }
+        if lostAnswer { throw GoatCoreError.rpcFailure(message: "The outbox did not answer.") }
+        return ref
     }
 
     public func newThreadEnqueueStatus(messageId: String) async throws -> GoatThreadRef? {
         if let forcedError { throw forcedError }
+        if let error = newTask.lock.withLock({ newTask.enqueueStatusError }) { throw error }
         return newTask.lock.withLock { newTask.enqueuedByMessageID[messageId]?.0 }
     }
 
@@ -174,5 +183,13 @@ extension PreviewGoatCoreClient {
 
     public func setProjectsManagerClient(_ client: (any ProjectsManagerClient)?) {
         newTask.lock.withLock { newTask.projectsClient = client }
+    }
+
+    public func failNextNewThreadEnqueueAfterCommit() {
+        newTask.lock.withLock { newTask.failNextEnqueueAfterCommit = true }
+    }
+
+    public func setNewThreadEnqueueStatusError(_ error: GoatCoreError?) {
+        newTask.lock.withLock { newTask.enqueueStatusError = error }
     }
 }

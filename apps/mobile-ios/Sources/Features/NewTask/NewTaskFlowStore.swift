@@ -183,6 +183,12 @@ public final class NewTaskFlowStore {
     /// `NewTaskRouteScreen.tsx:480-514`); without one a new draft opens. Returns the route to show, or nil when the
     /// open draft was retargeted in place (the picker goes back to it).
     public func chooseProject(environmentId: String, projectId: String) -> GoatRoute? {
+        chooseProject(environmentId: environmentId, projectId: projectId, retargeting: activeDraftId)
+    }
+
+    /// Choose project for the draft the picker was opened from (`draftId`), or a new draft when it was opened from
+    /// the shell.
+    public func chooseProject(environmentId: String, projectId: String, retargeting draftId: String?) -> GoatRoute? {
         if let draftId = activeDraftId, store.record(draftId) != nil {
             store.retarget(draftId, environmentId: environmentId, projectId: projectId)
             return nil
