@@ -35,13 +35,16 @@ final class FileViewerSnapshotTests: XCTestCase {
                 var ready = fixture == "error"
                 var webCapture: (UIImage, CGRect)?
                 for _ in 0..<100 where !ready {
+                    controller.view.layoutIfNeeded()
                     if fixture == "html", let webView = descendant(controller.view, of: WKWebView.self) {
-                        if !webView.isLoading,
+                        if webView.bounds.width > 100, webView.bounds.height > 100, !webView.isLoading,
                            let text = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''") as? String,
                            text.contains("Project notes") {
                             let snapshot = try await webView.takeSnapshot(configuration: nil)
-                            webCapture = (snapshot, webView.convert(webView.bounds, to: controller.view))
-                            ready = true
+                            if let image = snapshot.cgImage, try contrast(image) > 8 {
+                                webCapture = (snapshot, webView.convert(webView.bounds, to: controller.view))
+                                ready = true
+                            }
                         }
                     } else if fixture == "pdf", let pdfView = descendant(controller.view, of: PDFView.self) {
                         ready = pdfView.document != nil
@@ -59,15 +62,7 @@ final class FileViewerSnapshotTests: XCTestCase {
                     controller.view.layer.render(in: context.cgContext)
                     if let (snapshot, bounds) = webCapture { snapshot.draw(in: bounds) }
                 }
-                let cgImage = try XCTUnwrap(image.cgImage)
-                var pixels = [UInt8](repeating: 0, count: 32 * 32)
-                try pixels.withUnsafeMutableBytes { buffer in
-                    let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
-                                                         bytesPerRow: 32, space: CGColorSpaceCreateDeviceGray(),
-                                                         bitmapInfo: CGImageAlphaInfo.none.rawValue))
-                    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 32, height: 32))
-                }
-                XCTAssertGreaterThan(Int(pixels.max() ?? 0) - Int(pixels.min() ?? 0), 8, "Blank snapshot: \(fixture) \(name)")
+                XCTAssertGreaterThan(try contrast(XCTUnwrap(image.cgImage)), 8, "Blank snapshot: \(fixture) \(name)")
                 try XCTUnwrap(image.pngData()).write(to: directory.appendingPathComponent("s6c-\(fixture)-\(name).png"))
                 window.isHidden = true
             }
@@ -79,6 +74,17 @@ final class FileViewerSnapshotTests: XCTestCase {
     }
 
     #if canImport(UIKit)
+    private func contrast(_ image: CGImage) throws -> Int {
+        var pixels = [UInt8](repeating: 0, count: 128 * 128)
+        try pixels.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 128, height: 128, bitsPerComponent: 8,
+                                                 bytesPerRow: 128, space: CGColorSpaceCreateDeviceGray(),
+                                                 bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 128, height: 128))
+        }
+        return Int(pixels.max() ?? 0) - Int(pixels.min() ?? 0)
+    }
+
     private func descendant<T: UIView>(_ root: UIView, of type: T.Type) -> T? {
         if let match = root as? T { return match }
         for child in root.subviews {
