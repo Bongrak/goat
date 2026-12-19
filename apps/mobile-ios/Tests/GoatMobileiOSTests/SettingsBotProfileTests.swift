@@ -1,0 +1,35 @@
+import Foundation
+import Testing
+@testable import GoatMobileiOSCore
+
+@MainActor
+@Suite("Settings GOAT Bot profile")
+struct SettingsBotProfileTests {
+    @Test func nameSaveCallsClientAndRefreshes() async {
+        var names: [String] = []
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) },
+            rename: { _, _, name in names.append(name) }
+        )
+        await model.refresh()
+        await model.saveName(botID: "main", name: "Helper")
+        #expect(names == ["Helper"])
+        #expect(model.error == nil)
+    }
+
+    @Test func offlineAndBlankNamesDoNotSave() async {
+        var calls = 0
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: false, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) },
+            rename: { _, _, _ in calls += 1 }
+        )
+        await model.refresh()
+        await model.saveName(botID: "main", name: "Helper")
+        await model.saveName(botID: "main", name: "  ")
+        #expect(calls == 0)
+    }
+}
