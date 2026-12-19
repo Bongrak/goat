@@ -32,6 +32,10 @@ extension LiveGoatCoreClient: LiveReconnectLifecycleClient {
         }
     }
 
+    var hasPendingReconnectTimerForTesting: Bool {
+        lock.withLock { !reconnectWorkItemByEnv.isEmpty }
+    }
+
     func resetReconnectBackoff(for environmentID: String) {
         lock.withLock {
             reconnectWorkItemByEnv.removeValue(forKey: environmentID)?.cancel()

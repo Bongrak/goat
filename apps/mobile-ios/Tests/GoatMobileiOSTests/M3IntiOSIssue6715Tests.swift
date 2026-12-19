@@ -53,6 +53,7 @@ final class M3IntiOSIssue6715Tests: XCTestCase {
     func testReconnectRetriesPastThree4404FailuresAndShowsOfflineWhileDown() async throws {
         let bridge = FakeNativeClientBridge()
         let remainingFails = LockedIntBox(3)
+        let fourthAttemptConnected = expectation(description: "4th reconnect attempt opens after 3x 4404")
         bridge.openSocketHandler = { envID, request, _ in
             if remainingFails.decrementIfPositive() {
                 return NativeChangeBatch(
@@ -67,6 +68,7 @@ final class M3IntiOSIssue6715Tests: XCTestCase {
                     hasMore: false
                 )
             }
+            fourthAttemptConnected.fulfill()
             return NativeChangeBatch(
                 changes: [
                     .socketStateChanged(
@@ -95,15 +97,8 @@ final class M3IntiOSIssue6715Tests: XCTestCase {
         let machineWhileDown = try XCTUnwrap(downSnapshot.machines.first(where: { $0.id == "env-mbp" }))
         XCTAssertNotEqual(machineWhileDown.status, .connecting, "Machine must transition to .offline after 4404 close")
 
-        let deadline = Date().addingTimeInterval(3.0)
-        while Date() < deadline {
-            await client.waitForDrainIdle()
-            let snap = client.buildWorkspaceSnapshot(shellCards: [])
-            if snap.machines.first(where: { $0.id == "env-mbp" })?.status == .online {
-                break
-            }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
+        await fulfillment(of: [fourthAttemptConnected], timeout: 3.0)
+        await client.waitForDrainIdle()
 
         let recoveredSnapshot = client.buildWorkspaceSnapshot(shellCards: [])
         XCTAssertEqual(
@@ -112,6 +107,7 @@ final class M3IntiOSIssue6715Tests: XCTestCase {
             "Reconnect must continue past 3 consecutive 4404 closes and reconnect once host returns"
         )
         XCTAssertGreaterThanOrEqual(bridge.openedSockets.count, 4)
+        XCTAssertFalse(client.hasPendingReconnectTimerForTesting)
     }
 
     /// Issue #6715 (1): Returning to foreground and network changes must retry offline machines at once
@@ -198,9 +194,8 @@ final class M3IntiOSIssue6715Tests: XCTestCase {
         )
         _ = try await client.loadWorkspaceSnapshot()
         await client.waitForDrainIdle()
-        try await Task.sleep(nanoseconds: 120_000_000)
-        await client.waitForDrainIdle()
 
+        XCTAssertFalse(client.hasPendingReconnectTimerForTesting, "4401 revoked device must not schedule auto-reconnect")
         XCTAssertEqual(bridge.openedSockets.count, 1, "4401 revoked device must not auto-reconnect")
         XCTAssertEqual(client.buildWorkspaceSnapshot(shellCards: []).machines.first?.status, .authExpired)
     }
