@@ -10,7 +10,8 @@ public enum GoatPenChannel: String, Sendable, Equatable, Codable {
 }
 
 /// Parameterized app identity resolved from Info.plist / xcconfig so `GOAT2Native` (preview),
-/// `GOAT2NativeDev` (dev), and M5 production cutover (`si.goat.goat2.mobile`) share one codebase.
+/// `GOAT2NativeDev` (dev), `GOAT2DevCutover` (`si.goat.goat2.mobile.dev`), and `GOAT2ProductionCutover`
+/// (`si.goat.goat2.mobile`) share one codebase with strict Keychain and Pen channel isolation.
 public struct GoatAppIdentity: Sendable, Equatable {
     public static let appleTeamID = "U9ATA49N28"
 
@@ -55,6 +56,15 @@ public struct GoatAppIdentity: Sendable, Equatable {
         penChannel: .dev
     )
 
+    public static let devCutover = GoatAppIdentity(
+        bundleIdentifier: "si.goat.goat2.mobile.dev",
+        displayName: "GOAT 2 Dev",
+        urlScheme: "goat2-dev",
+        keychainAccessGroup: "\(appleTeamID).si.goat.goat2.mobile.dev",
+        appGroupIdentifier: "group.si.goat.goat2.mobile.dev",
+        penChannel: .dev
+    )
+
     public static let productionCutover = GoatAppIdentity(
         bundleIdentifier: "si.goat.goat2.mobile",
         displayName: "GOAT 2",
@@ -65,10 +75,18 @@ public struct GoatAppIdentity: Sendable, Equatable {
     )
 
     /// Resolves `GoatPenChannel` from an explicit `GOATPenChannel` config string or bundle ID `.dev` suffix.
+    /// Cutover bundle identifiers are strictly channel-locked so a production cutover build can never talk
+    /// to a dev Pen channel and a dev cutover build can never talk to a release Pen channel.
     public static func resolvePenChannel(
         explicitChannel: String?,
         bundleIdentifier: String
     ) -> GoatPenChannel {
+        if bundleIdentifier == productionCutover.bundleIdentifier {
+            return .release
+        }
+        if bundleIdentifier == devCutover.bundleIdentifier {
+            return .dev
+        }
         if let normalized = explicitChannel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
            let parsed = GoatPenChannel(rawValue: normalized) {
             return parsed
@@ -90,6 +108,8 @@ public struct GoatAppIdentity: Sendable, Equatable {
         let defaultTemplate: GoatAppIdentity
         if resolvedBundleID == productionCutover.bundleIdentifier {
             defaultTemplate = .productionCutover
+        } else if resolvedBundleID == devCutover.bundleIdentifier {
+            defaultTemplate = .devCutover
         } else if channel == .dev {
             defaultTemplate = .dev
         } else {
