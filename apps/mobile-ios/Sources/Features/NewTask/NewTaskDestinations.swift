@@ -242,7 +242,12 @@ public enum NewTaskDestinations {
                 if case .thread(.draft(let open)) = route { return NewTaskFlowStore.draftID(for: open) == draftId }
                 return false
             }
-            if navigator.path.contains(where: showsDraft) { navigator.path.removeAll(where: showsDraft) }
+            // RN usePendingTaskListActions.ts:48-58: the draft and everything pushed on it (branch, files, environment)
+            // close, and so do its sheets.
+            if let index = navigator.path.firstIndex(where: showsDraft) {
+                navigator.presentations = []
+                navigator.path.removeSubrange(index...)
+            }
         }
         navigator.promptLinkHandler = { [weak flow] link in flow?.receivePromptLink(link) }
         // Back, swipe and every other removal of the branch picker wait while its checkout runs (plan R2-5).
