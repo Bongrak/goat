@@ -63,7 +63,7 @@ final class SettingsBotProfileModel {
                                  supportsProfileEditing: previous.supportsProfileEditing,
                                  canManage: previous.canManage, supportsMemoryIsolation: previous.supportsMemoryIsolation,
                                  supportsAvatarUpload: previous.supportsAvatarUpload, supportsColor: previous.supportsColor,
-                                 imageModels: previous.imageModels, bots: previous.bots)
+                                 supportsInstructions: previous.supportsInstructions, imageModels: previous.imageModels, bots: previous.bots)
             } else { snapshot = nil; savedIsolation = [:] }
             self.error = "Couldn't load bot profile. Try again."
         }
@@ -132,11 +132,12 @@ final class SettingsBotProfileModel {
     func saveProfile(botID: String, update: SettingsBotProfileUpdate) async {
         let name = update.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,
-              (!update.colorChanged || snapshot.supportsColor),
+              (!update.colorChanged || snapshot.supportsColor), (update.instructions == nil || snapshot.supportsInstructions),
               snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
         busy = true
         let clean = SettingsBotProfileUpdate(name: name, avatarImageURL: update.avatarImageURL,
-                                             colorChanged: update.colorChanged, color: update.color)
+            colorChanged: update.colorChanged, color: update.color, purpose: update.purpose,
+            runtimeMode: update.runtimeMode, finalConfirm: update.finalConfirm, instructions: update.instructions)
         do { try await saveProfileUpdate(snapshot.environmentID, botID, clean); await refresh() }
         catch { self.error = "Couldn't save bot profile. Try again." }
         busy = false

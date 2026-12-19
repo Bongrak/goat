@@ -28,6 +28,10 @@ struct SettingsBotProfileSection: View {
     @State private var avatarPath: String?
     @State private var color: String?
     @State private var originalColor: String?
+    @State private var purpose = ""
+    @State private var runtimeMode = "full-access"
+    @State private var finalConfirm = false
+    @State private var instructions = ""
     #if os(iOS)
     @State private var photo: PhotosPickerItem?
     #endif
@@ -37,6 +41,8 @@ struct SettingsBotProfileSection: View {
                 if let main = snapshot.bots.first(where: { $0.isMain }) {
                     Button {
                         name = main.name; avatarPath = nil; color = main.color; originalColor = main.color
+                        purpose = main.purpose ?? ""; runtimeMode = main.runtimeMode ?? "full-access"
+                        finalConfirm = main.finalConfirm ?? false; instructions = main.instructions ?? ""
                         #if os(iOS)
                         photo = nil
                         #endif
@@ -52,6 +58,18 @@ struct SettingsBotProfileSection: View {
                         NavigationStack {
                             Form {
                                 TextField("Name", text: $name)
+                                    .onChange(of: name) { _, value in if value.count > 64 { name = String(value.prefix(64)) } }
+                                Text("Changes reach the bot when it starts its next conversation session.").font(.footnote)
+                                Picker("Runtime mode", selection: $runtimeMode) {
+                                    Text("Supervised").tag("approval-required")
+                                    Text("Auto-accept edits").tag("auto-accept-edits")
+                                    Text("Auto").tag("auto")
+                                    Text("Full access").tag("full-access")
+                                }
+                                Toggle("Final confirmation before external actions", isOn: $finalConfirm)
+                                Text("Off by default: follows through end-to-end. On: pauses once to ask before sending, posting, purchasing, deleting, or submitting.").font(.footnote)
+                                TextField("Purpose", text: $purpose, axis: .vertical)
+                                if snapshot.supportsInstructions { TextField("Instructions", text: $instructions, axis: .vertical) }
                                 #if os(iOS)
                                 if snapshot.supportsAvatarUpload {
                                     PhotosPicker(selection: $photo, matching: .images) {
@@ -97,8 +115,15 @@ struct SettingsBotProfileSection: View {
                                     ToolbarItem(placement: .confirmationAction) {
                                         Button("Save") {
                                             Task {
-                                                if color != originalColor {
-                                                    await model.saveProfile(botID: main.id, update: .init(name: name, avatarImageURL: avatarPath, colorChanged: true, color: color))
+                                                let purposeChanged = purpose != (main.purpose ?? "")
+                                                let runtimeChanged = runtimeMode != (main.runtimeMode ?? "full-access")
+                                                let confirmChanged = finalConfirm != (main.finalConfirm ?? false)
+                                                let instructionsChanged = snapshot.supportsInstructions && instructions != (main.instructions ?? "")
+                                                if color != originalColor || purposeChanged || runtimeChanged || confirmChanged || instructionsChanged {
+                                                    await model.saveProfile(botID: main.id, update: .init(name: name,
+                                                        avatarImageURL: avatarPath, colorChanged: color != originalColor, color: color,
+                                                        purpose: purposeChanged ? purpose : nil, runtimeMode: runtimeChanged ? runtimeMode : nil,
+                                                        finalConfirm: confirmChanged ? finalConfirm : nil, instructions: instructionsChanged ? instructions : nil))
                                                 } else { await model.saveName(botID: main.id, name: name, avatarImageURL: avatarPath) }
                                                 if model.error == nil { editing = false }
                                             }
@@ -108,6 +133,7 @@ struct SettingsBotProfileSection: View {
                         }
                     }
                 } else { Text("Not started yet") }
+                if let purpose = snapshot.bots.first(where: { $0.isMain })?.purpose, !purpose.isEmpty { Text(purpose).font(.footnote) }
             } else if let error = model.error {
                 Text(error)
                 Button("Try again") { Task { await model.refresh() } }

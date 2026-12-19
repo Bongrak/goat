@@ -11,8 +11,14 @@ public struct SettingsBotProfileUpdate: Equatable, Sendable {
     public let avatarImageURL: String?
     public let colorChanged: Bool
     public let color: String?
-    public init(name: String, avatarImageURL: String?, colorChanged: Bool, color: String?) {
+    public let purpose: String?
+    public let runtimeMode: String?
+    public let finalConfirm: Bool?
+    public let instructions: String?
+    public init(name: String, avatarImageURL: String?, colorChanged: Bool, color: String?, purpose: String? = nil,
+                runtimeMode: String? = nil, finalConfirm: Bool? = nil, instructions: String? = nil) {
         self.name = name; self.avatarImageURL = avatarImageURL; self.colorChanged = colorChanged; self.color = color
+        self.purpose = purpose; self.runtimeMode = runtimeMode; self.finalConfirm = finalConfirm; self.instructions = instructions
     }
 }
 
@@ -26,10 +32,16 @@ public struct SettingsBotProfile: Identifiable, Equatable, Sendable {
     public let excludeSharedMemory: Bool
     public let avatarImageURL: String?
     public let color: String?
+    public let purpose: String?
+    public let runtimeMode: String?
+    public let finalConfirm: Bool?
+    public let instructions: String?
     public init(id: String, name: String, isMain: Bool, archived: Bool, sessionThreadID: String? = nil,
-                excludeSharedMemory: Bool = false, avatarImageURL: String? = nil, color: String? = nil) {
+                excludeSharedMemory: Bool = false, avatarImageURL: String? = nil, color: String? = nil,
+                purpose: String? = nil, runtimeMode: String? = nil, finalConfirm: Bool? = nil, instructions: String? = nil) {
         self.id = id; self.name = name; self.isMain = isMain; self.archived = archived
         self.sessionThreadID = sessionThreadID; self.excludeSharedMemory = excludeSharedMemory; self.avatarImageURL = avatarImageURL; self.color = color
+        self.purpose = purpose; self.runtimeMode = runtimeMode; self.finalConfirm = finalConfirm; self.instructions = instructions
     }
 }
 
@@ -42,13 +54,15 @@ public struct SettingsBotProfileSnapshot: Equatable, Sendable {
     public let supportsMemoryIsolation: Bool
     public let supportsAvatarUpload: Bool
     public let supportsColor: Bool
+    public let supportsInstructions: Bool
     public let imageModels: [String]
     public let bots: [SettingsBotProfile]
     public init(environmentID: String, connected: Bool, writable: Bool, supportsProfileEditing: Bool = true, canManage: Bool = false,
                 supportsMemoryIsolation: Bool = false, supportsAvatarUpload: Bool = false,
-                supportsColor: Bool = false, imageModels: [String] = [], bots: [SettingsBotProfile]) {
+                supportsColor: Bool = false, supportsInstructions: Bool = false, imageModels: [String] = [], bots: [SettingsBotProfile]) {
         self.environmentID = environmentID; self.connected = connected; self.writable = writable; self.supportsProfileEditing = supportsProfileEditing
         self.canManage = canManage; self.supportsMemoryIsolation = supportsMemoryIsolation
-        self.supportsAvatarUpload = supportsAvatarUpload; self.supportsColor = supportsColor; self.imageModels = imageModels; self.bots = bots
+        self.supportsAvatarUpload = supportsAvatarUpload; self.supportsColor = supportsColor
+        self.supportsInstructions = supportsInstructions; self.imageModels = imageModels; self.bots = bots
     }
 }

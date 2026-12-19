@@ -261,4 +261,17 @@ struct SettingsBotProfileTests {
         #expect(received?.runtimeMode == "approval-required")
         #expect(received?.finalConfirm == true)
     }
+
+    @Test func unsupportedInstructionsAreNotSent() async {
+        var calls = 0
+        let model = SettingsBotProfileModel(load: {
+            .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ])
+        }, rename: { _, _, _ in }, saveProfile: { _, _, _ in calls += 1 })
+        await model.refresh()
+        await model.saveProfile(botID: "main", update: .init(name: "Helper", avatarImageURL: nil,
+            colorChanged: false, color: nil, instructions: "Follow the project guide"))
+        #expect(calls == 0)
+    }
 }
