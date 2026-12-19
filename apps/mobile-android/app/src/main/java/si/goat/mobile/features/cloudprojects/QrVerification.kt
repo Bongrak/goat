@@ -5,24 +5,53 @@ import java.security.MessageDigest
 data class QrHostOption(
     val environmentId: String,
     val label: String,
+    val nodeId: String,
 )
 
 data class MeshInspect(
     val deviceName: String,
     val os: String?,
-    val network: String?,
-    val account: String?,
+    val observedIp: String?,
+    val region: String?,
+    val email: String?,
     val hostFingerprint: String,
-    val expiresAtMs: Long,
-)
+    val qrExpiresAtMs: Long,
+    val requestId: String,
+    val meshId: String,
+    val accountId: String,
+    val approverNodeId: String,
+    val devicePubKeyHash: String,
+    val newDeviceSignPub: String,
+    val newDeviceNoisePub: String,
+) {
+    val expiresAtMs get() = qrExpiresAtMs
+    val account get() = email
+    val network get() = listOfNotNull(observedIp, region).joinToString(" · ").ifBlank { null }
+
+    fun matches(payload: ApproveQrPayload.MeshJoin): Boolean =
+        requestId == payload.requestId && meshId == payload.meshId && approverNodeId == payload.approverNodeId &&
+            accountId.isNotBlank() && hostFingerprint.isNotBlank() && devicePubKeyHash == payload.pubKeyHash &&
+            QrVerification.pubKeyHashMatches(newDeviceSignPub, newDeviceNoisePub, payload.pubKeyHash)
+}
 
 data class WebInspect(
     val origin: String,
-    val browser: String?,
-    val network: String?,
+    val browserLabel: String?,
+    val ipRegion: String?,
     val computers: List<QrHostOption>,
     val expiresAtMs: Long,
-)
+    val qrSessionId: String,
+    val webSignPub: String,
+    val webNoisePub: String,
+    val webPubKeyHash: String,
+) {
+    val browser get() = browserLabel
+    val network get() = ipRegion
+
+    fun matches(payload: ApproveQrPayload.TempWeb): Boolean =
+        qrSessionId == payload.session && webPubKeyHash == payload.pubKeyHash &&
+            QrVerification.pubKeyHashMatches(webSignPub, webNoisePub, payload.pubKeyHash)
+}
 
 /**
  * Verification codes, pinned key hash, and sheet error copy.
@@ -31,12 +60,12 @@ data class WebInspect(
  */
 object QrVerification {
     fun normalizeMeshCode(raw: String): String? {
-        val digits = raw.filter { it.isDigit() }
+        val digits = raw.filter { it in '0'..'9' }
         if (digits.length != 6) return null
         return digits.substring(0, 3) + " " + digits.substring(3)
     }
 
-    fun isValidWebMatch(raw: String): Boolean = raw.count { it.isDigit() } == 2
+    fun isValidWebMatch(raw: String): Boolean = raw.count { it in '0'..'9' } == 2
 
     fun pubKeyHashMatches(signPubB64Url: String, noisePubB64Url: String, expectedHash: String): Boolean {
         val sign = try {
@@ -89,18 +118,6 @@ object QrVerification {
         is ApproveQrPayload.TempWeb -> "Approve read-only temporary web session on GOAT 2"
     }
 
-    fun approvalTranscript(payload: ApproveQrPayload, code: String, hostId: String?): String {
-        val text = when (payload) {
-            is ApproveQrPayload.MeshJoin ->
-                "goat2-qr-mesh-join/v1\u0000" + payload.meshId + "\u0000" + payload.approverNodeId +
-                    "\u0000" + payload.requestId + "\u0000" + payload.joinChallenge + "\u0000" + code
-            is ApproveQrPayload.TempWeb ->
-                "goat2-temp-web-grant/v1\u0000" + payload.session + "\u0000" + payload.nonce +
-                    "\u0000" + payload.origin + "\u0000" + (hostId ?: "") + "\u0000" + code
-        }
-        return ApprovalCodec.encode(text.toByteArray(Charsets.UTF_8))
-    }
-
     /** QrApprovalSheet.tsx:397, the biometric reason for the one-time key pin. */
     const val BIND_REASON = "Confirm your biometric approval key for GOAT 2"
 
@@ -119,12 +136,6 @@ object QrVerification {
 
     fun bindButtonLabel(binding: Boolean): String =
         if (binding) "Requesting…" else "Request approval key binding"
-
-    /** Signed before the phone asks the computer to pin its approval key. QrApprovalSheet.tsx:153-167. */
-    fun bindTranscript(hostId: String): String =
-        ApprovalCodec.encode(
-            ("goat2-phone-bind-approval-key/v1\u0000" + hostId).toByteArray(Charsets.UTF_8),
-        )
 }
 
 enum class SigningProtection { ANDROID_KEYSTORE_BIOMETRIC_AES, SIMULATOR_MEMORY, UNAVAILABLE }
@@ -133,9 +144,14 @@ data class ApprovalSignerStatus(
     val provisioned: Boolean,
     val biometricAvailable: Boolean,
     val protection: SigningProtection,
+    val signPub: String? = null,
 )
 
-class ApprovalSigningException(val code: String, message: String) : Exception(message)
+class ApprovalSigningException(
+    val code: String,
+    message: String,
+    val pairingGen: Long? = null,
+) : Exception(message)
 
 interface ApprovalSigner {
     fun status(): ApprovalSignerStatus

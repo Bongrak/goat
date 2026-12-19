@@ -39,7 +39,7 @@ fun ProjectsManagerScreen(
     val pending = state.pendingRemoval
     if (pending != null) {
         AlertDialog(
-            onDismissRequest = viewModel::cancelRemoval,
+            onDismissRequest = { if (!state.removing) viewModel.cancelRemoval() },
             title = {
                 Text(pending.title, color = colors.foreground, style = MaterialTheme.typography.titleMedium)
             },
@@ -58,6 +58,7 @@ fun ProjectsManagerScreen(
             dismissButton = {
                 TextButton(
                     onClick = viewModel::cancelRemoval,
+                    enabled = !state.removing,
                     modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Cancel" },
                 ) {
                     Text("Cancel", color = colors.foreground, style = MaterialTheme.typography.labelMedium)

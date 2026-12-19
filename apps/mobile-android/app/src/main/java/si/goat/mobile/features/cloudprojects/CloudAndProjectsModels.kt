@@ -55,28 +55,10 @@ interface CloudProjectsRepository {
     suspend fun deleteProject(projectId: String, force: Boolean): Result<Unit>
     suspend fun inspectMeshJoin(payload: ApproveQrPayload.MeshJoin): Result<MeshInspect>
     suspend fun inspectTempWeb(payload: ApproveQrPayload.TempWeb): Result<WebInspect>
-    suspend fun approve(payload: ApproveQrPayload, signature: String, code: String): Result<Unit>
-
-    /**
-     * Asks the selected computer to pin this phone's biometric approval key.
-     * QrApprovalSheet.tsx:379-409. A repository that cannot reach the computer must not report the key as bound.
-     */
-    suspend fun requestApprovalKeyBinding(hostId: String, signature: String): Result<ApprovalKeyBindResult> {
-        if (hostId.isBlank() || signature.isBlank()) {
-            return Result.failure(
-                ApprovalSigningException(
-                    code = "ERR_APPROVAL_SIGNING_UNAVAILABLE",
-                    message = "Could not complete approval.",
-                ),
-            )
-        }
-        return Result.failure(
-            ApprovalSigningException(
-                code = "approval_sign_key_required",
-                message = QrVerification.BIND_REQUIRED,
-            ),
-        )
-    }
+    suspend fun resolvePhoneApprovalContext(nodeId: String): Result<PhoneApprovalContext>
+    suspend fun approveMeshJoin(nodeId: String, body: MeshApprovalRequest): Result<Unit>
+    suspend fun approveTempWeb(body: TempWebApprovalRequest): Result<Unit>
+    suspend fun requestApprovalKeyBinding(nodeId: String, body: BindApprovalKeyRequest): Result<ApprovalKeyBindResult>
 
     suspend fun pendingShares(): Result<List<IncomingShareDraft>>
     suspend fun dismissShare(id: String): Result<Unit>
@@ -140,7 +122,7 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
             warnings = listOf("One shared file could not be read."),
         ),
     )
-    private val hosts = listOf(QrHostOption("env-mbp", "MacBook Pro"))
+    private val hosts = listOf(QrHostOption("env-mbp", "MacBook Pro", "node-mbp"))
 
     override suspend fun refreshAccount(): Result<CloudAccountSnapshot> = Result.success(account)
 
@@ -209,15 +191,28 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
         return Result.success(Unit)
     }
 
+    // Public test vectors from biometricGate.test.ts. The preview never supplies a signing key.
+    private val deviceSignPub = ApprovalCodec.encode(ByteArray(32) { 0x55 })
+    private val deviceNoisePub = ApprovalCodec.encode(ByteArray(32) { 0x66 })
+    private val deviceHash = "10EoZztkvF3xo8nKwSIaTXZ9Uqhkf8_olLh7-Q7SA6c"
+
     override suspend fun inspectMeshJoin(payload: ApproveQrPayload.MeshJoin): Result<MeshInspect> =
         Result.success(
             MeshInspect(
                 deviceName = "Mac Studio",
                 os = "macOS",
-                network = null,
-                account = account.account?.email,
+                observedIp = null,
+                region = null,
+                email = account.account?.email,
                 hostFingerprint = "SHA256:ab",
-                expiresAtMs = payload.expSec * 1000L,
+                qrExpiresAtMs = payload.expSec * 1000L,
+                requestId = payload.requestId,
+                meshId = payload.meshId,
+                accountId = "acct-preview",
+                approverNodeId = payload.approverNodeId,
+                devicePubKeyHash = deviceHash,
+                newDeviceSignPub = deviceSignPub,
+                newDeviceNoisePub = deviceNoisePub,
             ),
         )
 
@@ -225,15 +220,23 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
         Result.success(
             WebInspect(
                 origin = payload.origin,
-                browser = "Chrome",
-                network = null,
+                browserLabel = "Chrome",
+                ipRegion = null,
+                qrSessionId = payload.session,
+                webSignPub = deviceSignPub,
+                webNoisePub = deviceNoisePub,
+                webPubKeyHash = deviceHash,
                 computers = hosts,
                 expiresAtMs = payload.expSec * 1000L,
             ),
         )
 
-    override suspend fun approve(payload: ApproveQrPayload, signature: String, code: String): Result<Unit> =
-        Result.success(Unit)
+    override suspend fun resolvePhoneApprovalContext(nodeId: String): Result<PhoneApprovalContext> =
+        Result.success(PhoneApprovalContext("acct-preview", "mesh-1", "phone-preview", ApprovalCodec.encode(ByteArray(32) { 0x44 })))
+
+    override suspend fun approveMeshJoin(nodeId: String, body: MeshApprovalRequest) = Result.success(Unit)
+
+    override suspend fun approveTempWeb(body: TempWebApprovalRequest) = Result.success(Unit)
 
     override suspend fun pendingShares(): Result<List<IncomingShareDraft>> =
         Result.success(IncomingShareModel.sortAndDedupe(shares.toList()))
@@ -265,10 +268,10 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
     }
 
     override suspend fun requestApprovalKeyBinding(
-        hostId: String,
-        signature: String,
+        nodeId: String,
+        body: BindApprovalKeyRequest,
     ): Result<ApprovalKeyBindResult> {
-        if (hostId.isBlank() || signature.isBlank()) {
+        if (nodeId.isBlank() || body.proof.isBlank()) {
             return Result.failure(
                 ApprovalSigningException(
                     code = "ERR_APPROVAL_SIGNING_UNAVAILABLE",

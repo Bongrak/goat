@@ -1,6 +1,7 @@
 package si.goat.mobile
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -76,6 +77,9 @@ import si.goat.mobile.features.agentawareness.SubagentStatus
 import si.goat.mobile.features.agentawareness.TriggerCandidate
 import si.goat.mobile.features.agentawareness.TurnRun
 import si.goat.mobile.features.cloudprojects.ApprovalSigner
+import si.goat.mobile.features.cloudprojects.BindApprovalKeyRequest
+import si.goat.mobile.features.cloudprojects.MeshApprovalRequest
+import si.goat.mobile.features.cloudprojects.TempWebApprovalRequest
 import si.goat.mobile.features.cloudprojects.ApprovalSignerStatus
 import si.goat.mobile.features.cloudprojects.ApproveQrClassification
 import si.goat.mobile.features.cloudprojects.ApproveQrParser
@@ -97,7 +101,6 @@ import si.goat.mobile.features.cloudprojects.CloudRunStage
 import si.goat.mobile.features.cloudprojects.CloudRunStageStatus
 import si.goat.mobile.features.cloudprojects.IncomingShareDraft
 import si.goat.mobile.features.cloudprojects.IncomingShareModel
-import si.goat.mobile.features.cloudprojects.MeshInspect
 import si.goat.mobile.features.cloudprojects.ProjectCheckout
 import si.goat.mobile.features.cloudprojects.ProjectGroup
 import si.goat.mobile.features.cloudprojects.ProjectRemovalPlanner
@@ -108,7 +111,6 @@ import si.goat.mobile.features.cloudprojects.QrHostOption
 import si.goat.mobile.features.cloudprojects.QrVerification
 import si.goat.mobile.features.cloudprojects.SigningProtection
 import si.goat.mobile.features.cloudprojects.UnavailableApprovalSigner
-import si.goat.mobile.features.cloudprojects.WebInspect
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryFormat
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryPage
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryQuery
@@ -421,13 +423,14 @@ class Wave12GAgentReviewCloudTest {
     }
 
     private class FakeAgentRepo : AgentAwarenessRepository {
+        val pendingSkills = mutableMapOf<String, CompletableDeferred<List<TriggerCandidate>>>()
         val interrupted = mutableListOf<String>()
         val forceStopped = mutableListOf<String>()
         var failIds = setOf<String>()
         override suspend fun mentionCandidates(query: MentionQuery) =
             listOf(TriggerCandidate(id = "f1", kind = MentionKind.FILE, title = "README.md", insertText = "README.md"))
         override suspend fun skillCandidates(query: String) =
-            listOf(TriggerCandidate(id = "s1", kind = MentionKind.SKILL, title = "cxc-dev", insertText = "\$cxc-dev"))
+            pendingSkills[query]?.await() ?: listOf(TriggerCandidate(id = "s1", kind = MentionKind.SKILL, title = "cxc-dev", insertText = "\$cxc-dev"))
         override suspend fun interruptThread(threadId: String): Result<Unit> {
             interrupted += threadId
             return if (threadId in failIds) Result.failure(IllegalStateException("nope")) else Result.success(Unit)
@@ -436,6 +439,20 @@ class Wave12GAgentReviewCloudTest {
             forceStopped += runId
             return Result.success(Unit)
         }
+    }
+
+    @Test
+    fun staleComposerLookupCannotRestoreOldDraft() {
+        val repo = FakeAgentRepo()
+        val old = CompletableDeferred<List<TriggerCandidate>>()
+        repo.pendingSkills["old"] = old
+        val vm = AgentAwarenessViewModel(repo, "thread")
+        vm.onDraftChanged("\$old", 4)
+        vm.onDraftChanged("new", 3)
+        old.complete(emptyList())
+        assertEquals("new", vm.uiState.value.draft)
+        assertEquals(3, vm.uiState.value.cursor)
+        assertNull(vm.uiState.value.trigger)
     }
 
     @Test
@@ -598,10 +615,30 @@ class Wave12GAgentReviewCloudTest {
     }
 
     private class FakeDecisionRepo(var result: Result<DecisionHistoryPage>) : ReviewDecisionsRepository {
+        val pending = mutableMapOf<String, CompletableDeferred<Result<DecisionHistoryPage>>>()
         val queries = mutableListOf<DecisionHistoryQuery>()
         override suspend fun loadDecisions(query: DecisionHistoryQuery): Result<DecisionHistoryPage> {
             queries += query
-            return result
+            return pending[query.status ?: "all"]?.await() ?: result
+        }
+    }
+
+    @Test
+    fun staleHistoryResponseCannotOverwriteNewFilter() {
+        for (oldCompletesFirst in listOf(true, false)) {
+            val repo = FakeDecisionRepo(Result.success(DecisionHistoryPage(emptyList())))
+            val old = CompletableDeferred<Result<DecisionHistoryPage>>()
+            val latest = CompletableDeferred<Result<DecisionHistoryPage>>()
+            repo.pending["all"] = old
+            repo.pending["open"] = latest
+            val vm = ReviewAndDecisionsViewModel(repo)
+            vm.setIncludeClosed(true)
+            vm.setIncludeClosed(false)
+            val oldPage = Result.success(DecisionHistoryPage(listOf(decision(DecisionStatus.ANSWERED))))
+            val newPage = Result.success(DecisionHistoryPage(listOf(decision(DecisionStatus.OPEN))))
+            if (oldCompletesFirst) { old.complete(oldPage); latest.complete(newPage) }
+            else { latest.complete(newPage); old.complete(oldPage) }
+            assertEquals(DecisionStatus.OPEN, vm.uiState.value.history.items.single().status)
         }
     }
 
@@ -897,7 +934,7 @@ class Wave12GAgentReviewCloudTest {
     }
 
     private val c22 = "A".repeat(22)
-    private val p43 = "B".repeat(43)
+    private val p43 = "10EoZztkvF3xo8nKwSIaTXZ9Uqhkf8_olLh7-Q7SA6c"
     private val r16 = "C".repeat(16)
 
     @Test
@@ -993,20 +1030,22 @@ class Wave12GAgentReviewCloudTest {
     }
 
     private class FakeCloudRepo : CloudProjectsRepository {
+        var pendingSignIn: CompletableDeferred<Result<CloudAccountSnapshot>>? = null
+        var pendingDelete: CompletableDeferred<Result<Unit>>? = null
         var groups = mutableListOf<ProjectGroup>()
         val deleted = mutableListOf<Pair<String, Boolean>>()
         var failDelete: String? = null
         val approvals = mutableListOf<String>()
-        var computers = listOf(QrHostOption("env-mbp", "mbp"))
+        var computers = listOf(QrHostOption("env-mbp", "mbp", "node-mbp"))
         var approveError: Throwable? = null
         var bindResult: Result<ApprovalKeyBindResult>? = null
         var bindCalls = 0
-        override suspend fun requestApprovalKeyBinding(hostId: String, signature: String): Result<ApprovalKeyBindResult> {
+        override suspend fun requestApprovalKeyBinding(nodeId: String, body: BindApprovalKeyRequest): Result<ApprovalKeyBindResult> {
             bindCalls++
             return bindResult ?: Result.failure(IllegalStateException("not configured"))
         }
         override suspend fun refreshAccount() = Result.success(CloudAccountSnapshot())
-        override suspend fun signIn() = Result.success(CloudAccountSnapshot(status = CloudAccountStatus.SIGNED_IN, account = CloudAccount("acc", "j@x.ai", emptyList())))
+        override suspend fun signIn() = pendingSignIn?.await() ?: Result.success(CloudAccountSnapshot(status = CloudAccountStatus.SIGNED_IN, account = CloudAccount("acc", "j@x.ai", emptyList())))
         override suspend fun signOut() = Result.success(Unit)
         override suspend fun requestMachineApproval(nodeId: String) = Result.success(CloudAccountSnapshot())
         override suspend fun latestCloudRun(threadId: String) = Result.success<CloudRunCard?>(null)
@@ -1015,13 +1054,20 @@ class Wave12GAgentReviewCloudTest {
         override suspend fun projectThreads(groupId: String) = Result.success(emptyList<ProjectThreadRef>() to 0)
         override suspend fun deleteProject(projectId: String, force: Boolean): Result<Unit> {
             deleted += projectId to force
+            pendingDelete?.let { return it.await() }
             return if (projectId == failDelete) Result.failure(IllegalStateException("disk busy")) else Result.success(Unit)
         }
+        private val preview = PreviewCloudProjectsRepository()
+        override suspend fun resolvePhoneApprovalContext(nodeId: String) = preview.resolvePhoneApprovalContext(nodeId)
         override suspend fun inspectMeshJoin(payload: ApproveQrPayload.MeshJoin) =
-            Result.success(MeshInspect("Studio", "macOS", null, null, "SHA256:ab", payload.expSec * 1000))
+            preview.inspectMeshJoin(payload).map { it.copy(deviceName = "Studio") }
         override suspend fun inspectTempWeb(payload: ApproveQrPayload.TempWeb) =
-            Result.success(WebInspect(payload.origin, "Chrome", null, computers, payload.expSec * 1000))
-        override suspend fun approve(payload: ApproveQrPayload, signature: String, code: String): Result<Unit> {
+            preview.inspectTempWeb(payload).map { it.copy(computers = computers) }
+        override suspend fun approveMeshJoin(nodeId: String, body: MeshApprovalRequest) =
+            recordApproval(body.signature, body.verifyCode)
+        override suspend fun approveTempWeb(body: TempWebApprovalRequest) =
+            recordApproval(requireNotNull(body.grant.sig), body.numberMatch)
+        private fun recordApproval(signature: String, code: String): Result<Unit> {
             approveError?.let { return Result.failure(it) }
             approvals += "$signature|$code"
             return Result.success(Unit)
@@ -1030,12 +1076,42 @@ class Wave12GAgentReviewCloudTest {
         override suspend fun dismissShare(id: String) = Result.success(Unit)
     }
 
+    @Test
+    fun removingProjectCannotBeDismissedOrReplaced() {
+        val repo = FakeCloudRepo()
+        repo.groups += ProjectGroup("g1", "goat", listOf(checkout("p1", title = "goat")))
+        repo.pendingDelete = CompletableDeferred()
+        val vm = CloudAndProjectsViewModel(repo)
+        vm.loadProjects()
+        vm.requestRemoval("g1")
+        val plan = vm.uiState.value.pendingRemoval
+        vm.confirmRemoval()
+        vm.cancelRemoval()
+        vm.requestRemoval("g1")
+        assertTrue(vm.uiState.value.removing)
+        assertEquals(plan, vm.uiState.value.pendingRemoval)
+        repo.pendingDelete!!.complete(Result.success(Unit))
+    }
+
+    @Test
+    fun lateSignInSuccessDoesNotUndoCancellation() {
+        val repo = FakeCloudRepo()
+        val pending = CompletableDeferred<Result<CloudAccountSnapshot>>()
+        repo.pendingSignIn = pending
+        val vm = CloudAndProjectsViewModel(repo)
+        vm.signIn()
+        vm.cancelSignIn()
+        pending.complete(Result.success(CloudAccountSnapshot(status = CloudAccountStatus.SIGNED_IN, account = CloudAccount("acc", "j@x.ai", emptyList()))))
+        assertEquals(CloudAccountStatus.SIGNED_OUT, vm.uiState.value.account.status)
+    }
+
     private class FakeSigner(
         private val biometricAvailable: Boolean,
         private val protection: SigningProtection = if (biometricAvailable) SigningProtection.ANDROID_KEYSTORE_BIOMETRIC_AES else SigningProtection.UNAVAILABLE,
     ) : ApprovalSigner {
         var signed = 0
-        override fun status() = ApprovalSignerStatus(provisioned = biometricAvailable, biometricAvailable = biometricAvailable, protection = protection)
+        override fun status() = ApprovalSignerStatus(provisioned = biometricAvailable, biometricAvailable = biometricAvailable,
+            protection = protection, signPub = "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM")
         override suspend fun sign(transcriptBase64Url: String, reason: String): Result<String> {
             signed++
             assertTrue(reason.isNotBlank())
@@ -1120,7 +1196,7 @@ class Wave12GAgentReviewCloudTest {
         assertEquals(QrApprovalPhase.SUCCESS, vm.uiState.value.qr.phase)
         assertEquals(listOf("sig|123 456"), repo.approvals)
 
-        repo.computers = listOf(QrHostOption("env-mbp", "mbp"), QrHostOption("env-mini", "mini"))
+        repo.computers = listOf(QrHostOption("env-mbp", "mbp", "node-mbp"), QrHostOption("env-mini", "mini", "node-mini"))
         val web = "goat2-approve:web/v1?s=$r16&n=$c22&p=$p43&o=https%3A%2F%2Fapp.trygoat.ai&e=${now + 60}"
         vm.closeQr()
         vm.scanQr(web)
@@ -1291,7 +1367,7 @@ class Wave12GHeadlessRenderTest {
     private fun screens(): List<Pair<String, () -> (@Composable () -> Unit)>> {
         val nowSec = System.currentTimeMillis() / 1000
         val c22 = "A".repeat(22)
-        val p43 = "B".repeat(43)
+        val p43 = "10EoZztkvF3xo8nKwSIaTXZ9Uqhkf8_olLh7-Q7SA6c"
         val r16 = "C".repeat(16)
         return listOf(
             "agent-capsule" to {

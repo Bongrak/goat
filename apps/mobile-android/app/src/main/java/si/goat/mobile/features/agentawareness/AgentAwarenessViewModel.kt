@@ -48,12 +48,18 @@ class AgentAwarenessViewModel(
     private var canOperate: Boolean = true
     private var runStop: RunStopState? = null
     private var working: Boolean = false
+    private var draftGeneration = 0L
 
+    /** apps/mobile/src/features/threads/use-composer-command-menu.ts:320-394. */
     fun onDraftChanged(text: String, cursor: Int) {
-        viewModelScope.launch { applyDraft(text, cursor) }
+        val generation = ++draftGeneration
+        val trigger = ComposerTriggerDetector.detect(text, cursor)
+        _uiState.update { it.copy(draft = text, cursor = cursor, trigger = trigger, sections = emptyList(), emptyMessage = null) }
+        viewModelScope.launch { loadDraftMenu(text, trigger, generation) }
     }
 
     fun selectRow(row: TriggerMenuRow) {
+        ++draftGeneration
         viewModelScope.launch {
             val state = _uiState.value
             val trigger = state.trigger ?: return@launch
@@ -199,13 +205,17 @@ class AgentAwarenessViewModel(
     }
 
     private suspend fun applyDraft(text: String, cursor: Int) {
+        val generation = ++draftGeneration
         val trigger = ComposerTriggerDetector.detect(text, cursor)
+        _uiState.update { it.copy(draft = text, cursor = cursor, trigger = trigger, sections = emptyList(), emptyMessage = null) }
+        loadDraftMenu(text, trigger, generation)
+    }
+
+    private suspend fun loadDraftMenu(text: String, trigger: ComposerTrigger?, generation: Long) {
         val (sections, empty) = menuFor(text, trigger)
+        if (generation != draftGeneration) return
         _uiState.update {
             it.copy(
-                draft = text,
-                cursor = cursor,
-                trigger = trigger,
                 sections = sections,
                 emptyMessage = empty,
             )

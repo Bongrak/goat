@@ -178,11 +178,16 @@ class ReviewAndDecisionsViewModel(
         refreshHistory()
     }
 
+    private var historyGeneration = 0L
+
+    /** apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:121-135. */
     fun refreshHistory() {
+        val generation = ++historyGeneration
         val query = DecisionHistoryQuery.of(_uiState.value.history.includeClosed)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(history = _uiState.value.history.copy(loading = true, error = null))
             val result = repository.loadDecisions(query)
+            if (generation != historyGeneration) return@launch
             _uiState.value = result.fold(
                 onSuccess = { page ->
                     _uiState.value.copy(

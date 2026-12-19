@@ -2,6 +2,7 @@ package si.goat.mobile.features.cloudprojects
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +19,7 @@ fun qrBindHost(state: QrApprovalUiState): QrHostOption? {
     }
     val mesh = state.payload as? ApproveQrPayload.MeshJoin ?: return null
     if (state.mesh == null) return null
-    return QrHostOption(environmentId = mesh.approverNodeId, label = mesh.approverNodeId)
+    return QrHostOption(environmentId = mesh.approverNodeId, label = mesh.approverNodeId, nodeId = mesh.approverNodeId)
 }
 
 data class ProjectAlert(
@@ -63,10 +64,16 @@ data class CloudProjectsUiState(
 class CloudAndProjectsViewModel(
     private val repository: CloudProjectsRepository,
     private val signer: ApprovalSigner = UnavailableApprovalSigner,
-    private val nowSec: () -> Long = { System.currentTimeMillis() / 1000 },
+    nowSec: (() -> Long)? = null,
+    private val nowMs: () -> Long = { nowSec?.invoke()?.times(1000L) ?: System.currentTimeMillis() },
+    generateGrantId: () -> String = ::generateWebGrantId,
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(CloudProjectsUiState())
     val uiState: StateFlow<CloudProjectsUiState> = _uiState.asStateFlow()
+    private fun nowSec() = nowMs() / 1000L
+    private fun isCurrent(qr: QrApprovalUiState) = _uiState.value.qr.payload === qr.payload
+    private val signing = QrApprovalSigning(repository, signer, nowMs, generateGrantId, ::isCurrent)
+    private var signInGeneration = 0L
 
     fun refreshAccount() {
         viewModelScope.launch {
@@ -78,6 +85,7 @@ class CloudAndProjectsViewModel(
     }
 
     fun signIn() {
+        val generation = ++signInGeneration
         viewModelScope.launch {
             update {
                 copy(
@@ -88,15 +96,18 @@ class CloudAndProjectsViewModel(
                     ),
                 )
             }
-            repository.signIn().fold(
+            val result = repository.signIn()
+            if (generation != signInGeneration) return@launch
+            result.fold(
                 onSuccess = { snapshot -> update { copy(account = snapshot) } },
                 onFailure = { error -> update { copy(account = account.copy(error = messageOf(error))) } },
             )
         }
     }
 
-    /** MobileAccountSignInCard.tsx:298-303. Ends the browser flow and returns the session to signed out. */
+    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:298-303 invalidates the sign-in flow. */
     fun cancelSignIn() {
+        ++signInGeneration
         viewModelScope.launch {
             repository.cancelSignIn().fold(
                 onSuccess = { snapshot -> update { copy(account = snapshot) } },
@@ -157,6 +168,7 @@ class CloudAndProjectsViewModel(
     }
 
     fun requestRemoval(groupId: String, memberProjectIds: List<String>? = null) {
+        if (_uiState.value.removing) return
         viewModelScope.launch {
             val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
             val members = if (memberProjectIds == null) {
@@ -176,6 +188,7 @@ class CloudAndProjectsViewModel(
                 return@launch
             }
             val plan = ProjectRemovalPlanner.plan(group, members, loaded.first, loaded.second)
+            if (_uiState.value.removing) return@launch
             update { copy(pendingRemoval = plan, alert = null) }
         }
     }
@@ -209,7 +222,8 @@ class CloudAndProjectsViewModel(
     }
 
     fun cancelRemoval() {
-        viewModelScope.launch { update { copy(pendingRemoval = null, removing = false) } }
+        if (_uiState.value.removing) return
+        viewModelScope.launch { update { copy(pendingRemoval = null) } }
     }
 
     fun dismissAlert() {
@@ -236,14 +250,19 @@ class CloudAndProjectsViewModel(
     }
 
     fun selectHost(id: String) {
-        viewModelScope.launch { updateQr { copy(selectedHostId = id) } }
+        viewModelScope.launch {
+            updateQr {
+                if (phase != QrApprovalPhase.REVIEW || bindingKey || selectedHostId == id) this
+                else copy(selectedHostId = id, needsSignKeyBind = false, bindPendingOnDesktop = false, error = null)
+            }
+        }
     }
 
     fun approveQr() {
         viewModelScope.launch {
             val qr = _uiState.value.qr
             val payload = qr.payload ?: return@launch
-            if (qr.phase != QrApprovalPhase.REVIEW) return@launch
+            if (qr.phase != QrApprovalPhase.REVIEW || qr.bindingKey) return@launch
             when (payload) {
                 is ApproveQrPayload.MeshJoin -> approveMesh(qr, payload)
                 is ApproveQrPayload.TempWeb -> approveWeb(qr, payload)
@@ -275,8 +294,14 @@ class CloudAndProjectsViewModel(
         updateQr {
             QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowSec = now)
         }
-        repository.inspectMeshJoin(payload).fold(
+        val inspection = repository.inspectMeshJoin(payload)
+        if (_uiState.value.qr.payload !== payload) return
+        inspection.fold(
             onSuccess = { mesh ->
+                if (!mesh.matches(payload)) {
+                    failQr(QrVerification.userMessage("pubkey_hash_mismatch", null), now, payload)
+                    return
+                }
                 updateQr {
                     copy(
                         phase = QrApprovalPhase.REVIEW,
@@ -296,8 +321,18 @@ class CloudAndProjectsViewModel(
         updateQr {
             QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowSec = now)
         }
-        repository.inspectTempWeb(payload).fold(
+        val inspection = repository.inspectTempWeb(payload)
+        if (_uiState.value.qr.payload !== payload) return
+        inspection.fold(
             onSuccess = { web ->
+                if (web.origin != payload.origin) {
+                    failQr(QrVerification.userMessage("origin_not_allowed", null), now, payload)
+                    return
+                }
+                if (!web.matches(payload)) {
+                    failQr(QrVerification.userMessage("pubkey_hash_mismatch", null), now, payload)
+                    return
+                }
                 updateQr {
                     copy(
                         phase = QrApprovalPhase.REVIEW,
@@ -323,8 +358,7 @@ class CloudAndProjectsViewModel(
             updateQr { copy(error = "Enter all 6 verification digits shown on the new computer.") }
             return
         }
-        if (rejectExpiredOrUnsigned(qr)) return
-        submit(payload, normalized, null)
+        submit(qr) { signing.approveMesh(qr, payload, normalized) }
     }
 
     private suspend fun approveWeb(qr: QrApprovalUiState, payload: ApproveQrPayload.TempWeb) {
@@ -336,108 +370,66 @@ class CloudAndProjectsViewModel(
             updateQr { copy(error = "Enter the 2-digit number shown on the browser.") }
             return
         }
-        val hostId = qr.selectedHostId
-        if (hostId == null || qr.web.computers.none { it.environmentId == hostId }) {
+        val host = qr.web.computers.firstOrNull { it.environmentId == qr.selectedHostId }
+        if (host == null) {
             updateQr { copy(error = "Connect a paired GOAT 2 computer first.") }
             return
         }
-        if (rejectExpiredOrUnsigned(qr)) return
-        submit(payload, qr.code.filter { it.isDigit() }, hostId)
+        submit(qr) { signing.approveWeb(qr, payload, host) }
     }
 
-    private suspend fun rejectExpiredOrUnsigned(qr: QrApprovalUiState): Boolean {
-        if (isExpired(qr, nowSec())) {
-            updateQr {
-                copy(error = QrVerification.userMessage("qr_challenge_expired", null), nowSec = nowSec())
-            }
-            return true
-        }
-        if (!canSign(signer.status())) {
-            updateQr { copy(error = "Face ID or device biometrics must be enabled to approve.") }
-            return true
-        }
-        if (isExpired(qr, nowSec())) {
-            updateQr {
-                copy(error = QrVerification.userMessage("qr_challenge_expired", null), nowSec = nowSec())
-            }
-            return true
-        }
-        return false
-    }
-
-    private suspend fun submit(payload: ApproveQrPayload, code: String, hostId: String?) {
+    private suspend fun submit(qr: QrApprovalUiState, approve: suspend () -> Unit) {
         updateQr { copy(phase = QrApprovalPhase.SIGNING, error = null) }
-        val signed = signer.sign(QrVerification.approvalTranscript(payload, code, hostId), QrVerification.approvalReason(payload))
-        signed.fold(
-            onSuccess = { signature ->
-                repository.approve(payload, signature, code).fold(
-                    onSuccess = {
-                        updateQr { copy(phase = QrApprovalPhase.SUCCESS, error = null, nowSec = nowSec()) }
-                    },
-                    onFailure = { error ->
-                        updateQr {
-                            copy(
-                                phase = QrApprovalPhase.REVIEW,
-                                error = approvalError(error),
-                                nowSec = nowSec(),
-                                needsSignKeyBind = needsSignKeyBind || signKeyRequired(error),
-                            )
-                        }
-                    },
-                )
-            },
-            onFailure = { error ->
-                updateQr { copy(phase = QrApprovalPhase.REVIEW, error = approvalError(error), nowSec = nowSec()) }
-            },
-        )
+        handleSigningErrors(qr) {
+            approve()
+            if (isCurrent(qr)) {
+                updateQr { copy(phase = QrApprovalPhase.SUCCESS, error = null, nowSec = nowSec()) }
+            }
+        }
     }
 
-    /**
-     * One-time biometric approval key pin. QrApprovalSheet.tsx:379-409 and 697-730.
-     * Signing is refused unless Android Keystore biometric AES is available, the same rule as approveQr.
-     */
+    private suspend fun handleSigningErrors(qr: QrApprovalUiState, action: suspend () -> Unit) {
+        try {
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!isCurrent(qr)) return
+            updateQr {
+                copy(
+                    phase = QrApprovalPhase.REVIEW,
+                    bindingKey = false,
+                    error = approvalError(error),
+                    nowSec = nowSec(),
+                    needsSignKeyBind = needsSignKeyBind || signKeyRequired(error),
+                )
+            }
+        }
+    }
+
     fun requestApprovalKeyBinding() {
         viewModelScope.launch {
             val qr = _uiState.value.qr
-            if (!qr.needsSignKeyBind || qr.bindingKey) return@launch
+            if (qr.phase != QrApprovalPhase.REVIEW || !qr.needsSignKeyBind || qr.bindingKey) return@launch
             val host = qrBindHost(qr)
             if (host == null) {
                 updateQr { copy(error = "Connect a paired GOAT 2 computer first.") }
                 return@launch
             }
-            if (!canSign(signer.status())) {
-                updateQr { copy(error = "Face ID or device biometrics must be enabled to approve.") }
-                return@launch
-            }
             updateQr { copy(bindingKey = true, error = null) }
-            signer.sign(QrVerification.bindTranscript(host.environmentId), QrVerification.BIND_REASON).fold(
-                onSuccess = { signature ->
-                    repository.requestApprovalKeyBinding(host.environmentId, signature).fold(
-                        onSuccess = { result ->
-                            updateQr {
-                                copy(
-                                    bindingKey = false,
-                                    needsSignKeyBind = !result.alreadyBoundSameKey,
-                                    bindPendingOnDesktop = !result.alreadyBoundSameKey,
-                                    error = null,
-                                )
-                            }
-                        },
-                        onFailure = { error ->
-                            updateQr {
-                                copy(
-                                    bindingKey = false,
-                                    needsSignKeyBind = needsSignKeyBind || signKeyRequired(error),
-                                    error = approvalError(error),
-                                )
-                            }
-                        },
-                    )
-                },
-                onFailure = { error ->
-                    updateQr { copy(bindingKey = false, error = approvalError(error)) }
-                },
-            )
+            handleSigningErrors(qr) {
+                val result = signing.bind(qr, host)
+                if (isCurrent(qr)) {
+                    updateQr {
+                        copy(
+                            bindingKey = false,
+                            needsSignKeyBind = !result.alreadyBoundSameKey,
+                            bindPendingOnDesktop = !result.alreadyBoundSameKey,
+                            error = null,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -469,19 +461,6 @@ class CloudAndProjectsViewModel(
             )
         }
     }
-
-    private fun isExpired(qr: QrApprovalUiState, now: Long): Boolean {
-        val payload = qr.payload ?: return true
-        if (now >= payload.expSec) return true
-        val inspectMs = qr.mesh?.expiresAtMs ?: qr.web?.expiresAtMs ?: return false
-        val wholeSeconds = inspectMs / 1000L
-        if (now > wholeSeconds) return true
-        if (now < wholeSeconds) return false
-        return inspectMs % 1000L == 0L
-    }
-
-    private fun canSign(status: ApprovalSignerStatus): Boolean =
-        status.biometricAvailable && status.protection == SigningProtection.ANDROID_KEYSTORE_BIOMETRIC_AES
 
     private fun signKeyRequired(error: Throwable): Boolean =
         (error as? ApprovalSigningException)?.code == "approval_sign_key_required" ||
