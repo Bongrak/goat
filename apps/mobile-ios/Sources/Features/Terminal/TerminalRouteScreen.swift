@@ -13,18 +13,18 @@ struct TerminalRouteScreen: View {
     }
 
     var body: some View {
-        // Attach output (RN TerminalOverlayControls.tsx:245-251): the session's output goes to the thread's draft and
-        // the terminal returns to the thread.
-        TerminalView(viewModel: viewModel, attachOutput: viewModel.activeSession == nil ? nil : { attachOutput() })
+        // Attach output (RN TerminalOverlayControls.tsx:245-251, TerminalContextSheet.tsx): the lines picked from the
+        // surface's visible output go to the thread's draft and the terminal returns to the thread.
+        TerminalView(viewModel: viewModel, attachOutput: viewModel.activeSession == nil ? nil : { attachOutput($0) })
     }
 
-    private func attachOutput() {
+    private func attachOutput(_ selection: TerminalContextSelection) {
         guard let session = viewModel.activeSession else { return }
         do {
             try TerminalAttachOutput.attach(
                 sessionID: session.sessionID,
                 label: session.metadata.title,
-                lines: session.outputLines.map(\.text),
+                selection: selection,
                 thread: ref
             )
             navigator?.goBack()
