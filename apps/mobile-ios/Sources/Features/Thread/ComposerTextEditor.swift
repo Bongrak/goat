@@ -52,6 +52,11 @@ struct ComposerTextEditor: UIViewRepresentable {
     let placeholderColor: UIColor
     let tintColor: UIColor
     let enterBehavior: ComposerEnterBehavior
+    /// Caret as a UTF-16 offset (end of the selection), reported only when no IME text is marked.
+    var onSelectionChange: (Int) -> Void = { _ in }
+    /// A caret to apply after a programmatic insert (an @ mention); cleared through onCursorApplied.
+    var cursorRequest: Int?
+    var onCursorApplied: () -> Void = {}
     let onSubmit: (_ alternate: Bool) -> Void
 
     static let font = UIFont.systemFont(ofSize: 16)
@@ -80,6 +85,11 @@ struct ComposerTextEditor: UIViewRepresentable {
         // Never overwrite while IME composition (Korean, Japanese) is marked, or the syllable is lost.
         if view.markedTextRange == nil, view.text != text {
             view.text = text
+        }
+        if let request = cursorRequest, view.markedTextRange == nil {
+            let length = (view.text as NSString).length
+            view.selectedRange = NSRange(location: min(max(request, 0), length), length: 0)
+            DispatchQueue.main.async { onCursorApplied() }
         }
         view.textColor = textColor
         view.tintColor = tintColor
@@ -116,6 +126,12 @@ struct ComposerTextEditor: UIViewRepresentable {
             guard textView.markedTextRange == nil else { return }
             parent.text = textView.text
             (textView as? ComposerKeyTextView)?.placeholderLabel.isHidden = !textView.text.isEmpty
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard textView.markedTextRange == nil else { return }
+            let range = textView.selectedRange
+            parent.onSelectionChange(range.location + range.length)
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {

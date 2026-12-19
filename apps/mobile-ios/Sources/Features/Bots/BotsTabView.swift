@@ -32,10 +32,6 @@ public struct BotsTabView: View {
             armRecovery()
         }
         .onDisappear { tabMounted = false }
-        .onChange(of: workspace.pendingBotsComposeNonce) { _, _ in
-            consumePendingCompose()
-        }
-        .task { consumePendingCompose() }
         .onChange(of: workspace.snapshot?.activeMachine?.id) { _, machineID in
             viewModel.computerID = machineID ?? ""
             if let sheet, sheet.openedOnMachineID != viewModel.computerID {
@@ -183,12 +179,6 @@ public struct BotsTabView: View {
 
     private func syncComputer() {
         viewModel.computerID = workspace.snapshot?.activeMachine?.id ?? ""
-    }
-
-    private func consumePendingCompose() {
-        guard workspace.consumePendingBotsComposeRequest() else { return }
-        // RN Message GOAT pushes GoatBot with no member id (WorkspaceMuseDock.tsx:158-163).
-        routes.openGoatBot(BotsDockRoute.goatBotID)
     }
 
     private var newBotContext: BotsNewBotContext {

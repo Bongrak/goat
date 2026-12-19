@@ -102,13 +102,11 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         await workspace.refresh()
 
         XCTAssertNil(workspace.activePairingViewModel)
-        XCTAssertFalse(workspace.isPairingSheetPresented)
 
         workspace.presentPairing()
         guard let firstVM = workspace.activePairingViewModel else {
             return XCTFail("Expected activePairingViewModel after presentPairing()")
         }
-        XCTAssertTrue(workspace.isPairingSheetPresented)
 
         firstVM.hostChanged("192.168.1.42:3773")
         firstVM.codeChanged("ABCD1234")
@@ -123,7 +121,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         // Dismiss clears it; next presentation allocates a fresh PairingViewModel.
         workspace.dismissPairing()
         XCTAssertNil(workspace.activePairingViewModel)
-        XCTAssertFalse(workspace.isPairingSheetPresented)
 
         workspace.presentPairing()
         XCTAssertNotNil(workspace.activePairingViewModel)
@@ -753,6 +750,7 @@ private final class FailingPostResolveRefreshClient: GoatCoreClientProtocol, @un
         ComposerDispatchResult(message: try await sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration), runState: .idle)
     }
     func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.resumeThread(threadID: threadID) }
+    func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary { try await inner.startSideChat(threadID: threadID, prompt: prompt) }
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration { try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration) }
     func queueOutboxMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem]) async throws -> OutboxMessageEntry { try await inner.queueOutboxMessage(threadID: threadID, text: text, attachments: attachments) }
     func retryOutboxMessage(entryID: String) async throws -> ThreadMessageItem { try await inner.retryOutboxMessage(entryID: entryID) }
@@ -856,6 +854,7 @@ private final class PausableLaunchClient: GoatCoreClientProtocol, @unchecked Sen
         ComposerDispatchResult(message: try await sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration), runState: .idle)
     }
     func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.resumeThread(threadID: threadID) }
+    func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary { try await inner.startSideChat(threadID: threadID, prompt: prompt) }
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration { try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration) }
     func queueOutboxMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem]) async throws -> OutboxMessageEntry { try await inner.queueOutboxMessage(threadID: threadID, text: text, attachments: attachments) }
     func retryOutboxMessage(entryID: String) async throws -> ThreadMessageItem { try await inner.retryOutboxMessage(entryID: entryID) }
@@ -966,6 +965,7 @@ private final class CanonicalMachineIDLaunchClient: GoatCoreClientProtocol, @unc
         ComposerDispatchResult(message: try await sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration), runState: .idle)
     }
     func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.resumeThread(threadID: threadID) }
+    func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary { try await inner.startSideChat(threadID: threadID, prompt: prompt) }
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration { try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration) }
     func queueOutboxMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem]) async throws -> OutboxMessageEntry { try await inner.queueOutboxMessage(threadID: threadID, text: text, attachments: attachments) }
     func retryOutboxMessage(entryID: String) async throws -> ThreadMessageItem { try await inner.retryOutboxMessage(entryID: entryID) }

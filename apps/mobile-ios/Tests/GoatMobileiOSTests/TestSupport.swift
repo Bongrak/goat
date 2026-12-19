@@ -329,6 +329,10 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.resumeThread(threadID: threadID)
     }
 
+    func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary {
+        try await inner.startSideChat(threadID: threadID, prompt: prompt)
+    }
+
     func updateComposerConfiguration(
         threadID: String,
         configuration: ComposerConfiguration
