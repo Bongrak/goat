@@ -125,6 +125,7 @@ public struct SubagentFloatingCapsuleView: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(palette.foreground.color)
                 .frame(width: 44, height: 44)
+                .contentShape([.interaction, .accessibility], Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Scroll to end")
@@ -165,6 +166,7 @@ public struct SubagentFloatingCapsuleView: View {
                 }
                 .padding(.horizontal, 14)
                 .frame(minWidth: 44, minHeight: 44)
+                .contentShape([.interaction, .accessibility], Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(pill.accessibilityLabel)
@@ -181,6 +183,7 @@ public struct SubagentFloatingCapsuleView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(minWidth: 44, minHeight: 44)
+                .contentShape([.interaction, .accessibility], Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Open queue, \(count) messages")
@@ -239,6 +242,7 @@ public struct SubagentFloatingCapsuleView: View {
                     .frame(minHeight: 44)
                 }
             }
+            .contentShape([.interaction, .accessibility], Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibility)
