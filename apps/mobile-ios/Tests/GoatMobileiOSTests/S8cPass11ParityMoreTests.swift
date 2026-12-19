@@ -49,6 +49,67 @@ final class S8cPass11ParityMoreTests: XCTestCase {
         XCTAssertFalse(vm.isWaitingForInitialContext)
         XCTAssertTrue(vm.supportsAttachmentImport)
     }
+
+    /// P11N-14: `retry(attachmentId:)` must check `canOperate` on the relaying host before restarting upload
+    /// (RN `composer-attachment-uploads.ts:72-76`).
+    func testP11N14RetryFleetUploadRefusesWhenRelayingHostLacksCanOperate() async {
+        let client = PreviewGoatCoreClient()
+        var ctx = client.newTaskContext
+        ctx.projects.append(
+            NewTaskProjectOption(
+                id: "proj-fleet",
+                environmentId: "cc-linux-01",
+                title: "fleet-app",
+                workspaceRoot: "/srv/fleet-app",
+                repositoryIdentity: "goat-si/fleet-app"
+            )
+        )
+        client.newTaskContext = ctx
+        client.fleetUploadHandler = { _, _, _ in
+            throw GoatCoreError.rpcFailure(message: "Upload failed")
+        }
+
+        let flow = NewTaskFlowStore(client: client, store: makeStore("p11n14.json"))
+        await flow.loadContext()
+        let draftId = flow.activate(
+            GoatThreadDraft(requestId: "p11n14", environmentId: "cc-linux-01", projectId: "proj-fleet")
+        )
+        let vm = NewTaskDraftViewModel(draftId: draftId, flow: flow, onOpenThread: { _ in })
+        let attachment = ComposerAttachmentItem(
+            id: "att-p11n14",
+            fileName: "log.txt",
+            mimeType: "text/plain",
+            sizeLabel: "1 KB",
+            localURI: "/tmp/log.txt"
+        )
+        vm.addAttachment(attachment)
+        await waitUntilPolled("initial upload failure") {
+            if case .failed = vm.uploadState(for: "att-p11n14") { return true }
+            return false
+        }
+        let uploadsBeforeRetry = client.recordedFleetUploadRequests.count
+        XCTAssertEqual(uploadsBeforeRetry, 1)
+
+        // Revoke canOperate on the relaying paired host ("mac-studio").
+        var updated = client.newTaskContext
+        for idx in updated.environments.indices where updated.environments[idx].id == "mac-studio" {
+            updated.environments[idx].canOperate = false
+        }
+        client.newTaskContext = updated
+        await flow.refreshContext()
+        XCTAssertFalse(vm.canOperate)
+
+        vm.retry(attachmentId: "att-p11n14")
+        await Task.yield()
+        if case .uploading = vm.uploadState(for: "att-p11n14") {
+            XCTFail("P11N-14: retry must not restart upload when relaying host lacks canOperate")
+        }
+        XCTAssertEqual(
+            client.recordedFleetUploadRequests.count,
+            uploadsBeforeRetry,
+            "P11N-14: retry must not call uploadDraftAttachment when relaying host lacks canOperate"
+        )
+    }
 }
 
 private final class AsyncLoadGate: @unchecked Sendable {
