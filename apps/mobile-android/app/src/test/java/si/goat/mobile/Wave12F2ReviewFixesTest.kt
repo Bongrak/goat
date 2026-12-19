@@ -19,12 +19,15 @@ import si.goat.mobile.features.goatbotfull.GoatBotFullService
 import si.goat.mobile.features.goatbotfull.GoatBotFullViewModel
 import si.goat.mobile.features.goatbotfull.PreviewGoatBotFullService
 import si.goat.mobile.features.settings.M4CResult
+import si.goat.mobile.features.settings.M4CServiceError
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.ScheduledTaskEditorCatalog
+import si.goat.mobile.features.settingssuite.ScheduledTaskRecord
+import si.goat.mobile.features.settingssuite.ScheduledTaskUpsertRequest
 import si.goat.mobile.features.settingssuite.SettingsScheduledTaskEditorViewModel
 import si.goat.mobile.features.settingssuite.SettingsSuiteService
 
-/** C-Gate round 1 fixes: stale scheduled-task loads and attachments staged while a send runs. */
+/** C-Gate round 1 and 2 fixes: stale scheduled-task loads and attachments staged while a send runs. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class Wave12F2ReviewFixesTest {
     private val dispatcher = StandardTestDispatcher()
@@ -100,5 +103,83 @@ class Wave12F2ReviewFixesTest {
         upload.complete(Unit)
         advanceUntilIdle()
         assertEquals(listOf("b"), vm.uiState.value.attachments.map { it.id })
+    }
+
+    /** Records every write and lets a test fail or delay the editor loads one by one. */
+    private class ScriptedEditorService(private val delegate: SettingsSuiteService = PreviewSettingsSuiteService()) :
+        SettingsSuiteService by delegate {
+        val gates = mutableListOf<CompletableDeferred<Boolean>>()
+        val writes = mutableListOf<String>()
+        var gateLoads = false
+        override suspend fun loadScheduledTaskEditorData(): M4CResult<ScheduledTaskEditorCatalog> {
+            if (gateLoads) {
+                val gate = CompletableDeferred<Boolean>().also { gates += it }
+                if (!gate.await()) return M4CResult.Failure(M4CServiceError.Offline("host unreachable"))
+            }
+            return delegate.loadScheduledTaskEditorData()
+        }
+        override suspend fun upsertScheduledTask(environmentId: String, input: ScheduledTaskUpsertRequest): M4CResult<ScheduledTaskRecord> {
+            writes += "save:" + input.id
+            return delegate.upsertScheduledTask(environmentId, input)
+        }
+        override suspend fun runScheduledTaskNow(environmentId: String, taskId: String): M4CResult<Unit> {
+            writes += "run:$taskId"
+            return delegate.runScheduledTaskNow(environmentId, taskId)
+        }
+        override suspend fun deleteScheduledTask(environmentId: String, taskId: String): M4CResult<Unit> {
+            writes += "delete:$taskId"
+            return delegate.deleteScheduledTask(environmentId, taskId)
+        }
+        override suspend fun rotateScheduledTaskWebhookToken(environmentId: String, taskId: String): M4CResult<ScheduledTaskRecord> {
+            writes += "rotate:$taskId"
+            return delegate.rotateScheduledTaskWebhookToken(environmentId, taskId)
+        }
+    }
+
+    private fun SettingsScheduledTaskEditorViewModel.tryEveryWrite() {
+        save()
+        runNow()
+        requestDelete()
+        confirmDelete()
+        confirmRotateWebhook()
+    }
+
+    @Test
+    fun afterSystemBackOpeningAnotherTaskNeverShowsOrActsOnThePreviousOne() = runTest(dispatcher) {
+        val service = ScriptedEditorService()
+        val vm = SettingsScheduledTaskEditorViewModel(service)
+        vm.openEdit("task-daily-checks")
+        advanceUntilIdle()
+        assertEquals("task-daily-checks", vm.uiState.value.draft?.task?.id)
+
+        // System Back with no edits leaves the shared model as it was (no discardSession), then B opens slowly.
+        service.gateLoads = true
+        vm.openEdit("task-webhook-triage")
+        runCurrent()
+        assertEquals("task-webhook-triage", vm.uiState.value.editingTaskId)
+        assertEquals(null, vm.uiState.value.draft)
+        vm.tryEveryWrite()
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), service.writes)
+
+        // B fails: still nothing of A to show or act on.
+        service.gates.single().complete(false)
+        advanceUntilIdle()
+        assertEquals(null, vm.uiState.value.draft)
+        vm.tryEveryWrite()
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), service.writes)
+    }
+
+    @Test
+    fun discardingANewSessionDropsItsPendingLoad() = runTest(dispatcher) {
+        val service = ScriptedEditorService().apply { gateLoads = true }
+        val vm = SettingsScheduledTaskEditorViewModel(service)
+        vm.openNew()
+        runCurrent()
+        vm.discardSession()
+        service.gates.single().complete(true)
+        advanceUntilIdle()
+        assertEquals(null, vm.uiState.value.draft)
     }
 }

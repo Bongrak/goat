@@ -94,6 +94,8 @@ class SettingsScheduledTaskEditorViewModel(
         }
         state.update {
             it.copy(
+                draft = null,
+                initialDraft = null,
                 loading = true,
                 loadError = null,
                 editingTaskId = null,
@@ -132,6 +134,13 @@ class SettingsScheduledTaskEditorViewModel(
         }
     }
 
+    /**
+     * The open draft belongs to the route being edited and is not loading: only then may it be saved, run,
+     * deleted or rotated (a New draft has no task and no editing id).
+     */
+    private fun SettingsScheduledTaskEditorUiState.isCurrentSession(): Boolean =
+        !loading && draft != null && draft.task?.id == editingTaskId
+
     private fun startLoadSession(): Int {
         loadJob?.cancel()
         branchRequest++
@@ -152,6 +161,9 @@ class SettingsScheduledTaskEditorViewModel(
                 loading = true,
                 loadError = null,
                 editingTaskId = taskId,
+                // A new route never shows (or acts on) the previous task while its own load runs (review round 2).
+                draft = null,
+                initialDraft = null,
                 taskMissing = false,
                 statusNotice = null,
                 alertDialog = null,
@@ -303,6 +315,7 @@ class SettingsScheduledTaskEditorViewModel(
     }
 
     fun save() {
+        if (!state.value.isCurrentSession()) return
         val current = state.value
         val env = current.activeEnvironment ?: return
         val draft = current.draft ?: return
@@ -355,6 +368,7 @@ class SettingsScheduledTaskEditorViewModel(
     }
 
     fun runNow() {
+        if (!state.value.isCurrentSession()) return
         val current = state.value
         val envId = current.environmentId ?: return
         val task = current.draft?.task ?: return
@@ -376,6 +390,7 @@ class SettingsScheduledTaskEditorViewModel(
     }
 
     fun requestDelete() {
+        if (!state.value.isCurrentSession()) return
         if (state.value.draft?.task == null || state.value.saving || state.value.acting) return
         state.update { it.copy(pendingDeleteTitle = "Delete task?") }
     }
@@ -383,6 +398,7 @@ class SettingsScheduledTaskEditorViewModel(
     fun dismissDelete() = state.update { it.copy(pendingDeleteTitle = null) }
 
     fun confirmDelete() {
+        if (!state.value.isCurrentSession()) return
         val current = state.value
         val envId = current.environmentId ?: return
         val task = current.draft?.task ?: return
@@ -413,6 +429,7 @@ class SettingsScheduledTaskEditorViewModel(
     fun dismissRotateWebhook() = state.update { it.copy(pendingRotateConfirm = false) }
 
     fun confirmRotateWebhook() {
+        if (!state.value.isCurrentSession()) return
         val current = state.value
         val envId = current.environmentId ?: return
         val task = current.draft?.task ?: return
@@ -463,6 +480,7 @@ class SettingsScheduledTaskEditorViewModel(
     }
 
     fun discardSession() {
+        startLoadSession() // a load still running for the abandoned session must not restore it
         state.update {
             it.copy(
                 initialDraft = null,
