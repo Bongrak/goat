@@ -27,3 +27,8 @@ public func inboxThreadLabel(for item: InboxDecisionItem, threads: [ThreadSummar
 public func inboxQuestionControlsDisabled(item: InboxDecisionItem, inFlight: Bool) -> Bool {
     !item.canOperate || item.isPaused || inFlight
 }
+
+/// The name the Inbox machine pill shows for the machine filter.
+public func inboxMachinePillName(filter: String?, machines: [MachineSummary]) -> String? {
+    filter.flatMap { id in machines.first { $0.id == id }?.name }
+}

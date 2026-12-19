@@ -204,7 +204,7 @@ public struct InboxTabView: View {
         machines: [MachineSummary],
         machineFilter: String?
     ) -> some View {
-        let machineName = machineFilter.flatMap { id in machines.first { $0.id == id }?.name }
+        let machineName = inboxMachinePillName(filter: machineFilter, machines: machines)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 // RN compact MachinePill (InboxTabScreen.tsx:906-919): the shared native machine pill. With no machine
