@@ -3,68 +3,52 @@ import XCTest
 @testable import GoatMobileiOSCore
 
 final class M4BParityRegistryAndTokensTests: XCTestCase {
-    func testRouteRegistryExposesExactlyFourDisjointParitySurfaces() {
-        XCTAssertEqual(
-            M4BRouteRegistry.allRoutes,
-            [.gitWrite, .notes, .memory, .mediaStudio]
-        )
-        XCTAssertEqual(M4BRouteRegistry.descriptors.count, 4)
+    func testRouteRegistryExposesRemainingDisjointParitySurface() {
+        XCTAssertEqual(M4BRouteRegistry.allRoutes, [.mediaStudio])
+        XCTAssertEqual(M4BRouteRegistry.descriptors.count, 1)
+        XCTAssertEqual(M4BRouteRegistry.descriptors.map(\.routePath), ["m4b/media-studio"])
+        XCTAssertEqual(M4BRouteRegistry.descriptors.map(\.domainKey), ["media_studio"])
 
-        let expectedPaths = [
+        // Deleted invented/dropped surfaces and M4-A routes must not resolve.
+        for excludedPath in [
             "m4b/git-write",
             "m4b/notes",
             "m4b/memory",
-            "m4b/media-studio",
-        ]
-        XCTAssertEqual(M4BRouteRegistry.descriptors.map(\.routePath), expectedPaths)
-
-        let expectedDomainKeys = [
-            "git_write",
-            "notes",
-            "memory",
-            "media_studio",
-        ]
-        XCTAssertEqual(M4BRouteRegistry.descriptors.map(\.domainKey), expectedDomainKeys)
-
-        // Ensure strict disjointness from M4-A route namespaces.
-        for m4aPath in ["m4a/diff-viewer", "m4a/files", "m4a/terminal", "m4a/pull-requests", "diff", "files"] {
-            XCTAssertNil(M4BRouteRegistry.resolve(path: m4aPath))
-            XCTAssertFalse(M4BRouteRegistry.handles(path: m4aPath))
+            "m4b/live-view",
+            "m4a/diff-viewer",
+            "m4a/files",
+            "m4a/terminal",
+            "m4a/pull-requests",
+            "diff",
+            "files",
+        ] {
+            XCTAssertNil(M4BRouteRegistry.resolve(path: excludedPath))
+            XCTAssertFalse(M4BRouteRegistry.handles(path: excludedPath))
         }
     }
 
     func testRouteResolutionNormalizesSlashesCaseAndDomainKeys() {
-        XCTAssertEqual(M4BRouteRegistry.resolve(path: "/m4b/git-write/"), .gitWrite)
-        XCTAssertEqual(M4BRouteRegistry.resolve(path: "  M4B/NOTES  "), .notes)
-        XCTAssertEqual(M4BRouteRegistry.resolve(path: "m4b/memory"), .memory)
         XCTAssertEqual(M4BRouteRegistry.resolve(path: "m4b/media-studio"), .mediaStudio)
+        XCTAssertNil(M4BRouteRegistry.resolve(path: "/m4b/live-view"))
+        XCTAssertNil(M4BRouteRegistry.resolve(path: "/m4b/git-write/"))
+        XCTAssertNil(M4BRouteRegistry.resolve(path: "  M4B/NOTES  "))
+        XCTAssertNil(M4BRouteRegistry.resolve(path: "m4b/memory"))
 
-        XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "git_write"), .gitWrite)
-        XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "NOTES"), .notes)
-        XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "memory"), .memory)
         XCTAssertEqual(M4BRouteRegistry.resolve(domainKey: "media_studio"), .mediaStudio)
+        XCTAssertNil(M4BRouteRegistry.resolve(domainKey: "live_view"))
+        XCTAssertNil(M4BRouteRegistry.resolve(domainKey: "git_write"))
+        XCTAssertNil(M4BRouteRegistry.resolve(domainKey: "NOTES"))
+        XCTAssertNil(M4BRouteRegistry.resolve(domainKey: "memory"))
         XCTAssertNil(M4BRouteRegistry.resolve(domainKey: "terminal"))
     }
 
-    func testSafetyGateMetadataFlagsDestructiveAndFailClosedDomains() {
-        XCTAssertTrue(M4BRouteRegistry.descriptor(for: .gitWrite).hasSafetyGate)
-        XCTAssertFalse(M4BRouteRegistry.descriptor(for: .notes).hasSafetyGate)
-        XCTAssertFalse(M4BRouteRegistry.descriptor(for: .memory).hasSafetyGate)
+    func testSafetyGateMetadata() {
         XCTAssertFalse(M4BRouteRegistry.descriptor(for: .mediaStudio).hasSafetyGate)
     }
 
     @MainActor
-    func testPreviewClientsFactoryAndScreenFactoryConstructAllFourSurfaces() async throws {
+    func testPreviewClientsFactoryAndScreenFactoryConstructRemainingSurface() async throws {
         let clients = M4BParityClients.preview()
-
-        let gitSnapshot = try await clients.gitWrite.loadSnapshot()
-        XCTAssertFalse(gitSnapshot.currentBranch.isEmpty)
-
-        let notesCatalog = try await clients.notes.loadCatalog()
-        XCTAssertFalse(notesCatalog.isEmpty)
-
-        let memorySnapshot = try await clients.memory.loadSnapshot()
-        XCTAssertFalse(memorySnapshot.entries.isEmpty)
 
         let mediaSnapshot = try await clients.mediaStudio.loadSnapshot(filter: MediaGalleryFilter())
         XCTAssertFalse(mediaSnapshot.assets.isEmpty)

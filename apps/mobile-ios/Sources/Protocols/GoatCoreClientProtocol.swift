@@ -115,6 +115,17 @@ public protocol GoatCoreClientProtocol: Sendable {
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem
 
+    // Thread Review & Git (RN `ReviewSheet`, `ReviewCommentComposerSheet`, `GitOverviewSheet`, `GitCommitSheet`, `GitBranchesSheet`, `GitConfirmSheet`)
+    func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot
+    func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws
+    func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot
+    func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage
+    func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome
+    func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome
+    func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
+    func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
+    func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot
+
     /// The thread screen's header data (git status, workspace, terminals, board, side chat).
     func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot
 }
@@ -181,6 +192,43 @@ public extension GoatCoreClientProtocol {
         try await loadThreadDetail(threadID: threadID, machineID: nil)
     }
 
+    // Default fail-closed implementations so existing conformers stay source-compatible until M3-INT attaches live RPCs.
+    func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadReview(\(thread.threadId))")
+    }
+
+    func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "appendReviewCommentDraft(\(thread.threadId))")
+    }
+
+    func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadGitStatus(\(thread.threadId))")
+    }
+
+    func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadGitBranches(\(thread.threadId))")
+    }
+
+    func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome {
+        throw GoatCoreError.coreBindingNotAttached(operation: "runThreadGitAction(\(input.action.rawValue))")
+    }
+
+    func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome {
+        throw GoatCoreError.coreBindingNotAttached(operation: "pullThreadGitBranch(\(thread.threadId))")
+    }
+
+    func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createThreadGitBranch(\(branchName))")
+    }
+
+    func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "checkoutThreadGitBranch(\(branchName))")
+    }
+
+    func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createThreadGitWorktree(\(input.newBranch))")
+    }
+
     /// Default for clients that only bind the single-answer call. It forwards one typed answer or one single choice
     /// to `answerDecision(decisionID:answer:)`, the one shape that call can carry. Several answers, a multi-select or
     /// an empty set throw instead: joining them into one string would send the host an answer the user never gave.
@@ -206,8 +254,6 @@ public extension GoatCoreClientProtocol {
     func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "runTerminalProjectScript")
     }
-
-
 
     func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {
         throw GoatCoreError.coreBindingNotAttached(operation: "loadKeptItemOutput")

@@ -1,12 +1,8 @@
 import Foundation
 
-/// Canonical route identifiers for GOAT 2 Native M4-B parity domain surfaces.
-/// Disjoint from M4-A (`DiffViewer`, `FilesBrowser`, `Terminal`, `PullRequests`) so `M3-INT`
-/// can register both sets in the navigation shell without merge conflicts.
+/// Canonical route identifiers for the remaining M4-B parity domain surface (`mediaStudio`).
+/// `gitWrite`, `notes`, `memory` (lane S10) and `liveView` (PR #6546) were removed or replaced by RN routes.
 public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
-    case gitWrite = "m4b/git-write"
-    case notes = "m4b/notes"
-    case memory = "m4b/memory"
     case mediaStudio = "m4b/media-studio"
 
     public var id: String { rawValue }
@@ -17,12 +13,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
     /// Stable Rust `M1-H2` parity domain key matching `FfiParityDomain`.
     public var domainKey: String {
         switch self {
-        case .gitWrite:
-            return "git_write"
-        case .notes:
-            return "notes"
-        case .memory:
-            return "memory"
         case .mediaStudio:
             return "media_studio"
         }
@@ -30,12 +20,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
 
     public var title: String {
         switch self {
-        case .gitWrite:
-            return "Git Write"
-        case .notes:
-            return "Notes"
-        case .memory:
-            return "Memory"
         case .mediaStudio:
             return "Media Studio"
         }
@@ -43,12 +27,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
 
     public var subtitle: String {
         switch self {
-        case .gitWrite:
-            return "Stage, commit, branches, worktrees & guarded actions"
-        case .notes:
-            return "Searchable notes, markdown drafts & conflict resolution"
-        case .memory:
-            return "Shared & bot memory, honest scan status & undo queue"
         case .mediaStudio:
             return "Gallery, generation progress, preview, export & delete"
         }
@@ -57,12 +35,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
     /// SF Symbol name used by iOS shell/library entry rows.
     public var sfSymbol: String {
         switch self {
-        case .gitWrite:
-            return "arrow.triangle.branch"
-        case .notes:
-            return "doc.text"
-        case .memory:
-            return "archivebox"
         case .mediaStudio:
             return "photo.on.rectangle.angled"
         }
@@ -71,12 +43,6 @@ public enum M4BRoute: String, CaseIterable, Identifiable, Sendable, Hashable {
     /// Material Rounded icon token name mirrored on Android for parity verification.
     public var androidIconToken: String {
         switch self {
-        case .gitWrite:
-            return "AccountTree"
-        case .notes:
-            return "Description"
-        case .memory:
-            return "Inventory2"
         case .mediaStudio:
             return "PhotoLibrary"
         }
@@ -117,47 +83,32 @@ public struct M4BRouteDescriptor: Identifiable, Equatable, Sendable, Hashable {
     }
 }
 
-/// Dependency container bundling all 4 M4-B domain client protocols for `M3-INT` injection.
+/// Dependency container bundling the remaining M4-B domain client protocol (`mediaStudio`).
 public struct M4BParityClients: Sendable {
-    public let gitWrite: any GitWriteClientProtocol
-    public let notes: any NotesClientProtocol
-    public let memory: any MemoryClientProtocol
     public let mediaStudio: any MediaStudioClientProtocol
 
     public init(
-        gitWrite: any GitWriteClientProtocol,
-        notes: any NotesClientProtocol,
-        memory: any MemoryClientProtocol,
         mediaStudio: any MediaStudioClientProtocol
     ) {
-        self.gitWrite = gitWrite
-        self.notes = notes
-        self.memory = memory
         self.mediaStudio = mediaStudio
     }
 
     /// Deterministic in-memory preview clients matching Rust M1-H2 invariants for offline/preview shells.
     public static func preview(isOffline: Bool = false) -> M4BParityClients {
         M4BParityClients(
-            gitWrite: PreviewGitWriteClient(isOffline: isOffline),
-            notes: PreviewNotesClient(isOffline: isOffline),
-            memory: PreviewMemoryClient(isOffline: isOffline),
             mediaStudio: PreviewMediaStudioClient(isOffline: isOffline)
         )
     }
 }
 
-/// Static route registry seam that `M3-INT` mounts into shell navigation in <= 5 lines.
+/// Static route registry seam for the remaining M4-B surface (`mediaStudio`).
 public enum M4BRouteRegistry {
-    /// Fixed canonical order of the 4 M4-B parity domain surfaces.
+    /// Fixed canonical order of the remaining M4-B parity domain surfaces.
     public static let allRoutes: [M4BRoute] = [
-        .gitWrite,
-        .notes,
-        .memory,
         .mediaStudio,
     ]
 
-    /// Descriptors for every M4-B route in canonical order.
+    /// Descriptors for every remaining M4-B route in canonical order.
     public static let descriptors: [M4BRouteDescriptor] = allRoutes.map { route in
         M4BRouteDescriptor(
             route: route,
@@ -167,7 +118,7 @@ public enum M4BRouteRegistry {
             subtitle: route.subtitle,
             sfSymbol: route.sfSymbol,
             androidIconToken: route.androidIconToken,
-            hasSafetyGate: route == .gitWrite
+            hasSafetyGate: false
         )
     }
 
@@ -181,7 +132,7 @@ public enum M4BRouteRegistry {
             subtitle: route.subtitle,
             sfSymbol: route.sfSymbol,
             androidIconToken: route.androidIconToken,
-            hasSafetyGate: route == .gitWrite
+            hasSafetyGate: false
         )
     }
 
@@ -194,13 +145,13 @@ public enum M4BRouteRegistry {
         return allRoutes.first { $0.routePath == normalized }
     }
 
-    /// Resolve a route by its Rust `M1-H2` domain key (`git_write`, `notes`, `memory`, `media_studio`).
+    /// Resolve a route by its Rust `M1-H2` domain key (`media_studio`).
     public static func resolve(domainKey: String) -> M4BRoute? {
         let normalized = domainKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return allRoutes.first { $0.domainKey == normalized }
     }
 
-    /// Returns `true` when `path` belongs to M4-B (strictly disjoint from M4-A routes).
+    /// Returns `true` when `path` belongs to the remaining M4-B surface.
     public static func handles(path: String) -> Bool {
         resolve(path: path) != nil
     }
