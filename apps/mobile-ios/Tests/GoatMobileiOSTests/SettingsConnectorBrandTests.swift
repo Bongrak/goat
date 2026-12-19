@@ -9,3 +9,10 @@ struct SettingsConnectorBrandTests {
         #expect(SettingsConnectorBrand.resolve(id: "unknown", preset: nil) == .generic)
     }
 }
+
+extension SettingsConnectorBrandTests {
+    @Test func connectorRetainsCatalogPresetForBrandLookup() {
+        let connector = SettingsBotConnector(id: "custom", displayName: "Mail", enabled: true, onboardingState: "connected", health: "ok", catalogPresetID: "gmail")
+        #expect(SettingsConnectorBrand.resolve(id: connector.id, preset: connector.catalogPresetID) == .gmail)
+    }
+}
