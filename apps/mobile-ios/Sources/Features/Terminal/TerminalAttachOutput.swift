@@ -12,6 +12,15 @@ enum TerminalAttachOutput {
         thread: GoatThreadRef,
         store: ComposerDraftStore = .live
     ) throws -> ComposerAttachmentItem? {
-        nil
+        let payload = ComposerTerminalOutputPayload(
+            terminalID: sessionID,
+            terminalLabel: label,
+            text: lines.joined(separator: "\n")
+        )
+        return try store.attachTerminalOutput(
+            payload,
+            environmentID: thread.environmentId.isEmpty ? nil : thread.environmentId,
+            threadID: thread.threadId
+        )
     }
 }
