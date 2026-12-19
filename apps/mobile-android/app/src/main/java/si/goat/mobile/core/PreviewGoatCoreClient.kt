@@ -21,6 +21,8 @@ class PreviewGoatCoreClient(
     override val penChannel: PenChannel = PenChannel.RELEASE,
 ) : GoatCoreClient {
 
+    override val pairingHost: si.goat.mobile.core.pairing.PairingHost = si.goat.mobile.core.pairing.PreviewPairingHost()
+
     private val sequence = AtomicInteger(100)
 
     // Demo Settings and GoatBot services: one stable instance each, so state survives screen changes.
@@ -514,6 +516,15 @@ class PreviewGoatCoreClient(
         prId: String,
         action: PrActionKind,
     ): CoreValueResult<PrDetailItem> = devSurfaceStore.performPullRequestAction(prId, action)
+
+    override suspend fun loadPaletteProjects(): CoreValueResult<List<PaletteProject>> =
+        CoreValueResult.Success(PreviewPaletteData.projects(_workspace.value))
+
+    override suspend fun searchThreadMessages(
+        environmentIds: List<String>,
+        query: String,
+    ): CoreValueResult<List<ThreadMessageSearchMatch>> =
+        CoreValueResult.Success(PreviewPaletteData.searchMessages(_workspace.value, environmentIds, query))
 
     private fun resolveInboxDecision(itemId: String, threadId: String, resolvedLabel: String) {
         _workspace.update { current ->
