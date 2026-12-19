@@ -116,6 +116,9 @@ public struct ThreadComposerBarView: View {
             viewModel.consumeOpenedSideChat()
         }
         .onAppear { viewModel.canOpenSideChat = onOpenSideChat != nil }
+        .onDisappear {
+            ComposerDraftLifecycle.handleComposerDisappear(store: viewModel.draftStore)
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { viewModel.flushDraft() }
         }
