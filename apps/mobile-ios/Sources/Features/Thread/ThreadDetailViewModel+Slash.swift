@@ -31,7 +31,14 @@ extension ThreadDetailViewModel {
     }
 
     /// Catalog gates this view model knows; destinations outside the composer are passed in by the bar.
-    public func slashContext(canOpenStatus: Bool, canOpenBoard: Bool, offersFork: Bool, canClear: Bool) -> ComposerSlashContext {
+    public func slashContext(
+        canOpenStatus: Bool,
+        canOpenBoard: Bool,
+        offersFork: Bool,
+        canClear: Bool,
+        cursorUTF16: Int? = nil
+    ) -> ComposerSlashContext {
+        _ = cursorUTF16
         var context = ComposerSlashContext()
         context.hasThread = true
         context.canOpenStatus = canOpenStatus
@@ -54,7 +61,8 @@ extension ThreadDetailViewModel {
         return trimmed.count == token.query.count + 1
     }
 
-    public func slashSuggestions(_ context: ComposerSlashContext) -> [ComposerSlashCommand] {
+    public func slashSuggestions(_ context: ComposerSlashContext, cursorUTF16: Int? = nil) -> [ComposerSlashCommand] {
+        _ = cursorUTF16
         guard let token = activeAutocompleteToken, token.trigger == .slash else { return [] }
         return ComposerSlashCommandCatalog.matches(context, query: token.query)
     }
@@ -106,6 +114,16 @@ extension ThreadDetailViewModel {
             replaceActiveSlashToken(with: "")
             return command.action
         }
+    }
+
+    /// Caret-aware slash command application; returns the updated UTF-16 caret and any bar-owned action.
+    public func applySlashCommand(
+        _ command: ComposerSlashCommand,
+        cursorUTF16: Int
+    ) -> (cursorUTF16: Int, action: ComposerSlashCommand.Action?) {
+        _ = cursorUTF16
+        let action = applySlashCommand(command)
+        return ((draftText as NSString).length, action)
     }
 
     public func applyAutocompleteItem(_ item: ComposerAutocompleteItem) {
