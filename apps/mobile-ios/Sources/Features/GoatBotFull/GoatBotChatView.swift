@@ -8,9 +8,6 @@ public struct GoatBotChatView: View {
     /// Non-scrolling, non-interactive composition for headless renders.
     let staticLayout: Bool
     @State private var feedWidth: CGFloat = 390
-    /// The screen's visible height (the safe area already cut by the keyboard), and the briefing's own height.
-    @State private var visibleHeight: CGFloat = 0
-    @State private var briefingHeight: CGFloat = 0
 
     public init(viewModel: GoatBotFullViewModel) {
         self.init(viewModel: viewModel, staticLayout: false)
@@ -65,21 +62,15 @@ public struct GoatBotChatView: View {
     }
 
     /// The live screen keeps the composer above the keyboard the way the thread screen does (#6652): the feed takes
-    /// what is left, the approvals scroll inside `ThreadComposerColumn`'s cap (RN derivePendingUserInputMaxHeight), and the
-    /// composer keeps its height. RN lifts the whole column with KeyboardAvoidingView (GoatBotScreen.tsx:282-289,
-    /// 949-954); here the safe area already shrinks with the keyboard, so nothing above the composer may be taller than
-    /// what is left. The briefing, which RN pins above the feed, scrolls inside at most `briefingShare` of the visible
-    /// height.
+    /// what is left, the approvals scroll inside `ThreadComposerColumn`'s cap, and the composer keeps its height. RN lifts
+    /// the whole column with KeyboardAvoidingView (GoatBotScreen.tsx:282-289, 949-954) and pins the briefing above the
+    /// feed at its own height (up to three items until Show all, MobileProactiveBriefingCard.tsx:98); the feed
+    /// (`flex: 1`) shrinks to nothing first. The briefing is pinned the same way here.
     private var liveColumn: some View {
         VStack(spacing: 0) {
             chromeTop
             if let briefing = viewModel.briefing {
-                ScrollView(.vertical) {
-                    GoatBotBriefingCardView(briefing: briefing, viewModel: viewModel)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { briefingHeight = $0 }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(height: Self.briefingCap(content: briefingHeight, visible: visibleHeight))
+                GoatBotBriefingCardView(briefing: briefing, viewModel: viewModel)
             }
             ThreadComposerColumn {
                 VStack(spacing: 0) {
@@ -103,7 +94,6 @@ public struct GoatBotChatView: View {
                 }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
     }
 
     /// Headless renders: one stack, nothing scrolls.
@@ -135,15 +125,6 @@ public struct GoatBotChatView: View {
         if viewModel.showsChatChrome, viewModel.showsChatSwitcher {
             GoatBotChatTabs(viewModel: viewModel, staticLayout: staticLayout)
         }
-    }
-
-    /// The briefing's share of the visible height while the keyboard or a small screen leaves little room.
-    static let briefingShare: CGFloat = 0.4
-
-    /// The briefing's height: its own, never more than `briefingShare` of the visible height (unmeasured: its own).
-    static func briefingCap(content: CGFloat, visible: CGFloat) -> CGFloat {
-        guard visible > 0 else { return content }
-        return min(content, visible * briefingShare)
     }
 
     @ViewBuilder
