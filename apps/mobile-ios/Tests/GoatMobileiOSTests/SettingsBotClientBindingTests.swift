@@ -25,4 +25,14 @@ struct SettingsBotClientBindingTests {
         let saved = try await client.loadSettingsBotProactive(environmentID: "studio")
         #expect(saved.settings.morningBriefingTime == "09:15")
     }
+
+    @Test func previewKeepsTokenWriteOnlyAndCanClearIt() async throws {
+        let client = PreviewGoatCoreClient()
+        try await client.setSettingsBotProactiveDiscordToken(environmentID: "studio", token: "test-value")
+        let configured = try await client.loadSettingsBotProactive(environmentID: "studio")
+        #expect(configured.discordTokenConfigured)
+        try await client.setSettingsBotProactiveDiscordToken(environmentID: "studio", token: nil)
+        let cleared = try await client.loadSettingsBotProactive(environmentID: "studio")
+        #expect(!cleared.discordTokenConfigured)
+    }
 }
