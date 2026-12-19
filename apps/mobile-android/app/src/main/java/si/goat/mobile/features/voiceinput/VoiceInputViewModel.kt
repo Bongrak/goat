@@ -1,8 +1,10 @@
 package si.goat.mobile.features.voiceinput
 
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,9 +22,12 @@ class VoiceInputViewModel(
     private val draft: VoiceDraftBinding,
     private val locale: String = "auto",
     private val location: VoiceLocation = VoiceLocation.ThisDevice,
+    private val teardownScope: CoroutineScope = applicationScope,
 ) : ViewModel() {
     private val _state = MutableStateFlow(VoiceInputState())
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
+
+    private var pendingOperations = 0
 
     @Volatile
     private var operationToken: Int = 0
@@ -53,7 +58,7 @@ class VoiceInputViewModel(
             enterError(VoiceInputMessages.ALREADY_ACTIVE, VoiceErrorAction.RETRY)
             return
         }
-        viewModelScope.launch {
+        launchOperation {
             try {
                 runStart(op, initiating)
             } catch (error: CancellationException) {
@@ -83,7 +88,7 @@ class VoiceInputViewModel(
             if (isCurrent(op)) enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
             return
         }
-        viewModelScope.launch {
+        launchOperation {
             var uri: String? = null
             try {
                 uri = try {
@@ -93,10 +98,10 @@ class VoiceInputViewModel(
                 } catch (_: Exception) {
                     null
                 }
-                if (!isCurrent(op)) return@launch
+                if (!isCurrent(op)) return@launchOperation
                 if (uri == null || captured == null) {
                     enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
-                    return@launch
+                    return@launchOperation
                 }
                 val transcript = try {
                     active.transcribe(uri, locale)
@@ -104,9 +109,9 @@ class VoiceInputViewModel(
                     throw error
                 } catch (error: Exception) {
                     if (isCurrent(op)) enterError(transcriptionMessage(error), VoiceErrorAction.RETRY)
-                    return@launch
+                    return@launchOperation
                 }
-                if (!isCurrent(op)) return@launch
+                if (!isCurrent(op)) return@launchOperation
                 when (val commit = resolveVoiceTranscriptCommit(captured, draft.capture(), transcript, locale)) {
                     is VoiceTranscriptCommit.Committed -> {
                         draft.commit(commit.text, commit.caret)
@@ -142,10 +147,10 @@ class VoiceInputViewModel(
             VoicePhase.RECORDING -> {
                 operationToken += 1
                 val active = transcriber
-                enterIdle()
                 if (active != null) {
-                    viewModelScope.launch { stopRecorder(active) }
+                    launchOperation { stopRecorder(active) }
                 }
+                enterIdle()
             }
         }
     }
@@ -159,10 +164,10 @@ class VoiceInputViewModel(
             VoicePhase.RECORDING -> {
                 operationToken += 1
                 val active = transcriber
-                enterError(VoiceInputMessages.INTERRUPTED, VoiceErrorAction.RETRY)
                 if (active != null) {
-                    viewModelScope.launch { stopRecorder(active) }
+                    launchOperation { stopRecorder(active) }
                 }
+                enterError(VoiceInputMessages.INTERRUPTED, VoiceErrorAction.RETRY)
             }
             else -> Unit
         }
@@ -183,7 +188,10 @@ class VoiceInputViewModel(
 
     override fun onCleared() {
         operationToken += 1
-        releaseSession()
+        if (_state.value.phase == VoicePhase.RECORDING) {
+            transcriber?.let { active -> launchOperation { stopRecorder(active) } }
+        }
+        enterIdle()
         super.onCleared()
     }
 
@@ -283,13 +291,13 @@ class VoiceInputViewModel(
     }
 
     private fun enterIdle() {
-        releaseSession()
+        if (pendingOperations == 0) releaseSession()
         capturedDraft = null
         _state.update { VoiceInputState() }
     }
 
     private fun enterError(message: String, action: VoiceErrorAction?) {
-        releaseSession()
+        if (pendingOperations == 0) releaseSession()
         capturedDraft = null
         _state.update { it.copy(phase = VoicePhase.ERROR, error = message, errorAction = action) }
     }
@@ -308,6 +316,20 @@ class VoiceInputViewModel(
         }
     }
 
+    private fun launchOperation(block: suspend () -> Unit) {
+        pendingOperations += 1
+        teardownScope.launch {
+            try {
+                block()
+            } finally {
+                pendingOperations -= 1
+                if (pendingOperations == 0 && (_state.value.phase == VoicePhase.IDLE || _state.value.phase == VoicePhase.ERROR)) {
+                    releaseSession()
+                }
+            }
+        }
+    }
+
     private fun acquireSession(): Boolean = owner.compareAndSet(null, this)
 
     private fun releaseSession() {
@@ -316,5 +338,6 @@ class VoiceInputViewModel(
 
     private companion object {
         val owner = AtomicReference<Any?>(null)
+        val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 }

@@ -2591,3 +2591,84 @@ class Wave11FRemoteBrowserReviewTest {
     }
 
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class Wave11FDeviceVoiceReviewTest {
+    @Before fun setup() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun teardown() { Dispatchers.resetMain() }
+    private class Recorder : VoiceTranscriber {
+        val gate = CompletableDeferred<Unit>()
+        var stops = 0
+        var releases = 0
+        override suspend fun requestPermission() = VoicePermission(true, true)
+        override suspend fun prepare(locale: String) = Unit
+        override suspend fun record(forDurationSeconds: Int) = Unit
+        override suspend fun stop(): String? { stops++; gate.await(); return "recording" }
+        override suspend fun transcribe(uri: String, locale: String) = "text"
+        override fun release(uri: String?) { releases++ }
+    }
+    private val draft = object : VoiceDraftBinding {
+        override fun capture() = VoiceDraftSnapshot("owner", "", 0, 0, 1)
+        override fun commit(text: String, caret: Int) = Unit
+    }
+    @Test fun t_VI_9_pendingStopRetainsOwner() {
+        val recorder = Recorder()
+        val first = VoiceInputViewModel(recorder, draft)
+        val second = VoiceInputViewModel(Recorder(), draft)
+        first.start(); first.cancel(); second.start()
+        assertEquals(VoiceInputMessages.ALREADY_ACTIVE, second.state.value.error)
+        recorder.gate.complete(Unit)
+        assertEquals(1, recorder.releases)
+    }
+    @Test fun t_VI_10_clearStopsRecorder() {
+        val recorder = Recorder()
+        val vm = VoiceInputViewModel(recorder, draft)
+        val store = androidx.lifecycle.ViewModelStore()
+        val factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = vm as T
+        }
+        androidx.lifecycle.ViewModelProvider(store, factory)[VoiceInputViewModel::class.java]
+        vm.start(); store.clear()
+        assertEquals(1, recorder.stops)
+        recorder.gate.complete(Unit)
+        assertEquals(1, recorder.releases)
+    }
+}
+
+class Wave11FDeviceStreamReviewTest {
+    @Test fun t_DP_10_oldDeviceFrameDoesNotConnectNewDevice() {
+        val vm = DevicePreviewViewModel(object : DevicePreviewClient {
+            override suspend fun sendInput(key: DevicePreviewKey, input: DeviceInput) = Unit
+            override suspend fun shutdown(key: DevicePreviewKey) = Unit
+        }, "thread")
+        val a = DevicePreview("host", "a", "thread", DevicePlatform.IOS, false)
+        val b = DevicePreview("host", "b", "thread", DevicePlatform.IOS, false)
+        vm.setDevices(listOf(a, b))
+        val generation = vm.uiState.value.streamGeneration
+        val oldFrame = { vm.onFrame(a.key, generation, byteArrayOf(1), 1, 1) }
+        vm.selectDevice(b.key)
+        oldFrame()
+        assertFalse(vm.uiState.value.inputConnected)
+        assertNull(vm.uiState.value.frame)
+    }
+    @Test fun t_DP_11_focusLossInvalidatesStream() {
+        val vm = DevicePreviewViewModel(object : DevicePreviewClient {
+            override suspend fun sendInput(key: DevicePreviewKey, input: DeviceInput) = Unit
+            override suspend fun shutdown(key: DevicePreviewKey) = Unit
+        }, "thread")
+        val device = DevicePreview("host", "a", "thread", DevicePlatform.IOS, false)
+        vm.setDevices(listOf(device))
+        val generation = vm.uiState.value.streamGeneration
+        vm.onFrame(device.key, generation, byteArrayOf(1), 1, 1)
+        vm.setFocused(false)
+        assertFalse(vm.uiState.value.isStreamMounted)
+        assertFalse(vm.uiState.value.canControl)
+        assertNull(vm.uiState.value.frame)
+        vm.setFocused(true)
+        vm.onFrame(device.key, generation, byteArrayOf(2), 1, 1)
+        assertFalse(vm.uiState.value.inputConnected)
+        assertNull(vm.uiState.value.frame)
+    }
+
+}

@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 class DevicePreviewUiState(
     val previews: List<DevicePreview> = emptyList(),
     val selectedKey: DevicePreviewKey? = null,
+    val streamGeneration: Long = 0,
     val liveAccess: DeviceLiveAccess = DeviceLiveAccess.CONTROL,
     val isFocused: Boolean = true,
     val isForeground: Boolean = true,
@@ -48,6 +49,7 @@ class DevicePreviewUiState(
     fun copy(
         previews: List<DevicePreview> = this.previews,
         selectedKey: DevicePreviewKey? = this.selectedKey,
+        streamGeneration: Long = this.streamGeneration,
         liveAccess: DeviceLiveAccess = this.liveAccess,
         isFocused: Boolean = this.isFocused,
         isForeground: Boolean = this.isForeground,
@@ -65,6 +67,7 @@ class DevicePreviewUiState(
     ): DevicePreviewUiState = DevicePreviewUiState(
         previews = previews,
         selectedKey = selectedKey,
+        streamGeneration = streamGeneration,
         liveAccess = liveAccess,
         isFocused = isFocused,
         isForeground = isForeground,
@@ -93,6 +96,7 @@ class DevicePreviewUiState(
         if (other !is DevicePreviewUiState) return false
         return previews == other.previews &&
             selectedKey == other.selectedKey &&
+            streamGeneration == other.streamGeneration &&
             liveAccess == other.liveAccess &&
             isFocused == other.isFocused &&
             isForeground == other.isForeground &&
@@ -112,6 +116,7 @@ class DevicePreviewUiState(
     override fun hashCode(): Int {
         var result = previews.hashCode()
         result = 31 * result + (selectedKey?.hashCode() ?: 0)
+        result = 31 * result + streamGeneration.hashCode()
         result = 31 * result + liveAccess.hashCode()
         result = 31 * result + isFocused.hashCode()
         result = 31 * result + isForeground.hashCode()
@@ -153,6 +158,7 @@ class DevicePreviewViewModel(
             val next = state.copy(previews = previews, selectedKey = resolved?.key)
             if (changed) {
                 next.copy(
+                    streamGeneration = state.streamGeneration + 1,
                     frame = null,
                     frameWidth = 0,
                     frameHeight = 0,
@@ -170,6 +176,7 @@ class DevicePreviewViewModel(
             if (state.previews.none { it.key == key } || state.selectedKey == key) return@update state
             state.copy(
                 selectedKey = key,
+                streamGeneration = state.streamGeneration + 1,
                 frame = null,
                 frameWidth = 0,
                 frameHeight = 0,
@@ -180,20 +187,22 @@ class DevicePreviewViewModel(
     }
 
     fun setLiveAccess(access: DeviceLiveAccess) {
-        _uiState.update { it.copy(liveAccess = access).failClosed() }
+        _uiState.update { it.copy(liveAccess = access, streamGeneration = it.streamGeneration + if ((it.liveAccess == DeviceLiveAccess.OFF) != (access == DeviceLiveAccess.OFF)) 1 else 0).failClosed() }
     }
 
     fun setFocused(focused: Boolean) {
-        _uiState.update { it.copy(isFocused = focused).failClosed() }
+        _uiState.update { it.copy(isFocused = focused, streamGeneration = it.streamGeneration + if (it.isFocused != focused) 1 else 0).failClosed() }
     }
 
     fun setForeground(foreground: Boolean) {
-        _uiState.update { it.copy(isForeground = foreground).failClosed() }
+        _uiState.update { it.copy(isForeground = foreground, streamGeneration = it.streamGeneration + if (it.isForeground != foreground) 1 else 0).failClosed() }
     }
 
-    fun onFrame(bytes: ByteArray, width: Int, height: Int) {
+    fun onFrame(bytes: ByteArray, width: Int, height: Int) = onFrame(_uiState.value.selectedKey, _uiState.value.streamGeneration, bytes, width, height)
+
+    fun onFrame(key: DevicePreviewKey?, generation: Long, bytes: ByteArray, width: Int, height: Int) {
         _uiState.update { state ->
-            if (!state.isStreamMounted) return@update state
+            if (!state.isStreamMounted || key != state.selectedKey || generation != state.streamGeneration) return@update state
             state.copy(
                 frame = bytes.copyOf(),
                 frameWidth = width,
@@ -205,8 +214,11 @@ class DevicePreviewViewModel(
         }
     }
 
-    fun onStreamError(message: String) {
+    fun onStreamError(message: String) = onStreamError(_uiState.value.selectedKey, _uiState.value.streamGeneration, message)
+
+    fun onStreamError(key: DevicePreviewKey?, generation: Long, message: String) {
         _uiState.update { state ->
+            if (!state.isStreamMounted || key != state.selectedKey || generation != state.streamGeneration) return@update state
             state.copy(
                 inputConnected = false,
                 controlsVisible = true,

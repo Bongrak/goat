@@ -93,7 +93,10 @@ fun DevicePreviewScreen(
             viewModel.setFocused(false)
             viewModel.setForeground(false)
         }
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            viewModel.setFocused(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     BackHandler(enabled = onClose != null || !state.controlsVisible) {
