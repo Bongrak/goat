@@ -120,7 +120,8 @@ final class ThreadsRowActionsTests: XCTestCase {
     func testRemoteMenuForwardsOnlyWithTheHostCapability() {
         let remote = ThreadListLifecycle(remoteMachineName: "mbp")
         let plain = ThreadRowActionResolver.menu(ctx(row(F.thread("r", runState: .running, unread: 1), remote)))
-        XCTAssertEqual(titles(plain), ["Copy thread", "Stop", "Mark as read", "Copy thread ID"])
+        // A running row is not unread in RN (`isUnread` needs status ready, `thread-list-v2-items.tsx:481-482`).
+        XCTAssertEqual(titles(plain), ["Copy thread", "Stop", "Copy thread ID"])
         let forwarded = ThreadRowActionResolver.menu(ctx(row(F.thread("r", unread: 1), remote),
                                                          caps: F.fullCapabilities.union(.remoteThreadCommands)))
         XCTAssertEqual(titles(forwarded), ["Copy thread", "Mark as read", "Pin", "Settle", "Snooze", "Rename",
