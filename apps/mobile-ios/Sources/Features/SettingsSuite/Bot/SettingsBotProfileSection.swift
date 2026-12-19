@@ -22,6 +22,7 @@ struct SettingsBotProfileHost: View {
 
 // RN: SettingsGoatBotRouteScreen.tsx:369-410; MobileBotProfile.tsx.
 struct SettingsBotProfileSection: View {
+    @Environment(\.goatPalette) private var palette
     @Bindable var model: SettingsBotProfileModel
     @State private var editing = false
     @State private var name = ""
@@ -61,7 +62,10 @@ struct SettingsBotProfileSection: View {
                             if let path = main.avatarImageURL {
                                 SettingsBotAvatarPreview(model: model, path: path, size: 24, crop: main.avatarCrop ?? "circle")
                                 Text(main.name)
-                            } else { Label(main.name, systemImage: "person.crop.circle") }
+                            } else {
+                                GoatBotGlyphView(size: 24, inkColor: palette.icon.color, eyeColor: palette.screen.color)
+                                Text(main.name)
+                            }
                             Spacer()
                             Text(!snapshot.connected ? "Offline" : !snapshot.writable ? "Permission required" : "Edit")
                         }
@@ -100,6 +104,8 @@ struct SettingsBotProfileSection: View {
                                 }
                                 if let path = avatarPath ?? (clearAvatarImage ? nil : original.avatarImageURL) {
                                     SettingsBotAvatarPreview(model: model, path: path, size: 80, crop: crop)
+                                } else if avatar == "goat" {
+                                    GoatBotGlyphView(size: 80, inkColor: palette.icon.color, eyeColor: palette.screen.color)
                                 }
                                 if (original.avatarImageURL != nil && !clearAvatarImage) || avatarPath != nil {
                                     Picker("Image crop", selection: $crop) {
