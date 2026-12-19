@@ -21,7 +21,7 @@ public struct SettingsTabRootView: View {
         isOpen: Bool = true,
         embedsNavigationStack: Bool = true,
         canOpenRoute: (@MainActor (SettingsRouteName) -> Bool)? = nil,
-        onOpenFleet: (@MainActor () -> Void)? = nil,
+        fleetSheet: SettingsFleetSheetBuilder? = nil,
         onRoute: @escaping @MainActor (SettingsRouteRequest) -> Void
     ) {
         self.isOpen = isOpen
@@ -32,7 +32,7 @@ public struct SettingsTabRootView: View {
             preferences: preferences,
             identity: identity,
             machines: { box.model?.machines.map(SettingsMachineRecord.init(hubMachine:)) ?? [] },
-            onOpenFleet: onOpenFleet
+            fleetSheet: fleetSheet
         ))
         let router = SettingsRouter(destinations: resolved, ownsStack: embedsNavigationStack, onRoute: onRoute)
         let model = SettingsHubViewModel(

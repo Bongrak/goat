@@ -26,9 +26,29 @@ public enum GoatAppDestinations {
             machines: { [weak workspace] in
                 (workspace?.snapshot?.machines ?? []).map { SettingsMachineRecord(hubMachine: SettingsHubMachine(summary: $0)) }
             },
-            // No onOpenFleet: RN's fleet sheet opens a machine's Settings detail and pairs through Add Environment
-            // (SettingsEnvironmentsRouteScreen.tsx:392-406); the shell's machine picker switches the selected machine
-            // instead, so the pill stays a summary until the pairing lane's fleet sheet is mounted here.
+            // RN's Machines pill opens FleetSwitcherSheet (SettingsEnvironmentsRouteScreen.tsx:392-406): a pick opens
+            // that machine's Settings detail, Pair opens Add Environment, and the hub is selected. No hub store exists
+            // yet, so the hub is the first machine (as on the page) and Set as Hub stays off (no onSetHub).
+            fleetSheet: { [weak workspace] after in
+                guard let workspace else { return AnyView(EmptyView()) }
+                let machines = workspace.snapshot?.machines ?? []
+                let hubID = machines.first?.id
+                let navigator = workspace.navigator
+                let fleetUI = workspace.fleetUI
+                return AnyView(FleetSwitcherSheetView(
+                    machines: FleetMachineSummary.fleet(from: machines, threads: workspace.snapshot?.threads ?? []),
+                    selectedEnvironmentId: hubID,
+                    hubEnvironmentId: hubID,
+                    pinnedIds: fleetUI.pinnedIds,
+                    recentIds: fleetUI.recentIds,
+                    onSelectMachine: { id in
+                        guard let id else { return }
+                        after { openFleetPick(id, in: navigator) }
+                    },
+                    onTogglePin: { fleetUI.togglePin($0) },
+                    onPairMachine: { after { openFleetPair(in: navigator) } }
+                ))
+            },
             hostedByNavigator: true,
             canOpenExternal: { [weak workspace] name in
                 guard let workspace, let route = GoatRouteName(rawValue: name.rawValue) else { return false }
@@ -147,6 +167,16 @@ public enum GoatAppDestinations {
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision
     /// inbox, Add Environment); an unregistered route does nothing instead of tripping the navigator's assertion,
     /// and the hub does not draw its row.
+    /// Fleet sheet pick on Settings > Paired hosts: the machine's detail (RN openEnvironment).
+    static func openFleetPick(_ environmentID: String, in navigator: GoatNavigator) {
+        openSettingsRoute(SettingsRouteRequest(.settingsEnvironmentDetail, params: ["environmentId": environmentID]), in: navigator)
+    }
+
+    /// Fleet sheet Pair machine on Settings > Paired hosts: Add Environment with no params (RN navigate("SettingsEnvironmentNew")).
+    static func openFleetPair(in navigator: GoatNavigator) {
+        openSettingsRoute(SettingsRouteRequest(.settingsEnvironmentNew), in: navigator)
+    }
+
     static func openSettingsRoute(_ request: SettingsRouteRequest, in navigator: GoatNavigator) {
         guard let route = GoatRoute(settings: request), navigator.canOpen(route.name) else { return }
         navigator.navigate(route)
