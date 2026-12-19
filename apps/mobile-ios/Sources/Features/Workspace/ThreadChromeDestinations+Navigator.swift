@@ -63,6 +63,7 @@ extension ThreadChromeDestinations {
         // RN floating control (ThreadDetailScreen.tsx:1632-1665). The live surfaces are checked by name, as their
         // own actions do (LiveSurfaceActions): drawing them claims a launch focus.
         let live = LiveSurfaceActions(thread: ref, navigator: navigator)
+        destinations.gitActionsThread = ref
         destinations.floating = ThreadFloatingControlDestinations(
             openDevicePreview: live.canOpenDevicePreview ? { live.openDevicePreview() } : nil,
             openBrowserPreview: live.canOpenBrowserPreview ? { live.openBrowserPreview() } : nil,

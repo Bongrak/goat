@@ -210,7 +210,7 @@ public struct ThreadDetailView: View {
 
     /// The thread the Git bridge records header actions under (`ThreadChromeDestinations.routed(thread:)`).
     private var gitActionThread: GoatThreadRef {
-        GoatThreadRef(environmentId: viewModel.machineID ?? "", threadId: viewModel.threadID)
+        resolvedDestinations.gitFeedbackThread(resolvedMachineID: viewModel.machineID, threadID: viewModel.threadID)
     }
 
     private var floatingTaskKey: String {
