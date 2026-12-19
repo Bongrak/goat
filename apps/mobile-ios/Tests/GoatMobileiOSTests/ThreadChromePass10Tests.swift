@@ -31,4 +31,25 @@ final class ThreadChromePass10Tests: XCTestCase {
         let detail = try await client.loadThreadDetail(threadID: child.id, machineID: child.machineID)
         XCTAssertEqual(detail.summary.id, child.id)
     }
+
+    /// P10T1-10: the Preview has one project-id space. Thread chrome and Git status name the project of the
+    /// thread record they belong to (RN reads the thread shell's projectId, `useOpenPullRequest.ts:66-72`).
+    func testPreviewChromeAndGitStatusUseTheThreadRecordProject() async throws {
+        let client = PreviewGoatCoreClient()
+        let threads = PreviewGoatCoreFixtures.sampleThreads + PreviewGoatCoreFixtures.samplePage2Threads
+        XCTAssertFalse(threads.isEmpty)
+        for thread in threads {
+            let chrome = try await client.loadThreadChrome(threadID: thread.id)
+            XCTAssertEqual(chrome.projectId, thread.projectID, "chrome project for \(thread.id)")
+        }
+        for thread in threads where ["thr-keychain", "thr-ci-nightly"].contains(thread.id) {
+            let ref = GoatThreadRef(environmentId: thread.machineID, threadId: thread.id)
+            let status = try await client.loadThreadGitStatus(thread: ref)
+            XCTAssertEqual(status.projectId, thread.projectID, "git status project for \(thread.id)")
+            XCTAssertEqual(status.pr?.projectId, thread.projectID, "open PR project for \(thread.id)")
+            XCTAssertEqual(Set(status.linkedPullRequests.map(\.projectId)), [thread.projectID], "linked PRs for \(thread.id)")
+        }
+        let unknown = try await client.loadThreadChrome(threadID: "thr-not-in-preview")
+        XCTAssertNil(unknown.projectId, "a thread the Preview does not know has no project")
+    }
 }
