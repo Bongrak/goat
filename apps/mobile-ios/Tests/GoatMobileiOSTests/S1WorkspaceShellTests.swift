@@ -188,6 +188,7 @@ final class S1WorkspaceShellTests: XCTestCase {
 
     func testTerminalsFilterSwapsThePillToNewTerminalOnlyWithALauncher() async {
         let (workspace, _) = await loadedWorkspace()
+        workspace.newTerminalAction = nil
         workspace.navigator.registry.register(.newTaskProject) { _ in Text("Choose project") }
         let filter = ThreadsTabFilterStore()
         workspace.threadsTabFilter = filter
@@ -211,6 +212,31 @@ final class S1WorkspaceShellTests: XCTestCase {
         workspace.selectedTab = .inbox
         filter.selection = .terminals
         XCTAssertNil(workspace.dockComposerPlaceholder, "Only Bots and Threads have a pill (WorkspaceMuseDock.tsx:147-150)")
+    }
+
+    /// RN opens NewTerminalSheet from the dock pill and the Terminals roster with one openTerminalLauncher
+    /// (WorkspaceRootScreen.tsx:273-274, 529, 557-561).
+    func testTheShellOpensTheNewTerminalLauncherFromTheDockAndTheRoster() async throws {
+        let (workspace, haptics) = await loadedWorkspace()
+        let filter = ThreadsTabFilterStore()
+        workspace.threadsTabFilter = filter
+        workspace.navigator.registry.register(.threadTerminal) { _ in Text("Terminal") }
+        XCTAssertNotNil(workspace.newTerminalAction, "The shell sets the launcher action")
+        XCTAssertFalse(workspace.isNewTerminalLauncherPresented)
+
+        workspace.selectedTab = .threads
+        filter.selection = .terminals
+        XCTAssertEqual(workspace.dockComposerPlaceholder, "New terminal")
+        workspace.dockComposerTapped()
+        XCTAssertTrue(workspace.isNewTerminalLauncherPresented, "The dock pill opens the launcher")
+        XCTAssertEqual(haptics.count, 1)
+        XCTAssertEqual(workspace.navigator.path, [])
+
+        workspace.isNewTerminalLauncherPresented = false
+        let roster = ThreadsTabDestinations.workspaceDefaults(workspace)
+        XCTAssertNotNil(roster.openTerminal, "The roster shows with the ThreadTerminal route")
+        try XCTUnwrap(roster.newTerminal, "The roster's New terminal is shown")()
+        XCTAssertTrue(workspace.isNewTerminalLauncherPresented, "The roster's New terminal opens the same launcher")
     }
 
     func testSettingsTabHidesTheComposerPill() async {

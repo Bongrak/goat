@@ -72,8 +72,10 @@ public final class WorkspaceViewModel {
     /// while it is Terminals the Threads dock pill reads New terminal (`WorkspaceMuseDock.tsx:149-168`).
     @ObservationIgnored public var threadsTabFilter: ThreadsTabFilterStore = .shared
     /// Opens RN's `NewTerminalSheet` (`WorkspaceRootScreen.tsx:273-274,561`), shared by the dock pill and the
-    /// Terminals roster; set by the lane that owns the terminal launcher. Nil hides both.
+    /// Terminals roster. The shell sets it to present `NewTerminalSheetView`; nil hides both entry points.
     public var newTerminalAction: (@MainActor () -> Void)?
+    /// RN `terminalLauncherOpen` (`WorkspaceRootScreen.tsx:273`): the shell presents `NewTerminalSheetView` while true.
+    public var isNewTerminalLauncherPresented: Bool = false
     /// RN `newTaskDestination` (`AdaptiveWorkspaceLayout.tsx:504-566`) picks a Thread draft or Choose project;
     /// set by the lane that owns the draft. Without it New thread opens Choose project.
     @ObservationIgnored public var newTaskDestination: (@MainActor () -> GoatRoute)?
@@ -122,6 +124,7 @@ public final class WorkspaceViewModel {
         self.biometricAuthorizer = biometricAuthorizer ?? FailClosedBiometricAuthorizer()
         #endif
         registerWorkspaceRoutes()
+        newTerminalAction = { [weak self] in self?.isNewTerminalLauncherPresented = true }
     }
 
     /// True only when a configured startup Keychain cutover gate cannot finish (U1-16).
