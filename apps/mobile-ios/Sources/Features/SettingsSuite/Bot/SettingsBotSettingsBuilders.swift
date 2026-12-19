@@ -18,7 +18,9 @@ extension SettingsPageDestinations {
                     setArchived: { try await client.setBotProfileArchived(environmentID: $0, botID: $1, archived: $2) },
                     resetMemory: { try await client.resetSettingsBotMemory(environmentID: $0, botID: $1) },
                     resetSession: { try await client.resetSettingsBotSession(environmentID: $0, threadID: $1) },
-                    setMemoryIsolation: { try await client.setSettingsBotMemoryIsolation(environmentID: $0, botID: $1, excluded: $2) }
+                    setMemoryIsolation: { try await client.setSettingsBotMemoryIsolation(environmentID: $0, botID: $1, excluded: $2) },
+                    uploadAvatar: { try await client.uploadSettingsBotAvatar(environmentID: $0, data: $1, mimeType: $2) },
+                    updateProfile: { try await client.updateSettingsBotProfile(environmentID: $0, botID: $1, name: $2, avatarImageURL: $3) }
                 ) }
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
@@ -43,7 +45,9 @@ enum SettingsBotPreviewFixtures {
                 load: { try await client.loadBotProfileSettings(environmentID: id) },
                 rename: { try await client.renameBotProfile(environmentID: $0, botID: $1, name: $2) },
                 setArchived: { try await client.setBotProfileArchived(environmentID: $0, botID: $1, archived: $2) },
-                setMemoryIsolation: { try await client.setSettingsBotMemoryIsolation(environmentID: $0, botID: $1, excluded: $2) }
+                setMemoryIsolation: { try await client.setSettingsBotMemoryIsolation(environmentID: $0, botID: $1, excluded: $2) },
+                uploadAvatar: { try await client.uploadSettingsBotAvatar(environmentID: $0, data: $1, mimeType: $2) },
+                updateProfile: { try await client.updateSettingsBotProfile(environmentID: $0, botID: $1, name: $2, avatarImageURL: $3) }
             ) })
         let channels = SettingsBotChannelsModel(load: { try await client.loadBotSettingsChannels() })
         let connectors = SettingsBotConnectorsModel(load: { try await client.loadBotSettingsConnectors() }, canOpen: { _ in false }, onOpen: { _ in })

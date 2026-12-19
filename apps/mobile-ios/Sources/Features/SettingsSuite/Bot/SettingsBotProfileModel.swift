@@ -10,6 +10,8 @@ final class SettingsBotProfileModel {
     private let reset: @MainActor (String, String) async throws -> Void
     private let clearSession: @MainActor (String, String) async throws -> Void
     private let changeIsolation: @MainActor (String, String, Bool) async throws -> Void
+    private let upload: @MainActor (String, Data, String) async throws -> String
+    private let updateProfile: @MainActor (String, String, String, String) async throws -> Void
     private var savedIsolation: [String: (value: Bool, readSerial: UInt)] = [:]
     private var readSerial: UInt = 0
     private(set) var snapshot: SettingsBotProfileSnapshot?
@@ -26,9 +28,14 @@ final class SettingsBotProfileModel {
              throw GoatCoreError.coreBindingNotAttached(operation: "resetSettingsBotSession")
          }, setMemoryIsolation: @escaping @MainActor (String, String, Bool) async throws -> Void = { _, _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "setSettingsBotMemoryIsolation")
+         }, uploadAvatar: @escaping @MainActor (String, Data, String) async throws -> String = { _, _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "uploadSettingsBotAvatar")
+         }, updateProfile: @escaping @MainActor (String, String, String, String) async throws -> Void = { _, _, _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "updateSettingsBotProfile")
          }) {
         self.load = load; self.rename = rename; self.archive = setArchived
         self.reset = resetMemory; self.clearSession = resetSession; self.changeIsolation = setMemoryIsolation
+        self.upload = uploadAvatar; self.updateProfile = updateProfile
     }
     func refresh() async {
         readSerial += 1
@@ -40,12 +47,16 @@ final class SettingsBotProfileModel {
         }
         catch { self.error = "Couldn't load bot profile. Try again." }
     }
-    func saveName(botID: String, name: String) async {
+    func saveName(botID: String, name: String, avatarImageURL: String? = nil) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let snapshot, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,
               snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
         busy = true
-        do { try await rename(snapshot.environmentID, botID, name); await refresh() }
+        do {
+            if let avatarImageURL { try await updateProfile(snapshot.environmentID, botID, name, avatarImageURL) }
+            else { try await rename(snapshot.environmentID, botID, name) }
+            await refresh()
+        }
         catch { self.error = "Couldn't save bot profile. Try again." }
         busy = false
     }
@@ -89,4 +100,12 @@ final class SettingsBotProfileModel {
         catch { self.error = "Couldn't change bot memory. Try again." }
         busy = false
     }
+    func uploadAvatar(data: Data, mimeType: String) async -> String? {
+        guard let snapshot, snapshot.connected, snapshot.writable, snapshot.supportsAvatarUpload, !busy, !data.isEmpty else { return nil }
+        busy = true; error = nil
+        defer { busy = false }
+        do { return try await upload(snapshot.environmentID, data, mimeType) }
+        catch { self.error = "Couldn't upload image. Try again."; return nil }
+    }
+    func photoReadFailed() { error = "Could not read the selected photo." }
 }

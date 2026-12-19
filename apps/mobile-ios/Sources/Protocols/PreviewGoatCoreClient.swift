@@ -9,6 +9,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
         .init(id: "main", name: "GOAT Bot", isMain: true, archived: false),
         .init(id: "member", name: "Research", isMain: false, archived: false),
     ]
+    var previewBotAvatarData: Data?
     let lock = NSLock()
     var snapshot: WorkspaceSnapshot
     var page2Threads: [ThreadSummary]

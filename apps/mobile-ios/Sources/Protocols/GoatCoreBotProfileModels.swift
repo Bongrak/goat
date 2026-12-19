@@ -8,9 +8,11 @@ public struct SettingsBotProfile: Identifiable, Equatable, Sendable {
     public let archived: Bool
     public let sessionThreadID: String?
     public let excludeSharedMemory: Bool
-    public init(id: String, name: String, isMain: Bool, archived: Bool, sessionThreadID: String? = nil, excludeSharedMemory: Bool = false) {
+    public let avatarImageURL: String?
+    public init(id: String, name: String, isMain: Bool, archived: Bool, sessionThreadID: String? = nil,
+                excludeSharedMemory: Bool = false, avatarImageURL: String? = nil) {
         self.id = id; self.name = name; self.isMain = isMain; self.archived = archived
-        self.sessionThreadID = sessionThreadID; self.excludeSharedMemory = excludeSharedMemory
+        self.sessionThreadID = sessionThreadID; self.excludeSharedMemory = excludeSharedMemory; self.avatarImageURL = avatarImageURL
     }
 }
 
@@ -20,10 +22,12 @@ public struct SettingsBotProfileSnapshot: Equatable, Sendable {
     public let writable: Bool
     public let canManage: Bool
     public let supportsMemoryIsolation: Bool
+    public let supportsAvatarUpload: Bool
     public let bots: [SettingsBotProfile]
     public init(environmentID: String, connected: Bool, writable: Bool, canManage: Bool = false,
-                supportsMemoryIsolation: Bool = false, bots: [SettingsBotProfile]) {
+                supportsMemoryIsolation: Bool = false, supportsAvatarUpload: Bool = false, bots: [SettingsBotProfile]) {
         self.environmentID = environmentID; self.connected = connected; self.writable = writable
-        self.canManage = canManage; self.supportsMemoryIsolation = supportsMemoryIsolation; self.bots = bots
+        self.canManage = canManage; self.supportsMemoryIsolation = supportsMemoryIsolation
+        self.supportsAvatarUpload = supportsAvatarUpload; self.bots = bots
     }
 }

@@ -121,7 +121,7 @@ struct SettingsBotProfileTests {
     @Test func uploadProducesDraftWithoutChangingProfileUntilSave() async {
         var uploads = 0
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsAvatarUpload: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) }, rename: { _, _, _ in }, uploadAvatar: { _, data, mime in
                 uploads += 1
@@ -134,5 +134,33 @@ struct SettingsBotProfileTests {
         let path = await model.uploadAvatar(data: Data([1, 2]), mimeType: "image/png")
         #expect(path == "/avatar/image.png")
         #expect(uploads == 1)
+    }
+
+    @Test func profileSaveSendsNameAndSelectedImageTogether() async {
+        var result: [String] = []
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) }, rename: { _, _, _ in result.append("unexpected rename") },
+            updateProfile: { _, id, name, image in result = [id, name, image] }
+        )
+        await model.refresh()
+        await model.saveName(botID: "main", name: "Helper", avatarImageURL: "/avatar/image.png")
+        #expect(result == ["main", "Helper", "/avatar/image.png"])
+    }
+
+    @Test func failedAvatarUploadReportsError() async {
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsAvatarUpload: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) }, rename: { _, _, _ in }, uploadAvatar: { _, _, _ in
+                throw GoatCoreError.coreBindingNotAttached(operation: "upload")
+            }
+        )
+        await model.refresh()
+        let path = await model.uploadAvatar(data: Data([1]), mimeType: "image/png")
+        #expect(path == nil)
+        #expect(model.error != nil)
+        #expect(!model.busy)
     }
 }
