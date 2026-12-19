@@ -33,6 +33,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     let devSurfaces = PreviewDevSurfaceBacking()
     let reviewAndGit = PreviewReviewAndGitBacking()
     let mediaStudioBacking = PreviewMediaStudioClient()
+    let newTask = PreviewNewTaskBacking()
 
     private var _forcedError: GoatCoreError?
     private var _simulateOfflineForThreadIDs: Set<String> = []
