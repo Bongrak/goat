@@ -9,10 +9,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class BoardFailedAttempt(val input: BoardPostInput, val clientRequestId: String) {
-    val label: String get() = "Try again"
-}
-
 data class ThreadBoardUiState(
     val boardId: String,
     val canWrite: Boolean = true,
@@ -22,12 +18,40 @@ data class ThreadBoardUiState(
     val activeCount: Int = 0,
     val channel: String = BOARD_CHANNEL_ALL,
     val resolvingRoots: Set<String> = emptySet(),
-    val draft: String = "",
-    val sending: Boolean = false,
-    val failedAttempt: BoardFailedAttempt? = null,
+    val steer: BoardSteerState = BoardSteerState(),
+    /** Member thread titles keyed by member id, for chip labels (MobileBoardSteer.tsx:60-65). */
+    val memberTitles: Map<String, String> = emptyMap(),
     val errorMessage: String? = null,
     val channelRecords: List<BoardChannel> = emptyList(),
 ) {
+    val activeMemberIds: List<String>
+        get() = memberships.filter { it.active }.map { it.memberId }.distinct()
+
+    val recipient: BoardSteerRecipient
+        get() = steerRecipient(steer, activeMemberIds)
+
+    /** The member a send goes to now, or null (none active, or the picked member left). */
+    val selectedMemberId: String?
+        get() = (recipient as? BoardSteerRecipient.Member)?.memberId
+
+    val draft: String
+        get() = steerDraft(steer, recipient)
+
+    val sending: Boolean
+        get() = steer.pending != null
+
+    val canSend: Boolean
+        get() = canWrite && !steer.held && !sending && selectedMemberId != null && draft.isNotBlank()
+
+    /** RN shows Try again for the selected member's failed attempt while nothing is in flight (MobileBoardSteer.tsx:176-183). */
+    val showsTryAgain: Boolean
+        get() = selectedMemberId?.let { steer.failed.containsKey(it) } == true && !sending
+
+    val departedNotice: String?
+        get() = (recipient as? BoardSteerRecipient.Departed)?.let { boardSteerDepartedNotice(memberName(it.memberId)) }
+
+    fun memberName(memberId: String): String = boardMemberDisplay(memberId, memberTitles[memberId])
+
     val attention: List<BoardAttentionItem>
         get() = projectBoardAttention(events, receipts)
 
@@ -54,9 +78,8 @@ class ThreadBoardViewModel(
     private val client: ThreadBoardClient,
     boardId: String,
     canWrite: Boolean = true,
-    newRequestId: () -> String = { java.util.UUID.randomUUID().toString() },
+    private val newRequestId: () -> String = { java.util.UUID.randomUUID().toString() },
 ) : ViewModel() {
-    private val attempts = BoardPostAttempts(newRequestId)
     private val _uiState = MutableStateFlow(ThreadBoardUiState(boardId = boardId, canWrite = canWrite))
     val uiState: StateFlow<ThreadBoardUiState> = _uiState.asStateFlow()
 
@@ -66,6 +89,7 @@ class ThreadBoardViewModel(
         memberships: List<BoardMembership>,
         activeCount: Int,
         channels: List<BoardChannel> = emptyList(),
+        memberTitles: Map<String, String> = emptyMap(),
     ) {
         _uiState.update {
             it.copy(
@@ -74,6 +98,7 @@ class ThreadBoardViewModel(
                 memberships = memberships,
                 activeCount = activeCount,
                 channelRecords = channels,
+                memberTitles = memberTitles,
             )
         }
     }
@@ -93,8 +118,23 @@ class ThreadBoardViewModel(
         _uiState.update { it.copy(channel = channel) }
     }
 
+    /** Edits the draft of the member it is shown for; nothing to edit while no member is active. */
     fun updateDraft(text: String) {
-        _uiState.update { if (it.draft == text) it else it.copy(draft = text, failedAttempt = null) }
+        _uiState.update { state ->
+            val memberId = steerRecipientId(state.recipient) ?: return@update state
+            state.copy(steer = editSteerDraft(state.steer, memberId, text))
+        }
+    }
+
+    fun selectMember(memberId: String) {
+        _uiState.update { state ->
+            if (memberId !in state.activeMemberIds) return@update state
+            state.copy(steer = pickSteerTarget(state.steer, memberId, state.activeMemberIds))
+        }
+    }
+
+    fun toggleHold() {
+        _uiState.update { it.copy(steer = it.steer.copy(held = !it.steer.held)) }
     }
 
     fun resolve(rootEventId: String) {
@@ -163,62 +203,30 @@ class ThreadBoardViewModel(
         }
     }
 
-    fun post(
-        kind: BoardPostKind = BoardPostKind.INSTRUCTION,
-        to: List<String> = emptyList(),
-        urgent: Boolean = false,
-        replyTo: String? = null,
-    ) {
+    /** Quick steer send (MobileBoardSteer.tsx:66-92): an instruction to the selected member only. */
+    fun post() {
         val snapshot = _uiState.value
-        if (snapshot.sending || !snapshot.canWrite) return
-        val text = snapshot.draft.trim()
-        if (text.isEmpty()) return
-        val channel = when (snapshot.channel) {
-            BOARD_CHANNEL_ALL, BOARD_CHANNEL_MAIN -> null
-            else -> snapshot.channel
-        }
-        val input = BoardPostInput(
-            kind = kind,
-            text = text,
-            to = to.toList(),
-            replyTo = replyTo,
-            urgent = urgent,
-            channel = channel,
-        )
-        val clientRequestId = attempts.idFor(input)
-        send(input, clientRequestId)
-    }
-
-    fun retry() {
-        val state = _uiState.value
-        if (state.sending || !state.canWrite) return
-        val attempt = state.failedAttempt ?: return
-        send(attempt.input, attempt.clientRequestId)
-    }
-
-    private fun send(input: BoardPostInput, clientRequestId: String) {
-        val snapshot = _uiState.value
-        _uiState.update { it.copy(sending = true, failedAttempt = null) }
+        if (!snapshot.canWrite || snapshot.steer.held) return
+        val memberId = snapshot.selectedMemberId ?: return
+        val attempt = nextSteerAttempt(snapshot.steer, memberId, snapshot.draft, newRequestId) ?: return
+        _uiState.update { it.copy(steer = it.steer.copy(pending = attempt)) }
         viewModelScope.launch {
-            try {
-                when (client.post(snapshot.boardId, input, clientRequestId)) {
-                    is BoardWriteResult.Ok -> {
-                        attempts.onAcked(input, clientRequestId)
-                        _uiState.update { if (it.draft == snapshot.draft) it.copy(draft = "") else it }
-                    }
-                    is BoardWriteResult.Refused -> _uiState.update {
-                        if (it.draft == snapshot.draft) it.copy(failedAttempt = BoardFailedAttempt(input, clientRequestId)) else it
-                    }
-                }
+            val ok = try {
+                client.post(
+                    snapshot.boardId,
+                    BoardPostInput(kind = BoardPostKind.INSTRUCTION, text = attempt.text, to = listOf(attempt.memberId)),
+                    attempt.clientRequestId,
+                ) is BoardWriteResult.Ok
             } catch (cancelled: CancellationException) {
+                _uiState.update { it.copy(steer = finishSteerSend(it.steer, attempt, ok = false)) }
                 throw cancelled
             } catch (_: Exception) {
-                _uiState.update {
-                    if (it.draft == snapshot.draft) it.copy(failedAttempt = BoardFailedAttempt(input, clientRequestId)) else it
-                }
-            } finally {
-                _uiState.update { current -> if (current.sending) current.copy(sending = false) else current }
+                false
             }
+            _uiState.update { it.copy(steer = finishSteerSend(it.steer, attempt, ok)) }
         }
     }
+
+    /** RN's Try again sends again; the same text to the same member keeps its request id. */
+    fun retry() = post()
 }

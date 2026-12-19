@@ -1993,15 +1993,23 @@ class Wave11FRemoteAndInteractiveTest {
         var request = 0
         val client = FakeThreadBoardClient()
         val vm = ThreadBoardViewModel(client, "board-1", newRequestId = { "req-" + (++request) })
+        vm.updateDraft("  hello  ")
+        vm.post()
+        assertEquals(0, client.posts.size)
+        assertNull(vm.uiState.value.selectedMemberId)
+        vm.applySnapshot(emptyList(), emptyMap(), listOf(BoardMembership("m1", true), BoardMembership("m2", true)), 2)
+        assertEquals("m1", vm.uiState.value.selectedMemberId)
         vm.updateDraft("   ")
         vm.post()
         assertEquals(0, client.posts.size)
         vm.updateDraft("  hello  ")
         vm.post()
-        assertEquals("hello", client.posts.single().input.text)
-        assertEquals(BoardPostKind.INSTRUCTION, client.posts.single().input.kind)
-        assertNull(client.posts.single().input.channel)
-        assertEquals("req-1", client.posts.single().clientRequestId)
+        val first = client.posts.single()
+        assertEquals("hello", first.input.text)
+        assertEquals(BoardPostKind.INSTRUCTION, first.input.kind)
+        assertEquals(listOf("m1"), first.input.to)
+        assertNull(first.input.channel)
+        assertEquals("req-1", first.clientRequestId)
         assertEquals("", vm.uiState.value.draft)
 
         client.postResult = BoardWriteResult.Refused("no", "nope")
@@ -2009,38 +2017,20 @@ class Wave11FRemoteAndInteractiveTest {
         vm.post()
         assertEquals("req-2", client.posts[1].clientRequestId)
         assertEquals("  hello  ", vm.uiState.value.draft)
+        assertTrue(vm.uiState.value.showsTryAgain)
         vm.post()
         assertEquals("req-2", client.posts[2].clientRequestId)
         vm.updateDraft("other")
+        assertFalse(vm.uiState.value.showsTryAgain)
         vm.post()
         assertEquals("req-3", client.posts[3].clientRequestId)
 
         client.postResult = BoardWriteResult.Ok
-        vm.applySnapshot(
-            emptyList(),
-            emptyMap(),
-            emptyList(),
-            0,
-            listOf(BoardChannel("main", 1), BoardChannel("side", 2)),
-        )
-        vm.selectChannel("main")
-        vm.updateDraft("m")
-        vm.post()
-        assertNull(client.posts.last().input.channel)
-        vm.selectChannel(BOARD_CHANNEL_ALL)
-        vm.updateDraft("all")
-        vm.post()
-        assertNull(client.posts.last().input.channel)
-        vm.selectChannel("side")
-        vm.updateDraft("ping")
-        vm.post()
-        assertEquals("side", client.posts.last().input.channel)
-        assertEquals("", vm.uiState.value.draft)
-
         client.postGate = CompletableDeferred()
         vm.updateDraft("wait")
         vm.post()
         assertTrue(vm.uiState.value.sending)
+        assertFalse(vm.uiState.value.canSend)
         val posted = client.posts.size
         vm.post()
         assertEquals(posted, client.posts.size)
@@ -2684,12 +2674,13 @@ class Wave11FBoardPostFailureTest {
             override suspend fun post(boardId: String, input: BoardPostInput, clientRequestId: String) = BoardWriteResult.Refused("no", "nope")
         }
         val vm = ThreadBoardViewModel(client, "board")
+        vm.applySnapshot(emptyList(), emptyMap(), listOf(BoardMembership("member", true)), 1)
         vm.updateDraft("  hello  ")
         vm.post()
         assertEquals("  hello  ", vm.uiState.value.draft)
-        assertEquals("Try again", vm.uiState.value.failedAttempt?.label)
+        assertTrue(vm.uiState.value.showsTryAgain)
         vm.updateDraft("changed")
-        assertNull(vm.uiState.value.failedAttempt)
+        assertFalse(vm.uiState.value.showsTryAgain)
     }
 
     @Test fun t_TB_9_postThrownThenRetryReusesRequestId() {
@@ -2702,16 +2693,107 @@ class Wave11FBoardPostFailureTest {
                 return BoardWriteResult.Ok
             }
         }
-        val vm = ThreadBoardViewModel(client, "board", newRequestId = { "request" })
+        var serial = 0
+        val vm = ThreadBoardViewModel(client, "board", newRequestId = { "request-" + (++serial) })
+        vm.applySnapshot(emptyList(), emptyMap(), listOf(BoardMembership("member", true)), 1)
         vm.updateDraft("  hello  ")
-        vm.post(to = listOf("member"))
-        assertEquals("Try again", vm.uiState.value.failedAttempt?.label)
+        vm.post()
+        assertTrue(vm.uiState.value.showsTryAgain)
         assertEquals("  hello  ", vm.uiState.value.draft)
         vm.retry()
         assertEquals(2, calls.size)
         assertEquals(calls[0], calls[1])
+        assertEquals("request-1", calls[1].second)
         assertEquals("hello", calls[1].first.text)
-        assertNull(vm.uiState.value.failedAttempt)
+        assertEquals(listOf("member"), calls[1].first.to)
+        assertFalse(vm.uiState.value.showsTryAgain)
         assertEquals("", vm.uiState.value.draft)
+    }
+
+    private class RecordingBoardClient : ThreadBoardClient {
+        val posts = mutableListOf<Pair<BoardPostInput, String>>()
+        var gate: CompletableDeferred<BoardWriteResult>? = null
+        override suspend fun ack(boardId: String, eventId: String, state: BoardReceiptState) = BoardWriteResult.Ok
+        override suspend fun post(boardId: String, input: BoardPostInput, clientRequestId: String): BoardWriteResult {
+            posts += input to clientRequestId
+            return gate?.await() ?: BoardWriteResult.Ok
+        }
+    }
+
+    private fun steerVm(client: ThreadBoardClient, vararg members: BoardMembership): ThreadBoardViewModel {
+        var serial = 0
+        val vm = ThreadBoardViewModel(client, "board", newRequestId = { "id-" + (++serial) })
+        vm.applySnapshot(emptyList(), emptyMap(), members.toList(), members.count { it.active })
+        return vm
+    }
+
+    @Test fun t_TB_10_departedRecipientIsNeverReplaced() {
+        val client = RecordingBoardClient()
+        val vm = steerVm(client, BoardMembership("m1", true), BoardMembership("m2", true))
+        vm.selectMember("m2")
+        vm.updateDraft("for two")
+        vm.applySnapshot(emptyList(), emptyMap(), listOf(BoardMembership("m1", true), BoardMembership("m2", false)), 1)
+        val state = vm.uiState.value
+        assertEquals(BoardSteerRecipient.Departed("m2"), state.recipient)
+        assertNull(state.selectedMemberId)
+        assertFalse(state.canSend)
+        assertEquals("m2 is no longer on this board. Choose who should get this message.", state.departedNotice)
+        vm.post()
+        assertTrue(client.posts.isEmpty())
+        vm.selectMember("m1")
+        assertEquals("m1", vm.uiState.value.selectedMemberId)
+        assertEquals("for two", vm.uiState.value.draft)
+        assertNull(vm.uiState.value.steer.drafts["m2"])
+        vm.post()
+        assertEquals(listOf("m1"), client.posts.single().first.to)
+    }
+
+    @Test fun t_TB_11_draftsStayWithTheirMember() {
+        val client = RecordingBoardClient()
+        val vm = steerVm(client, BoardMembership("m1", true), BoardMembership("m2", true))
+        vm.updateDraft("alpha")
+        vm.selectMember("m2")
+        assertEquals("", vm.uiState.value.draft)
+        vm.updateDraft("beta")
+        vm.selectMember("m1")
+        assertEquals("alpha", vm.uiState.value.draft)
+        vm.selectMember("ghost")
+        assertEquals("m1", vm.uiState.value.selectedMemberId)
+        vm.post()
+        assertEquals("alpha" to "id-1", client.posts.single().first.text to client.posts.single().second)
+        assertEquals("beta", vm.uiState.value.steer.drafts["m2"])
+    }
+
+    @Test fun t_TB_12_holdKeepsDraftAndBlocksSending() {
+        val client = RecordingBoardClient()
+        val vm = steerVm(client, BoardMembership("m1", true))
+        vm.updateDraft("later")
+        vm.toggleHold()
+        assertTrue(vm.uiState.value.steer.held)
+        assertFalse(vm.uiState.value.canSend)
+        assertEquals("Sending is on hold. Your draft is saved.", BOARD_STEER_HELD_NOTICE)
+        vm.post()
+        assertTrue(client.posts.isEmpty())
+        assertEquals("later", vm.uiState.value.draft)
+        vm.toggleHold()
+        assertTrue(vm.uiState.value.canSend)
+        vm.post()
+        assertEquals(1, client.posts.size)
+    }
+
+    @Test fun t_TB_13_textTypedWhileSendingSurvivesTheAnswer() {
+        val client = RecordingBoardClient()
+        client.gate = CompletableDeferred()
+        val vm = steerVm(client, BoardMembership("m1", true))
+        vm.updateDraft("one")
+        vm.post()
+        assertTrue(vm.uiState.value.sending)
+        vm.updateDraft("two")
+        client.gate!!.complete(BoardWriteResult.Ok)
+        assertFalse(vm.uiState.value.sending)
+        assertEquals("two", vm.uiState.value.draft)
+        assertEquals("m1", boardMemberDisplay("m1", null))
+        assertEquals("Builder", boardMemberDisplay("thr_0123456789abcdef", "Builder"))
+        assertEquals("thr_01234567", boardMemberDisplay("thr_0123456789abcdef", null))
     }
 }

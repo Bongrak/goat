@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -47,6 +46,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -148,18 +152,7 @@ private fun BoardTimeline(state: ThreadBoardUiState, onOpenEvent: (Long) -> Unit
 
 @Composable
 private fun BoardComposer(state: ThreadBoardUiState, viewModel: ThreadBoardViewModel) {
-    Column {
-        ComposerBar(draft = state.draft, enabled = state.canWrite && !state.sending,
-            canSend = state.canWrite && !state.sending && state.draft.trim().isNotEmpty(),
-            onDraft = viewModel::updateDraft, onPost = { viewModel.post() })
-        state.failedAttempt?.takeIf { !state.sending }?.let { attempt ->
-            TextButton(onClick = viewModel::retry, enabled = state.canWrite,
-                modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget)
-                    .semantics { contentDescription = attempt.label }) {
-                Text(attempt.label, color = GoatTheme.colors.foreground)
-            }
-        }
-    }
+    QuickSteer(state = state, viewModel = viewModel)
 }
 
 @Composable
@@ -367,62 +360,77 @@ private fun TimelineRow(event: BoardEvent, onOpenEvent: (Long) -> Unit) {
     }
 }
 
+/** Quick steer, MobileBoardSteer.tsx:93-185: recipient chips, per-member draft, Send, Hold/Resume, Try again. */
 @Composable
-private fun ComposerBar(
-    draft: String,
-    enabled: Boolean,
-    canSend: Boolean,
-    onDraft: (String) -> Unit,
-    onPost: () -> Unit,
-) {
+private fun QuickSteer(state: ThreadBoardUiState, viewModel: ThreadBoardViewModel) {
     val colors = GoatTheme.colors
+    val recipientId = steerRecipientId(state.recipient)
     HorizontalDivider(color = colors.divider)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        OutlinedTextField(
-            value = draft,
-            onValueChange = onDraft,
-            enabled = enabled,
-            modifier = Modifier.weight(1f).heightIn(min = GoatTokens.MinTouchTarget),
-            placeholder = {
-                Text(
-                    text = "What should change?",
-                    color = colors.foregroundTertiary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        Text(BOARD_STEER_TITLE, style = MaterialTheme.typography.labelMedium, color = colors.foregroundMuted)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.activeMemberIds.forEach { memberId ->
+                GoatFilterPill(
+                    label = state.memberName(memberId),
+                    selected = state.selectedMemberId == memberId,
+                    onClick = { viewModel.selectMember(memberId) },
                 )
-            },
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground),
-            minLines = 1,
-            maxLines = 4,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = colors.focus,
-                unfocusedBorderColor = colors.border,
-                focusedContainerColor = colors.card,
-                unfocusedContainerColor = colors.card,
-                focusedTextColor = colors.foreground,
-                unfocusedTextColor = colors.foreground,
-                disabledTextColor = colors.foregroundMuted,
-                disabledBorderColor = colors.border,
-                cursorColor = colors.foreground,
-            ),
-        )
-        IconButton(
-            onClick = onPost,
-            enabled = canSend,
-            modifier = Modifier.size(GoatTokens.MinTouchTarget),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.Send,
-                contentDescription = "Post to board",
-                tint = if (canSend) colors.foreground else colors.foregroundTertiary,
+            }
+        }
+        state.departedNotice?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val guidance = "Send guidance to " + (recipientId?.let(state::memberName) ?: "")
+            OutlinedTextField(
+                value = state.draft,
+                onValueChange = viewModel::updateDraft,
+                enabled = state.canWrite && recipientId != null,
+                modifier = Modifier.weight(1f).heightIn(min = GoatTokens.MinTouchTarget)
+                    .semantics { contentDescription = guidance },
+                placeholder = {
+                    Text("What should change?", color = colors.foregroundTertiary,
+                        style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground),
+                minLines = 1,
+                maxLines = 4,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { viewModel.post() }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = colors.focus,
+                    unfocusedBorderColor = colors.border,
+                    focusedContainerColor = colors.card,
+                    unfocusedContainerColor = colors.card,
+                    focusedTextColor = colors.foreground,
+                    unfocusedTextColor = colors.foreground,
+                    disabledTextColor = colors.foregroundMuted,
+                    disabledBorderColor = colors.border,
+                    cursorColor = colors.foreground,
+                ),
             )
+            TextButton(
+                onClick = { viewModel.post() },
+                enabled = state.canSend,
+                modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
+            ) {
+                Text(if (state.sending) "Sending..." else "Send", style = MaterialTheme.typography.labelLarge,
+                    color = if (state.canSend) colors.foreground else colors.foregroundTertiary)
+            }
+        }
+        BoardActionButton(label = if (state.steer.held) "Resume" else "Hold", enabled = true, onClick = viewModel::toggleHold)
+        if (state.steer.held) {
+            Text(BOARD_STEER_HELD_NOTICE, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
+        }
+        if (state.showsTryAgain) {
+            TextButton(onClick = viewModel::retry, enabled = state.canWrite && !state.steer.held,
+                modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget)) {
+                Text("Try again", style = MaterialTheme.typography.labelLarge, color = colors.foreground)
+            }
         }
     }
 }

@@ -317,3 +317,107 @@ interface ThreadBoardClient {
     suspend fun ack(boardId: String, eventId: String, state: BoardReceiptState): BoardWriteResult
     suspend fun post(boardId: String, input: BoardPostInput, clientRequestId: String): BoardWriteResult
 }
+
+// region Quick steer (apps/mobile/src/features/board/boardSteerDraft.ts, MobileBoardSteer.tsx)
+
+/** One send: the exact draft that was sent, its trimmed text and a request id kept for retries. */
+data class BoardSteerAttempt(val memberId: String, val draft: String, val text: String, val clientRequestId: String)
+
+/**
+ * Quick steer state for one board (boardSteerDraft.ts:15-35 plus MobileBoardSteer.tsx:21-22). Drafts belong to the
+ * member they were typed for; a failed send is kept per member so a retry reuses its id.
+ */
+data class BoardSteerState(
+    val target: String? = null,
+    val drafts: Map<String, String> = emptyMap(),
+    val held: Boolean = false,
+    val pending: BoardSteerAttempt? = null,
+    val failed: Map<String, BoardSteerAttempt> = emptyMap(),
+    val editedWhileSending: Boolean = false,
+)
+
+sealed interface BoardSteerRecipient {
+    data class Member(val memberId: String) : BoardSteerRecipient
+    data class Departed(val memberId: String) : BoardSteerRecipient
+    data object None : BoardSteerRecipient
+}
+
+/** boardSteerDraft.ts:41-52: the picked member while active, never a silent substitute once they left. */
+fun steerRecipient(state: BoardSteerState, activeMemberIds: List<String>): BoardSteerRecipient {
+    val target = state.target
+    if (target != null) {
+        return if (target in activeMemberIds) BoardSteerRecipient.Member(target) else BoardSteerRecipient.Departed(target)
+    }
+    val first = activeMemberIds.firstOrNull() ?: return BoardSteerRecipient.None
+    return BoardSteerRecipient.Member(first)
+}
+
+fun steerRecipientId(recipient: BoardSteerRecipient): String? = when (recipient) {
+    is BoardSteerRecipient.Member -> recipient.memberId
+    is BoardSteerRecipient.Departed -> recipient.memberId
+    BoardSteerRecipient.None -> null
+}
+
+fun steerDraft(state: BoardSteerState, recipient: BoardSteerRecipient): String =
+    steerRecipientId(recipient)?.let { state.drafts[it] } ?: ""
+
+/** Typing binds the draft to its member and drops that member's failed attempt (MobileBoardSteer.tsx:24-33). */
+fun editSteerDraft(state: BoardSteerState, memberId: String, draft: String): BoardSteerState {
+    if (state.drafts[memberId] == draft) return state
+    return state.copy(
+        target = memberId,
+        drafts = state.drafts + (memberId to draft),
+        failed = state.failed - memberId,
+        editedWhileSending = state.editedWhileSending || state.pending?.memberId == memberId,
+    )
+}
+
+/**
+ * Picking a member (MobileBoardSteer.tsx:114-121 and boardSteerDraft.ts:69-84): a draft left for a departed member
+ * moves only to a member without a draft of their own, and never when it was already sent or failed.
+ */
+fun pickSteerTarget(state: BoardSteerState, memberId: String, activeMemberIds: List<String>): BoardSteerState {
+    val previous = state.target
+    if (previous != null && (state.pending?.memberId == previous || state.failed.containsKey(previous))) {
+        return state.copy(target = memberId)
+    }
+    val orphan = if (previous != null && previous != memberId && previous !in activeMemberIds) {
+        state.drafts[previous] ?: ""
+    } else {
+        ""
+    }
+    if (orphan.isBlank() || (state.drafts[memberId] ?: "").isNotBlank()) return state.copy(target = memberId)
+    return state.copy(target = memberId, drafts = state.drafts - previous!! + (memberId to orphan))
+}
+
+/** boardSteerDraft.ts:86-99: reuse the failed attempt's id when the same text goes to the same member. */
+fun nextSteerAttempt(state: BoardSteerState, memberId: String, draft: String, newRequestId: () -> String): BoardSteerAttempt? {
+    val text = draft.trim()
+    if (state.pending != null || text.isEmpty()) return null
+    val failed = state.failed[memberId]
+    val id = if (failed != null && failed.text == text) failed.clientRequestId else newRequestId()
+    return BoardSteerAttempt(memberId, draft, text, id)
+}
+
+/** boardSteerDraft.ts:105-122 plus the edited-while-sending rule of MobileBoardSteer.tsx:84-88. */
+fun finishSteerSend(state: BoardSteerState, attempt: BoardSteerAttempt, ok: Boolean): BoardSteerState {
+    if (state.editedWhileSending) return state.copy(pending = null, editedWhileSending = false)
+    val pending = if (state.pending?.clientRequestId == attempt.clientRequestId) null else state.pending
+    if (!ok) return state.copy(pending = pending, failed = state.failed + (attempt.memberId to attempt))
+    val failed = state.failed - attempt.memberId
+    if (state.drafts[attempt.memberId] != attempt.draft) return state.copy(pending = pending, failed = failed)
+    return state.copy(pending = pending, failed = failed, drafts = state.drafts - attempt.memberId)
+}
+
+/** boardPresentation.ts:18: the member's thread title, else the first 12 characters of the id. */
+fun boardMemberDisplay(memberId: String, title: String?): String =
+    title?.takeIf { it.isNotEmpty() } ?: memberId.take(12)
+
+fun boardSteerDepartedNotice(name: String): String =
+    "$name is no longer on this board. Choose who should get this message."
+
+const val BOARD_STEER_TITLE = "Quick steer"
+const val BOARD_STEER_HELD_NOTICE = "Sending is on hold. Your draft is saved."
+
+// endregion
+
