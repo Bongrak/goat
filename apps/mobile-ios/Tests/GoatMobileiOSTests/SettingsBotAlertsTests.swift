@@ -39,3 +39,24 @@ struct SettingsBotAlertsTests {
         #expect(model.error != nil)
     }
 }
+
+@Suite("Settings bot alerts client binding")
+struct SettingsBotAlertsClientTests {
+    @Test func unconfiguredClientFailsHonestly() async {
+        let client: any GoatCoreClientProtocol = UnconfiguredGoatCoreClient()
+        await #expect(throws: GoatCoreError.self) { try await client.loadBotAlertSettings() }
+        await #expect(throws: GoatCoreError.self) {
+            try await client.setBotAlertSettings(environmentID: "studio", choice: .off)
+        }
+    }
+
+    @Test func previewPersistsChangesAndRejectsUnknownComputer() async throws {
+        let client = PreviewGoatCoreClient()
+        try await client.setBotAlertSettings(environmentID: "studio", choice: .off)
+        let computers = try await client.loadBotAlertSettings()
+        #expect(computers.first?.alerts == .off)
+        await #expect(throws: GoatCoreError.self) {
+            try await client.setBotAlertSettings(environmentID: "missing", choice: .needsYou)
+        }
+    }
+}
