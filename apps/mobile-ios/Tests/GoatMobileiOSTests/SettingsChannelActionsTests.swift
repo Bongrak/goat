@@ -139,3 +139,14 @@ extension SettingsChannelActionsTests {
         #expect(!invoked)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func oauthRejectsAmbiguousAndWrongRedirects() {
+        #expect(throws: GoatCoreError.self) {
+            _ = try SettingsChannelOAuthCallback.parse(URL(string: "goat2://oauth/callback?state=ok&state=bad&handoff=example")!, expectedScheme: "goat2", expectedState: "ok")
+        }
+        #expect(throws: GoatCoreError.self) {
+            _ = try SettingsChannelOAuthCallback.parse(URL(string: "goat2://other/callback?state=ok&handoff=example")!, expectedScheme: "goat2", expectedState: "ok")
+        }
+    }
+}
