@@ -63,6 +63,7 @@ import si.goat.mobile.navigation.GoatRouteName
 import si.goat.mobile.navigation.GoatRoutePresentation
 import si.goat.mobile.navigation.GoatStackEntry
 import si.goat.mobile.navigation.LocalGoatNavigator
+import si.goat.mobile.ui.features.pairing.openAddEnvironment
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 import si.goat.mobile.ui.workspace.WorkspaceTab
@@ -234,10 +235,10 @@ private fun SplitHomeDetail(
         return
     }
     val colors = GoatTheme.colors
-    val pairing = GoatRoute.settingsPageRoute(GoatRouteName.SettingsEnvironmentNew)
-    val addConnection: (() -> Unit)? = pairing
-        ?.takeIf { navigator.canOpen(GoatRouteName.Settings) && navigator.canDraw(it) }
-        ?.let { route -> { navigator.openSettings(route) } }
+    // RN openSettings(navigation, "SettingsEnvironmentNew") (HomeRouteScreen.tsx:301-306): Add environment, over the
+    // Settings list once that list is registered.
+    val addConnection: (() -> Unit)? =
+        if (navigator.canOpen(GoatRouteName.SettingsEnvironmentNew)) ({ navigator.openAddEnvironment() }) else null
     Column(Modifier.fillMaxSize().background(colors.screen)) {
         Box(
             Modifier

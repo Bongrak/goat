@@ -218,9 +218,9 @@ class AdaptiveWorkspaceRobolectricTest {
         launch(h)
         h.navigator.selectTab(WorkspaceTab.THREADS)
         ui.settle()
-        // U6-10: the connect-hub state; its Scan QR code button stays hidden while pairing is not registered.
+        // U6-10: the connect-hub state with Scan QR code, now that the pairing lane registers Add environment.
         ui.assertShows("Connect your hub")
-        assertFalse(clickables().contains("Scan QR code"))
+        ui.assertShows("Scan QR code")
     }
 
     private fun rendersForThePullRequest() {
