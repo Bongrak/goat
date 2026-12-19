@@ -430,7 +430,8 @@ public enum NewTaskProjectPickerModel {
         activeEnvironmentId: String?,
         defaultMachine: Bool,
         searchText: String,
-        hasAddProjectHandler: Bool
+        hasAddProjectHandler: Bool,
+        machineScope: String? = nil
     ) -> NewTaskProjectPickerState {
         let preferredEnv = resolvePreferredEnvironmentId(
             context: context,

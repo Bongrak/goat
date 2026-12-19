@@ -64,6 +64,16 @@ public final class NewTaskFlowStore {
     public internal(set) var draftNotices: [String: String] = [:]
     /// A prompt link waiting for the snapshot or a connecting machine (RN waitingForShells).
     public internal(set) var pendingPromptLink: Result<NewThreadLink, PromptLinkError>?
+    /// The machine Choose project lists when a fleet machine has no single copy of the draft's project (RN
+    /// `NewTaskProject { machine }`, `NewTaskContextPickerScreens.tsx:323-334`). The draft keeps its machine until a
+    /// project there is picked. The picker takes it once with `takeProjectPickerMachine()`.
+    public internal(set) var pendingProjectPickerMachineId: String?
+
+    /// Hands the pending Choose project machine to the picker that opens for it, and clears it.
+    public func takeProjectPickerMachine() -> String? {
+        defer { pendingProjectPickerMachineId = nil }
+        return pendingProjectPickerMachineId
+    }
 
     @ObservationIgnored private var loadGeneration = 0
     @ObservationIgnored private var inFlightLoad: Task<Void, Never>?
