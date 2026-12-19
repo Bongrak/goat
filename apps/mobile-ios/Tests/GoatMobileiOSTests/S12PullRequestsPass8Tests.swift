@@ -277,7 +277,7 @@ final class S12PullRequestsPass8Tests: XCTestCase {
         await vm.reloadStack()
         XCTAssertTrue(vm.isStackLoaded)
         XCTAssertNil(vm.stackLoadError)
-        XCTAssertEqual(vm.stack?.number, 1)
+        XCTAssertEqual(vm.stack?.number, 6524)
         XCTAssertEqual(client.stackCallCount, 2)
     }
 
@@ -306,14 +306,14 @@ final class S12PullRequestsPass8Tests: XCTestCase {
         await vm.reloadStack()
         XCTAssertTrue(vm.isStackLoaded)
         XCTAssertNil(vm.stackLoadError)
-        XCTAssertEqual(vm.stack?.number, 1)
+        XCTAssertEqual(vm.stack?.number, 6524)
 
         // Release loadAll(); its older stack failure must not clobber the recovered stack.
         client.releaseSuspendedDiff()
         await loadTask.value
         XCTAssertTrue(vm.isStackLoaded)
         XCTAssertNil(vm.stackLoadError)
-        XCTAssertEqual(vm.stack?.number, 1)
+        XCTAssertEqual(vm.stack?.number, 6524)
     }
 
     /// P8B2-01, P8B2-02, P8B2-03 source parity checks on Overview, Detail, File, Reviewers, and DetailViewModel.
