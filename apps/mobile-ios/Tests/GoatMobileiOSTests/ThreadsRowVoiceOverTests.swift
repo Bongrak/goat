@@ -52,7 +52,8 @@ final class ThreadsRowVoiceOverTests: XCTestCase {
     /// row speaks its wake label (`threadListV2ListItems.ts:234-249,302-323`, `thread-list-v2-items.tsx:553`).
     func testACardShowsItsTimeOnlyWhileReadyAndRead() {
         for status in ThreadListStatus.allCases where status != .ready {
-            let card = row(status: status)
+            // A failed run the person has seen reads as ready (P14B-09), so the failed card here is unseen.
+            let card = row(status: status, unread: status == .failed ? 1 : 0)
             XCTAssertFalse(ThreadRowVoiceOver.showsRelativeTime(card), "\(status)")
             XCTAssertFalse(ThreadRowVoiceOver.label(card, timeLabel: "3m").hasSuffix(", 3m"), "\(status)")
         }
