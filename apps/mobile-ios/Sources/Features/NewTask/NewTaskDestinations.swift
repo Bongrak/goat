@@ -1,0 +1,221 @@
+import SwiftUI
+
+/// One draft view model per draft id, so a draft keeps its state while its pickers and settings are pushed over
+/// it (plan R2-4: the draft screen lane owns this cache, the flow store keeps records only).
+@MainActor
+final class NewTaskDraftModelCache {
+    let flow: NewTaskFlowStore
+    var onOpenThread: @MainActor (GoatThreadRef) -> Void = { _ in }
+    private var models: [String: NewTaskDraftViewModel] = [:]
+
+    init(flow: NewTaskFlowStore) {
+        self.flow = flow
+    }
+
+    /// Makes the route's draft the active one and returns its view model.
+    func model(for draft: GoatThreadDraft) -> NewTaskDraftViewModel {
+        let draftId = flow.activate(draft)
+        if let existing = models[draftId] {
+            existing.syncFromStore()
+            return existing
+        }
+        let model = NewTaskDraftViewModel(
+            draftId: draftId,
+            flow: flow,
+            onOpenThread: { [weak self] ref in self?.onOpenThread(ref) },
+            isCloningHandoff: draft.extras["cloning"] == "1"
+        )
+        models[draftId] = model
+        return model
+    }
+
+    /// The draft the settings and model picker routes edit (RN reads the flow provider's active draft).
+    var active: NewTaskDraftViewModel? {
+        flow.activeDraftId.flatMap { models[$0] }
+    }
+}
+
+/// Draws a Thread draft route: the view model is made after the view appears, never while SwiftUI is building it.
+struct NewTaskDraftRouteView: View {
+    @Environment(\.goatPalette) private var palette
+    let draft: GoatThreadDraft
+    let models: NewTaskDraftModelCache
+    let onNavigate: (GoatRoute) -> Void
+    @State private var model: NewTaskDraftViewModel?
+
+    var body: some View {
+        Group {
+            if let model {
+                NewTaskDraftScreen(viewModel: model, onNavigate: onNavigate)
+            } else {
+                palette.screen.color.ignoresSafeArea()
+            }
+        }
+        .task(id: draft) {
+            model = models.model(for: draft)
+        }
+    }
+}
+
+/// Registers the New thread draft (Thread draft params) and every NewTask route (RN `Stack.tsx:820-891`), and
+/// gives the workspace its New thread destination (RN `AdaptiveWorkspaceLayout.tsx:504-566`).
+@MainActor
+public enum NewTaskDestinations {
+    @discardableResult
+    public static func register(
+        into registry: GoatDestinationRegistry,
+        workspace: WorkspaceViewModel,
+        store: NewTaskDraftStore = .live,
+        preferences: SettingsPreferences = .app,
+        listPreferences: @escaping @MainActor () -> ThreadListPreferencesStore = { ThreadListPreferencesStore() }
+    ) -> NewTaskFlowStore {
+        let navigator = workspace.navigator
+        let client = workspace.client
+        let flow = NewTaskFlowStore(client: client, store: store)
+        let models = NewTaskDraftModelCache(flow: flow)
+        let open: @MainActor (GoatRoute) -> Void = { [weak navigator] route in
+            guard let navigator else { return }
+            if route.name == .thread {
+                _ = navigator.selectDetail(route)
+            } else {
+                _ = navigator.navigate(route)
+            }
+        }
+        let goBack: @MainActor () -> Void = { [weak navigator] in navigator?.goBack() }
+        models.onOpenThread = { ref in open(.thread(.existing(ref))) }
+        flow.openRoute = open
+        flow.canOpenAddProject = { [weak navigator] in navigator?.canOpen(.addProject) ?? false }
+
+        // Thread: drafts draw the New thread screen; existing threads draw exactly what the workspace registers
+        // (`WorkspaceRouteRegistrations.swift`), and opening one remembers its project for the next New thread
+        // (RN `useRememberThreadProject.ts`).
+        registry.registerPartial(.thread) { [weak workspace] route in
+            guard let workspace, case .thread(let target) = route else { return nil }
+            switch target {
+            case .draft(let draft):
+                return AnyView(NewTaskDraftRouteView(draft: draft, models: models, onNavigate: open))
+            case .existing(let ref):
+                let machineID = ref.environmentId.isEmpty ? nil : ref.environmentId
+                return AnyView(
+                    ThreadDetailView(
+                        viewModel: workspace.detailViewModel(for: ref.threadId, machineID: machineID),
+                        destinations: .routed(through: workspace.navigator, thread: ref)
+                    )
+                    .onAppear {
+                        rememberProject(of: ref, workspace: workspace, flow: flow, preferences: preferences)
+                    }
+                )
+            }
+        }
+        registry.register(.newTaskProject) { route in
+            if case .newTaskProject(let defaultMachine) = route {
+                NewTaskProjectScreen(
+                    flow: flow,
+                    defaultMachine: defaultMachine,
+                    onBack: goBack,
+                    onOpenDraft: open,
+                    onAddProject: flow.canOpenAddProject() ? { open(.addProject) } : nil
+                )
+            }
+        }
+        registry.register(.newTaskEnvironment) { _ in NewTaskEnvironmentScreen(flow: flow, onBack: goBack) }
+        registry.register(.newTaskBranch) { _ in NewTaskBranchScreen(flow: flow, onBack: goBack) }
+        registry.register(.newTaskFiles) { _ in
+            NewTaskFilesScreen(flow: flow, client: client, onOpenFile: { path in open(.newTaskFile(path: path)) })
+        }
+        registry.register(.newTaskFile) { route in
+            if case .newTaskFile(let path) = route {
+                NewTaskFileScreen(flow: flow, client: client, path: path)
+            }
+        }
+        registry.register(.newTaskAttachment) { route in
+            if case .newTaskAttachment(let attachmentId) = route {
+                NewTaskAttachmentScreen(flow: flow, attachmentId: attachmentId, onBack: goBack)
+            }
+        }
+        registry.register(.newTaskThreadSettings) { _ in
+            if let model = models.active { NewTaskThreadSettingsScreen(viewModel: model) }
+        }
+        registry.register(.newTaskModelPicker) { _ in
+            if let model = models.active { NewTaskModelPickerScreen(viewModel: model) }
+        }
+
+        workspace.newTaskDestination = { [weak workspace, weak flow] in
+            guard let workspace, let flow else { return .newTaskProject(defaultMachine: true) }
+            return destination(workspace: workspace, flow: flow, preferences: preferences, listPreferences: listPreferences())
+        }
+        workspace.openNewTaskDraft = { [weak flow] handoff in
+            guard let flow else { return }
+            open(flow.openDraft(from: handoff))
+        }
+        navigator.promptLinkHandler = { [weak flow] link in flow?.receivePromptLink(link) }
+        Task { await flow.reconcilePendingSubmissions() }
+        Task { await flow.loadContext() }
+        return flow
+    }
+
+    /// RN `handleStartNewTask` inputs (`AdaptiveWorkspaceLayout.tsx:504-546`) over the loaded projects. Native
+    /// thread summaries carry the project name, not its id, so the shown thread's project is matched by machine and
+    /// title; the list's project filter key is not resolved to a scope yet, so only its machine is passed.
+    static func destination(
+        workspace: WorkspaceViewModel,
+        flow: NewTaskFlowStore,
+        preferences: SettingsPreferences,
+        listPreferences: ThreadListPreferencesStore
+    ) -> GoatRoute {
+        guard let context = flow.context else { return .newTaskProject(defaultMachine: true) }
+        let projects = context.projects
+        let connected = context.environments.filter { $0.phase == .connected }.map(\.id)
+        var scopes: [String: [NewTaskProjectOption]] = [:]
+        var order: [String] = []
+        for project in projects {
+            let key = project.repositoryIdentity ?? "\(project.environmentId)\u{1F}\(project.id)"
+            if scopes[key] == nil { order.append(key) }
+            scopes[key, default: []].append(project)
+        }
+        let current = currentThreadProject(workspace: workspace, projects: projects)
+        let last = preferences.document.lastThreadProject
+        return newTaskDestinationRoute(NewTaskDestinationInput(
+            projects: projects,
+            scopes: order.compactMap { scopes[$0] },
+            connectedEnvironmentIds: connected,
+            requestId: UUID().uuidString.lowercased(),
+            useLastProject: preferences.document.useLastProjectForNewThreads,
+            currentProject: current.map { NewTaskDestinationProjectRef(environmentId: $0.environmentId, projectId: $0.id) },
+            filteredScope: nil,
+            listEnvironmentId: listPreferences.environmentId,
+            lastProject: last.map { NewTaskDestinationProjectRef(environmentId: $0.environmentId, projectId: $0.projectId) }
+        ))
+    }
+
+    /// The project of the thread on screen, matched by machine and project title (see `destination`).
+    static func currentThreadProject(workspace: WorkspaceViewModel, projects: [NewTaskProjectOption]) -> NewTaskProjectOption? {
+        let threadRef = workspace.navigator.path.reversed().lazy.compactMap { route -> GoatThreadRef? in
+            if case .thread(.existing(let ref)) = route { return ref }
+            return nil
+        }.first
+        guard let threadRef else { return nil }
+        return project(of: threadRef, workspace: workspace, projects: projects)
+    }
+
+    static func project(of ref: GoatThreadRef, workspace: WorkspaceViewModel, projects: [NewTaskProjectOption]) -> NewTaskProjectOption? {
+        guard let summary = workspace.snapshot?.threads.first(where: { $0.id == ref.threadId }) else { return nil }
+        let environmentId = ref.environmentId.isEmpty ? summary.machineID : ref.environmentId
+        return projects.first { $0.environmentId == environmentId && $0.title == summary.projectName }
+    }
+
+    /// RN `useRememberThreadProject`: a non-scratch project of an opened thread becomes the last thread project.
+    static func rememberProject(
+        of ref: GoatThreadRef,
+        workspace: WorkspaceViewModel,
+        flow: NewTaskFlowStore,
+        preferences: SettingsPreferences
+    ) {
+        guard let projects = flow.context?.projects,
+              let project = project(of: ref, workspace: workspace, projects: projects),
+              !project.isScratch else { return }
+        let next = SettingsThreadProjectRef(environmentId: project.environmentId, projectId: project.id)
+        guard preferences.document.lastThreadProject != next else { return }
+        preferences.update { $0.lastThreadProject = next }
+    }
+}

@@ -164,6 +164,8 @@ public enum GoatAppDestinations {
                 MediaStudioRouteView(environmentId: environmentId, workspace: workspace)
             }
         }
+        // New thread draft and NewTask routes (lane S8c, Stack.tsx:820-891).
+        NewTaskDestinations.register(into: registry, workspace: workspace)
     }
 
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision

@@ -79,6 +79,10 @@ public final class WorkspaceViewModel {
     /// RN `newTaskDestination` (`AdaptiveWorkspaceLayout.tsx:504-566`) picks a Thread draft or Choose project;
     /// set by the lane that owns the draft. Without it New thread opens Choose project.
     @ObservationIgnored public var newTaskDestination: (@MainActor () -> GoatRoute)?
+    /// The Add project hand-off (#6549 `NewTaskDraftHandoff`, RN `openNewTaskDraft`): opens the new or cloning
+    /// project's draft. Set by the New thread lane; the lane that registers Add project passes it to
+    /// `AddProjectSourceView(onOpenNewTaskDraft:)`.
+    @ObservationIgnored public var openNewTaskDraft: (@MainActor (NewTaskDraftHandoff) -> Void)?
     /// Library's selected segment, kept here so it survives tab switches (RN keeps the tab mounted).
     public var librarySegment: LibrarySegment = .memory
     public private(set) var loadState: WorkspaceLoadState = .idle
