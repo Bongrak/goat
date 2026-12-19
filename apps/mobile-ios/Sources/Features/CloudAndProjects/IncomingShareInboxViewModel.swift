@@ -6,6 +6,8 @@ import Observation
 public final class IncomingShareInboxViewModel {
     public let store: any IncomingShareStore
     public let nativeSource: any IncomingShareNativeSource
+    /// Reads and copies shared content so a draft survives the handoff (RN IncomingShareFileReader).
+    public let fileReader: any IncomingShareFileReader
     public let now: @Sendable () -> Int64
 
     public private(set) var drafts: [IncomingShareDraft] = []
@@ -38,10 +40,12 @@ public final class IncomingShareInboxViewModel {
     public init(
         store: any IncomingShareStore,
         nativeSource: any IncomingShareNativeSource,
+        fileReader: any IncomingShareFileReader,
         now: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) {
         self.store = store
         self.nativeSource = nativeSource
+        self.fileReader = fileReader
         self.now = now
     }
 
@@ -80,12 +84,14 @@ public final class IncomingShareInboxViewModel {
         if payloads.isEmpty { return }
         let id = incomingShareID(for: payloads)
         if loaded.contains(where: { $0.id == id }) {
+            // RN incoming-share-inbox.ts:86-93: a replayed handoff releases its temporary files, then clears.
+            await releaseIncomingShareHandoffFiles(payloads, fileReader: fileReader)
             await nativeSource.clear()
             return
         }
         let draft: IncomingShareDraft
         do {
-            draft = try buildIncomingShareDraft(id: id, createdAtMs: now(), payloads: payloads)
+            draft = try await buildIncomingShareDraft(id: id, createdAtMs: now(), payloads: payloads, fileReader: fileReader)
         } catch {
             await nativeSource.clear()
             guard token == generation else { return }

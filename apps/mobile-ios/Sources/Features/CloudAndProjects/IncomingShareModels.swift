@@ -54,14 +54,29 @@ public struct IncomingShareAttachment: Identifiable, Sendable, Equatable, Codabl
     public var mimeType: String
     public var sizeBytes: Int
     public var fileURI: String?
+    /// Image bytes as `data:<mime>;base64,...` (RN dataUrl); outlives the share extension's temporary files.
+    public var dataURL: String?
+    /// RN previewUri: the same data URL for images.
+    public var previewURI: String?
 
-    public init(id: String, type: String, name: String, mimeType: String, sizeBytes: Int, fileURI: String? = nil) {
+    public init(
+        id: String,
+        type: String,
+        name: String,
+        mimeType: String,
+        sizeBytes: Int,
+        fileURI: String? = nil,
+        dataURL: String? = nil,
+        previewURI: String? = nil
+    ) {
         self.id = id
         self.type = type
         self.name = name
         self.mimeType = mimeType
         self.sizeBytes = sizeBytes
         self.fileURI = fileURI
+        self.dataURL = dataURL
+        self.previewURI = previewURI
     }
 }
 
@@ -337,14 +352,14 @@ public func nextIncomingSharePresentation(
     )
 }
 
-private func resolvedShareMime(_ payload: IncomingSharePayload) -> String {
+func resolvedShareMime(_ payload: IncomingSharePayload) -> String {
     if let mime = payload.mimeType?.trimmingCharacters(in: .whitespacesAndNewlines), !mime.isEmpty {
         return mime.lowercased()
     }
     return payload.shareType == .image ? "image/png" : "application/octet-stream"
 }
 
-private func shareDisplayName(_ payload: IncomingSharePayload, index: Int, mimeType: String) -> String {
+func shareDisplayName(_ payload: IncomingSharePayload, index: Int, mimeType: String) -> String {
     if let original = payload.originalName?.trimmingCharacters(in: .whitespacesAndNewlines), !original.isEmpty {
         return original
     }

@@ -105,7 +105,7 @@ final class Wave12CIncomingShareTests: XCTestCase {
         let replayID = incomingShareID(for: replayPayloads)
         await replayStore.seed([IncomingShareDraft(id: replayID, createdAtMs: 1, text: "handed")])
         let replayNative = RecNative(replayPayloads)
-        let replayVM = IncomingShareInboxViewModel(store: replayStore, nativeSource: replayNative, now: { 10 })
+        let replayVM = IncomingShareInboxViewModel(store: replayStore, nativeSource: replayNative, fileReader: ShareReaderFake(), now: { 10 })
         await replayVM.refresh(ingestNative: true)
         let clears = await replayNative.clearCount
         XCTAssertEqual(clears, 1)
@@ -117,7 +117,7 @@ final class Wave12CIncomingShareTests: XCTestCase {
     func testShareUnsupportedClearsNativeHandoffThenErrors() async {
         let native = RecNative([IncomingSharePayload(shareType: .text, value: "   ")])
         let store = GateShareStore()
-        let vm = IncomingShareInboxViewModel(store: store, nativeSource: native, now: { 10 })
+        let vm = IncomingShareInboxViewModel(store: store, nativeSource: native, fileReader: ShareReaderFake(), now: { 10 })
         await vm.refresh(ingestNative: true)
         let clears = await native.clearCount
         XCTAssertEqual(clears, 1)
@@ -132,7 +132,7 @@ final class Wave12CIncomingShareTests: XCTestCase {
         let store = GateShareStore()
         let native = RecNative([IncomingSharePayload(shareType: .text, value: "fresh note")])
         await store.failNextWrite()
-        let vm = IncomingShareInboxViewModel(store: store, nativeSource: native, now: { 20 })
+        let vm = IncomingShareInboxViewModel(store: store, nativeSource: native, fileReader: ShareReaderFake(), now: { 20 })
         let writing = Task { @MainActor in
             await vm.refresh(ingestNative: true)
             await store.markRefreshReturned()
@@ -157,7 +157,7 @@ final class Wave12CIncomingShareTests: XCTestCase {
             IncomingShareDraft(id: "share-older", createdAtMs: 1, text: "Older note"),
             IncomingShareDraft(id: "share-newer", createdAtMs: 2, text: "Newer note"),
         ])
-        let vm = IncomingShareInboxViewModel(store: ordered, nativeSource: RecNative(), now: { 0 })
+        let vm = IncomingShareInboxViewModel(store: ordered, nativeSource: RecNative(), fileReader: ShareReaderFake(), now: { 0 })
         await vm.refresh(ingestNative: false)
         XCTAssertEqual(vm.drafts.map(\.id), ["share-newer", "share-older"])
         XCTAssertEqual(vm.shareIDToPresent, "share-newer")
@@ -165,7 +165,7 @@ final class Wave12CIncomingShareTests: XCTestCase {
 
     @MainActor
     func testPreviewShareDraftsAreNewestFirst() async {
-        let share = IncomingShareInboxViewModel(store: PreviewIncomingShareStore(), nativeSource: PreviewIncomingShareNativeSource(), now: { 0 })
+        let share = IncomingShareInboxViewModel(store: PreviewIncomingShareStore(), nativeSource: PreviewIncomingShareNativeSource(), fileReader: PreviewIncomingShareFileReader(), now: { 0 })
         await share.refresh(ingestNative: false)
         XCTAssertEqual(share.drafts.count, 2)
         XCTAssertEqual(share.drafts.first?.createdAtMs, 2_000)

@@ -420,3 +420,13 @@ public actor PreviewIncomingShareNativeSource: IncomingShareNativeSource {
         payloads = []
     }
 }
+
+/// Preview reader: no platform storage, so it keeps sources as they are and reads no bytes.
+public actor PreviewIncomingShareFileReader: IncomingShareFileReader {
+    public init() {}
+    public func readBase64(_ uri: String) async throws -> String { "" }
+    public func removeOwnedFile(_ uri: String) async {}
+    public func persistFile(_ uri: String, name: String) async throws -> String? { nil }
+    public func readSize(_ uri: String) async -> Int? { nil }
+}
+

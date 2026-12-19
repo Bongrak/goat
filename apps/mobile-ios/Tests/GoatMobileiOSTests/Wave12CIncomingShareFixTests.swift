@@ -34,18 +34,22 @@ final class Wave12CIncomingShareFixTests: XCTestCase {
             IncomingSharePayload(shareType: .image, value: "file:///shared/image.png", sizeBytes: 4),
             IncomingSharePayload(shareType: .file, value: "file:///shared/file.txt", sizeBytes: 5),
         ])
-        let vm = IncomingShareInboxViewModel(store: store, nativeSource: native)
+        let reader = ShareReaderFake()
+        await reader.setBase64("file:///shared/image.png", "QUJD")
+        let vm = IncomingShareInboxViewModel(store: store, nativeSource: native, fileReader: reader)
         await vm.refresh(ingestNative: true)
         let drafts = try await store.load()
-        let data = try JSONEncoder().encode(drafts)
-        let json = String(decoding: data, as: UTF8.self)
-        XCTAssertTrue(json.contains("file:\\/\\/\\/shared\\/image.png") || json.contains("file:///shared/image.png"))
-        XCTAssertTrue(json.contains("file:\\/\\/\\/shared\\/file.txt") || json.contains("file:///shared/file.txt"))
+        // RN incoming-share-model.ts:369-376, :435-445: the file keeps its URI (no copy step here), the image its bytes.
+        let attachments = drafts.first?.attachments ?? []
+        XCTAssertEqual(attachments.first { $0.type == "image" }?.dataURL, "data:image/png;base64,QUJD")
+        XCTAssertEqual(attachments.first { $0.type == "file" }?.fileURI, "file:///shared/file.txt")
+        let cleared = await native.clearCount
+        XCTAssertEqual(cleared, 1)
     }
 
     @MainActor func testConcurrentReservations() async throws {
         let store = ReservationGateStore()
-        let vm = IncomingShareInboxViewModel(store: store, nativeSource: RecNative())
+        let vm = IncomingShareInboxViewModel(store: store, nativeSource: RecNative(), fileReader: ShareReaderFake())
         await vm.refresh(ingestNative: false)
         let a = IncomingShareDestination(environmentId: "env", projectId: "a")
         let b = IncomingShareDestination(environmentId: "env", projectId: "b")
