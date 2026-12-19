@@ -15,6 +15,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var previewBotSessionRouting = "session"
     var previewBotAutoPlacement = false
     var previewProactiveSettings: SettingsBotProactiveSettings?
+    var previewProactiveDiscordConfigured = false
     let lock = NSLock()
     var snapshot: WorkspaceSnapshot
     var page2Threads: [ThreadSummary]

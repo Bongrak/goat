@@ -18,12 +18,16 @@ extension PreviewGoatCoreClient {
         return lock.withLock {
             let sample = SettingsBotProactiveSnapshot.preview(environmentID: environmentID)
             return .init(environmentID: environmentID, computer: sample.computer, connected: sample.connected,
-                         canWrite: sample.canWrite, canOperate: sample.canOperate, discordTokenConfigured: false,
+                         canWrite: sample.canWrite, canOperate: sample.canOperate, discordTokenConfigured: previewProactiveDiscordConfigured,
                          settings: previewProactiveSettings ?? sample.settings, audit: [])
         }
     }
     public func saveSettingsBotProactive(environmentID: String, settings: SettingsBotProactiveSettings) async throws {
         try checkForcedError()
         lock.withLock { previewProactiveSettings = settings }
+    }
+    public func setSettingsBotProactiveDiscordToken(environmentID: String, token: String?) async throws {
+        try checkForcedError()
+        lock.withLock { previewProactiveDiscordConfigured = token != nil }
     }
 }
