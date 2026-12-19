@@ -58,6 +58,8 @@ public final class ComposerDraftStore: @unchecked Sendable {
     private var writeScheduled = false
     private var _lastWriteError: String?
     private var _attachmentError: String?
+    /// Attachment ids an in-flight send or a queued outbox entry still reads, per key (counted); never pruned.
+    private var pinnedAttachmentIDs: [String: [String: Int]] = [:]
     public let hydrationFailed: Bool
 
     public init(fileURL: URL, scheduler: @escaping Scheduler = ComposerDraftStore.dispatchScheduler) {
@@ -176,9 +178,30 @@ public final class ComposerDraftStore: @unchecked Sendable {
     private func pruneAttachmentDirectories(key: String, keeping ids: Set<String>) {
         let directory = keyDirectory(key)
         guard let entries = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
-        let keep = Set(ids.map(safeComponent))
+        let pinned = Set((pinnedAttachmentIDs[key] ?? [:]).keys)
+        let keep = Set(ids.union(pinned).map(safeComponent))
         for entry in entries where !keep.contains(entry) {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent(entry))
+        }
+    }
+
+    /// Keeps these attachments' saved copies while a send or an outbox entry reads them (RN defers attachment cleanup
+    /// until the write confirms, `use-thread-composer-state.ts:847-877`). Balanced by `unpinAttachments`.
+    public func pinAttachments(_ ids: [String], for key: String) {
+        guard !ids.isEmpty else { return }
+        lock.withLock {
+            for id in ids { pinnedAttachmentIDs[key, default: [:]][id, default: 0] += 1 }
+        }
+    }
+
+    public func unpinAttachments(_ ids: [String], for key: String) {
+        guard !ids.isEmpty else { return }
+        lock.withLock {
+            for id in ids {
+                guard let count = pinnedAttachmentIDs[key]?[id] else { continue }
+                pinnedAttachmentIDs[key]?[id] = count > 1 ? count - 1 : nil
+            }
+            if pinnedAttachmentIDs[key]?.isEmpty == true { pinnedAttachmentIDs[key] = nil }
         }
     }
 
