@@ -235,7 +235,8 @@ public final class ThreadDetailViewModel {
             authorLabel: "You",
             body: trimmed + attachmentSuffix,
             timestampLabel: "Sending…",
-            isStreaming: false
+            isStreaming: false,
+            localTime: .sending
         )
         pendingOptimisticMessages.append(optimisticMessage)
         upsertMessage(optimisticMessage, countAsUnread: false)

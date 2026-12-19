@@ -72,18 +72,7 @@ extension ThreadDetailViewModel {
             let msg = existing.messages[idx]
             if !msg.isStreaming || !existing.isStreamingActive {
                 var nextMessages = existing.messages
-                nextMessages[idx] = ThreadMessageItem(
-                    id: msg.id,
-                    role: msg.role,
-                    authorLabel: msg.authorLabel,
-                    body: msg.body,
-                    timestampLabel: msg.timestampLabel,
-                    isStreaming: true,
-                    toolCalls: msg.toolCalls,
-                    diffPreview: msg.diffPreview,
-                    inlineApproval: msg.inlineApproval,
-                    askRequest: msg.askRequest
-                )
+                nextMessages[idx] = msg.replacing(isStreaming: true)
                 loadState = .loaded(
                     existing.replacing(
                         messages: nextMessages,
@@ -104,7 +93,8 @@ extension ThreadDetailViewModel {
             authorLabel: "Assistant",
             body: "",
             timestampLabel: "Now",
-            isStreaming: true
+            isStreaming: true,
+            localTime: .now
         )
         loadState = .loaded(
             existing.replacing(
@@ -128,32 +118,10 @@ extension ThreadDetailViewModel {
         let updatedMessages = existing.messages.map { msg -> ThreadMessageItem in
             if let messageID, msg.id == messageID {
                 let finalBody = text.isEmpty ? msg.body : text
-                return ThreadMessageItem(
-                    id: msg.id,
-                    role: msg.role,
-                    authorLabel: msg.authorLabel,
-                    body: finalBody,
-                    timestampLabel: msg.timestampLabel,
-                    isStreaming: false,
-                    toolCalls: msg.toolCalls,
-                    diffPreview: msg.diffPreview,
-                    inlineApproval: msg.inlineApproval,
-                    askRequest: msg.askRequest
-                )
+                return msg.replacing(body: finalBody, isStreaming: false)
             }
             if clearAllStreamingFlags && msg.isStreaming {
-                return ThreadMessageItem(
-                    id: msg.id,
-                    role: msg.role,
-                    authorLabel: msg.authorLabel,
-                    body: msg.body,
-                    timestampLabel: msg.timestampLabel,
-                    isStreaming: false,
-                    toolCalls: msg.toolCalls,
-                    diffPreview: msg.diffPreview,
-                    inlineApproval: msg.inlineApproval,
-                    askRequest: msg.askRequest
-                )
+                return msg.replacing(isStreaming: false)
             }
             return msg
         }

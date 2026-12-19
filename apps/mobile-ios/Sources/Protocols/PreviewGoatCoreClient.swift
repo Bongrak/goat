@@ -203,8 +203,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                     role: .user,
                     authorLabel: "You",
                     body: trimmed,
-                    timestampLabel: "Now",
-                    isStreaming: false
+                    timestampLabel: "",
+                    isStreaming: false,
+                    createdAt: Date(),
+                    updatedAt: Date()
                 ),
             ]
             if let modelID, let model = PreviewGoatCoreFixtures.sampleModels.first(where: { $0.id == modelID }) {
