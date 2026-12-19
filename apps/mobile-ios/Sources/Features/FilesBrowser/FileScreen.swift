@@ -46,14 +46,17 @@ struct FileScreen: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    if viewModel.actions.contains(.preview) {
-                        Button(viewModel.presentation.delimiter == nil ? "Preview" : "Table", systemImage: "eye") { viewModel.mode = .preview }
-                        Button("Source", systemImage: "doc.text") { viewModel.mode = .source }
+                    // RN draws Preview / Source as an inline section with the active mode checked (`ThreadFilesHeaders.tsx:125-136`).
+                    let modes = FileActionsMenu.modeItems(viewModel.presentation)
+                    if !modes.isEmpty {
+                        Picker("File mode", selection: $viewModel.mode) {
+                            ForEach(modes, id: \.mode) { item in Label(item.title, systemImage: item.symbol).tag(item.mode) }
+                        }.pickerStyle(.inline)
                     }
                     if viewModel.actions.contains(.wordWrap) {
-                        Button(viewModel.wordWrap ? "Disable word wrap" : "Enable word wrap") { viewModel.wordWrap.toggle() }
+                        Button(viewModel.wordWrap ? "Disable word wrap" : "Enable word wrap", systemImage: FileActionsMenu.symbol(for: .wordWrap)) { viewModel.wordWrap.toggle() }
                         if viewModel.actions.contains(.selectText) {
-                            Button(viewModel.selectingText ? "Done selecting" : "Select text") { viewModel.selectingText.toggle() }
+                            Button(viewModel.selectingText ? "Done selecting" : "Select text", systemImage: FileActionsMenu.symbol(for: .selectText)) { viewModel.selectingText.toggle() }
                         }
                     }
                     if let media = viewModel.mediaActions {
@@ -62,10 +65,10 @@ struct FileScreen: View {
                                 .disabled(action.isDisabled)
                         }
                     } else {
-                        Button("Copy path") { copy(viewModel.path) }
+                        Button("Copy path", systemImage: FileActionsMenu.symbol(for: .copyPath)) { copy(viewModel.path) }
                     }
                     if case .content(let file) = viewModel.state {
-                        Button(file.truncated ? "Copy preview" : "Copy contents") { copy(file.contents) }
+                        Button(file.truncated ? "Copy preview" : "Copy contents", systemImage: FileActionsMenu.symbol(for: .copyContents)) { copy(file.contents) }
                     }
                     if viewModel.actions.contains(.openPDF) {
                         Button("Open PDF", systemImage: "arrow.up.left.and.arrow.down.right") { viewModel.pdfPresented = true }
