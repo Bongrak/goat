@@ -246,4 +246,19 @@ struct SettingsBotProfileTests {
         await model.refresh()
         #expect(!model.profileVisible)
     }
+
+    @Test func profileSheetSavesRuntimeAndPurposeWithOtherEdits() async {
+        var received: SettingsBotProfileUpdate?
+        let model = SettingsBotProfileModel(load: {
+            .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ])
+        }, rename: { _, _, _ in }, saveProfile: { _, _, update in received = update })
+        await model.refresh()
+        await model.saveProfile(botID: "main", update: .init(name: "Helper", avatarImageURL: nil,
+            colorChanged: false, color: nil, purpose: "Research", runtimeMode: "approval-required", finalConfirm: true))
+        #expect(received?.purpose == "Research")
+        #expect(received?.runtimeMode == "approval-required")
+        #expect(received?.finalConfirm == true)
+    }
 }
