@@ -32,7 +32,7 @@ public struct ThreadDetailView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        ThreadComposerColumn {
             ZStack(alignment: .bottomTrailing) {
                 feedBody
 
@@ -48,10 +48,10 @@ public struct ThreadDetailView: View {
             .overlay(alignment: .top) {
                 findBar
             }
-
+        } pending: {
             // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView).
             ThreadPendingRequestsView(viewModel: viewModel)
-
+        } composer: {
             Divider().overlay(palette.border.color)
 
             ThreadComposerBarView(viewModel: viewModel) {

@@ -489,6 +489,21 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.closeTerminalSession(sessionID: sessionID)
     }
 
+    /// Filesystem read grant reported to the Files viewers (`canReadFiles`); tests turn it off.
+    var fileReadAllowed = true
+
+    func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind {
+        try await inner.fileKind(scope: scope, path: path)
+    }
+
+    func fileAssetURL(scope: FilesScope, path: String) async throws -> URL {
+        try await inner.fileAssetURL(scope: scope, path: path)
+    }
+
+    func canReadFiles(scope: FilesScope) async throws -> Bool {
+        fileReadAllowed
+    }
+
     func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot {
         try await inner.loadPullRequests(filter: filter)
     }
@@ -503,5 +518,17 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
 
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem {
         try await inner.performPullRequestAction(prID: prID, action: action)
+    }
+}
+
+/// Collects what `WorkspaceViewModel.reportFailure` receives, as "operation: message".
+@MainActor
+final class WorkspaceFailureRecorder {
+    private(set) var entries: [String] = []
+
+    func attach(to workspace: WorkspaceViewModel) {
+        workspace.reportFailure = { [weak self] operation, error in
+            self?.entries.append("\(operation): \(error.localizedDescription)")
+        }
     }
 }

@@ -116,6 +116,12 @@ public struct WorkspaceShellView: View {
             )
             .environment(\.goatPalette, palette)
         }
+        // RN `NewTerminalSheet`: a form sheet with its own title bar and close (`ModalSheet.tsx:26-31`), opened from the
+        // dock pill and the Terminals roster (`WorkspaceRootScreen.tsx:529,557-561`).
+        .sheet(isPresented: $viewModel.isNewTerminalLauncherPresented) {
+            NewTerminalSheetView(workspace: viewModel)
+                .environment(\.goatPalette, palette)
+        }
         .task {
             if case .idle = viewModel.loadState {
                 await viewModel.refresh()
