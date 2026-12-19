@@ -59,7 +59,7 @@ struct SettingsBotProfileSection: View {
                     } label: {
                         HStack {
                             if let path = main.avatarImageURL {
-                                SettingsBotAvatarPreview(model: model, path: path, size: 24)
+                                SettingsBotAvatarPreview(model: model, path: path, size: 24, crop: main.avatarCrop ?? "circle")
                                 Text(main.name)
                             } else { Label(main.name, systemImage: "person.crop.circle") }
                             Spacer()
@@ -99,7 +99,7 @@ struct SettingsBotProfileSection: View {
                                     ForEach(SettingsBotAvatarOptions.faces, id: \.self) { face in Text(face.capitalized).tag(face) }
                                 }
                                 if let path = avatarPath ?? (clearAvatarImage ? nil : original.avatarImageURL) {
-                                    SettingsBotAvatarPreview(model: model, path: path, size: 80)
+                                    SettingsBotAvatarPreview(model: model, path: path, size: 80, crop: crop)
                                 }
                                 if (original.avatarImageURL != nil && !clearAvatarImage) || avatarPath != nil {
                                     Picker("Image crop", selection: $crop) {

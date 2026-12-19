@@ -37,7 +37,7 @@ struct SettingsBotAvatarGeneration: View {
                             ForEach(snapshot.imageModels, id: \.self) { Text($0).tag(Optional($0)) }
                         }
                     }
-                    Button("Generate") {
+                    Button(candidate == nil ? "Generate" : "Regenerate") {
                         let subject = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
                         let description = subject.isEmpty ? "\(name.isEmpty ? "assistant" : name) bot character" : subject
                         Task { candidate = await model.generateAvatar(prompt: "\(description), \(style.suffix)", model: selectedModel) }
@@ -51,6 +51,7 @@ struct SettingsBotAvatarGeneration: View {
                                 }
                             }
                         }.disabled(model.busy)
+                        Button("Discard") { self.candidate = nil }.disabled(model.busy)
                     }
                 }
             }
