@@ -107,6 +107,7 @@ final class ThreadFloatingControlTests: XCTestCase {
                                           client: PreviewGoatCoreClient(), live: LiveSurfaceClients()) }
         defer { task.cancel() }
         let deadline = Date().addingTimeInterval(5)
+        // discipline-allow: test-fixed-sleep polls for the roster with a deadline; it never reads a result after a fixed wait
         while model.agents == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(model.agents?.label, "3/5")
     }
