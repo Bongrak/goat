@@ -186,21 +186,33 @@ public final class FileMediaActionsModel {
     public convenience init(
         source: FileMediaActionsSource,
         canReadMedia: Bool,
-        loadData: @escaping () async throws -> Data
+        loadData: @escaping () async throws -> Data,
+        readAccess: (@MainActor () async -> Bool)? = nil
     ) {
-        self.init(source: source, canReadMedia: canReadMedia, loadData: loadData, platform: .live)
+        self.init(source: source, canReadMedia: canReadMedia, loadData: loadData, platform: .live, readAccess: readAccess)
     }
 
     public init(
         source: FileMediaActionsSource,
         canReadMedia: Bool,
         loadData: @escaping () async throws -> Data,
-        platform: FileMediaActionsPlatform
+        platform: FileMediaActionsPlatform,
+        readAccess: (@MainActor () async -> Bool)? = nil
     ) {
         self.source = source
         self.canReadMedia = canReadMedia
         self.loadData = loadData
         self.platform = platform
+        self.readAccess = readAccess
+    }
+
+    /// The host's current read grant, asked before an action fetches anything and again before it copies or shares
+    /// (RN `canReadHostMedia`, `state/mediaActions.ts:34-41,65-68,83-84`). Without it the cached value stands.
+    private let readAccess: (@MainActor () async -> Bool)?
+
+    private func currentReadAccess() async -> Bool {
+        if let readAccess { canReadMedia = await readAccess() }
+        return canReadMedia
     }
 
     public var isBusy: Bool {
@@ -265,27 +277,34 @@ public final class FileMediaActionsModel {
         alert = nil
     }
 
-    @ObservationIgnored private var pendingTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var pendingTasks: [UUID: Task<Void, Never>] = [:]
 
     /// Runs an action from a menu; `cancelPending` stops it when its screen goes away, so a fetch that finishes
     /// later copies nothing and opens no share sheet (RN aborts its controller on unmount, `mediaActions.ts:62-65`).
     public func start(_ action: FileMediaAction) {
-        pendingTasks.removeAll { $0.isCancelled }
-        pendingTasks.append(Task { [weak self] in await self?.run(action) })
+        let id = UUID()
+        pendingTasks[id] = Task { [weak self] in
+            await self?.run(action)
+            self?.pendingTasks[id] = nil
+        }
     }
 
     public func cancelPending() {
-        pendingTasks.forEach { $0.cancel() }
+        pendingTasks.values.forEach { $0.cancel() }
         pendingTasks.removeAll()
     }
 
+    /// Actions still running (tests).
+    var pendingTaskCount: Int { pendingTasks.count }
+
     private func copyImage() async {
-        guard Self.isCopyableRasterImage(source.mimeType), !isBusy, canReadMedia else { return }
+        guard Self.isCopyableRasterImage(source.mimeType), !isBusy else { return }
         isCopying = true
         defer { isCopying = false }
+        guard await currentReadAccess(), !Task.isCancelled else { return }
         do {
             let data = try await loadData()
-            guard !Task.isCancelled, canReadMedia else { return }
+            guard !Task.isCancelled, await currentReadAccess() else { return }
             guard !data.isEmpty else { throw FileMediaActionsError.imageLoadFailed }
             try platform.copyImageData(data, source.mimeType)
         } catch {
@@ -296,13 +315,14 @@ public final class FileMediaActionsModel {
     }
 
     private func share() async {
-        guard !isBusy, canReadMedia else { return }
+        guard !isBusy else { return }
         isSharing = true
         defer { isSharing = false }
+        guard await currentReadAccess(), !Task.isCancelled else { return }
         var tempDir: URL?
         do {
             let data = try await loadData()
-            guard !Task.isCancelled, canReadMedia else { return }
+            guard !Task.isCancelled, await currentReadAccess() else { return }
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("goat-share-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

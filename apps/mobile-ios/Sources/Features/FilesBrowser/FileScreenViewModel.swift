@@ -127,19 +127,21 @@ final class FileScreenViewModel {
             environmentId: scope.environmentId
         )
         // RN starts from the session's read grant; `load` reads it from the host before the menu offers the actions.
-        return FileMediaActionsModel(source: source, canReadMedia: false) { [weak self] in
-            guard let self else { throw CancellationError() }
-            return try await self.mediaData()
-        }
+        return FileMediaActionsModel(
+            source: source,
+            canReadMedia: false,
+            loadData: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.mediaData()
+            },
+            readAccess: { [weak self] in await self?.readGranted() ?? false }
+        )
     }
 
-    /// The media file's bytes for Copy image and Save or share, then RN's second grant check: a grant revoked while
-    /// loading stops the action (`state/mediaActions.ts:83-84`).
+    /// The media file's bytes for Copy image and Save or share; the model asks the read grant before and after.
     func mediaData() async throws -> Data {
         let url = try await resolveAssetURL()
-        let data = url.isFileURL ? try Data(contentsOf: url) : try await URLSession.shared.data(from: url).0
-        if !(await readGranted()) { mediaActions?.canReadMedia = false }
-        return data
+        return url.isFileURL ? try Data(contentsOf: url) : try await URLSession.shared.data(from: url).0
     }
 
     private func readGranted() async -> Bool {
@@ -167,10 +169,12 @@ final class FileScreenViewModel {
                 let url = FileAssetState.revised(try await client.fileAssetURL(scope: scope, path: path), revision: previewRevision)
                 guard current() else { return }
                 assetURL = url
-                if mediaActions == nil, let media = makeMediaActions() {
-                    mediaActions = media
-                    media.canReadMedia = await readGranted()
+                if mediaActions == nil { mediaActions = makeMediaActions() }
+                if let media = mediaActions {
+                    // Every load refreshes the grant; a superseded load leaves the newer value alone.
+                    let granted = await readGranted()
                     guard current() else { return }
+                    media.canReadMedia = granted
                 }
                 if presentation.isBrowser || presentation.isSVG || presentation.isAudio || presentation.isVideo {
                     state = .asset(url)

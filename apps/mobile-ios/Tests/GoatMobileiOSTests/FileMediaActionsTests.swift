@@ -287,4 +287,52 @@ final class FileMediaActionsTests: XCTestCase {
             XCTFail("Expected temporary share file to be written before sharing")
         }
     }
+
+    /// Review round 2 P1: RN checks the current read grant before starting and again before handing data out
+    /// (`state/mediaActions.ts:34-41,65-68,83-84`).
+    func testCurrentReadGrantIsCheckedBeforeFetchingAndAfter() async throws {
+        final class Box { var loads = 0; var grants: [Bool] = [] }
+        let box = Box()
+        let state = MockPlatformState()
+        let model = FileMediaActionsModel(
+            source: workspaceImageSource(),
+            canReadMedia: true,
+            loadData: { box.loads += 1; return Data([1, 2, 3]) },
+            platform: makePlatform(state),
+            readAccess: { box.grants.isEmpty ? false : box.grants.removeFirst() }
+        )
+        let copyImage = try XCTUnwrap(model.actions.first { $0.id == .copyImage })
+        let save = try XCTUnwrap(model.actions.first { $0.id == .save })
+
+        box.grants = [false]
+        await model.run(copyImage)
+        XCTAssertEqual(box.loads, 0, "a revoked grant stops the action before any fetch")
+        XCTAssertTrue(state.copiedImages.isEmpty)
+        XCTAssertNil(model.alert)
+        XCTAssertFalse(model.canReadMedia)
+
+        box.grants = [true, false]
+        await model.run(copyImage)
+        XCTAssertEqual(box.loads, 1)
+        XCTAssertTrue(state.copiedImages.isEmpty, "a grant revoked during the fetch discloses nothing")
+
+        box.grants = [true, true]
+        await model.run(save)
+        XCTAssertEqual(state.sharedFiles.count, 1)
+        XCTAssertTrue(model.canReadMedia)
+    }
+
+    /// Review round 2 P2: an action that finished leaves nothing behind to cancel.
+    func testFinishedActionsLeaveNoPendingTask() async throws {
+        let state = MockPlatformState()
+        let model = FileMediaActionsModel(
+            source: workspaceImageSource(), canReadMedia: true, loadData: { Data([1]) }, platform: makePlatform(state)
+        )
+        model.start(try XCTUnwrap(model.actions.first { $0.id == .copyFullPath }))
+        XCTAssertEqual(model.pendingTaskCount, 1)
+        for _ in 0..<50 where model.pendingTaskCount > 0 { await Task.yield() }
+        XCTAssertEqual(model.pendingTaskCount, 0)
+        XCTAssertEqual(state.copiedTexts, ["/repo/image.png"])
+    }
 }
+

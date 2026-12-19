@@ -263,8 +263,8 @@ final class FilesPresentationTests: XCTestCase {
         await granted.load()
         XCTAssertEqual(granted.mediaActions?.canReadMedia, true)
         client.fileReadAllowed = false
-        _ = try await granted.mediaData()
-        XCTAssertEqual(granted.mediaActions?.canReadMedia, false, "a grant revoked while loading stops the action")
+        await granted.retryPreview()
+        XCTAssertEqual(granted.mediaActions?.canReadMedia, false, "each load refreshes the grant")
     }
 }
 
