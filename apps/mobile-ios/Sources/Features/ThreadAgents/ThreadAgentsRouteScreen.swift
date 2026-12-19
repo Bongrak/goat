@@ -18,22 +18,20 @@ public struct ThreadAgentsRouteScreen: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Agents").font(.headline)
-                Spacer()
-                Button { navigator.goBack() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Close agents")
-            }.padding(.leading, 20)
-            if let failure = model.permissionFailure {
-                HStack {
-                    Text("Could not check stop permission: \(failure)").font(.footnote)
-                    Button("Retry") { model.prepareRetry() }
-                }.padding(.horizontal, 20)
-            }
-            content
-        }
+        // RN hosts a native header in the sheet: title "Agents", an xmark that closes it (ThreadAgentsSheet.tsx:160-193).
+        // Without stop permission RN hides Stop and says nothing (SubagentStopButton.tsx:23-33).
+        content
         .background(palette.sheet.color)
+        .navigationTitle("Agents")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button { navigator.goBack() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Close agents")
+            }
+        }
         .task(id: model.retryID) { await model.listen() }
         .alert(model.stopFailureTitle, isPresented: Binding(get: { model.stopFailure != nil }, set: { if !$0 { model.stopFailure = nil } })) {
             Button("OK") { model.stopFailure = nil }
