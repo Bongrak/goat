@@ -22,4 +22,18 @@ struct SettingsResolvedAppearanceTests {
         #expect(appearance.theme(for: .light) == .grove)
         #expect(appearance.theme(for: .dark) == .ocean)
     }
+
+    @Test func textSizeMapsToTheNearestDynamicTypeStepOnlyWhenChosen() {
+        #expect(SettingsPreferenceDocument().appearance.dynamicTypeSize == nil)
+        func size(_ base: Int) -> DynamicTypeSize? {
+            var document = SettingsPreferenceDocument()
+            document.baseFontSize = base
+            return document.appearance.dynamicTypeSize
+        }
+        #expect(size(16) == .large)
+        #expect(size(11) == .xSmall)
+        #expect(size(15) == .medium)
+        #expect(size(19) == .xxLarge)
+        #expect(size(22) == .xxxLarge)
+    }
 }

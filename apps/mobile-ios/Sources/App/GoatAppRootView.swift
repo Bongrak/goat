@@ -32,6 +32,7 @@ public struct GoatAppRootView: View {
         WorkspaceShellView(viewModel: workspaceViewModel)
             .environment(\.goatPalette, palette)
             .preferredColorScheme(appearance.colorScheme)
+            .settingsTextSize(appearance.dynamicTypeSize)
             .tint(palette.focus.color)
     }
 }
