@@ -52,4 +52,20 @@ struct SettingsBotModelsTests {
         await model.setAutoPlacement(true)
         #expect(updates == [.sessionRouting("reception"), .autoPlacement(true)])
     }
+
+    @Test func failedReadHidesPreviouslyLoadedModelSettings() async {
+        final class Reader { var fail = false }
+        let reader = Reader()
+        let selected = SettingsBotModelChoice(instanceID: "one", model: "main", label: "Main", providerLabel: "One")
+        let model = SettingsBotModelsModel(load: {
+            if reader.fail { throw GoatCoreError.coreBindingNotAttached(operation: "read") }
+            return .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                         selected: selected, choices: [selected], backupsSupported: true, fallbacks: [])
+        }, saveFallbacks: { _, _, _ in })
+        await model.refresh()
+        reader.fail = true
+        await model.refresh()
+        #expect(model.snapshot == nil)
+        #expect(model.error != nil)
+    }
 }
