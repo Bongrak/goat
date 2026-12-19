@@ -21,7 +21,7 @@ final class ThreadsPagingTests: XCTestCase {
         XCTAssertEqual(browse.map(\.limit), [60])
         XCTAssertEqual(browse.first?.query, "")
         let paging = vm.paging(layout: vm.layout(threads: vm.listedThreads(snapshot: nil), selectedThreadID: nil))
-        XCTAssertEqual(paging?.label, "Show more (70)", "50 rows past the window plus 20 still on the host")
+        XCTAssertEqual(paging?.label, "Show more (51)", "50 rows past the window, and RN counts an unfinished host page as one (usePagedThreadList.ts:222-226)")
         XCTAssertFalse(vm.showLessAvailable)
     }
 

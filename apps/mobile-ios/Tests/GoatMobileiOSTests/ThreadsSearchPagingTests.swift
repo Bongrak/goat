@@ -36,7 +36,7 @@ final class ThreadsSearchPagingTests: XCTestCase {
         XCTAssertEqual(host.queries.map(\.limit), [60])
         XCTAssertTrue(host.queries.allSatisfy { $0.runStates == nil })
         let paging = vm.paging(layout: vm.layout(threads: vm.listedThreads(snapshot: nil), selectedThreadID: nil))
-        XCTAssertEqual(paging?.label, "Show more (20)")
+        XCTAssertEqual(paging?.label, "Show more (1)", "RN counts an unfinished search page as one (usePagedThreadList.ts:244-245)")
         XCTAssertEqual(paging?.canShowLess, false)
         vm.showMore()
         XCTAssertEqual(vm.pageLimit, 10, "search pages the host only")
