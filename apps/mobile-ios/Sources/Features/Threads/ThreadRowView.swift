@@ -75,8 +75,9 @@ struct ThreadRowView: View {
     private var isSlim: Bool { row.variant == .slim }
 
     var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: isSlim ? 0 : 4) {
+        // The row opens on tap and is not a Button, so the pull request badge's Button is a sibling target, never
+        // nested in the row's (pass 10 P10T2-02).
+        VStack(alignment: .leading, spacing: isSlim ? 0 : 4) {
                 titleLine
                 if !isSlim {
                     let meta = ThreadRowOrigin.meta(for: thread, remoteMachineName: row.lifecycle.remoteMachineName,
@@ -112,11 +113,15 @@ struct ThreadRowView: View {
             .padding(.vertical, isSlim ? 9 : 11)
             .frame(maxWidth: .infinity, minHeight: GoatTokens.Layout.minTouchTarget, alignment: .leading)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
+            .onTapGesture(perform: onOpen)
+        // RN keeps the row one accessible element and offers the badge as the row's openPullRequests action, because
+        // VoiceOver cannot focus buttons inside the accessible row (thread-list-v2-items.tsx:588-595,1286-1297).
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(accessibilityHint)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default) { onOpen() }
+        .threadRowPullRequestAction(pullRequest, open: onOpenPullRequest)
         .contextMenu { ThreadRowMenuContent(entries: menu, onAction: onAction) }
         .swipeActions(edge: .trailing, allowsFullSwipe: swipe.primary != nil) {
             if let primary = swipe.primary {
@@ -308,5 +313,24 @@ struct ThreadRowMenuContent: View {
             }
         }
         .disabled(entry.disabled)
+    }
+}
+
+/// The row's VoiceOver actions beyond opening the thread (RN `rowAccessibilityActions`, `thread-list-v2-items.tsx:588-595`).
+enum ThreadRowAccessibility {
+    static func actionNames(pullRequest: ThreadPullRequestBadge?) -> [String] {
+        pullRequest.map { [$0.actionAccessibilityLabel] } ?? []
+    }
+}
+
+extension View {
+    /// RN's `openPullRequests` row action, named with the badge's action label.
+    @ViewBuilder
+    func threadRowPullRequestAction(_ pullRequest: ThreadRowPullRequest?, open: @escaping (GoatRoute) -> Void) -> some View {
+        if let pullRequest, let name = ThreadRowAccessibility.actionNames(pullRequest: pullRequest.badge).first {
+            accessibilityAction(named: Text(name)) { open(pullRequest.route) }
+        } else {
+            self
+        }
     }
 }
