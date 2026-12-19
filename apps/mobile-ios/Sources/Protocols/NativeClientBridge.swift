@@ -298,6 +298,53 @@ public struct NativeActivityItemRecord: Sendable, Equatable {
     }
 }
 
+public struct NativeShellMachineCountRecord: Sendable, Equatable {
+    public let machineID: String
+    public let totalCards: UInt64
+    public let archivedCards: UInt64
+    public let runningCards: UInt64
+    public let needsYouCards: UInt64
+    public let latestUpdatedAtMs: Int64?
+
+    public init(
+        machineID: String,
+        totalCards: UInt64,
+        archivedCards: UInt64,
+        runningCards: UInt64,
+        needsYouCards: UInt64,
+        latestUpdatedAtMs: Int64? = nil
+    ) {
+        self.machineID = machineID
+        self.totalCards = totalCards
+        self.archivedCards = archivedCards
+        self.runningCards = runningCards
+        self.needsYouCards = needsYouCards
+        self.latestUpdatedAtMs = latestUpdatedAtMs
+    }
+}
+
+public struct NativeShellSummaryRecord: Sendable, Equatable {
+    public let totalCards: UInt64
+    public let archivedCards: UInt64
+    public let totalRunning: UInt64
+    public let totalNeedsYou: UInt64
+    public let machines: [NativeShellMachineCountRecord]
+
+    public init(
+        totalCards: UInt64 = 0,
+        archivedCards: UInt64 = 0,
+        totalRunning: UInt64 = 0,
+        totalNeedsYou: UInt64 = 0,
+        machines: [NativeShellMachineCountRecord] = []
+    ) {
+        self.totalCards = totalCards
+        self.archivedCards = archivedCards
+        self.totalRunning = totalRunning
+        self.totalNeedsYou = totalNeedsYou
+        self.machines = machines
+    }
+}
+
 public enum NativeOutboxKind: String, Sendable, Equatable {
     case threadMessage
     case offlineApproval
@@ -404,12 +451,14 @@ public protocol NativeClientBridgeProtocol: AnyObject, Sendable {
 
     // Optional real-hub extensions (default implementations keep existing test doubles compiling)
     func compiledRelays() -> [String]
+    func shellSummary() -> NativeShellSummaryRecord?
     func setInboundFrameHandler(_ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ rawJSON: String) -> Void)?)
     func setSocketCloseDetailHandler(_ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ code: UInt16, _ reason: String, _ refusalReason: String?) -> Void)?)
 }
 
 public extension NativeClientBridgeProtocol {
     func compiledRelays() -> [String] { PairingLinkParser.defaultPenRelays }
+    func shellSummary() -> NativeShellSummaryRecord? { nil }
     func setInboundFrameHandler(_ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ rawJSON: String) -> Void)?) {}
     func setSocketCloseDetailHandler(_ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ code: UInt16, _ reason: String, _ refusalReason: String?) -> Void)?) {}
 }

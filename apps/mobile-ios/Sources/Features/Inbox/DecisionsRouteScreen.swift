@@ -162,7 +162,7 @@ public struct DecisionsRouteScreen: View {
                 client: workspace.client,
                 onRefresh: { await workspace.refresh() },
                 onOpenThread: { openThread(item) },
-                presentation: .focus
+                presentation: .decisions
             )
             if let error = viewModel.itemErrors[item.id] {
                 Text(error)
@@ -195,8 +195,6 @@ public struct DecisionsRouteScreen: View {
         switch viewModel.resolveThreadOpen(for: item, in: workspace.snapshot) {
         case .resolved(let threadID, let machineID):
             routes.openThread(threadID, machineID)
-        case .ambiguous(let message):
-            viewModel.reportActionError(message)
         }
     }
 }

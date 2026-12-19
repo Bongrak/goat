@@ -174,8 +174,7 @@ extension LiveGoatCoreClient {
                 paramsJSON: "{}",
                 clientRequestID: UUID().uuidString
             ) {
-                let bots = LiveGoatCoreClientProjections.projectBots(json: raw, machineName: self.machineDisplayName(for: environmentID))
-                self.lock.withLock { self.cachedBotsByEnv[environmentID] = bots }
+                self.lock.withLock { self.cachedBotsRawJSONByEnv[environmentID] = raw }
                 self.notifyWorkspaceChanged()
             }
         }
@@ -411,9 +410,14 @@ extension LiveGoatCoreClient {
         if let live = frames.liveThreads(environmentID: environmentID).first(where: { $0.id == scoped }) {
             return ThreadSummary(
                 id: live.id, title: live.title, projectName: live.projectName, machineName: live.machineName,
-                previewText: live.previewText, updatedRelativeLabel: live.updatedRelativeLabel, runState: live.runState,
+                previewText: live.previewText, runState: live.runState,
                 unreadCount: live.unreadCount, isPinned: fallbackPinned ?? live.isPinned,
-                isArchived: fallbackArchived ?? live.isArchived, isOwnedAgent: live.isOwnedAgent, machineID: live.machineID
+                isArchived: fallbackArchived ?? live.isArchived, isOwnedAgent: live.isOwnedAgent, machineID: live.machineID,
+                status: live.status, projectID: live.projectID, projectTitle: live.projectTitle,
+                projectWorkspaceRoot: live.projectWorkspaceRoot, updatedAt: live.updatedAt,
+                providerID: live.providerID, botSession: live.botSession, botWorkKind: live.botWorkKind,
+                launchedBy: live.launchedBy, lineageParentThreadID: live.lineageParentThreadID,
+                lineageRelationship: live.lineageRelationship, sideChatOfThreadID: live.sideChatOfThreadID
             )
         }
         let cards = (try? bridge.queryShellCards(environmentID: environmentID, limit: 200)) ?? []
@@ -421,22 +425,24 @@ extension LiveGoatCoreClient {
             let base = LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
             return ThreadSummary(
                 id: base.id, title: base.title, projectName: base.projectName, machineName: base.machineName,
-                previewText: base.previewText, updatedRelativeLabel: base.updatedRelativeLabel, runState: base.runState,
+                previewText: base.previewText, runState: base.runState,
                 unreadCount: base.unreadCount, isPinned: fallbackPinned ?? base.isPinned,
-                isArchived: fallbackArchived ?? base.isArchived, isOwnedAgent: base.isOwnedAgent, machineID: base.machineID
+                isArchived: fallbackArchived ?? base.isArchived, isOwnedAgent: base.isOwnedAgent, machineID: base.machineID,
+                status: base.status, projectID: base.projectID, projectTitle: base.projectTitle,
+                projectWorkspaceRoot: base.projectWorkspaceRoot, updatedAt: base.updatedAt
             )
         }
         return ThreadSummary(
             id: scoped,
-            title: rawThreadID, projectName: "workspace", machineName: machineDisplayName(for: environmentID),
-            previewText: "", updatedRelativeLabel: "Now", runState: .idle, unreadCount: 0,
-            isPinned: fallbackPinned ?? false, isArchived: fallbackArchived ?? false, isOwnedAgent: true, machineID: environmentID
+            title: rawThreadID, projectName: "", machineName: machineDisplayName(for: environmentID),
+            previewText: "", runState: .idle, unreadCount: 0,
+            isPinned: fallbackPinned ?? false, isArchived: fallbackArchived ?? false, isOwnedAgent: true, machineID: environmentID,
+            status: .ready
         )
     }
 
     func buildWorkspaceSnapshot(
-        shellCards: [NativeShellCardRecord],
-        activityItems: [NativeActivityItemRecord]
+        shellCards: [NativeShellCardRecord]
     ) -> WorkspaceSnapshot {
         let liveThreads = frames.liveThreads()
         let threads: [ThreadSummary] = if !liveThreads.isEmpty {
@@ -446,22 +452,46 @@ extension LiveGoatCoreClient {
                 LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
             }
         }
-        let inbox: [InboxDecisionItem] = if frames.hasAuthoritativeInbox() {
-            frames.liveInboxItems()
-        } else {
-            activityItems.map { item in
-                LiveGoatCoreClientProjections.projectInboxItem(from: item, machineNameLookup: machineDisplayName(for:))
-            }
-        }
-        let (machines, activeMachine, bots) = lock.withLock { () -> ([MachineSummary], MachineSummary?, [BotRosterItem]) in
+        // #6664: Inbox is fed strictly by authoritative live `HostFrame::Inbox` frames
+        // (zero activity-feed fallback, so running/unread-done/snoozed activities never leak
+        // into the Inbox tab or turn the online machine pill dot orange).
+        let inbox: [InboxDecisionItem] = frames.liveInboxItems()
+        // R7-06: cached per-machine waiting/running counts from Rust `shell_summary` apply strictly
+        // to non-live machines (`useFleetMachines.ts:317-366`), leaving live machines driven by live frames.
+        let cachedCountsByMachine: [String: NativeShellMachineCountRecord] = Dictionary(
+            (bridge.shellSummary()?.machines ?? []).map { ($0.machineID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let (machines, activeMachine, rawBotsByOrder) = lock.withLock { () -> ([MachineSummary], MachineSummary?, [(String, String)]) in
             let list = machineOrder.compactMap { envID -> MachineSummary? in
                 guard let rec = pairedMachines[envID] else { return nil }
                 let status = connectionStatusByEnv[envID] ?? .offline
                 let count = threads.filter { $0.machineID == envID }.count
-                return rec.toMachineSummary(status: status, activeThreadCount: count)
+                let isLiveMachine = (status == .online && socketIDByEnv[envID] != nil)
+                let cached = isLiveMachine ? nil : (cachedCountsByMachine[envID] ?? cachedCountsByMachine[rec.nodeID])
+                return rec.toMachineSummary(
+                    status: status,
+                    activeThreadCount: count,
+                    waitingCount: cached.map { Int($0.needsYouCards) },
+                    runningCount: cached.map { Int($0.runningCards) }
+                )
             }
             let active = activeMachineID.flatMap { id in list.first(where: { $0.id == id }) } ?? list.first
-            return (list, active, machineOrder.flatMap { cachedBotsByEnv[$0] ?? [] })
+            let rawBots = machineOrder.compactMap { envID in cachedBotsRawJSONByEnv[envID].map { (envID, $0) } }
+            return (list, active, rawBots)
+        }
+        let bots: [BotRosterItem] = rawBotsByOrder.flatMap { (envID, rawJSON) in
+            let threadsByRaw = Dictionary(
+                frames.liveThreads(environmentID: envID).map { (HostScopedThreadID.rawThreadID(from: $0.id), $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
+            return LiveGoatCoreClientProjections.projectBots(
+                json: rawJSON,
+                environmentID: envID,
+                threadsByRawID: threadsByRaw,
+                metadataByRawID: frames.liveCardMetadataByRawID(environmentID: envID),
+                inboxItems: inbox
+            )
         }
         return WorkspaceSnapshot(
             accountInitials: "G2", activeMachine: activeMachine, machines: machines, bots: bots,

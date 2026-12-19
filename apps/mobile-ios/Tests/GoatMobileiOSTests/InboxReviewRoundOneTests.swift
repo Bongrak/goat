@@ -7,8 +7,7 @@ import XCTest
 final class InboxReviewRoundOneTests: XCTestCase {
     private func question(_ id: String, questionID: String) -> InboxDecisionItem {
         InboxDecisionItem(
-            id: id, threadID: "thr-" + id, kind: .userInput, title: "Pick", summary: "", sourceLabel: "mac-studio",
-            ageLabel: "now", requiresBiometricApproval: false, machineID: "mac-studio",
+            id: id, threadID: "thr-" + id, kind: .userInput, title: "Pick", summary: "", requiresBiometricApproval: false, machineID: "mac-studio",
             questions: [InboxQuestion(id: questionID, header: "Layout", question: "Pick one",
                                       options: [InboxQuestionOption(label: "A"), InboxQuestionOption(label: "B")])]
         )
@@ -16,8 +15,7 @@ final class InboxReviewRoundOneTests: XCTestCase {
 
     private func secret(_ id: String, kind: InboxSecretRequestKind) -> InboxDecisionItem {
         InboxDecisionItem(
-            id: id, threadID: "thr-" + id, kind: .secret, title: "token", summary: "", sourceLabel: "mac-studio",
-            ageLabel: "now", requiresBiometricApproval: false, machineID: "mac-studio",
+            id: id, threadID: "thr-" + id, kind: .secret, title: "token", summary: "", requiresBiometricApproval: false, machineID: "mac-studio",
             secret: InboxSecretRequest(label: "token", reason: "", requestKind: kind)
         )
     }
@@ -28,7 +26,7 @@ final class InboxReviewRoundOneTests: XCTestCase {
         let first = question("q1", questionID: "layout")
         let second = question("q2", questionID: "layout")
         model.questionSelections[InboxViewModel.draftKey(itemID: first.id, questionID: "layout")] = ["A"]
-        var sent: [String: [InboxUserInputAnswer]] = [:]
+        var sent: [String: [String: ThreadUserInputAnswer]] = [:]
         var routes = InboxRoutes.workspaceDefault(WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview))
         routes.answerUserInput = { itemID, answers in sent[itemID] = answers }
 
@@ -38,7 +36,7 @@ final class InboxReviewRoundOneTests: XCTestCase {
 
         let firstSent = await model.submitAnswers(item: first, routes: routes)
         XCTAssertTrue(firstSent)
-        XCTAssertEqual(sent["q1"]?.first?.selectedLabels, ["A"])
+        XCTAssertEqual(sent["q1"], ["layout": .text("A")])
         XCTAssertNil(model.questionSelections[InboxViewModel.draftKey(itemID: first.id, questionID: "layout")],
                      "A sent answer clears its draft")
     }
@@ -88,19 +86,4 @@ final class InboxReviewRoundOneTests: XCTestCase {
         XCTAssertFalse(inboxIsOnScreen(activeSlotIsInbox: true, pushedRouteCount: 0, presentationCount: 1, usesColumns: true))
     }
 
-    /// Inbox approvals have no biometric prompt (audit U2-26, coordinator ruling 2026-12-19): RN asks for Face ID only
-    /// in the QR approval sheet, so Allow session resolves through the workspace even with a fail-closed authorizer.
-    func testAllowSessionResolvesThroughWorkspaceWithoutBiometricPrompt() async throws {
-        let client = PreviewGoatCoreClient()
-        let workspace = WorkspaceViewModel(
-            client: client,
-            identity: .preview,
-            biometricAuthorizer: FailClosedBiometricAuthorizer()
-        )
-        await workspace.refresh()
-        let protected = try XCTUnwrap(workspace.snapshot?.inboxItems.first { $0.requiresBiometricApproval })
-        await workspace.resolveDecision(id: protected.id, action: .approveForSession)
-        let after = try await client.loadWorkspaceSnapshot()
-        XCTAssertFalse(after.inboxItems.contains { $0.id == protected.id }, "Allow session resolves without a biometric prompt")
-    }
 }

@@ -16,6 +16,7 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
         let expectedMinThreads: Int
         let expectedProjectTitle: String?
         let expectPendingApproval: Bool?
+        let expectPendingQuestion: Bool?
     }
 
     private func loadConfigOrSkip() throws -> HarnessConfig {
@@ -164,10 +165,18 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
             1,
             "Expected read_page to project seeded messages from real scratch host, got \(detail.messages.count)"
         )
+        // Round-3 E2E #1 / L8-01 / #6650: NO message carries a raw string timestampLabel; every message has real Dates.
+        for msg in detail.messages {
+            XCTAssertEqual(msg.timestampLabel, "", "No message may carry a string timestampLabel, got '\(msg.timestampLabel)'")
+            XCTAssertNotNil(msg.createdAt, "Message '\(msg.id)' must carry a real createdAt Date")
+        }
+        // L9-04: command_execution must not leak as a .tool message when feed is populated.
+        XCTAssertTrue(detail.messages.allSatisfy { $0.role != .tool }, "L9-04: .tool messages must not leak alongside feed")
         let feed = try XCTUnwrap(detail.feed, "Expected ThreadDetailSnapshot.feed to be populated for work-log folds")
         XCTAssertFalse(feed.entries.isEmpty, "Expected typed feed entries from real HostFrame::Page lines")
 
-        // Path 4: Send message via Rust send-first outbox + canonical `send_input` -> server inputId, empty outbox, live thread_event!
+        // Path 4 + Round-3 E2E #2: Drive ThreadDetailViewModel.sendDraft() with LiveRefreshCoalescer active
+        // and assert the send completes cleanly with NO error surfaced (no CancellationError) and single user bubble.
         final class LiveEventLatch: @unchecked Sendable {
             private let lock = NSLock()
             private var seen = false
@@ -176,6 +185,11 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
         }
         let liveLatch = LiveEventLatch()
         let rawTargetThread = HostScopedThreadID.parse(targetThread.id)?.threadID ?? targetThread.id
+        let detailVM = await MainActor.run {
+            ThreadDetailViewModel(threadID: targetThread.id, machineID: machine.id, client: client)
+        }
+        let coalescer = await MainActor.run { LiveRefreshCoalescer() }
+        await detailVM.load()
         let threadObserver = NotificationCenter.default.addObserver(
             forName: .goatLiveThreadDidChange,
             object: nil,
@@ -183,18 +197,21 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
         ) { notif in
             if (notif.userInfo?["rawThreadId"] as? String) == rawTargetThread {
                 liveLatch.mark()
+                Task { @MainActor in
+                    coalescer.schedule(debounceMs: 25) {
+                        await detailVM.refreshSilently()
+                    }
+                }
             }
         }
         defer { NotificationCenter.default.removeObserver(threadObserver) }
 
-        let sent = try await client.sendMessage(
-            threadID: targetThread.id,
-            text: "Hello from real-hub integration test",
-            attachments: [],
-            configuration: nil
-        )
-        XCTAssertEqual(sent.body, "Hello from real-hub integration test")
-        XCTAssertFalse(sent.id.hasPrefix("local-"), "Expected real server inputId, got \(sent.id)")
+        await MainActor.run {
+            detailVM.draftText = "Hello from real-hub integration test"
+        }
+        await detailVM.sendDraft()
+        let sendErrAfterSend = await MainActor.run { detailVM.sendErrorMessage }
+        XCTAssertNil(sendErrAfterSend, "Round-3 E2E #2: sendDraft must complete with zero surfaced error, got: \(sendErrAfterSend ?? "")")
 
         let eventDeadline = Date().addingTimeInterval(15.0)
         while Date() < eventDeadline && !liveLatch.isSeen {
@@ -202,13 +219,17 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
             try await Task.sleep(nanoseconds: 200_000_000)
         }
         XCTAssertTrue(liveLatch.isSeen, "Expected live HostFrame::ThreadEvent notification after send_input")
+        await coalescer.waitForIdle()
+        let sendErrAfterRefresh = await MainActor.run { detailVM.sendErrorMessage }
+        XCTAssertNil(sendErrAfterRefresh, "Round-3 E2E #2: coalesced live refresh must not surface CancellationError, got: \(sendErrAfterRefresh ?? "")")
 
         let afterSend = try await client.loadThreadDetail(threadID: targetThread.id, machineID: machine.id)
         XCTAssertTrue(afterSend.outboxEntries.isEmpty, "Expected delivered send_input to ack outbox cleanly")
-        XCTAssertTrue(
-            afterSend.messages.contains(where: { $0.body.contains("Hello from real-hub integration test") }),
-            "Expected sent message in read_page after real send_input"
-        )
+        let matchingSentPrompts = afterSend.messages.filter { $0.role == .user && $0.body.contains("Hello from real-hub integration test") }
+        XCTAssertEqual(matchingSentPrompts.count, 1, "L9-05: sent prompt must appear exactly once in read_page, got \(matchingSentPrompts.count)")
+        for msg in afterSend.messages {
+            XCTAssertEqual(msg.timestampLabel, "", "Post-send message must not carry a string timestampLabel")
+        }
 
         // Path 5: Real Inbox item count, deduplicated inline approval card (1 not 2), and `resolve_request` by raw requestId.
         if cfg.expectPendingApproval == true {
@@ -237,14 +258,47 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
             while Date() < inboxClearDeadline {
                 await client.waitForDrainIdle()
                 let refreshed = try await client.loadWorkspaceSnapshot()
-                if refreshed.inboxItems.isEmpty {
+                if !refreshed.inboxItems.contains(where: { $0.id.contains(rawRequestID) || $0.threadID == approvalThread.id }) {
                     cleared = true
                     break
                 }
                 // discipline-allow: test-fixed-sleep polling real host Inbox frame after resolve_request
                 try await Task.sleep(nanoseconds: 250_000_000)
             }
-            XCTAssertTrue(cleared, "Expected real goat2-host Inbox to clear after resolve_request(\(rawRequestID), accept)")
+            XCTAssertTrue(cleared, "Expected real goat2-host Inbox approval item to clear after resolve_request(\(rawRequestID), accept)")
+        }
+
+        // Path 5b + Round-3 E2E #3 / L9-06: Answer real pending question and verify resolved askRequest carries chosen answer!
+        if cfg.expectPendingQuestion == true {
+            let questionThread = try XCTUnwrap(
+                snapshot.threads.first(where: { $0.title.contains("Question Thread") }),
+                "Expected seeded Question Thread in workspace threads"
+            )
+            let qDetail = try await client.loadThreadDetail(threadID: questionThread.id, machineID: machine.id)
+            let pendingQuestions = ThreadPendingRequests.questions(in: qDetail.messages)
+            XCTAssertEqual(pendingQuestions.count, 1, "Expected 1 pending question card before answering")
+            let askCard = try XCTUnwrap(pendingQuestions.first)
+            let qID = askCard.questions.first?.id ?? "layout"
+            try await client.answerDecision(decisionID: askCard.decisionID, answers: [qID: .text("Compact")])
+
+            let resolveDeadline = Date().addingTimeInterval(15.0)
+            var resolvedAsk: ThreadAskRequestCard?
+            while Date() < resolveDeadline {
+                await client.waitForDrainIdle()
+                let reloaded = try await client.loadThreadDetail(threadID: questionThread.id, machineID: machine.id)
+                if let settled = reloaded.messages.compactMap(\.askRequest).first(where: { $0.decisionID == askCard.decisionID && $0.answeredText != nil }) {
+                    resolvedAsk = settled
+                    XCTAssertTrue(ThreadPendingRequests.questions(in: reloaded.messages).isEmpty)
+                    break
+                }
+                // discipline-allow: test-fixed-sleep polling real host read_page for request.resolved
+                try await Task.sleep(nanoseconds: 250_000_000)
+            }
+            let settled = try XCTUnwrap(resolvedAsk, "Round-3 E2E #3 / L9-06: expected resolved askRequest with answeredText after answerDecision")
+            XCTAssertTrue(
+                settled.answeredText?.contains("Compact") == true,
+                "Expected resolved askRequest answeredText to carry chosen answer 'Compact', got '\(settled.answeredText ?? "nil")'"
+            )
         }
     }
 }

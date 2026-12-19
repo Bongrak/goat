@@ -35,7 +35,12 @@ public struct PersistedPairedMachineRecord: Codable, Sendable, Equatable {
         self.routeKindRaw = routeKindRaw
     }
 
-    public func toMachineSummary(status: MachineConnectionStatus, activeThreadCount: Int) -> MachineSummary {
+    public func toMachineSummary(
+        status: MachineConnectionStatus,
+        activeThreadCount: Int,
+        waitingCount: Int? = nil,
+        runningCount: Int? = nil
+    ) -> MachineSummary {
         let route = ConnectionRouteKind(rawValue: routeKindRaw) ?? .penRelay
         return MachineSummary(
             id: environmentID,
@@ -44,7 +49,9 @@ public struct PersistedPairedMachineRecord: Codable, Sendable, Equatable {
             status: status,
             activeThreadCount: activeThreadCount,
             routeKind: route,
-            hostAddress: hostAddress
+            hostAddress: hostAddress,
+            waitingCount: waitingCount,
+            runningCount: runningCount
         )
     }
 }

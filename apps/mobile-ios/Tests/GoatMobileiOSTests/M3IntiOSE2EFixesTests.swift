@@ -86,8 +86,9 @@ final class M3IntiOSE2EFixesTests: XCTestCase {
                   {"v":1,"seq":1,"at":"2026-12-19T02:48:00Z","type":"thread.created"},
                   {"v":1,"seq":2,"at":"2026-12-19T02:48:01Z","type":"input.accepted","inputId":"in-1","text":"Check status"},
                   {"v":1,"seq":3,"at":"2026-12-19T02:48:02Z","type":"run.started","runId":"r1"},
-                  {"v":1,"seq":4,"at":"2026-12-19T02:48:03Z","type":"item.completed","runId":"r1","item":{"id":"it-1","type":"assistant_message","text":"Everything is green.","streaming":false}},
-                  {"v":1,"seq":5,"at":"2026-12-19T02:48:04Z","type":"run.finished","runId":"r1"}
+                  {"v":1,"seq":4,"at":"2026-12-19T02:48:02Z","type":"item.completed","runId":"r1","item":{"id":"it-u1","messageId":"in-1","type":"user_message","text":"Check status"}},
+                  {"v":1,"seq":5,"at":"2026-12-19T02:48:03Z","type":"item.completed","runId":"r1","item":{"id":"it-1","type":"assistant_message","text":"Everything is green.","streaming":false}},
+                  {"v":1,"seq":6,"at":"2026-12-19T02:48:04Z","type":"run.finished","runId":"r1"}
                 ]}
                 """
                 return (true, pageJSON, nil)

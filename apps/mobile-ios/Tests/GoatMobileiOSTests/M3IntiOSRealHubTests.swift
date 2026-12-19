@@ -110,7 +110,7 @@ final class M3IntiOSRealHubTests: XCTestCase {
         XCTAssertTrue(bridge.subscribedTopics.contains(where: { $0.topic == "subscribe_cards" }))
         XCTAssertTrue(bridge.subscribedTopics.contains(where: { $0.topic == "subscribe_inbox" }))
 
-        // Path 2: Thread list + Inbox population from hot-shell cards & listActivityItems
+        // Path 2: Thread list (hot-shell cards) + Inbox population from authoritative live `HostFrame::Inbox` (#6664)
         bridge.shellCards = [
             NativeShellCardRecord(
                 environmentID: "env-mbp", threadID: "thr-1", title: "Real Hub Thread",
@@ -119,19 +119,21 @@ final class M3IntiOSRealHubTests: XCTestCase {
                 ownedAgent: true, unreadCount: 2, updatedAtMs: Int64(Date().timeIntervalSince1970 * 1000)
             ),
         ]
-        bridge.activityItems = [
-            NativeActivityItemRecord(
-                id: "req-approve-1", environmentID: "env-mbp", threadID: "thr-1",
-                title: "Approve git push", summary: "Push to origin", bucket: "needs_you",
-                reason: "approval", unread: true, snoozedUntilMs: nil,
-                updatedAtMs: Int64(Date().timeIntervalSince1970 * 1000)
-            ),
-        ]
+        bridge.emitInboundFrame(
+            environmentID: "env-mbp",
+            socketID: bridge.openedSockets[0].socketID,
+            rawJSON: """
+            {"type":"inbox","subId":"sub-inbox","items":[
+              {"id":"req-approve-1","source":"pending_request","kind":"approval","title":"Approve git push","context":"Push to origin","status":"open","createdAt":"2026-12-19T02:48:30Z","pending":{"threadId":"thr-1","requestId":"req-approve-1","approval":{"kind":"command","prompt":"git push"}}}
+            ]}
+            """
+        )
         let ws = try await client.loadWorkspaceSnapshot()
         XCTAssertEqual(ws.threads.count, 1)
         XCTAssertEqual(ws.threads[0].id, "env-mbp::thr-1")
         XCTAssertEqual(ws.threads[0].machineID, "env-mbp")
         XCTAssertEqual(ws.inboxItems.count, 1)
+        XCTAssertEqual(ws.inboxItems[0].machineID, "env-mbp")
         XCTAssertEqual(ws.needsYouCount, 1)
         XCTAssertEqual(ws.bots.count, 1)
 
@@ -149,7 +151,7 @@ final class M3IntiOSRealHubTests: XCTestCase {
             threadID: "env-mbp::thr-1",
             text: "ship it",
             attachments: [],
-            configuration: ComposerConfiguration(mode: .plan)
+            configuration: ComposerConfiguration(interactionMode: .plan)
         )
         let sendRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "send_input" }))
         XCTAssertTrue(sendRPC.paramsJSON.contains("\"mode\":\"collect\""))
@@ -335,7 +337,7 @@ final class M3IntiOSRealHubTests: XCTestCase {
             id: "bot-distinct",
             name: "Builder",
             roleSummary: "CI",
-            machineName: machine.name,
+            machineID: machine.id,
             activityState: .idle,
             needsYou: false,
             unreadCount: 0,
@@ -353,7 +355,7 @@ final class M3IntiOSRealHubTests: XCTestCase {
         let preview = PreviewGoatCoreClient(snapshot: customSnapshot)
         let thread = try await preview.launchBotPrompt(botID: bot.id, prompt: "Check build", modelID: nil)
         XCTAssertEqual(thread.machineID, "env-mbp-real-42")
-        XCTAssertNotEqual(thread.machineID, bot.machineName)
+        XCTAssertEqual(thread.machineID, bot.machineID)
     }
 
     func testStrictHostIsolationNeverFallsBackToAnotherConnectedMachine() async throws {

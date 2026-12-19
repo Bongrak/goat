@@ -259,6 +259,8 @@ extension LiveGoatCoreClient {
         let summary = try await fetchThreadSummary(environmentID: envID, rawThreadID: rawThreadID, fallbackPinned: nil, fallbackArchived: nil)
         let config = lock.withLock { composerConfigByScopedThread[scoped] } ?? ComposerConfiguration()
         let isStreaming = summary.runState == .running || activeMarkdown != nil
+        let cardMeta = frames.threadCardMetadata(environmentID: envID, rawThreadID: rawThreadID)
+        let workspaceRoot = cardMeta?.workspaceRoot ?? summary.projectWorkspaceRoot
         let feedSource = LiveGoatCoreClientFeedProjection.projectFeedSource(
             json: pageJSON,
             messages: projected.messages,
@@ -274,7 +276,34 @@ extension LiveGoatCoreClient {
             outboxEntries: outboxEntries,
             isStreamingActive: isStreaming,
             isMachineOffline: isOffline,
-            feed: feedSource
+            feed: feedSource,
+            workspaceRoot: workspaceRoot
+        )
+    }
+
+    public func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
+        let (envID, rawThreadID) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
+        let summary = try await fetchThreadSummary(environmentID: envID, rawThreadID: rawThreadID, fallbackPinned: nil, fallbackArchived: nil)
+        let meta = frames.threadCardMetadata(environmentID: envID, rawThreadID: rawThreadID)
+        let resolvedProjectID = meta?.projectID ?? (summary.projectID.isEmpty ? nil : summary.projectID)
+        let workspaceAvailable = (meta?.workspaceRoot ?? summary.projectWorkspaceRoot) != nil
+        let sideChatRole: ThreadSideChatRole
+        if let parentID = meta?.sideChatOfThreadID ?? summary.sideChatOfThreadID {
+            sideChatRole = .sideChat(hasParent: !parentID.isEmpty, canArchive: true, subtitle: nil)
+        } else {
+            sideChatRole = .mainThread(canOpen: false)
+        }
+        return ThreadChromeSnapshot(
+            threadID: HostScopedThreadID.format(environmentID: envID, threadID: rawThreadID),
+            projectId: resolvedProjectID,
+            isDraft: false,
+            hasThread: true,
+            currentBranch: meta?.currentBranch,
+            localWorkspaceAvailable: workspaceAvailable,
+            canOpenFiles: workspaceAvailable,
+            canOpenTerminal: workspaceAvailable,
+            canOperateTerminal: workspaceAvailable,
+            sideChat: sideChatRole
         )
     }
 
@@ -284,6 +313,22 @@ extension LiveGoatCoreClient {
         attachments: [ComposerAttachmentItem],
         configuration: ComposerConfiguration?
     ) async throws -> ThreadMessageItem {
+        try await dispatchMessage(
+            threadID: threadID,
+            text: text,
+            attachments: attachments,
+            configuration: configuration,
+            dispatchMode: .auto
+        ).message
+    }
+
+    public func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw GoatCoreError.rpcFailure(message: "Message text cannot be empty.")
@@ -296,7 +341,7 @@ extension LiveGoatCoreClient {
         let payloadJSON = LiveGoatCoreClientProjections.encodeJSON([
             "threadId": rawThreadID,
             "text": trimmed,
-            "mode": LiveGoatCoreClientProjections.wireInputMode(for: resolvedConfig),
+            "mode": LiveGoatCoreClientProjections.wireInputMode(for: resolvedConfig, dispatchMode: dispatchMode),
         ])
 
         _ = try bridge.enqueueOutbox(
@@ -318,7 +363,9 @@ extension LiveGoatCoreClient {
         }
 
         var resolvedMessageID = clientRequestID
+        var isConnected = false
         if lock.withLock({ socketIDByEnv[envID] != nil }) {
+            isConnected = true
             let rpcJSON = try await performCanonicalRPC(
                 environmentID: envID,
                 method: "send_input",
@@ -332,14 +379,34 @@ extension LiveGoatCoreClient {
             }
         }
 
-        return ThreadMessageItem(
+        let now = Date()
+        let message = ThreadMessageItem(
             id: resolvedMessageID,
             role: .user,
             authorLabel: "You",
             body: trimmed,
-            timestampLabel: "Now",
-            isStreaming: false
+            timestampLabel: "",
+            isStreaming: false,
+            createdAt: now,
+            updatedAt: now,
+            localTime: isConnected ? .now : .sending
         )
+        let runState: ComposerRunState = isConnected
+            ? ComposerRunState(phase: .running, canSteer: true, canStop: true, queueCount: dispatchMode == .queue ? 1 : 0)
+            : .idle
+        return ComposerDispatchResult(message: message, runState: runState)
+    }
+
+    public func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        let (envID, rawThreadID) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["threadId": rawThreadID])
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "resume_queue",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
+        return try await loadThreadDetail(threadID: threadID, machineID: envID)
     }
 
     public func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot {
@@ -425,7 +492,8 @@ extension LiveGoatCoreClient {
             }
         }
         let body = tracked.flatMap { LiveGoatCoreClientProjections.parseJSONObject($0.payloadJSON)?["text"] as? String } ?? ""
-        return ThreadMessageItem(id: resolvedID, role: .user, authorLabel: "You", body: body, timestampLabel: "Now", isStreaming: false)
+        let now = Date()
+        return ThreadMessageItem(id: resolvedID, role: .user, authorLabel: "You", body: body, timestampLabel: "", isStreaming: false, createdAt: now, updatedAt: now, localTime: .now)
     }
 
     public func cancelOutboxMessage(entryID: String) async throws {

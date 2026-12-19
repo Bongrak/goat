@@ -1,8 +1,9 @@
 import Foundation
 
 /// Projects `HostFrame::Page` (`lines: Vec<LogLine>`) into a typed `ThreadFeedSource`
-/// with real `Date` timestamps (`L8-01`), run IDs, `latestRun`, and work-log `.activity`
-/// entries so the `"Worked for …"` fold works cleanly on live hosts (`L8-05`).
+/// so the SwiftUI thread feed renders folded "Worked for …" work-log groups (`L8-05`)
+/// with real host timestamps (`L8-01` / `L9-10`) and structured fields (`L9-08`) without
+/// duplicating user prompts (`L9-05`) or work rows (`L9-04`).
 enum LiveGoatCoreClientFeedProjection {
     static func projectFeedSource(
         json: String?,
@@ -11,178 +12,257 @@ enum LiveGoatCoreClientFeedProjection {
     ) -> ThreadFeedSource? {
         guard let root = LiveGoatCoreClientProjections.parseJSONObject(json) else { return nil }
         let pageObj = (root["page"] as? [String: Any]) ?? root
-        let rawEntries: [[String: Any]] = (pageObj["lines"] as? [[String: Any]])
-            ?? (pageObj["items"] as? [[String: Any]])
-            ?? (pageObj["messages"] as? [[String: Any]])
-            ?? []
-        guard !rawEntries.isEmpty else { return nil }
+        guard let rawEntries = (pageObj["lines"] as? [[String: Any]])
+            ?? (pageObj["items"] as? [[String: Any]]),
+              !rawEntries.isEmpty else {
+            return nil
+        }
 
-        let messageByID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let messagesByID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let (coveredInputIDs, suppressedInputIDs) = LiveGoatCoreClientProjections.collectCoveredAndSuppressedInputIDs(from: rawEntries)
         var entries: [ThreadFeedSourceEntry] = []
+        entries.reserveCapacity(rawEntries.count)
         var seenEntryIDs: Set<String> = []
         var activeRunID: String?
-        var runStartedAt: [String: Date] = [:]
-        var latestRun: ThreadFeedRun?
+        var latestRunID: String?
+        var latestRunStart: Date?
+        var latestRunEnd: Date?
+        var latestRunStatus: ThreadFeedRunStatus = .completed
+        var lastKnownDate: Date?
 
         for (index, entry) in rawEntries.enumerated() {
             let typeTag = ((entry["type"] as? String) ?? (entry["role"] as? String) ?? "").lowercased()
-            let timestamp = parseEntryDate(entry) ?? Date()
-            let explicitRunID = (entry["runId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let runID = (explicitRunID?.isEmpty == false) ? explicitRunID : activeRunID
+            let (entryCreatedAt, entryUpdatedAt) = LiveGoatCoreClientProjections.parseDates(entry)
+            if let d = entryCreatedAt { lastKnownDate = d }
+            let activityDate = entryCreatedAt ?? lastKnownDate ?? Date(timeIntervalSince1970: 0)
+            let runID = (entry["runId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? activeRunID
 
             switch typeTag {
-            case "run.started", "run.accepted":
-                if let rid = explicitRunID, !rid.isEmpty {
+            case "run.started":
+                if let rid = (entry["runId"] as? String), !rid.isEmpty {
                     activeRunID = rid
-                    runStartedAt[rid] = runStartedAt[rid] ?? timestamp
-                    latestRun = ThreadFeedRun(
-                        runID: rid,
-                        status: .running,
-                        startedAt: runStartedAt[rid],
-                        completedAt: nil,
-                        turnEnded: false
-                    )
+                    latestRunID = rid
+                    latestRunStart = entryCreatedAt
+                    latestRunEnd = nil
+                    latestRunStatus = .running
                 }
-            case "run.finished", "run.completed":
-                if let rid = runID, !rid.isEmpty {
-                    let outcome = ((entry["status"] as? String) ?? (entry["outcome"] as? String) ?? "completed").lowercased()
-                    let status: ThreadFeedRunStatus = switch outcome {
-                    case "failed", "error": .failed
-                    case "interrupted", "stopped": .interrupted
-                    case "cancelled", "canceled": .cancelled
-                    default: .completed
-                    }
-                    latestRun = ThreadFeedRun(
-                        runID: rid,
-                        status: status,
-                        startedAt: runStartedAt[rid] ?? timestamp,
-                        completedAt: timestamp,
-                        turnEnded: true
-                    )
-                    if activeRunID == rid { activeRunID = nil }
+
+            case "run.finished":
+                if let rid = (entry["runId"] as? String), !rid.isEmpty {
+                    latestRunID = rid
                 }
-            case "input.accepted", "user_message":
-                let id = (entry["inputId"] as? String) ?? (entry["id"] as? String) ?? "user-\(index)"
+                latestRunEnd = entryCreatedAt
+                let outcome = ((entry["outcome"] as? String) ?? "completed").lowercased()
+                switch outcome {
+                case "failed": latestRunStatus = .failed
+                case "interrupted", "cancelled": latestRunStatus = .interrupted
+                default: latestRunStatus = .completed
+                }
+                if activeRunID == (entry["runId"] as? String) {
+                    activeRunID = nil
+                }
+
+            case "input.accepted":
+                // L9-05: mirrors RN `threadProjection.ts:1243-1249, 1546-1557` — skip when echoed by `user_message`
+                // (`coveredInputIDs`) or cancelled/dropped, otherwise emit once for engines that do not echo `user_message`.
+                let inputID = (entry["inputId"] as? String) ?? (entry["id"] as? String)
+                if let inputID, coveredInputIDs.contains(inputID) || suppressedInputIDs.contains(inputID) {
+                    break
+                }
+                let id = inputID
+                    ?? LiveGoatCoreClientProjections.uint64Value(entry["seq"]).map { "seq-\($0)" }
+                    ?? "msg-\(index)"
+                guard seenEntryIDs.insert(id).inserted else { continue }
                 let text = (entry["text"] as? String) ?? ""
-                guard !text.isEmpty, seenEntryIDs.insert(id).inserted else { continue }
-                let item = messageByID[id] ?? ThreadMessageItem(
-                    id: id, role: .user, authorLabel: "You", body: text,
-                    timestampLabel: LiveGoatCoreClientProjections.relativeTimestampLabel(
-                        epochMs: Int64(timestamp.timeIntervalSince1970 * 1000.0)
-                    ),
-                    isStreaming: false
+                guard !text.isEmpty else { continue }
+                let item = messagesByID[id] ?? ThreadMessageItem(
+                    id: id, role: .user, authorLabel: "You",
+                    body: text, timestampLabel: "", isStreaming: false,
+                    createdAt: entryCreatedAt, updatedAt: entryUpdatedAt
                 )
                 entries.append(.message(ThreadFeedMessage(
-                    item: item, runID: runID, createdAt: timestamp, updatedAt: timestamp
+                    item: item, runID: runID, createdAt: activityDate, updatedAt: entryUpdatedAt ?? activityDate
                 )))
+
+            case "user_message":
+                let id = (entry["id"] as? String) ?? "msg-\(index)"
+                guard seenEntryIDs.insert(id).inserted else { continue }
+                let item = messagesByID[id] ?? ThreadMessageItem(
+                    id: id, role: .user, authorLabel: "You",
+                    body: (entry["text"] as? String) ?? "", timestampLabel: "", isStreaming: false,
+                    createdAt: entryCreatedAt, updatedAt: entryUpdatedAt
+                )
+                guard !item.body.isEmpty else { continue }
+                entries.append(.message(ThreadFeedMessage(
+                    item: item, runID: runID, createdAt: activityDate, updatedAt: entryUpdatedAt ?? activityDate
+                )))
+
             case "item.completed":
                 guard let nested = entry["item"] as? [String: Any] else { continue }
-                appendCompletedItem(
+                let (itemCreated, itemUpdated) = LiveGoatCoreClientProjections.parseDates(nested)
+                let resolvedCreated = itemCreated ?? entryCreatedAt
+                let resolvedUpdated = itemUpdated ?? entryUpdatedAt ?? resolvedCreated
+                if let d = resolvedCreated { lastKnownDate = d }
+                appendCompletedTurnItem(
                     nested,
-                    runID: runID,
-                    timestamp: timestamp,
+                    seq: LiveGoatCoreClientProjections.uint64Value(entry["seq"]),
                     index: index,
-                    messageByID: messageByID,
+                    createdAt: resolvedCreated,
+                    updatedAt: resolvedUpdated,
+                    fallbackDate: resolvedCreated ?? lastKnownDate ?? Date(timeIntervalSince1970: 0),
+                    runID: runID,
+                    messagesByID: messagesByID,
                     seenEntryIDs: &seenEntryIDs,
                     entries: &entries
                 )
+
             default:
                 break
             }
         }
 
+        if let tailMsg = messages.first(where: { $0.id == "streaming-tail" }), seenEntryIDs.insert(tailMsg.id).inserted {
+            let tailDate = lastKnownDate ?? Date()
+            entries.append(.message(ThreadFeedMessage(
+                item: tailMsg, runID: activeRunID ?? latestRunID, createdAt: tailDate, updatedAt: tailDate
+            )))
+        }
+
         guard !entries.isEmpty else { return nil }
+        let latestRun: ThreadFeedRun? = latestRunID.map { rid in
+            let status: ThreadFeedRunStatus = isStreamingActive ? .running : latestRunStatus
+            return ThreadFeedRun(
+                runID: rid,
+                status: status,
+                startedAt: latestRunStart,
+                completedAt: status == .running ? nil : latestRunEnd,
+                turnEnded: status != .running
+            )
+        }
         return ThreadFeedSource(
             entries: entries,
             latestRun: latestRun,
-            activeWorkStartedAt: isStreamingActive ? latestRun?.startedAt : nil,
-            runlessWorkActive: false
+            activeWorkStartedAt: isStreamingActive ? latestRunStart : nil,
+            runlessWorkActive: isStreamingActive && latestRun == nil
         )
     }
 
-    private static func appendCompletedItem(
+    private static func appendCompletedTurnItem(
         _ item: [String: Any],
-        runID: String?,
-        timestamp: Date,
+        seq: UInt64?,
         index: Int,
-        messageByID: [String: ThreadMessageItem],
+        createdAt: Date?,
+        updatedAt: Date?,
+        fallbackDate: Date,
+        runID: String?,
+        messagesByID: [String: ThreadMessageItem],
         seenEntryIDs: inout Set<String>,
         entries: inout [ThreadFeedSourceEntry]
     ) {
-        let id = (item["id"] as? String) ?? (item["requestId"] as? String) ?? "item-\(index)"
+        let id = (item["id"] as? String) ?? seq.map { "seq-\($0)" } ?? "item-\(index)"
         let bodyType = ((item["type"] as? String) ?? "").lowercased()
+        let hostTitle = ((item["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { $0.isEmpty ? nil : $0 } ?? ""
+
         switch bodyType {
         case "user_message":
-            let text = (item["text"] as? String) ?? ""
-            guard !text.isEmpty, seenEntryIDs.insert(id).inserted else { return }
-            let msg = messageByID[id] ?? ThreadMessageItem(
-                id: id, role: .user, authorLabel: "You", body: text, timestampLabel: "Now", isStreaming: false
+            let userMsgID = ((item["messageId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? id
+            guard seenEntryIDs.insert(userMsgID).inserted else { return }
+            let itemMsg = messagesByID[userMsgID] ?? ThreadMessageItem(
+                id: userMsgID, role: .user, authorLabel: "You",
+                body: (item["text"] as? String) ?? "", timestampLabel: "", isStreaming: false,
+                createdAt: createdAt, updatedAt: updatedAt
             )
-            entries.append(.message(ThreadFeedMessage(item: msg, runID: runID, createdAt: timestamp, updatedAt: timestamp)))
+            guard !itemMsg.body.isEmpty else { return }
+            entries.append(.message(ThreadFeedMessage(
+                item: itemMsg, runID: runID, createdAt: fallbackDate, updatedAt: updatedAt ?? fallbackDate
+            )))
 
         case "assistant_message", "proposed_plan":
+            guard seenEntryIDs.insert(id).inserted else { return }
             let text = (item["text"] as? String) ?? (item["markdown"] as? String) ?? ""
-            guard !text.isEmpty, seenEntryIDs.insert(id).inserted else { return }
-            let msg = messageByID[id] ?? ThreadMessageItem(
+            let itemMsg = messagesByID[id] ?? ThreadMessageItem(
                 id: id, role: .assistant, authorLabel: bodyType == "proposed_plan" ? "Plan" : "GOAT",
-                body: text, timestampLabel: "Now", isStreaming: (item["streaming"] as? Bool) ?? false
+                body: text, timestampLabel: "", isStreaming: (item["streaming"] as? Bool) ?? false,
+                createdAt: createdAt, updatedAt: updatedAt
             )
+            guard !itemMsg.body.isEmpty else { return }
             entries.append(.message(ThreadFeedMessage(
-                item: msg,
-                runID: runID,
-                phase: bodyType == "proposed_plan" ? .finalAnswer : nil,
-                createdAt: timestamp,
-                updatedAt: timestamp
+                item: itemMsg, runID: runID, createdAt: fallbackDate, updatedAt: updatedAt ?? fallbackDate
             )))
 
         case "reasoning":
-            let text = (item["text"] as? String) ?? (item["summary"] as? String) ?? ""
-            guard seenEntryIDs.insert(id).inserted else { return }
+            let text = ((item["text"] as? String) ?? (item["summary"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, seenEntryIDs.insert(id).inserted else { return }
             entries.append(.activity(ThreadFeedActivity(
-                id: id, createdAt: timestamp, runID: runID,
+                id: id, createdAt: fallbackDate, runID: runID,
                 kind: .reasoning, lifecycle: .completed, action: .other,
-                label: "Thought", detail: text.isEmpty ? nil : text
+                label: hostTitle, detail: text
             )))
 
         case "command_execution":
-            let cmd = (item["input"] as? String) ?? (item["command"] as? String) ?? ""
+            let cmd = ((item["input"] as? String) ?? (item["command"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             let out = (item["output"] as? String) ?? ""
             let exitCode = item["exitCode"] as? Int
             let failed = (exitCode ?? 0) != 0 || ((item["status"] as? String)?.lowercased() == "failed")
             guard seenEntryIDs.insert(id).inserted else { return }
-            let shortCmd = cmd.trimmingCharacters(in: .whitespacesAndNewlines)
-            let label = shortCmd.isEmpty ? "Ran a command" : "Ran \(String(shortCmd.prefix(48)))"
             entries.append(.activity(ThreadFeedActivity(
-                id: id, createdAt: timestamp, runID: runID,
+                id: id, createdAt: fallbackDate, runID: runID,
                 kind: .commandExecution, lifecycle: failed ? .failed : .completed, action: .command,
-                label: label, liveLabel: shortCmd.isEmpty ? "Running command" : "Running \(String(shortCmd.prefix(48)))",
-                callText: shortCmd.isEmpty ? nil : shortCmd,
+                label: hostTitle,
+                callText: cmd.isEmpty ? nil : cmd,
                 detail: out.isEmpty ? nil : out,
                 exitCode: exitCode,
                 indicatesFailure: failed
             )))
 
         case "file_change":
-            let files = (item["files"] as? [String])
-                ?? ((item["changes"] as? [[String: Any]])?.compactMap { $0["path"] as? String } ?? [])
+            var files: [String] = []
+            if let fileName = (item["fileName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !fileName.isEmpty {
+                files.append(fileName)
+            }
+            if let list = item["files"] as? [String] {
+                for f in list where !f.isEmpty && !files.contains(f) { files.append(f) }
+            }
+            if let changes = item["changes"] as? [[String: Any]] {
+                for path in changes.compactMap({ $0["path"] as? String }) where !path.isEmpty && !files.contains(path) {
+                    files.append(path)
+                }
+            }
             guard seenEntryIDs.insert(id).inserted else { return }
-            let label = files.isEmpty ? "Edited files" : "Changed \(files.count) file\(files.count == 1 ? "" : "s")"
+            let diff = (item["diff"] as? String) ?? (item["patch"] as? String)
             entries.append(.activity(ThreadFeedActivity(
-                id: id, createdAt: timestamp, runID: runID,
+                id: id, createdAt: fallbackDate, runID: runID,
                 kind: .fileChange, lifecycle: .completed, action: .edit,
-                label: label, changedFiles: files
+                label: hostTitle,
+                changedFiles: files,
+                inlineDiff: diff
             )))
 
         case "file_search", "web_search":
-            let query = (item["query"] as? String) ?? (item["pattern"] as? String) ?? ""
-            guard seenEntryIDs.insert(id).inserted else { return }
             let isWeb = bodyType == "web_search"
+            let patterns = (item["patterns"] as? [String])?.filter { !$0.isEmpty } ?? []
+            let query = ((item["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
+                .flatMap { $0.isEmpty ? nil : $0 }
+                ?? ((item["pattern"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .flatMap { $0.isEmpty ? nil : $0 }
+                ?? (patterns.isEmpty ? nil : patterns.joined(separator: ", "))
+            let glob = ((item["glob"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
+                .flatMap { $0.isEmpty ? nil : $0 }
+            let target = ((item["target"] as? String) ?? (item["path"] as? String))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedTarget = target.flatMap { $0.isEmpty ? nil : $0 }
+            guard seenEntryIDs.insert(id).inserted else { return }
             entries.append(.activity(ThreadFeedActivity(
-                id: id, createdAt: timestamp, runID: runID,
+                id: id, createdAt: fallbackDate, runID: runID,
                 kind: isWeb ? .webSearch : .fileSearch, lifecycle: .completed,
                 action: isWeb ? .search : .codeSearch,
-                label: query.isEmpty ? "Searched" : "Searched \(String(query.prefix(40)))",
-                callText: query.isEmpty ? nil : query
+                label: hostTitle,
+                callText: query,
+                searchQuery: query,
+                searchGlob: glob,
+                searchTarget: resolvedTarget
             )))
 
         case "approval_request":
@@ -191,38 +271,25 @@ enum LiveGoatCoreClientFeedProjection {
             guard seenEntryIDs.insert(actID).inserted else { return }
             let prompt = (item["prompt"] as? String) ?? (item["reason"] as? String)
             entries.append(.activity(ThreadFeedActivity(
-                id: actID, createdAt: timestamp, runID: runID,
+                id: actID, createdAt: fallbackDate, runID: runID,
                 kind: .approvalRequest, lifecycle: .completed, action: .other,
-                label: "Approval requested", detail: prompt
+                label: hostTitle, detail: prompt
             )))
 
         case "dynamic_tool", "tool_call":
-            let name = (item["toolName"] as? String) ?? (item["name"] as? String) ?? "tool"
+            let name = (item["toolName"] as? String) ?? (item["name"] as? String) ?? ""
             let out = (item["output"] as? String) ?? (item["result"] as? String)
             guard seenEntryIDs.insert(id).inserted else { return }
             entries.append(.activity(ThreadFeedActivity(
-                id: id, createdAt: timestamp, runID: runID,
+                id: id, createdAt: fallbackDate, runID: runID,
                 kind: .dynamicTool, lifecycle: .completed, action: .other,
-                label: "Used \(name)", detail: out
+                label: hostTitle.isEmpty ? name : hostTitle,
+                callText: (item["input"] as? String),
+                detail: out
             )))
 
         default:
             break
         }
-    }
-
-    static func parseEntryDate(_ entry: [String: Any]) -> Date? {
-        for key in ["at", "createdAt", "updatedAt", "timestamp"] {
-            if let str = entry[key] as? String, let ms = LiveGoatCoreClientFrames.parseRFC3339Ms(str) {
-                return Date(timeIntervalSince1970: Double(ms) / 1000.0)
-            }
-            if let ms = LiveGoatCoreClientProjections.uint64Value(entry[key]), ms > 0 {
-                return Date(timeIntervalSince1970: Double(ms) / 1000.0)
-            }
-        }
-        if let ms = LiveGoatCoreClientProjections.uint64Value(entry["createdAtMs"]), ms > 0 {
-            return Date(timeIntervalSince1970: Double(ms) / 1000.0)
-        }
-        return nil
     }
 }

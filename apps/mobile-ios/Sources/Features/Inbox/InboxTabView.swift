@@ -23,12 +23,12 @@ public struct InboxTabView: View {
     }
 
     public var body: some View {
-        let items = workspace.snapshot?.inboxItems ?? []
+        let items = inboxOrderedQueue(workspace.snapshot?.inboxItems ?? [])
         let machines = workspace.snapshot?.machines ?? []
         let loading = workspace.loadState == .loading
         let waiting = items.filter { !$0.routedToParent }.count
         let countLabel = inboxCountLine(isPartial: loading, queueCount: items.count, waitingCount: waiting)
-        let machineFilter = routes.machineFilterID() ?? viewModel.selectedMachineID
+        let machineFilter = inboxMachineFilter(routes: routes, localSelection: viewModel.selectedMachineID)
         let filtered = inboxFilteredQueue(
             items: items,
             machines: machines,
@@ -112,6 +112,7 @@ public struct InboxTabView: View {
                                 item: focus.item,
                                 position: focus.position,
                                 total: focus.total,
+                                threadLabel: inboxThreadLabel(for: focus.item, threads: workspace.snapshot?.threads ?? []),
                                 machineLabel: inboxMachineKey(for: focus.item, machines: machines).label,
                                 queue: items,
                                 shownIDs: shown,
@@ -280,7 +281,7 @@ public struct InboxTabView: View {
                             VStack(spacing: 0) {
                                 InboxRowHeader(
                                     title: inboxItemTitle(item),
-                                    subtitle: "\(inboxKindLabel(for: item)) · \(item.threadTitle ?? "GOAT")",
+                                    subtitle: "\(inboxKindLabel(for: item)) · \(inboxThreadLabel(for: item, threads: workspace.snapshot?.threads ?? []))",
                                     accessibilityLabel: "\(inboxItemTitle(item)), \(inboxKindLabel(for: item))",
                                     isExpanded: viewModel.expandedItemID == item.id
                                 ) {
@@ -317,8 +318,6 @@ public struct InboxTabView: View {
         switch viewModel.resolveThreadOpen(for: item, in: workspace.snapshot) {
         case .resolved(let threadID, let machineID):
             routes.openThread(threadID, machineID)
-        case .ambiguous(let message):
-            viewModel.reportActionError(message)
         }
     }
 }

@@ -30,7 +30,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
     var connectionStatusByEnv: [String: MachineConnectionStatus] = [:]
     var subscribedThreadsByEnv: [String: Set<String>] = [:]
     var maxSeqByScopedThread: [String: UInt64] = [:]
-    var cachedBotsByEnv: [String: [BotRosterItem]] = [:]
+    var cachedBotsRawJSONByEnv: [String: String] = [:]
     var composerConfigByScopedThread: [String: ComposerConfiguration] = [:]
     var outboxScopeByEntryID: [String: (environmentID: String, threadID: String, clientRequestID: String, payloadJSON: String)] = [:]
     var pendingSocketIDByEnv: [String: String] = [:]
@@ -116,11 +116,11 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
         }
 
         let shellCards = (try? bridge.queryShellCards(environmentID: nil, limit: 200)) ?? []
-        let activityItems = (try? bridge.listActivityItems(environmentID: nil)) ?? []
 
         if let activeID = lock.withLock({ activeMachineID }),
            lock.withLock({ socketIDByEnv[activeID] != nil }) {
-            let hasCachedBots = lock.withLock { cachedBotsByEnv[activeID] != nil }
+            let cachedRaw = lock.withLock { cachedBotsRawJSONByEnv[activeID] }
+            let hasCachedBots = cachedRaw.map { !LiveGoatCoreClientProjections.projectBots(json: $0, environmentID: activeID).isEmpty } ?? false
             if !hasCachedBots {
                 if let raw = try? await performCanonicalRPC(
                     environmentID: activeID,
@@ -129,13 +129,12 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
                     clientRequestID: UUID().uuidString,
                     timeoutMs: 3_000
                 ) {
-                    let bots = LiveGoatCoreClientProjections.projectBots(json: raw, machineName: machineDisplayName(for: activeID))
-                    lock.withLock { cachedBotsByEnv[activeID] = bots }
+                    lock.withLock { cachedBotsRawJSONByEnv[activeID] = raw }
                 }
             }
         }
 
-        return buildWorkspaceSnapshot(shellCards: shellCards, activityItems: activityItems)
+        return buildWorkspaceSnapshot(shellCards: shellCards)
     }
 
     public func selectMachine(id: String) async throws -> WorkspaceSnapshot {
@@ -174,7 +173,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
             machineOrder.removeAll { $0 == id }
             connectionStatusByEnv.removeValue(forKey: id)
             subscribedThreadsByEnv.removeValue(forKey: id)
-            cachedBotsByEnv.removeValue(forKey: id)
+            cachedBotsRawJSONByEnv.removeValue(forKey: id)
             if activeMachineID == id { activeMachineID = machineOrder.first }
             return socketIDByEnv.removeValue(forKey: id) ?? pendingSocketIDByEnv.removeValue(forKey: id)
         }
@@ -237,7 +236,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
                     machineOrder.removeAll { $0 == oldEnv }
                     connectionStatusByEnv.removeValue(forKey: oldEnv)
                     subscribedThreadsByEnv.removeValue(forKey: oldEnv)
-                    cachedBotsByEnv.removeValue(forKey: oldEnv)
+                    cachedBotsRawJSONByEnv.removeValue(forKey: oldEnv)
                     if let oldSock = socketIDByEnv.removeValue(forKey: oldEnv) ?? pendingSocketIDByEnv.removeValue(forKey: oldEnv) {
                         bridge.closeManagedSocket(socketID: oldSock, reason: "replaced")
                     }
@@ -287,16 +286,20 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
         return ThreadSummary(
             id: HostScopedThreadID.format(environmentID: envID, threadID: threadID),
             title: String(trimmed.prefix(48)),
-            projectName: (obj?["projectName"] as? String) ?? "workspace",
+            projectName: (obj?["projectName"] as? String) ?? "",
             machineName: machineDisplayName(for: envID),
-            previewText: trimmed,
-            updatedRelativeLabel: "Now",
+            previewText: "",
             runState: .running,
             unreadCount: 0,
             isPinned: false,
             isArchived: false,
             isOwnedAgent: true,
-            machineID: envID
+            machineID: envID,
+            status: .working,
+            projectID: (obj?["projectId"] as? String) ?? "",
+            projectTitle: obj?["projectName"] as? String,
+            updatedAt: Date(),
+            botSession: true
         )
     }
 

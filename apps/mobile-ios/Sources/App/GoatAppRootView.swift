@@ -1,12 +1,61 @@
 import SwiftUI
 
+/// Debounces and serializes live-event refreshes WITHOUT cancelling an already in-flight refresh
+/// Task (preventing `CancellationError` from cancelling mid-flight `refreshSilently()` RPCs on send).
+@MainActor
+public final class LiveRefreshCoalescer {
+    private var debounceTask: Task<Void, Never>?
+    private var inFlightTask: Task<Void, Never>?
+    private var pendingFollowUp: (@MainActor () async -> Void)?
+
+    public init() {}
+
+    /// Schedules `action` after `debounceMs` if idle, or queues a single coalesced follow-up pass
+    /// if a prior refresh is already executing — never cancelling the in-flight refresh.
+    public func schedule(debounceMs: UInt64, action: @escaping @MainActor () async -> Void) {
+        if inFlightTask != nil {
+            pendingFollowUp = action
+            return
+        }
+        debounceTask?.cancel()
+        debounceTask = Task { @MainActor [weak self] in
+            if debounceMs > 0 {
+                try? await Task.sleep(for: .milliseconds(debounceMs))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.debounceTask = nil
+            self.runSerialLoop(initial: action)
+        }
+    }
+
+    private func runSerialLoop(initial: @escaping @MainActor () async -> Void) {
+        inFlightTask = Task { @MainActor [weak self] in
+            var next: (@MainActor () async -> Void)? = initial
+            while let current = next {
+                await current()
+                guard let self else { break }
+                next = self.pendingFollowUp
+                self.pendingFollowUp = nil
+            }
+            self?.inFlightTask = nil
+        }
+    }
+
+    public func waitForIdle() async {
+        while debounceTask != nil || inFlightTask != nil {
+            if let task = debounceTask { await task.value }
+            if let task = inFlightTask { await task.value }
+        }
+    }
+}
+
 /// Root SwiftUI container connecting `GoatAppIdentity`, `ProtectedDataGate`, shared `BootstrapCutoverGate`,
 /// `GoatCoreClientProtocol`, and `WorkspaceShellView`.
 public struct GoatAppRootView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var workspaceViewModel: WorkspaceViewModel
-    @State private var pendingWorkspaceRefreshTask: Task<Void, Never>?
-    @State private var pendingThreadRefreshTask: Task<Void, Never>?
+    @State private var workspaceRefreshCoalescer = LiveRefreshCoalescer()
+    @State private var threadRefreshCoalescer = LiveRefreshCoalescer()
 
     public init(
         client: any GoatCoreClientProtocol = UnconfiguredGoatCoreClient(),
@@ -51,11 +100,9 @@ public struct GoatAppRootView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .goatLiveWorkspaceDidChange)) { _ in
                 guard !workspaceViewModel.isBlockedByCutover else { return }
-                pendingWorkspaceRefreshTask?.cancel()
-                pendingWorkspaceRefreshTask = Task {
-                    try? await Task.sleep(for: .milliseconds(120))
-                    guard !Task.isCancelled else { return }
-                    await workspaceViewModel.refresh()
+                let workspace = workspaceViewModel
+                workspaceRefreshCoalescer.schedule(debounceMs: 120) {
+                    await workspace.refresh()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .goatLiveThreadDidChange)) { notification in
@@ -70,11 +117,9 @@ public struct GoatAppRootView: View {
                     rawID: rawID
                 )
                 guard let activeOpenThreadID else { return }
-                pendingThreadRefreshTask?.cancel()
-                pendingThreadRefreshTask = Task {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    guard !Task.isCancelled else { return }
-                    await workspaceViewModel.detailViewModel(for: activeOpenThreadID, machineID: envID).refreshSilently()
+                let detailVM = workspaceViewModel.detailViewModel(for: activeOpenThreadID, machineID: envID)
+                threadRefreshCoalescer.schedule(debounceMs: 100) {
+                    await detailVM.refreshSilently()
                 }
             }
     }

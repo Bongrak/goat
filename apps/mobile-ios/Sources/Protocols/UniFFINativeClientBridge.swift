@@ -366,6 +366,29 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         pairingService.pairClose(pairingId: handleID)
     }
 
+    public func shellSummary() -> NativeShellSummaryRecord? {
+        let cache = handle.conversationCache()
+        guard let summary = try? cache.shellSummary(generation: cache.generation(), kind: .required) else {
+            return nil
+        }
+        return NativeShellSummaryRecord(
+            totalCards: summary.totalCards,
+            archivedCards: summary.archivedCards,
+            totalRunning: summary.totalRunning,
+            totalNeedsYou: summary.totalNeedsYou,
+            machines: summary.machines.map { m in
+                NativeShellMachineCountRecord(
+                    machineID: m.machineId,
+                    totalCards: m.totalCards,
+                    archivedCards: m.archivedCards,
+                    runningCards: m.runningCards,
+                    needsYouCards: m.needsYouCards,
+                    latestUpdatedAtMs: m.latestUpdatedAtMs
+                )
+            }
+        )
+    }
+
     public func queryShellCards(environmentID: String?, limit: UInt32) throws -> [NativeShellCardRecord] {
         let shell = handle.shellCache()
         let query = FfiShellCardPageQuery(
@@ -416,15 +439,27 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
 
     public func ackOutboxDelivered(clientRequestID: String) throws {
         let now = Self.nowMs()
-        if let envID = lock.withLock({ outboxEnvByClientRequestID.removeValue(forKey: clientRequestID) }) {
+        let trackedEnv = lock.withLock { outboxEnvByClientRequestID.removeValue(forKey: clientRequestID) }
+        if (try? handle.composerOutbox().ackDelivered(clientRequestId: clientRequestID, nowMs: now)) != nil {
+            return
+        }
+        guard let envID = trackedEnv else {
+            _ = try handle.composerOutbox().ackDelivered(clientRequestId: clientRequestID, nowMs: now)
+            return
+        }
+        let queued = (try? handle.composerOutbox().listOutboxEntries(environmentId: envID, scopeId: nil)) ?? []
+        if queued.first?.clientRequestId == clientRequestID {
             _ = try? handle.composerOutbox().takeReadyForDispatch(
                 environmentId: envID,
                 socketGeneration: 1,
                 nowMs: now,
-                maxEntries: 64
+                maxEntries: 1
             )
+            _ = try handle.composerOutbox().ackDelivered(clientRequestId: clientRequestID, nowMs: now)
+        } else if let match = queued.first(where: { $0.clientRequestId == clientRequestID }) {
+            // Avoid flipping unrelated queued entries ahead of this request to `in_flight` (L9-09).
+            _ = try handle.composerOutbox().cancelOutboxEntry(entryId: match.entryId, nowMs: now)
         }
-        _ = try handle.composerOutbox().ackDelivered(clientRequestId: clientRequestID, nowMs: now)
     }
 
     public func cancelOutbox(entryID: String) throws -> Bool {
@@ -511,6 +546,7 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         throw GoatCoreError.coreBindingNotAttached(operation: "pairHttp")
     }
     public func pairClose(handleID: String) {}
+    public func shellSummary() -> NativeShellSummaryRecord? { nil }
     public func queryShellCards(environmentID: String?, limit: UInt32) throws -> [NativeShellCardRecord] {
         throw GoatCoreError.coreBindingNotAttached(operation: "queryShellCards")
     }

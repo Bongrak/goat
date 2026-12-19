@@ -22,6 +22,7 @@ public enum GoatBotFullFixtures {
             id: "bot-goat",
             name: "GOAT Bot",
             machineName: "mac-studio",
+            machineID: "mac-studio",
             isConnected: true,
             chats: [
                 GoatBotChat(id: "chat-main", title: "GOAT Bot"),
@@ -33,6 +34,7 @@ public enum GoatBotFullFixtures {
             id: "bot-review",
             name: "Review Bot",
             machineName: "macmini",
+            machineID: "macmini",
             isConnected: true,
             chats: [GoatBotChat(id: "chat-review", title: "Review Bot")]
         ),
@@ -40,6 +42,7 @@ public enum GoatBotFullFixtures {
             id: "bot-docs",
             name: "Docs Bot",
             machineName: "pen-cc",
+            machineID: "pen-cc",
             isConnected: false,
             chats: [GoatBotChat(id: "chat-docs", title: "Docs Bot")]
         ),

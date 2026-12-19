@@ -87,7 +87,10 @@ final class M3IntiOSRound2E2ERegressionTests: XCTestCase {
         let beforeProjects = try await client.loadWorkspaceSnapshot()
         let threadBefore = try XCTUnwrap(beforeProjects.threads.first(where: { $0.id == "env-demo-mac::thr-seed-1" }))
         XCTAssertEqual(threadBefore.runState, .idle, "Explicit JSON null needsYou must NOT mark thread as .needsApproval")
-        XCTAssertEqual(threadBefore.projectName, "goat-mobile-demo", "Fallback from effectiveCwd must avoid raw project UUID")
+        XCTAssertEqual(threadBefore.status, .ready)
+        XCTAssertNil(threadBefore.projectTitle, "#6659: projectTitle stays nil until projects frame joins")
+        XCTAssertEqual(threadBefore.projectWorkspaceRoot, "/tmp/goat-mobile-demo", "#6659: workspaceRoot carries card folder")
+        XCTAssertFalse(LiveGoatCoreClientFrames.looksLikeUUID(threadBefore.projectName), "Must never leak raw project UUID")
 
         // Now deliver HostFrame::Projects with authoritative title.
         let projectsJSON = """
@@ -97,6 +100,7 @@ final class M3IntiOSRound2E2ERegressionTests: XCTestCase {
 
         let afterProjects = try await client.loadWorkspaceSnapshot()
         let threadAfter = try XCTUnwrap(afterProjects.threads.first(where: { $0.id == "env-demo-mac::thr-seed-1" }))
+        XCTAssertEqual(threadAfter.projectTitle, "goat-mobile-demo-title")
         XCTAssertEqual(threadAfter.projectName, "goat-mobile-demo-title")
     }
 
@@ -115,7 +119,7 @@ final class M3IntiOSRound2E2ERegressionTests: XCTestCase {
                 return (true, #"{"inputId":"in-server-99","threadId":"thr-1"}"#, nil)
             }
             if method == "read_page" {
-                return (true, #"{"lines":[{"v":1,"seq":1,"at":"2026-12-19T02:48:01Z","type":"input.accepted","inputId":"in-server-99","text":"Native E2E check"},{"v":1,"seq":2,"at":"2026-12-19T02:48:02Z","type":"item.completed","item":{"id":"it-reply","type":"assistant_message","text":"Replay confirmed.","streaming":false}}]}"#, nil)
+                return (true, #"{"lines":[{"v":1,"seq":1,"at":"2026-12-19T02:48:01Z","type":"input.accepted","inputId":"in-server-99","text":"Native E2E check"},{"v":1,"seq":2,"at":"2026-12-19T02:48:01Z","type":"item.completed","item":{"id":"it-u","type":"user_message","text":"Native E2E check"}},{"v":1,"seq":3,"at":"2026-12-19T02:48:02Z","type":"item.completed","item":{"id":"it-reply","type":"assistant_message","text":"Replay confirmed.","streaming":false}}]}"#, nil)
             }
             return (true, "{}", nil)
         }
@@ -205,10 +209,11 @@ final class M3IntiOSRound2E2ERegressionTests: XCTestCase {
                 {"lines":[
                   {"v":1,"seq":1,"at":"2026-12-19T02:48:00Z","type":"input.accepted","inputId":"in-1","text":"Fix flaky retry"},
                   {"v":1,"seq":2,"at":"2026-12-19T02:48:01Z","type":"run.started","runId":"run-42"},
-                  {"v":1,"seq":3,"at":"2026-12-19T02:48:02Z","type":"item.completed","item":{"id":"it-r","type":"reasoning","summary":"Inspect retry deadline race"}},
-                  {"v":1,"seq":4,"at":"2026-12-19T02:48:04Z","type":"item.completed","item":{"id":"it-cmd","type":"command_execution","command":"cargo test -p goat2-mesh","output":"50 runs, 0 failures","exitCode":0}},
-                  {"v":1,"seq":5,"at":"2026-12-19T02:48:06Z","type":"item.completed","item":{"id":"it-ans","type":"assistant_message","text":"Fixed the deadline race."}},
-                  {"v":1,"seq":6,"at":"2026-12-19T02:48:07Z","type":"run.completed","runId":"run-42"}
+                  {"v":1,"seq":3,"at":"2026-12-19T02:48:01Z","type":"item.completed","runId":"run-42","item":{"id":"it-u","type":"user_message","text":"Fix flaky retry"}},
+                  {"v":1,"seq":4,"at":"2026-12-19T02:48:02Z","type":"item.completed","runId":"run-42","item":{"id":"it-r","type":"reasoning","summary":"Inspect retry deadline race"}},
+                  {"v":1,"seq":5,"at":"2026-12-19T02:48:04Z","type":"item.completed","runId":"run-42","item":{"id":"it-cmd","type":"command_execution","command":"cargo test -p goat2-mesh","output":"50 runs, 0 failures","exitCode":0}},
+                  {"v":1,"seq":6,"at":"2026-12-19T02:48:06Z","type":"item.completed","runId":"run-42","item":{"id":"it-ans","type":"assistant_message","text":"Fixed the deadline race."}},
+                  {"v":1,"seq":7,"at":"2026-12-19T02:48:07Z","type":"run.finished","runId":"run-42"}
                 ]}
                 """
                 return (true, page, nil)

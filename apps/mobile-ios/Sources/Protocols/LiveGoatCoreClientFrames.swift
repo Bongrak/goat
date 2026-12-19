@@ -20,10 +20,24 @@ struct InboxResolutionMeta: Sendable {
     let options: [(id: String, label: String)]
 }
 
-/// Decodes real `goat2-contracts` `HostFrame` subscription frames (`phone_hello`, `cards_reset`,
-/// `card_changed`, `cards_changed`, `card_removed`, `cards_caught_up`, `inbox`, `thread_reset`,
-/// `thread_event`, `thread_event_batch`, `error`) arriving over the live Pen WebSocket and
-/// projects them into `LiveGoatCoreClient` (1:1 mirror of Android `LiveGoatCoreClientFrames.kt`).
+struct LiveProjectRecord: Sendable {
+    let title: String?
+    let workspaceRoot: String?
+}
+
+struct LiveThreadCardMetadata: Sendable {
+    let projectID: String?
+    let workspaceRoot: String?
+    let currentBranch: String?
+    let sideChatOfThreadID: String?
+    let latestAnswerExcerpt: String?
+    let activeRunStartedAt: Date?
+}
+
+/// Decodes real `goat2-contracts` `HostFrame` subscription frames (`phone_hello`, `projects`,
+/// `cards_reset`, `card_changed`, `cards_changed`, `card_removed`, `cards_caught_up`, `inbox`,
+/// `thread_reset`, `thread_event`, `thread_event_batch`, `error`) arriving over the live Pen
+/// WebSocket and projects them into `LiveGoatCoreClient`.
 final class LiveGoatCoreClientFrames: @unchecked Sendable {
     private struct PendingInboxParts {
         let snapshotID: String
@@ -31,9 +45,15 @@ final class LiveGoatCoreClientFrames: @unchecked Sendable {
         var items: [[String: Any]]
     }
 
+    private struct CardEntry {
+        let summary: ThreadSummary
+        let updatedMs: Int64
+        let metadata: LiveThreadCardMetadata
+    }
+
     private let lock = NSLock()
-    private var cardsByEnv: [String: [String: (summary: ThreadSummary, updatedMs: Int64, projectID: String?)]] = [:]
-    private var projectNamesByEnv: [String: [String: String]] = [:]
+    private var cardsByEnv: [String: [String: CardEntry]] = [:]
+    private var projectsByEnv: [String: [String: LiveProjectRecord]] = [:]
     private var inboxByEnv: [String: [InboxDecisionItem]] = [:]
     private var inboxMetaByID: [String: InboxResolutionMeta] = [:]
     private var threadRequestTargetsByID: [String: (environmentID: String, threadID: String)] = [:]
@@ -71,9 +91,24 @@ final class LiveGoatCoreClientFrames: @unchecked Sendable {
         lock.withLock { threadRequestTargetsByID[requestID] }
     }
 
+    func threadCardMetadata(environmentID: String, rawThreadID: String) -> LiveThreadCardMetadata? {
+        let scoped = HostScopedThreadID.format(environmentID: environmentID, threadID: rawThreadID)
+        return lock.withLock { cardsByEnv[environmentID]?[scoped]?.metadata }
+    }
+
+    func liveCardMetadataByRawID(environmentID: String) -> [String: LiveThreadCardMetadata] {
+        lock.withLock {
+            var out: [String: LiveThreadCardMetadata] = [:]
+            for (scopedID, entry) in cardsByEnv[environmentID] ?? [:] {
+                out[HostScopedThreadID.rawThreadID(from: scopedID)] = entry.metadata
+            }
+            return out
+        }
+    }
+
     func liveThreads(environmentID: String? = nil) -> [ThreadSummary] {
         lock.withLock {
-            let entries: [(summary: ThreadSummary, updatedMs: Int64, projectID: String?)]
+            let entries: [CardEntry]
             if let environmentID {
                 entries = Array((cardsByEnv[environmentID] ?? [:]).values)
             } else {
@@ -108,7 +143,7 @@ final class LiveGoatCoreClientFrames: @unchecked Sendable {
     func clearEnvironment(_ environmentID: String) {
         lock.withLock {
             cardsByEnv.removeValue(forKey: environmentID)
-            projectNamesByEnv.removeValue(forKey: environmentID)
+            projectsByEnv.removeValue(forKey: environmentID)
             inboxByEnv.removeValue(forKey: environmentID)
             pendingInboxParts.removeValue(forKey: environmentID)
             inboxMetaByID = inboxMetaByID.filter { $0.value.environmentID != environmentID }
@@ -234,28 +269,44 @@ final class LiveGoatCoreClientFrames: @unchecked Sendable {
 
     private func handleProjectsFrame(_ root: [String: Any], environmentID: String) {
         guard let projects = root["projects"] as? [[String: Any]] else { return }
-        var map: [String: String] = [:]
+        var map: [String: LiveProjectRecord] = [:]
         for project in projects {
             guard let id = (project["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else { continue }
-            let title = (project["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            let rawTitle = (project["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
                 ?? (project["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                ?? (project["workspaceRoot"] as? String).flatMap(Self.lastPathComponentName)
-            if let title { map[id] = title }
+            let cleanTitle = rawTitle.flatMap { Self.looksLikeUUID($0) ? nil : $0 }
+            let rootPath = (project["workspaceRoot"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                ?? (project["root"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            map[id] = LiveProjectRecord(title: cleanTitle, workspaceRoot: rootPath)
         }
         lock.withLock {
-            projectNamesByEnv[environmentID] = map
+            projectsByEnv[environmentID] = map
             guard var envCards = cardsByEnv[environmentID] else { return }
             for (key, entry) in envCards {
-                guard let pid = entry.projectID, let resolvedTitle = map[pid],
-                      entry.summary.projectName != resolvedTitle else { continue }
+                guard let pid = entry.metadata.projectID, let proj = map[pid] else { continue }
                 let s = entry.summary
+                let joinedTitle = proj.title ?? s.projectTitle
+                let joinedRoot = proj.workspaceRoot ?? s.projectWorkspaceRoot
+                guard joinedTitle != s.projectTitle || joinedRoot != s.projectWorkspaceRoot else { continue }
                 let updated = ThreadSummary(
-                    id: s.id, title: s.title, projectName: resolvedTitle, machineName: s.machineName,
-                    previewText: s.previewText, updatedRelativeLabel: s.updatedRelativeLabel, runState: s.runState,
-                    unreadCount: s.unreadCount, isPinned: s.isPinned, isArchived: s.isArchived,
-                    isOwnedAgent: s.isOwnedAgent, machineID: s.machineID
+                    id: s.id, title: s.title, projectName: joinedTitle ?? "", machineName: s.machineName,
+                    previewText: s.previewText, runState: s.runState, unreadCount: s.unreadCount,
+                    isPinned: s.isPinned, isArchived: s.isArchived, isOwnedAgent: s.isOwnedAgent,
+                    machineID: s.machineID, status: s.status, projectID: s.projectID,
+                    projectTitle: joinedTitle, projectWorkspaceRoot: joinedRoot, updatedAt: s.updatedAt,
+                    providerID: s.providerID, botSession: s.botSession, botWorkKind: s.botWorkKind,
+                    launchedBy: s.launchedBy, lineageParentThreadID: s.lineageParentThreadID,
+                    lineageRelationship: s.lineageRelationship, sideChatOfThreadID: s.sideChatOfThreadID
                 )
-                envCards[key] = (updated, entry.updatedMs, pid)
+                let nextMeta = LiveThreadCardMetadata(
+                    projectID: entry.metadata.projectID,
+                    workspaceRoot: entry.metadata.workspaceRoot ?? joinedRoot,
+                    currentBranch: entry.metadata.currentBranch,
+                    sideChatOfThreadID: entry.metadata.sideChatOfThreadID,
+                    latestAnswerExcerpt: entry.metadata.latestAnswerExcerpt,
+                    activeRunStartedAt: entry.metadata.activeRunStartedAt
+                )
+                envCards[key] = CardEntry(summary: updated, updatedMs: entry.updatedMs, metadata: nextMeta)
             }
             cardsByEnv[environmentID] = envCards
         }
@@ -266,29 +317,24 @@ final class LiveGoatCoreClientFrames: @unchecked Sendable {
         environmentID: String,
         machineNameLookup: (String) -> String
     ) {
-        let (cachedLabel, projectNames) = lock.withLock {
-            (hostLabelsByEnv[environmentID], projectNamesByEnv[environmentID] ?? [:])
+        let (cachedLabel, projects) = lock.withLock {
+            (hostLabelsByEnv[environmentID], projectsByEnv[environmentID] ?? [:])
         }
         let defaultName = cachedLabel ?? machineNameLookup(environmentID)
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-        var parsed: [(key: String, summary: ThreadSummary, updatedMs: Int64, projectID: String?)] = []
+        var parsed: [(key: String, entry: CardEntry)] = []
         parsed.reserveCapacity(cards.count)
         for obj in cards {
-            if let entry = parseThreadCard(
-                obj,
-                environmentID: environmentID,
-                defaultEnvName: defaultName,
-                projectNames: projectNames,
-                nowMs: nowMs
+            if let item = parseThreadCard(
+                obj, environmentID: environmentID, defaultEnvName: defaultName, projects: projects
             ) {
-                parsed.append(entry)
+                parsed.append(item)
             }
         }
         guard !parsed.isEmpty else { return }
         lock.withLock {
             var envCards = cardsByEnv[environmentID] ?? [:]
-            for entry in parsed {
-                envCards[entry.key] = (entry.summary, entry.updatedMs, entry.projectID)
+            for item in parsed {
+                envCards[item.key] = item.entry
             }
             cardsByEnv[environmentID] = envCards
         }
@@ -359,9 +405,8 @@ final class LiveGoatCoreClientFrames: @unchecked Sendable {
         _ obj: [String: Any],
         environmentID: String,
         defaultEnvName: String,
-        projectNames: [String: String],
-        nowMs: Int64
-    ) -> (key: String, summary: ThreadSummary, updatedMs: Int64, projectID: String?)? {
+        projects: [String: LiveProjectRecord]
+    ) -> (key: String, entry: CardEntry)? {
         guard let rawID = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !rawID.isEmpty else {
             return nil
@@ -373,199 +418,147 @@ final class LiveGoatCoreClientFrames: @unchecked Sendable {
             .nilIfEmpty ?? defaultEnvName
         let title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             .nilIfEmpty ?? "Untitled thread"
+
         let projectID = (obj["projectId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let rawFallback = projectID.flatMap { Self.looksLikeUUID($0) ? nil : $0 }
-        let resolvedProjectName = projectID.flatMap { projectNames[$0] }
-            ?? (obj["projectName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? (obj["effectiveCwd"] as? String).flatMap(Self.lastPathComponentName)
-            ?? (obj["repositoryKey"] as? String).flatMap(Self.lastPathComponentName)
-            ?? rawFallback
-            ?? ""
-        let rawStatus = ((obj["status"] as? String) ?? "idle").lowercased()
+        let joinedProject = projectID.flatMap { projects[$0] }
+        let workspaceObj = obj["workspace"] as? [String: Any]
+        let checkoutObj = obj["checkout"] as? [String: Any]
+        let engineObj = obj["engine"] as? [String: Any]
+        let cardWorkspaceRoot = (checkoutObj?["mainRoot"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (workspaceObj?["root"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (obj["effectiveCwd"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (engineObj?["cwd"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let effectiveCwd = (workspaceObj?["worktreePath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (obj["effectiveCwd"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? cardWorkspaceRoot
+        let currentBranch = (workspaceObj?["branch"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let projectTitle = joinedProject?.title
+        let projectWorkspaceRoot = joinedProject?.workspaceRoot ?? cardWorkspaceRoot
+
+        let status = Self.resolveThreadListStatus(from: obj)
         let openAsks = (obj["openAsks"] as? Int) ?? 0
-        // JSONSerialization decodes explicit JSON `null` (`"needsYou": null`) as `NSNull`, which is `!= nil`.
-        let needsYouObj = obj["needsYou"] as? [String: Any]
-        let hasNeedsYou = (needsYouObj != nil) || openAsks > 0 || rawStatus == "needs_you"
-        let activeRunID = (obj["activeRunId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let isRunning = !activeRunID.isEmpty || rawStatus == "running" || rawStatus == "working"
-        let runState: ThreadRunState
-        if hasNeedsYou {
-            runState = .needsApproval
-        } else if isRunning {
-            runState = .running
-        } else if rawStatus == "failed" || rawStatus == "error" {
-            runState = .failed
-        } else {
-            runState = .idle
-        }
         let updatedRaw = (obj["lastActivityAt"] as? String)?.nilIfEmpty ?? (obj["updatedAt"] as? String)
-        let updatedMs = Self.parseRFC3339Ms(updatedRaw) ?? nowMs
+        let parsedUpdatedMs = Self.parseRFC3339Ms(updatedRaw)
+        let updatedAt = parsedUpdatedMs.map { Date(timeIntervalSince1970: Double($0) / 1000.0) }
         let unreadFlag = (obj["unread"] as? Bool) ?? false
         let unreadCount = max(openAsks, unreadFlag ? 1 : 0)
+
+        let kindStr = ((obj["kind"] as? String) ?? "").lowercased()
+        let botID = (obj["botId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let botSession: Bool? = (kindStr == "bot" || botID != nil) ? true : nil
+        let botWorkKind = (obj["botWorkKind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let parentObj = obj["parent"] as? [String: Any]
+        let launchedByObj = obj["launchedBy"] as? [String: Any]
+        let launchedBy = (launchedByObj?["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (launchedByObj?["threadId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let lineageParent = (parentObj?["threadId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (launchedByObj?["threadId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let lineageRelationship = (parentObj?["relationship"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (parentObj?["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? (launchedByObj?["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let sideChatOf = (obj["sideChatOf"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let providerID = Self.extractProviderID(from: obj, engineObj: engineObj)
+
         let scopedID = HostScopedThreadID.format(environmentID: envID, threadID: rawID)
         let summary = ThreadSummary(
             id: scopedID,
             title: title,
-            projectName: resolvedProjectName,
+            projectName: projectTitle ?? "",
             machineName: envName,
-            previewText: (obj["latestAnswerExcerpt"] as? String) ?? "",
-            updatedRelativeLabel: LiveGoatCoreClientProjections.relativeTimestampLabel(epochMs: updatedMs),
-            runState: runState,
+            previewText: "",
+            runState: status.runState,
             unreadCount: unreadCount,
             isPinned: ((obj["pinnedAt"] as? String)?.nilIfEmpty != nil),
             isArchived: ((obj["archivedAt"] as? String)?.nilIfEmpty != nil),
-            isOwnedAgent: ((obj["kind"] as? String)?.lowercased() != "worker"),
-            machineID: envID
+            isOwnedAgent: (kindStr != "worker"),
+            machineID: envID,
+            status: status,
+            projectID: projectID ?? "",
+            projectTitle: projectTitle,
+            projectWorkspaceRoot: projectWorkspaceRoot,
+            updatedAt: updatedAt,
+            providerID: providerID,
+            botSession: botSession,
+            botWorkKind: botWorkKind,
+            launchedBy: launchedBy,
+            lineageParentThreadID: lineageParent,
+            lineageRelationship: lineageRelationship,
+            sideChatOfThreadID: sideChatOf
         )
-        return (scopedID, summary, updatedMs, projectID)
+        let latestAnswerExcerpt = (obj["latestAnswerExcerpt"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        let activeRunStartedAt = Self.parseRFC3339Ms(obj["activeRunStartedAt"] as? String)
+            .map { Date(timeIntervalSince1970: Double($0) / 1000.0) }
+        let meta = LiveThreadCardMetadata(
+            projectID: projectID,
+            workspaceRoot: effectiveCwd,
+            currentBranch: currentBranch,
+            sideChatOfThreadID: sideChatOf,
+            latestAnswerExcerpt: latestAnswerExcerpt,
+            activeRunStartedAt: activeRunStartedAt
+        )
+        return (scopedID, CardEntry(summary: summary, updatedMs: parsedUpdatedMs ?? 0, metadata: meta))
     }
 
-    private static func lastPathComponentName(_ rawPath: String) -> String? {
-        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let component = URL(fileURLWithPath: trimmed).lastPathComponent
-        return component.isEmpty || component == "/" ? nil : component
+    /// Maps `ThreadCard` wire fields onto all 8 `ThreadListStatus` cases (`#6659`, RN `threadListPriority.ts:9-64`).
+    /// Tests `needsYou` by dictionary value (never `!= nil`, because JSON `null` decodes as `NSNull`).
+    static func resolveThreadListStatus(from obj: [String: Any]) -> ThreadListStatus {
+        let rawStatus = ((obj["status"] as? String) ?? "idle").lowercased()
+        let openAsks = (obj["openAsks"] as? Int) ?? 0
+        if let needsYouObj = obj["needsYou"] as? [String: Any] {
+            let kind = ((needsYouObj["kind"] as? String) ?? "").lowercased()
+            switch kind {
+            case "usage_limit": return .limited
+            case "approval": return .approval
+            case "question": return .input
+            case "decision", "handoff", "secret", "signin", "resend": return .request
+            default: return .approval
+            }
+        }
+        if openAsks > 0 || rawStatus == "needs_you" { return .approval }
+        if (obj["providerWait"] as? [String: Any]) != nil
+            || (obj["startHold"] as? [String: Any]) != nil
+            || rawStatus == "queued"
+            || rawStatus == "waiting" {
+            return .waiting
+        }
+        let activeRunID = (obj["activeRunId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !activeRunID.isEmpty || rawStatus == "running" || rawStatus == "working" {
+            return .working
+        }
+        if rawStatus == "failed" || rawStatus == "error" {
+            return .failed
+        }
+        if rawStatus == "limited" || rawStatus == "usage_limit" {
+            return .limited
+        }
+        return .ready
+    }
+
+    private static func extractProviderID(from obj: [String: Any], engineObj: [String: Any]?) -> String? {
+        if let engineRef = obj["engineRef"] as? [String: Any] {
+            if let driverStr = (engineRef["driver"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+                return driverStr
+            }
+            if let driverDict = engineRef["driver"] as? [String: Any],
+               let acp = driverDict["acpRegistry"] as? [String: Any],
+               let agentID = (acp["agentId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+                return agentID
+            }
+        }
+        if let instanceID = (engineObj?["providerInstanceId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            return instanceID
+        }
+        if let modelSel = engineObj?["modelSelection"] as? [String: Any],
+           let instanceID = (modelSel["instanceId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+            return instanceID
+        }
+        return nil
     }
 
     /// Rejects raw UUID project IDs (RN `projectFolderLabel` in `contracts-rs/src/folderPlacement.ts:55-77`).
     static func looksLikeUUID(_ value: String) -> Bool {
         UUID(uuidString: value) != nil
-    }
-
-    private func parseDecisionItem(
-        _ obj: [String: Any],
-        environmentID: String,
-        envName: String,
-        nowMs: Int64
-    ) -> (InboxDecisionItem, InboxResolutionMeta)? {
-        guard let itemID = (obj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !itemID.isEmpty else {
-            return nil
-        }
-        let source = ((obj["source"] as? String) ?? "pending_request").lowercased()
-        let rawKind = ((obj["kind"] as? String) ?? "").lowercased()
-        let fromObj = obj["from"] as? [String: Any]
-        let dockObj = obj["dock"] as? [String: Any]
-        let pendingObj = obj["pending"] as? [String: Any]
-        let rawThreadID = (pendingObj?["threadId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? (dockObj?["threadId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? (fromObj?["threadId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? ""
-        let requestID = (pendingObj?["requestId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? (dockObj?["requestId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? itemID
-
-        let rawQuestions = (pendingObj?["questions"] as? [[String: Any]]) ?? []
-        let firstQuestion = rawQuestions.first
-        let firstQuestionID = (firstQuestion?["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let approvalObj = pendingObj?["approval"] as? [String: Any]
-        let hasApproval = approvalObj != nil
-
-        let kind: InboxDecisionKind
-        let requiresBio: Bool
-        if rawKind == "approval" || hasApproval {
-            kind = .approval
-            requiresBio = true
-        } else if source == "decision" || rawKind == "decision" {
-            kind = .decision
-            requiresBio = false
-        } else if rawKind == "handoff" {
-            kind = .handoff
-            requiresBio = false
-        } else if rawKind == "secret" {
-            kind = .secret
-            requiresBio = false
-        } else if rawKind == "question" || rawKind == "user_input" || firstQuestion != nil {
-            kind = .userInput
-            requiresBio = false
-        } else {
-            kind = .approval
-            requiresBio = true
-        }
-
-        var options: [(id: String, label: String)] = []
-        var decisionOptions: [InboxDecisionOption] = []
-        if let topOpts = obj["options"] as? [[String: Any]] {
-            for opt in topOpts {
-                let id = (opt["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let label = (opt["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? id
-                let consequence = (opt["consequence"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                if !label.isEmpty {
-                    let resolvedID = id.isEmpty ? label : id
-                    options.append((resolvedID, label))
-                    decisionOptions.append(InboxDecisionOption(id: resolvedID, label: label, consequence: consequence))
-                }
-            }
-        }
-        let projectedQuestions: [InboxQuestion] = rawQuestions.enumerated().compactMap { index, qObj in
-            let qID = (qObj["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? "q-\(index)"
-            let qText = (qObj["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                ?? (qObj["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                ?? ""
-            guard !qText.isEmpty else { return nil }
-            let qHeader = (qObj["header"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            let qOpts: [InboxQuestionOption] = ((qObj["options"] as? [[String: Any]]) ?? []).compactMap { opt in
-                let label = (opt["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                    ?? (opt["value"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                    ?? ""
-                guard !label.isEmpty else { return nil }
-                let desc = (opt["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                return InboxQuestionOption(label: label, description: desc)
-            }
-            let multi = (qObj["multiSelect"] as? Bool) ?? false
-            let allowsCustom = (qObj["allowsCustomAnswer"] as? Bool) ?? true
-            return InboxQuestion(
-                id: qID,
-                header: qHeader,
-                question: qText,
-                options: qOpts,
-                multiSelect: multi,
-                allowsCustomAnswer: allowsCustom
-            )
-        }
-        if options.isEmpty, let qOpts = firstQuestion?["options"] as? [[String: Any]] {
-            for opt in qOpts {
-                let val = (opt["value"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let label = (opt["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? val
-                if !label.isEmpty { options.append((val.isEmpty ? label : val, label)) }
-            }
-        }
-
-        let threadTitle = (fromObj?["threadTitle"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        let title = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? threadTitle
-            ?? "Attention needed"
-        let summary = (obj["context"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? (approvalObj?["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? (firstQuestion?["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? "Action required on \(envName)"
-        let updatedRaw = (obj["updatedAt"] as? String)?.nilIfEmpty ?? (obj["createdAt"] as? String)
-        let tsMs = Self.parseRFC3339Ms(updatedRaw) ?? nowMs
-        let scopedThreadID = HostScopedThreadID.format(
-            environmentID: environmentID,
-            threadID: rawThreadID.isEmpty ? itemID : rawThreadID
-        )
-
-        let approvalRequest: InboxApprovalRequest? = kind == .approval
-            ? InboxApprovalRequest(
-                detail: (approvalObj?["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty ?? summary,
-                reason: (approvalObj?["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
-                isLive: true
-            ) : nil
-        let durableDecision: InboxDurableDecision? = kind == .decision
-            ? InboxDurableDecision(title: title, context: summary, options: decisionOptions, recommendedOptionID: (obj["recommendedOptionId"] as? String)?.nilIfEmpty)
-            : nil
-        let item = InboxDecisionItem(
-            id: itemID, threadID: scopedThreadID, kind: kind, title: title, summary: summary,
-            sourceLabel: envName, ageLabel: LiveGoatCoreClientProjections.relativeTimestampLabel(epochMs: tsMs),
-            requiresBiometricApproval: requiresBio, machineID: environmentID, threadTitle: threadTitle,
-            approval: approvalRequest, questions: projectedQuestions, decision: durableDecision
-        )
-        let meta = InboxResolutionMeta(
-            itemID: itemID, environmentID: environmentID, threadID: rawThreadID, requestID: requestID,
-            source: source, firstQuestionID: firstQuestionID, options: options
-        )
-        return (item, meta)
     }
 
     static func parseRFC3339Ms(_ raw: String?) -> Int64? {

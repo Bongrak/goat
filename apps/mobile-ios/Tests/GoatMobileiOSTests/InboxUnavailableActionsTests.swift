@@ -16,19 +16,21 @@ final class InboxUnavailableActionsTests: XCTestCase {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// P4S3-06: no per-question answer call yet, so no option rows, custom answer or Submit answers.
+    /// P4S3-06: the answer controls follow the answer call. The app's routes now provide it
+    /// (answerDecision(decisionID:answers:), #6551); routes without it show no controls and send nothing.
     func testQuestionAnswerControlsNeedTheAnswerCall() async throws {
-        XCTAssertNil(routes.answerUserInput)
+        XCTAssertNotNil(routes.answerUserInput)
         let body = try source("InboxRowBodies.swift")
         XCTAssertTrue(body.contains("let canAnswer = routes.answerUserInput != nil"))
+        var withoutCall = routes
+        withoutCall.answerUserInput = nil
         let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
         let question = InboxDecisionItem(
-            id: "q1", threadID: "t", kind: .userInput, title: "Pick", summary: "", sourceLabel: "m", ageLabel: "now",
-            requiresBiometricApproval: false, machineID: "m",
+            id: "q1", threadID: "t", kind: .userInput, title: "Pick", summary: "", requiresBiometricApproval: false, machineID: "m",
             questions: [InboxQuestion(id: "a", header: "H", question: "Q", options: [InboxQuestionOption(label: "A")])]
         )
         model.questionSelections[InboxViewModel.draftKey(itemID: "q1", questionID: "a")] = ["A"]
-        let sent = await model.submitAnswers(item: question, routes: routes)
+        let sent = await model.submitAnswers(item: question, routes: withoutCall)
         XCTAssertFalse(sent)
         XCTAssertNil(model.itemErrors["q1"], "Nothing to send is not an error the person caused")
     }
@@ -39,8 +41,7 @@ final class InboxUnavailableActionsTests: XCTestCase {
         XCTAssertTrue(try source("InboxRowBodies.swift").contains("if routes.answerSecretRequest != nil {"))
         let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
         let secret = InboxDecisionItem(
-            id: "s1", threadID: "t", kind: .secret, title: "token", summary: "", sourceLabel: "m", ageLabel: "now",
-            requiresBiometricApproval: false, machineID: "m",
+            id: "s1", threadID: "t", kind: .secret, title: "token", summary: "", requiresBiometricApproval: false, machineID: "m",
             secret: InboxSecretRequest(label: "token", reason: "", requestKind: .value)
         )
         model.secretValues["s1"] = "npm_abc"
@@ -55,8 +56,7 @@ final class InboxUnavailableActionsTests: XCTestCase {
         XCTAssertTrue(try source("InboxRowBodies.swift").contains("if routes.respondHandoff != nil {"))
         let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
         let handoff = InboxDecisionItem(
-            id: "h1", threadID: "t", kind: .handoff, title: "probe", summary: "", sourceLabel: "m", ageLabel: "now",
-            requiresBiometricApproval: false, machineID: "m"
+            id: "h1", threadID: "t", kind: .handoff, title: "probe", summary: "", requiresBiometricApproval: false, machineID: "m"
         )
         let sent = await model.respondHandoff(item: handoff, response: .review, routes: routes)
         XCTAssertFalse(sent)

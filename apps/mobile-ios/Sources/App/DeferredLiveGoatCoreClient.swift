@@ -103,6 +103,26 @@ final class DeferredLiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Senda
         try await resolve().stopThreadRun(threadID: threadID)
     }
 
+    func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        try await resolve().dispatchMessage(
+            threadID: threadID,
+            text: text,
+            attachments: attachments,
+            configuration: configuration,
+            dispatchMode: dispatchMode
+        )
+    }
+
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        try await resolve().resumeThread(threadID: threadID)
+    }
+
     func updateComposerConfiguration(
         threadID: String,
         configuration: ComposerConfiguration

@@ -17,6 +17,7 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     var wakeCallback: (@Sendable () -> Void)?
     var pendingBatches: [NativeChangeBatch] = []
     var openedSockets: [PenOpenSocketRequest] = []
+    var failingConnectEnvironments: Set<String> = []
     var closedSockets: [String] = []
     var rawFramesSent: [(socketID: String, text: String)] = []
     var subscribedTopics: [(environmentID: String, topic: String, paramsJSON: String?)] = []
@@ -25,6 +26,7 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     var rpcResponder: (@Sendable (_ method: String, _ paramsJSON: String) -> (ok: Bool, resultJSON: String?, error: String?))?
     var pairHttpResponder: (@Sendable (_ method: String, _ path: String, _ body: String?) -> PenPairingHttpResponse)?
     var shellCards: [NativeShellCardRecord] = []
+    var shellSummaryResult: NativeShellSummaryRecord?
     var activityItems: [NativeActivityItemRecord] = []
     var markdownOverride: String?
     var outboxEntries: [NativeOutboxEntryRecord] = []
@@ -91,7 +93,14 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     func canonicalMethodName(_ method: String) -> String { method }
 
     func openManagedSocket(environmentID: String, request: PenOpenSocketRequest) throws {
-        lock.withLock { openedSockets.append(request) }
+        let shouldFail = lock.withLock { () -> Bool in
+            if failingConnectEnvironments.contains(environmentID) { return true }
+            openedSockets.append(request)
+            return false
+        }
+        if shouldFail {
+            throw GoatCoreError.environmentOffline(environmentID: environmentID)
+        }
         // Mirror async Tokio `InternalPenSocketBridge::on_open` emitting `.socketStateChanged(connected)`.
         triggerWake(with: NativeChangeBatch(
             changes: [.socketStateChanged(environmentID: environmentID, socketID: request.socketID, state: "connected", detail: nil)],
@@ -196,6 +205,10 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     }
 
     func pairClose(handleID: String) {}
+
+    func shellSummary() -> NativeShellSummaryRecord? {
+        lock.withLock { shellSummaryResult }
+    }
 
     func queryShellCards(environmentID: String?, limit: UInt32) throws -> [NativeShellCardRecord] {
         lock.withLock {

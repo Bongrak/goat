@@ -54,9 +54,19 @@ final class ThreadReviewSnapshotTests: XCTestCase {
             _ = diffVM.tapLine(file: firstFile, lineIndex: 4)
         }
 
-        // 3. Changed files navigator
-        let changedFiles = diffVM.visibleFiles
-        let selectedFileID = changedFiles.first?.id
+        // 3. Regular-width split-view auxiliary Changed files pane (RN ReviewSheet.tsx:710)
+        let splitVM = ThreadReviewViewModel(
+            thread: thread,
+            client: diffClient,
+            preferences: prefs,
+            reviewSelection: ThreadReviewSelection(),
+            selectionStore: ThreadReviewSelectionStore(),
+            commentStore: ThreadReviewCommentSelectionStore(),
+            feedbackStore: ThreadGitActionFeedbackStore()
+        )
+        await splitVM.load()
+        splitVM.isChangedFilesPresented = true
+        splitVM.selectedFileID = splitVM.visibleFiles.first?.id
 
         // 4. Add Comment sheet with range selection
         let commentSheetStore = ThreadReviewCommentSelectionStore()
@@ -81,6 +91,7 @@ final class ThreadReviewSnapshotTests: XCTestCase {
         }
 
         let phoneSize = CGSize(width: 402, height: 874)
+        let padSize = CGSize(width: 960, height: 740)
         for scheme in [ColorScheme.light, .dark] {
             let palette = GoatColorPalette.resolved(for: scheme)
             let suffix = scheme == .dark ? "dark" : "light"
@@ -88,6 +99,7 @@ final class ThreadReviewSnapshotTests: XCTestCase {
             try render(
                 NavigationStack { ThreadReviewScreen(viewModel: emptyVM) }
                     .environment(\.goatPalette, palette)
+                    .environment(\.horizontalSizeClass, .compact)
                     .tint(palette.focus.color),
                 size: phoneSize,
                 scheme: scheme,
@@ -97,6 +109,7 @@ final class ThreadReviewSnapshotTests: XCTestCase {
             try render(
                 NavigationStack { ThreadReviewScreen(viewModel: diffVM) }
                     .environment(\.goatPalette, palette)
+                    .environment(\.horizontalSizeClass, .compact)
                     .tint(palette.focus.color),
                 size: phoneSize,
                 scheme: scheme,
@@ -104,17 +117,14 @@ final class ThreadReviewSnapshotTests: XCTestCase {
             )
 
             try render(
-                ThreadReviewFileNavigatorView(
-                    files: changedFiles,
-                    selectedFileID: selectedFileID,
-                    showsHeader: true,
-                    onSelectFile: { _ in }
-                )
-                .environment(\.goatPalette, palette)
-                .tint(palette.focus.color),
-                size: phoneSize,
+                NavigationStack { ThreadReviewScreen(viewModel: splitVM) }
+                    .environment(\.goatPalette, palette)
+                    .environment(\.horizontalSizeClass, .regular)
+                    .environment(\.threadHeaderLayout, .padSplit)
+                    .tint(palette.focus.color),
+                size: padSize,
                 scheme: scheme,
-                to: directory.appendingPathComponent("review-changed-files-\(suffix).png")
+                to: directory.appendingPathComponent("review-split-changed-files-\(suffix).png")
             )
 
             try render(
@@ -130,6 +140,34 @@ final class ThreadReviewSnapshotTests: XCTestCase {
                 scheme: scheme,
                 to: directory.appendingPathComponent("review-comment-sheet-\(suffix).png")
             )
+
+            let samplePNG = Self.makeSampleAttachmentPNG(size: CGSize(width: 320, height: 220))
+            let previewAttachments = [
+                ThreadReviewCommentImageAttachment(
+                    id: "preview-1",
+                    filename: "review-screenshot.png",
+                    mimeType: "image/png",
+                    data: samplePNG
+                ),
+                ThreadReviewCommentImageAttachment(
+                    id: "preview-2",
+                    filename: "diff-callout.png",
+                    mimeType: "image/png",
+                    data: samplePNG
+                ),
+            ]
+            try render(
+                ThreadReviewCommentImagePreview(
+                    attachments: previewAttachments,
+                    selectedID: .constant("preview-1"),
+                    onClose: {}
+                )
+                .environment(\.goatPalette, palette)
+                .tint(palette.focus.color),
+                size: phoneSize,
+                scheme: scheme,
+                to: directory.appendingPathComponent("review-comment-preview-\(suffix).png")
+            )
         }
         #else
         throw XCTSkip("Snapshot rendering needs UIKit (run on an iOS Simulator)")
@@ -137,6 +175,19 @@ final class ThreadReviewSnapshotTests: XCTestCase {
     }
 
     #if canImport(UIKit)
+    private static func makeSampleAttachmentPNG(size: CGSize) -> Data {
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let image = renderer.image { ctx in
+            UIColor(red: 0.14, green: 0.24, blue: 0.38, alpha: 1).setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.22, green: 0.68, blue: 0.45, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 24, y: 28, width: size.width - 48, height: 34))
+            UIColor(white: 0.94, alpha: 0.9).setFill()
+            ctx.fill(CGRect(x: 24, y: 80, width: size.width - 80, height: 18))
+            ctx.fill(CGRect(x: 24, y: 112, width: size.width - 120, height: 18))
+        }
+        return image.pngData() ?? Data()
+    }
     private func render<V: View>(_ view: V, size: CGSize, scheme: ColorScheme, to url: URL) throws {
         let controller = UIHostingController(rootView: view)
         controller.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
