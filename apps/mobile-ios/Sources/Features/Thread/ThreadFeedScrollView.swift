@@ -163,6 +163,10 @@ public struct ThreadFeedScrollView: View {
                     if let lastRowID = feedState.rows(for: resolved).last?.id { proxy.scrollTo(lastRowID, anchor: .bottom) }
                 }
             }
+            // Find in thread revealed a match: stay on it, even among the last rows (RN `ThreadFeed.tsx:430-433`).
+            .onChange(of: viewModel.scrollState.findReveals) { _, _ in
+                endFollow.revealed()
+            }
         }
         .onChange(of: resolved.source.latestRun, initial: true) { _, latest in
             feedState.observeLatestRun(latest)
