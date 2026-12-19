@@ -39,7 +39,7 @@ struct SettingsBotHomePage: View {
                 } else {
                     Text(snapshot.targets.isEmpty ? "Pair a machine to choose where GOAT Bot runs." : "Update GOAT on your computer to choose where GOAT Bot runs.")
                 }
-                if let id = snapshot.proactiveEnvironmentID, let proactive = model.proactive {
+                if let id = snapshot.resolvedProactiveTargetID, let proactive = model.proactive {
                     SettingsBotProactiveHost(makeModel: { proactive(id) }).id(id)
                 }
             } else if model.error == nil { ProgressView() }
