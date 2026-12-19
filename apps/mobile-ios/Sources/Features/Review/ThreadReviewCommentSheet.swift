@@ -541,7 +541,7 @@ private final class ImagePasteTextView: UITextView {
     }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(UIResponderStandardEditActions.paste(_:)),
+        if action == #selector(ImagePasteTextView.paste(_:)),
            UIPasteboard.general.hasImages {
             return true
         }
