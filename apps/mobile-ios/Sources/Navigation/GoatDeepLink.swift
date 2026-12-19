@@ -111,6 +111,8 @@ extension GoatNavigator {
     /// Applies a parsed link. Tab and Settings links reset the stack like RN's link actions do.
     @discardableResult
     public func open(_ link: GoatDeepLink) -> Bool {
+        // A pairing link while a pairing form is open refills that form (lane S1b, `AddEnvironmentNavigation.swift`).
+        if deliverPairingLink(link) { return true }
         switch link {
         case .tab(let tab):
             presentations = []
