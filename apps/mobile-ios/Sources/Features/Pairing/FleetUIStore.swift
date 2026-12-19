@@ -65,6 +65,9 @@ public struct FleetUIState: Sendable, Equatable, Codable {
 @MainActor
 public final class FleetUIStore {
     public private(set) var state: FleetUIState
+    /// +1 whenever the shared selection changes, so a Library-only pick lasts only until the next shared
+    /// selection (RN fleetUi.selectionRevision, fleetModel.ts:636-644). In memory only, like RN.
+    public private(set) var selectionRevision: UInt64 = 0
     @ObservationIgnored private let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
@@ -90,6 +93,7 @@ public final class FleetUIStore {
 
     private func apply(_ next: FleetUIState) {
         guard next != state else { return }
+        if next.selectedEnvironmentId != state.selectedEnvironmentId { selectionRevision &+= 1 }
         state = next
         if let data = try? JSONEncoder().encode(next) {
             defaults.set(String(decoding: data, as: UTF8.self), forKey: FleetModel.storageKey)
@@ -108,5 +112,44 @@ public final class FleetUIStore {
             pinnedIds: FleetUIState.sanitized((object["pinnedIds"] as? [Any] ?? []).compactMap { $0 as? String }, max: FleetModel.maxPinnedMachines),
             recentIds: FleetUIState.sanitized((object["recentIds"] as? [Any] ?? []).compactMap { $0 as? String }, max: FleetModel.maxRecentMachines)
         )
+    }
+}
+
+/// What a pick in the Machines sheet did (RN callers of FleetSwitcherSheet).
+public enum MachinesSheetPick: Sendable, Equatable {
+    /// Bots, Inbox, Threads: the shared selection changed to this machine; the workspace focuses it.
+    case shared(String)
+    /// Bots, Inbox, Threads: "All machines" (InboxTabScreen.tsx:1607, ThreadListFilters.tsx:466-468).
+    case allMachines
+    /// Library: the pick stays Library's own and only joins Recent (LibraryTabScreen.tsx:191-202,714-716).
+    case libraryOnly(String)
+    /// Library ignores "All machines" (it never lists it).
+    case ignored
+}
+
+extension FleetUIStore {
+    /// Records a Machines sheet pick for the surface that opened the sheet.
+    @discardableResult
+    public func recordPick(_ environmentId: String?, from surface: MachinePillSurface) -> MachinesSheetPick {
+        if surface == .library {
+            guard let environmentId else { return .ignored }
+            recordRecent(environmentId)
+            return .libraryOnly(environmentId)
+        }
+        select(environmentId)
+        return environmentId.map(MachinesSheetPick.shared) ?? .allMachines
+    }
+}
+
+/// What Library reads as the shared selection: the Machines sheet's choice and its revision, not the
+/// workspace's active machine (RN LibraryTabScreen.tsx:154-185; nil = All machines).
+@MainActor
+public struct LibrarySharedSelection {
+    public let id: String?
+    public let revision: UInt64
+
+    public init(workspace: WorkspaceViewModel) {
+        id = workspace.fleetUI.selectedEnvironmentId
+        revision = workspace.fleetUI.selectionRevision
     }
 }

@@ -750,6 +750,10 @@ private final class FailingPostResolveRefreshClient: GoatCoreClientProtocol, @un
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot { try await inner.loadThreadDetail(threadID: threadID, machineID: machineID) }
     func sendMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?) async throws -> ThreadMessageItem { try await inner.sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration) }
     func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.stopThreadRun(threadID: threadID) }
+    func dispatchMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?, dispatchMode: ComposerDispatchMode) async throws -> ComposerDispatchResult {
+        ComposerDispatchResult(message: try await sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration), runState: .idle)
+    }
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.resumeThread(threadID: threadID) }
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration { try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration) }
     func queueOutboxMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem]) async throws -> OutboxMessageEntry { try await inner.queueOutboxMessage(threadID: threadID, text: text, attachments: attachments) }
     func retryOutboxMessage(entryID: String) async throws -> ThreadMessageItem { try await inner.retryOutboxMessage(entryID: entryID) }
@@ -849,6 +853,10 @@ private final class PausableLaunchClient: GoatCoreClientProtocol, @unchecked Sen
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot { try await inner.loadThreadDetail(threadID: threadID, machineID: machineID) }
     func sendMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?) async throws -> ThreadMessageItem { try await inner.sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration) }
     func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.stopThreadRun(threadID: threadID) }
+    func dispatchMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?, dispatchMode: ComposerDispatchMode) async throws -> ComposerDispatchResult {
+        ComposerDispatchResult(message: try await sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration), runState: .idle)
+    }
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.resumeThread(threadID: threadID) }
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration { try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration) }
     func queueOutboxMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem]) async throws -> OutboxMessageEntry { try await inner.queueOutboxMessage(threadID: threadID, text: text, attachments: attachments) }
     func retryOutboxMessage(entryID: String) async throws -> ThreadMessageItem { try await inner.retryOutboxMessage(entryID: entryID) }
@@ -927,7 +935,7 @@ private final class CanonicalMachineIDLaunchClient: GoatCoreClientProtocol, @unc
                     ThreadMessageItem(id: "m1", role: .user, authorLabel: "You", body: prompt, timestampLabel: "Now", isStreaming: false),
                 ],
                 activeModelLabel: "Claude Opus 4.6",
-                composerConfig: ComposerConfiguration(modelID: "claude-opus-4-6", modelLabel: "Claude Opus 4.6", effort: .high, mode: .auto),
+                composerConfig: ComposerConfiguration(modelID: "claude-opus-4-6", modelLabel: "Claude Opus 4.6", effort: .high),
                 availableModels: PreviewGoatCoreFixtures.sampleModels,
                 autocompleteItems: []
             )
@@ -955,6 +963,10 @@ private final class CanonicalMachineIDLaunchClient: GoatCoreClientProtocol, @unc
     func answerDecision(decisionID: String, answer: String) async throws { try await inner.answerDecision(decisionID: decisionID, answer: answer) }
     func sendMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?) async throws -> ThreadMessageItem { try await inner.sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration) }
     func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.stopThreadRun(threadID: threadID) }
+    func dispatchMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?, dispatchMode: ComposerDispatchMode) async throws -> ComposerDispatchResult {
+        ComposerDispatchResult(message: try await sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration), runState: .idle)
+    }
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.resumeThread(threadID: threadID) }
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration { try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration) }
     func queueOutboxMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem]) async throws -> OutboxMessageEntry { try await inner.queueOutboxMessage(threadID: threadID, text: text, attachments: attachments) }
     func retryOutboxMessage(entryID: String) async throws -> ThreadMessageItem { try await inner.retryOutboxMessage(entryID: entryID) }

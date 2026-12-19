@@ -16,7 +16,6 @@ public struct WorkspaceShellView: View {
     #endif
     @Bindable public var viewModel: WorkspaceViewModel
     @State private var keyboard = WorkspaceKeyboardState()
-    @State private var fleetUI = FleetUIStore()
     @State private var pairAfterMachinesDismiss = false
 
     public init(viewModel: WorkspaceViewModel) {
@@ -79,26 +78,36 @@ public struct WorkspaceShellView: View {
             }
         }) {
             // Machines sheet (lane S1b). Library lists no "All machines" row (LibraryTabScreen.tsx:711).
-            let allowAll = viewModel.selectedTab != .library
+            let surface = viewModel.selectedTab.machinePillSurface
+            let fleetUI = viewModel.fleetUI
+            let sheet = MachinesSheetConfiguration.make(
+                surface: surface,
+                machines: viewModel.snapshot?.machines ?? [],
+                threads: viewModel.snapshot?.threads ?? [],
+                sharedSelection: fleetUI.selectedEnvironmentId,
+                librarySelection: viewModel.librarySelectedMachineID?(),
+                activeMachineID: viewModel.snapshot?.activeMachine?.id
+            )
             FleetSwitcherSheetView(
-                machines: FleetMachineSummary.fleet(
-                    from: viewModel.snapshot?.machines ?? [],
-                    threads: viewModel.snapshot?.threads ?? []
-                ),
-                selectedEnvironmentId: allowAll
-                    ? fleetUI.selectedEnvironmentId
-                    : fleetUI.selectedEnvironmentId ?? viewModel.snapshot?.activeMachine?.id,
+                machines: sheet.machines,
+                selectedEnvironmentId: sheet.selectedEnvironmentId,
                 pinnedIds: fleetUI.pinnedIds,
                 recentIds: fleetUI.recentIds,
-                allowAllOption: allowAll,
+                allowAllOption: sheet.allowAllOption,
+                preserveOrder: sheet.preserveOrder,
                 onSelectMachine: { environmentID in
-                    if !allowAll, let environmentID, let pick = viewModel.libraryMachinePick {
-                        pick(environmentID)
-                        return
-                    }
-                    fleetUI.select(environmentID)
-                    if let environmentID {
-                        Task { await viewModel.selectMachine(id: environmentID) }
+                    switch fleetUI.recordPick(environmentID, from: surface) {
+                    case .shared(let machineID):
+                        Task { await viewModel.selectMachine(id: machineID) }
+                    case .libraryOnly(let machineID):
+                        if let pick = viewModel.libraryMachinePick {
+                            pick(machineID)
+                        } else {
+                            // Until the Library tab registers its pick, Library follows the workspace machine.
+                            Task { await viewModel.selectMachine(id: machineID) }
+                        }
+                    case .allMachines, .ignored:
+                        break
                     }
                 },
                 onTogglePin: { fleetUI.togglePin($0) },

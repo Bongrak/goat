@@ -254,22 +254,159 @@ public enum ReasoningEffortLevel: String, CaseIterable, Identifiable, Sendable, 
     public var id: String { rawValue }
 }
 
-public enum AgentExecutionMode: String, CaseIterable, Identifiable, Sendable, Equatable, Codable {
-    case auto = "Auto"
-    case plan = "Plan"
-    case ask = "Ask"
+public enum ComposerRuntimeMode: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable, Codable {
+    /// RN `apps/mobile/src/features/threads/thread-settings-options.ts:8-12` (65516bca12).
+    case approvalRequired = "approval-required"
+    /// RN `thread-settings-options.ts:13-17`.
+    case autoAcceptEdits = "auto-accept-edits"
+    /// RN `thread-settings-options.ts:18-22`.
+    case auto = "auto"
+    /// RN `thread-settings-options.ts:23-27`.
+    case fullAccess = "full-access"
 
     public var id: String { rawValue }
 
-    public var subtitle: String {
+    /// RN `packages/contracts/src/providerPolicy.ts:31` `DEFAULT_RUNTIME_MODE`.
+    public static let defaultMode: ComposerRuntimeMode = .fullAccess
+
+    /// Row title. Order is `ComposerRuntimeMode.allCases`, matching `RUNTIME_MODE_CHOICES`.
+    public var label: String {
         switch self {
-        case .auto:
-            return "Run approved tools directly"
-        case .plan:
-            return "Draft plan before editing files"
-        case .ask:
-            return "Confirm each edit and command"
+        case .approvalRequired: return "Supervised"
+        case .autoAcceptEdits: return "Auto-accept edits"
+        case .auto: return "Auto"
+        case .fullAccess: return "Full access"
         }
+    }
+
+    /// Row description (`thread-settings-options.ts:11-26`).
+    public var detail: String {
+        switch self {
+        case .approvalRequired: return "Ask before commands and file changes."
+        case .autoAcceptEdits: return "Auto-approve edits, ask before other actions."
+        case .auto: return "Supported providers approve routine actions; others still ask."
+        case .fullAccess: return "Allow commands and edits without prompts."
+        }
+    }
+}
+
+/// RN `packages/contracts/src/providerPolicy.ts:34` `ProviderInteractionMode` (`default` / `plan`).
+public enum ComposerInteractionMode: String, CaseIterable, Identifiable, Sendable, Equatable, Hashable, Codable {
+    /// RN `ThreadSettingsControls.tsx:230` Build row. Wire id is `default` (`providerPolicy.ts:35`).
+    case build = "default"
+    /// RN `ThreadSettingsControls.tsx:231` Plan row. Wire id is `plan`.
+    case plan = "plan"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .build: return "Build"
+        case .plan: return "Plan"
+        }
+    }
+}
+
+/// RN `packages/goat2-client/src/planMode.ts:7` `PLAN_MODE_ENABLED`.
+public enum ComposerPlanMode {
+    public static let isEnabled = false
+}
+
+/// RN `packages/contracts/src/model.ts:16-20` `ProviderOptionChoice`.
+public struct ProviderOptionChoice: Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let label: String
+    public let description: String?
+    public let isDefault: Bool
+
+    public init(id: String, label: String, description: String? = nil, isDefault: Bool = false) {
+        self.id = id
+        self.label = label
+        self.description = description
+        self.isDefault = isDefault
+    }
+}
+
+/// RN `packages/contracts/src/model.ts:33` select `role: "reasoning"`.
+public enum ProviderOptionRole: String, Sendable, Equatable, Hashable, Codable {
+    case reasoning
+}
+
+/// RN `packages/contracts/src/model.ts:27-42` select or boolean descriptor body.
+public enum ProviderOptionKind: Sendable, Equatable, Hashable {
+    case select(options: [ProviderOptionChoice], currentValue: String?, promptInjectedValues: [String])
+    case boolean(currentValue: Bool?)
+}
+
+/// RN `packages/contracts/src/model.ts:10-44` `ProviderOptionDescriptor`, including select `role`.
+public struct ProviderOptionDescriptor: Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let label: String
+    public let description: String?
+    public let kind: ProviderOptionKind
+    public let role: ProviderOptionRole?
+
+    public init(
+        id: String,
+        label: String,
+        description: String? = nil,
+        kind: ProviderOptionKind,
+        role: ProviderOptionRole? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.description = description
+        self.kind = kind
+        self.role = role
+    }
+
+    public static func select(
+        id: String,
+        label: String,
+        description: String? = nil,
+        options: [ProviderOptionChoice],
+        currentValue: String? = nil,
+        promptInjectedValues: [String] = [],
+        role: ProviderOptionRole? = nil
+    ) -> ProviderOptionDescriptor {
+        ProviderOptionDescriptor(
+            id: id,
+            label: label,
+            description: description,
+            kind: .select(options: options, currentValue: currentValue, promptInjectedValues: promptInjectedValues),
+            role: role
+        )
+    }
+
+    public static func boolean(
+        id: String,
+        label: String,
+        description: String? = nil,
+        currentValue: Bool? = nil
+    ) -> ProviderOptionDescriptor {
+        ProviderOptionDescriptor(
+            id: id,
+            label: label,
+            description: description,
+            kind: .boolean(currentValue: currentValue)
+        )
+    }
+}
+
+/// RN `packages/contracts/src/model.ts:45-52` `ProviderOptionSelection` value.
+public enum ProviderOptionValue: Sendable, Equatable, Hashable {
+    case string(String)
+    case bool(Bool)
+}
+
+/// RN `packages/contracts/src/model.ts:54-57` `ProviderOptionSelection`.
+public struct ProviderOptionSelection: Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let value: ProviderOptionValue
+
+    public init(id: String, value: ProviderOptionValue) {
+        self.id = id
+        self.value = value
     }
 }
 
@@ -278,17 +415,29 @@ public struct ComposerModelOption: Identifiable, Sendable, Equatable, Hashable {
     public let displayName: String
     public let providerLabel: String
     public let supportsReasoningEffort: Bool
+    /// RN `packages/contracts/src/model.ts:130` `optionDescriptors`. Empty until the host reports them.
+    public let optionDescriptors: [ProviderOptionDescriptor]
+    /// RN `apps/mobile/src/lib/modelOptions.ts:44`. Empty means every runtime row (`thread-settings-options.ts:32-35`).
+    public let supportedRuntimeModes: [ComposerRuntimeMode]
+    /// RN `ServerProviderEntry.showInteractionModeToggle`, projected onto the model the picker is showing.
+    public let showsInteractionModeToggle: Bool
 
     public init(
         id: String,
         displayName: String,
         providerLabel: String,
-        supportsReasoningEffort: Bool = true
+        supportsReasoningEffort: Bool = true,
+        optionDescriptors: [ProviderOptionDescriptor] = [],
+        supportedRuntimeModes: [ComposerRuntimeMode] = [],
+        showsInteractionModeToggle: Bool = false
     ) {
         self.id = id
         self.displayName = displayName
         self.providerLabel = providerLabel
         self.supportsReasoningEffort = supportsReasoningEffort
+        self.optionDescriptors = optionDescriptors
+        self.supportedRuntimeModes = supportedRuntimeModes
+        self.showsInteractionModeToggle = showsInteractionModeToggle
     }
 }
 
@@ -296,18 +445,24 @@ public struct ComposerConfiguration: Sendable, Equatable, Hashable {
     public var modelID: String
     public var modelLabel: String
     public var effort: ReasoningEffortLevel
-    public var mode: AgentExecutionMode
+    public var runtimeMode: ComposerRuntimeMode
+    public var interactionMode: ComposerInteractionMode
+    public var optionSelections: [ProviderOptionSelection]
 
     public init(
         modelID: String = "default",
         modelLabel: String = "Default",
         effort: ReasoningEffortLevel = .high,
-        mode: AgentExecutionMode = .auto
+        runtimeMode: ComposerRuntimeMode = .fullAccess,
+        interactionMode: ComposerInteractionMode = .build,
+        optionSelections: [ProviderOptionSelection] = []
     ) {
         self.modelID = modelID
         self.modelLabel = modelLabel
         self.effort = effort
-        self.mode = mode
+        self.runtimeMode = runtimeMode
+        self.interactionMode = interactionMode
+        self.optionSelections = optionSelections
     }
 }
 
@@ -454,6 +609,12 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
     public let outboxEntries: [OutboxMessageEntry]
     public let isStreamingActive: Bool
     public let isMachineOffline: Bool
+    public let runState: ComposerRunState
+    public let connection: ComposerConnectionState
+    /// Whether the open approval accepts decline feedback (RN `supportsFeedback`); nil when the host does not say.
+    public let pendingApprovalSupportsFeedback: Bool?
+    public let attachmentCapabilities: ComposerAttachmentCapabilities
+    public let providerSlashCommands: [ComposerProviderSlashCommand]
     /// Turn items in feed order with run state; nil when the core sends only `messages` (work-log feed lane s7).
     public let feed: ThreadFeedSource?
 
@@ -467,6 +628,11 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         outboxEntries: [OutboxMessageEntry] = [],
         isStreamingActive: Bool = false,
         isMachineOffline: Bool = false,
+        runState: ComposerRunState? = nil,
+        connection: ComposerConnectionState? = nil,
+        pendingApprovalSupportsFeedback: Bool? = nil,
+        attachmentCapabilities: ComposerAttachmentCapabilities = ComposerAttachmentCapabilities(),
+        providerSlashCommands: [ComposerProviderSlashCommand] = [],
         feed: ThreadFeedSource? = nil
     ) {
         self.summary = summary
@@ -478,6 +644,11 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         self.outboxEntries = outboxEntries
         self.isStreamingActive = isStreamingActive
         self.isMachineOffline = isMachineOffline
+        self.runState = runState ?? (isStreamingActive ? .running : .idle)
+        self.connection = connection ?? (isMachineOffline ? ComposerConnectionState(phase: .offline) : .connected)
+        self.pendingApprovalSupportsFeedback = pendingApprovalSupportsFeedback
+        self.attachmentCapabilities = attachmentCapabilities
+        self.providerSlashCommands = providerSlashCommands
         self.feed = feed
     }
 }

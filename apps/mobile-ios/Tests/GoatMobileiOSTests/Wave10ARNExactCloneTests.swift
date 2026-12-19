@@ -133,7 +133,11 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("AccountMenuPopover("), "Shell must mount the RN AccountMenuPopover overlay")
         XCTAssertTrue(shellSource.contains("viewModel.isAccountMenuPresented"), "Shell must drive the popover from isAccountMenuPresented")
 
-        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        let fleetSuite = "Wave10ARNExactCloneTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: fleetSuite) }
+        let workspace = WorkspaceViewModel(
+            client: PreviewGoatCoreClient(), identity: .preview, fleetUI: FleetUIStore(defaults: UserDefaults(suiteName: fleetSuite)!)
+        )
         await workspace.refresh()
         XCTAssertFalse(workspace.isAccountMenuPresented)
         workspace.presentAccountMenu()
@@ -156,7 +160,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         )
         XCTAssertEqual(workspace.accountMenuItems.map(\.group), [.primary, .primary, .primary, .primary, .primary, .secondary, .secondary])
         XCTAssertEqual(workspace.accountMenuTitle, "GOAT")
-        XCTAssertEqual(workspace.accountMenuSubtitle, "2 of 3 paired hosts online")
+        // Two online hosts and the degraded relay: RN counts every connected host (use-fleet-machine-counts.ts:122).
+        XCTAssertEqual(workspace.accountMenuSubtitle, "3 of 3 paired hosts online")
         XCTAssertEqual(workspace.accountMenuBadge(for: .pairedHosts), "3")
         XCTAssertNil(workspace.accountMenuBadge(for: .pullRequests), "RN passes no open PR count outside demo")
         XCTAssertNil(workspace.accountMenuBadge(for: .settings))
@@ -196,6 +201,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         // Media Studio: a machine chosen in Machines opens Media (badge: its name, since there are several machines).
         let active = try XCTUnwrap(workspace.snapshot?.activeMachine)
         XCTAssertNil(workspace.accountMenuBadge(for: .mediaStudio), "No machine chosen yet")
+        // A choice in Machines is the sheet's shared pick plus the focus switch (lane S1b, single writer).
+        workspace.fleetUI.recordPick(active.id, from: .threads)
         await workspace.selectMachine(id: active.id)
         XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), active.name)
         workspace.presentAccountMenu()

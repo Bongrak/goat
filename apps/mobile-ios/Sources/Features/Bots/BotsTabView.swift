@@ -82,9 +82,11 @@ public struct BotsTabView: View {
                 Spacer(minLength: 0)
             } else {
             WorkspaceMachinePill(
-                machine: workspace.snapshot?.activeMachine,
+                machine: nil,
                 machines: machines,
-                needsYouCount: workspace.needsYouCount
+                selectedMachineName: MachinePillSelection.name(selectedID: workspace.fleetUI.selectedEnvironmentId, machines: machines),
+                needsYouCount: workspace.needsYouCount,
+                isActive: workspace.fleetUI.selectedEnvironmentId != nil
             ) {
                 if machines.isEmpty {
                     routes.openAddEnvironment()
@@ -130,10 +132,10 @@ public struct BotsTabView: View {
         }
     }
 
-    private var bodyState: BotsBodyState {
+    var bodyState: BotsBodyState {
         let snapshot = workspace.snapshot
         let machines = snapshot?.machines ?? []
-        let online = machines.filter { $0.status == .online }.count
+        let online = machines.onlineCount
         let active = snapshot?.activeMachine
         let phase: BotsBodyInput.Phase
         let hasSnapshot: Bool
@@ -158,7 +160,7 @@ public struct BotsTabView: View {
                 machineCount: machines.count,
                 onlineCount: online,
                 activeMachineName: active?.name,
-                activeMachineOnline: active?.status == .online,
+                activeMachineOnline: active?.status.countsAsOnline == true,
                 retryPossible: false
             )
         )
@@ -201,7 +203,7 @@ public struct BotsTabView: View {
             syncing: syncing,
             activeMachineID: active?.id,
             activeMachineName: active?.name,
-            activeMachineOnline: active?.status == .online
+            activeMachineOnline: active?.status.countsAsOnline == true
         )
     }
 
@@ -216,7 +218,7 @@ public struct BotsTabView: View {
         case .alert(let title, let message):
             newBotAlert = NewBotAlert(title: title, message: message)
         case .present(let machineID):
-            let online = machines.filter { $0.status == .online }.map {
+            let online = machines.filter { $0.status.countsAsOnline }.map {
                 NewBotSheetModel.MachineChoice(id: $0.id, name: $0.name)
             }
             sheet = NewBotSheetModel(
@@ -232,8 +234,15 @@ public struct BotsTabView: View {
     @State private var newBotAlert: NewBotAlert?
 
     private func open(_ entry: BotRosterEntry) {
-        // RN selects GoatBot for every bot: no member id for the main bot (BotsTabScreen.tsx:495-510).
-        routes.openGoatBot(entry.kind == .main ? nil : entry.id)
+        // RN selects GoatBot for every bot: no member id for the main bot, and a member with no session thread names
+        // the roster's machine (BotsTabScreen.tsx:495-510).
+        let item = workspace.snapshot?.bots.first { $0.id == entry.id }
+        routes.openGoatBotRoute(BotsOpenRouting.goatBotRoute(
+            kind: entry.kind,
+            botID: entry.id,
+            hasSessionThread: item?.activeThreadID != nil,
+            rosterMachineID: workspace.snapshot?.activeMachine?.id
+        ))
     }
 
     private func recover(_ recovery: BotsRecoveryControl?) {

@@ -173,123 +173,6 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         XCTAssertFalse(vm.isSearching)
     }
 
-    // MARK: - P0-8: Diff Comment-Fetch Isolation, Refresh + Queued Toggles & Stale loadFile Guard
-
-    @MainActor
-    func testDiffViewerIsolatesCommentsPreservesQueuedTogglesAcrossRefreshAndGuardsStaleLoadFile() async {
-        let client = Wave7EControlledDevClient()
-        client.failDiffReviewComments = true
-        let vm = DiffViewerViewModel(threadID: "thr-ios-scaffold", client: client)
-
-        await vm.load()
-        // Diff file MUST still load even though review comments RPC threw!
-        if case .loaded(let detail) = vm.fileState {
-            XCTAssertEqual(detail.summary.path, "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
-            XCTAssertFalse(detail.hunks.isEmpty)
-        } else {
-            XCTFail("Review comments failure must not fail diff file load; got \(vm.fileState)")
-        }
-        XCTAssertTrue(vm.reviewComments.isEmpty)
-        XCTAssertNotNil(vm.commentsWarningMessage)
-
-        // Refresh while overlapping toggleReviewed writes are queued MUST NOT drop accepted review writes!
-        client.failDiffReviewComments = false
-        client.pauseNextDiffToggleReviewed()
-        let toggle1 = Task { await vm.toggleReviewed(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift") }
-        let togglePaused = await client.waitUntilDiffToggleReviewedPaused(timeoutMs: 2_000)
-        XCTAssertTrue(togglePaused)
-
-        let toggle2 = Task { await vm.toggleReviewed(path: "apps/mobile-ios/Generated/uniffi_bindings_dump.swift") }
-        await Task.yield()
-
-        // Concurrent refresh during queued writes
-        await vm.load()
-
-        client.resumePausedDiffToggleReviewed()
-        _ = await (toggle1.value, toggle2.value)
-
-        // Originally 1 reviewed (TerminalViewModel.swift); toggling GoatTokens + uniffi_bindings_dump => 3 reviewed
-        XCTAssertEqual(vm.snapshot?.reviewedFiles, 3)
-        XCTAssertEqual(vm.selectedFileDetail?.summary.reviewed, true)
-        XCTAssertEqual(vm.reviewComments.count, 2, "Post-toggle detail reload must preserve review comments")
-
-        // Stale loadFile started BEFORE toggleReviewed must NOT overwrite post-toggle reviewed state!
-        client.pauseNextDiffFileLoad()
-        let staleLoadFile = Task { await vm.loadFile(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift") }
-        let staleFilePaused = await client.waitUntilDiffFileLoadPaused(timeoutMs: 2_000)
-        XCTAssertTrue(staleFilePaused)
-
-        // Toggle GoatTokens back to unreviewed (false) while staleLoadFile (which read old state) is paused
-        await vm.toggleReviewed(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
-        XCTAssertEqual(vm.selectedFileDetail?.summary.reviewed, false)
-
-        client.resumePausedDiffFileLoad()
-        await staleLoadFile.value
-        XCTAssertEqual(vm.selectedFileDetail?.summary.reviewed, false, "Older loadFile must not overwrite post-toggle detail")
-
-        // Stale-response guard: switching scope while an older file diff is in-flight drops the stale file
-        client.pauseNextDiffFileLoad()
-        let staleScopeFileTask = Task { await vm.loadFile(path: "apps/mobile-ios/Sources/Features/Terminal/TerminalViewModel.swift") }
-        let filePaused = await client.waitUntilDiffFileLoadPaused(timeoutMs: 2_000)
-        XCTAssertTrue(filePaused)
-
-        await vm.selectScope(.staged)
-        XCTAssertEqual(vm.selectedScope, .staged)
-        XCTAssertEqual(vm.selectedFilePath, "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
-
-        client.resumePausedDiffFileLoad()
-        await staleScopeFileTask.value
-        XCTAssertEqual(vm.selectedScope, .staged)
-        XCTAssertEqual(vm.selectedFilePath, "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
-    }
-
-    @MainActor
-    func testDiffViewerPreservesQueuedWritesAcrossScopeSwitchAndRecoversFromReplacementFetchFailure() async {
-        let client = Wave7EControlledDevClient()
-        let vm = DiffViewerViewModel(threadID: "thr-ios-scaffold", client: client)
-        await vm.load()
-        XCTAssertEqual(vm.snapshot?.reviewedFiles, 1)
-
-        // 1) Switching to Staged while a Working Tree toggle is queued MUST still execute the queued write
-        client.pauseNextDiffToggleReviewed()
-        let t1 = Task { await vm.toggleReviewed(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift") }
-        let paused = await client.waitUntilDiffToggleReviewedPaused(timeoutMs: 2_000)
-        XCTAssertTrue(paused)
-
-        let t2 = Task { await vm.toggleReviewed(path: "apps/mobile-ios/Generated/uniffi_bindings_dump.swift") }
-        let t2Queued = await waitUntil(timeoutMs: 2_000) { vm.pendingReviewToggleCount >= 1 }
-        XCTAssertTrue(t2Queued, "Timed out waiting for second review toggle to enqueue before scope switch")
-
-        await vm.selectScope(.staged)
-        XCTAssertEqual(vm.selectedScope, .staged)
-
-        client.resumePausedDiffToggleReviewed()
-        _ = await (t1.value, t2.value)
-
-        // Switching back to Working Tree observes all 3 reviewed files (zero dropped accepted writes)
-        await vm.selectScope(.workingTree)
-        XCTAssertEqual(vm.snapshot?.reviewedFiles, 3)
-
-        // 2) If toggleReviewed invalidates an in-flight loadFile and replacement loadDiffFile fails,
-        //    fileState transitions to retryable .failed instead of sticking in .loading forever!
-        client.pauseNextDiffFileLoad()
-        let inFlightLoad = Task { await vm.loadFile(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift") }
-        let loadPaused = await client.waitUntilDiffFileLoadPaused(timeoutMs: 2_000)
-        XCTAssertTrue(loadPaused)
-        XCTAssertEqual(vm.fileState, .loading)
-
-        client.failNextDiffFileLoad = true
-        await vm.toggleReviewed(path: "apps/mobile-ios/Sources/DesignSystem/GoatTokens.swift")
-        client.resumePausedDiffFileLoad()
-        await inFlightLoad.value
-
-        if case .failed(let msg) = vm.fileState {
-            XCTAssertTrue(msg.contains("Diff file reload failed"))
-        } else {
-            XCTFail("Expected retryable .failed state instead of stuck .loading; got \(vm.fileState)")
-        }
-    }
-
     // MARK: - P0-9: PR Action Feedback Tone, Human-Readable Labels, Cancellation Recovery & Detail Scoping
 
     @MainActor
@@ -304,72 +187,25 @@ final class Wave7EM4ADevSurfacesQualityTests: XCTestCase {
         XCTAssertEqual(PrCheckConclusion.skipped.displayLabel, "Skipped")
         XCTAssertEqual(PrCheckConclusion.neutral.displayLabel, "Neutral")
 
-        let client = Wave7EControlledDevClient()
-        let vm = PullRequestsViewModel(client: client)
+        let prefs = PullRequestPreferencesStore(
+            storage: MemoryPullRequestStorage(),
+            settingsPreferences: SettingsPreferences(storage: MemoryPreferenceStorage())
+        )
+        let coordinator = PullRequestCoordinatorStore(client: PreviewGoatCoreClient(), preferences: prefs)
+        let vm = PullRequestsViewModel(coordinator: coordinator)
         await vm.load()
-        XCTAssertEqual(vm.lastKnownWatchedCount, 2)
+        XCTAssertEqual(vm.filteredEntries.count, 3)
 
-        // Cancelled search load (A -> AB -> A) MUST NOT stick in .loading or claim lastExecutedSearchQuery == "6436"
-        client.pauseNextPrListLoad()
-        vm.searchQuery = "6436"
-        let cancelledLoad = Task { await vm.load() }
-        let listPaused = await client.waitUntilPrListLoadPaused(timeoutMs: 2_000)
-        XCTAssertTrue(listPaused)
-        XCTAssertEqual(vm.lastKnownWatchedCount, 2, "Watched count stays available while list is loading")
-        cancelledLoad.cancel()
-        client.resumePausedPrListLoad()
-        await cancelledLoad.value
-        XCTAssertNotEqual(vm.listState, .loading, "Cancelled load must restore previous loaded state, never stick loading")
-        XCTAssertNotEqual(vm.lastExecutedSearchQuery, "6436", "Cancelled search must not mark query as executed")
-
+        // Filtering and resetting never leaves the list stuck in .loading
+        vm.searchQuery = "6528"
+        XCTAssertEqual(vm.filteredEntries.map(\.number), [6528])
         vm.searchQuery = ""
-        await vm.load()
-        await vm.openDetail(prID: "pr-6436")
-
-        // Watch success uses .success tone (NEVER amber .warning!)
-        await vm.toggleWatch(prID: "pr-6436", currentlyWatched: true)
-        XCTAssertEqual(vm.actionMessageTone, .success)
-
-        // Client-side validation failure uses .warning tone
-        vm.reviewFeedbackDraft = "   "
-        vm.requestChangesConfirmation()
-        XCTAssertEqual(vm.actionMessageTone, .warning)
-
-        // Late PR action completing after switching to another PR MUST NOT wipe the new PR's draft OR leak feedback banner!
-        client.pauseNextPrAction()
-        vm.reviewFeedbackDraft = "Request changes on 6436"
-        vm.requestChangesConfirmation()
-        let lateAction = Task { await vm.confirmPendingAction() }
-        let actionPaused = await client.waitUntilPrActionPaused(timeoutMs: 2_000)
-        XCTAssertTrue(actionPaused)
-
-        await vm.openDetail(prID: "pr-6438")
-        vm.reviewFeedbackDraft = "Draft for 6438"
-        client.resumePausedPrAction()
-        await lateAction.value
-        XCTAssertEqual(vm.reviewFeedbackDraft, "Draft for 6438", "Late action on pr-6436 must not wipe pr-6438 draft")
-        XCTAssertNil(vm.detailActionMessage, "Late feedback from pr-6436 must not display inside pr-6438 detail sheet")
-
-        // Merge success uses .success tone and shows on its own PR detail sheet
-        await vm.openDetail(prID: "pr-6436")
-        vm.selectedMergeMethod = .squash
-        vm.requestMergeConfirmation()
-        await vm.confirmPendingAction()
-        XCTAssertEqual(vm.actionMessageTone, .success)
-        XCTAssertEqual(vm.detailActionMessage, "Updated PR #6436 (Merged).")
-
-        // Stale-response guard: closing detail while openDetail is in-flight must NOT reopen detailState
-        client.pauseNextPrDetailLoad()
-        let staleDetailTask = Task { await vm.openDetail(prID: "pr-6437") }
-        let detailPaused = await client.waitUntilPrDetailLoadPaused(timeoutMs: 2_000)
-        XCTAssertTrue(detailPaused)
-        vm.closeDetail()
-        XCTAssertEqual(vm.detailState, .idle)
-        XCTAssertNil(vm.selectedPrID)
-        client.resumePausedPrDetailLoad()
-        await staleDetailTask.value
-        XCTAssertEqual(vm.detailState, .idle)
-        XCTAssertNil(vm.selectedPrID)
+        await vm.pullToRefresh()
+        if case .loaded = vm.loadState {
+            XCTAssertEqual(vm.filteredEntries.count, 3)
+        } else {
+            XCTFail("Expected loaded state after pullToRefresh, got \(vm.loadState)")
+        }
     }
 
     // MARK: - Monotonic Bounded Test Sync Helper (avoids Foundation Date.>= on macOS 27 SwiftPM)

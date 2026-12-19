@@ -38,3 +38,24 @@ public enum MachinePillSurface: Sendable, Equatable {
         }
     }
 }
+
+extension WorkspaceTab {
+    /// The machine pill surface of each tab.
+    public var machinePillSurface: MachinePillSurface {
+        switch self {
+        case .bots: return .bots
+        case .threads: return .threads
+        case .inbox: return .inbox
+        case .library: return .library
+        }
+    }
+}
+
+/// The machine name a tab's pill shows for the shared selection: nil (All machines) when nothing is picked
+/// (BotsTabScreen.tsx:617-621, InboxTabScreen.tsx:782-784).
+public enum MachinePillSelection {
+    public static func name(selectedID: String?, machines: [MachineSummary]) -> String? {
+        guard let selectedID else { return nil }
+        return machines.first(where: { $0.id == selectedID })?.name ?? selectedID
+    }
+}

@@ -29,7 +29,7 @@ public struct ThreadsTabView: View {
     private var threads: [ThreadSummary] { viewModel.allThreads(snapshot: workspace.snapshot) }
     private var machines: [MachineSummary] { workspace.snapshot?.machines ?? [] }
     /// RN: enabled and connected environments (`ThreadsTerminalsView.tsx:30-40`).
-    private var connectedMachineIDs: Set<String> { Set(machines.filter { $0.status == .online }.map(\.id)) }
+    var connectedMachineIDs: Set<String> { Set(machines.filter { $0.status.countsAsOnline }.map(\.id)) }
 
     public var body: some View {
         let layout = viewModel.layout(threads: threads, selectedThreadID: workspace.selectedThreadID)
@@ -67,6 +67,8 @@ public struct ThreadsTabView: View {
             // Without the ThreadTerminal route there is no roster, so a session's Terminals choice reads as All.
             if destinations.openTerminal == nil && viewModel.showsTerminals { viewModel.toggleTerminals() }
         }
+        // The Machines sheet's shared selection is this tab's machine filter (lane S1b, home-list-options.ts:76-94).
+        .onAppear { if viewModel.fleetUI !== workspace.fleetUI { viewModel.fleetUI = workspace.fleetUI } }
         .onChange(of: machines.map(\.id)) { _, ids in viewModel.invalidateForMachineChange(validMachineIDs: Set(ids)) }
         .task(id: threads.map(\.id)) { await viewModel.loadLifecycle(threads: threads, client: workspace.client) }
         .task(id: viewModel.nextSnoozeWake(threads: threads)) {
@@ -116,7 +118,7 @@ public struct ThreadsTabView: View {
 
     private var terminals: some View {
         let connected = machines.filter { machine in
-            machine.status == .online && (viewModel.selectedMachineID == nil || viewModel.selectedMachineID == machine.id)
+            machine.status.countsAsOnline && (viewModel.selectedMachineID == nil || viewModel.selectedMachineID == machine.id)
         }
         return ThreadsTerminalsView(
             sessions: viewModel.scopedTerminalSessions(connectedMachineIDs: connectedMachineIDs),
@@ -135,7 +137,7 @@ public struct ThreadsTabView: View {
         if case .loaded(let snapshot) = workspace.loadState, layout.hasAnyThreads || snapshot.hasMoreThreads {
                 List {
                     // RN DecisionInboxRow heads the split-view thread sidebar (ThreadNavigationSidebar.tsx:775).
-                    if workspace.navigator.usesColumns {
+                    if Self.showsDecisionsRow(usesColumns: workspace.navigator.usesColumns) {
                         DecisionInboxRow(workspace: workspace)
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
@@ -180,9 +182,18 @@ public struct ThreadsTabView: View {
                     }
                 }
         } else {
-            emptyState
+            // RN keeps the row above an empty sidebar list too (ThreadNavigationSidebar.tsx:840, 854).
+            VStack(spacing: 0) {
+                if Self.showsDecisionsRow(usesColumns: workspace.navigator.usesColumns) {
+                    DecisionInboxRow(workspace: workspace)
+                }
+                emptyState
+            }
         }
     }
+
+    /// The Decisions row heads the thread list in split view only (RN sidebar); it hides itself with nothing pending.
+    static func showsDecisionsRow(usesColumns: Bool) -> Bool { usesColumns }
 
     /// Older threads load as the end scrolls into view (native has no settled page count); a failed page shows
     /// RN's "Load failed · Retry" (`thread-list-v2-group-rows.tsx:140-142`).
@@ -318,13 +329,13 @@ public struct ThreadsTabView: View {
     }
 
     /// Quiet connection subtitle shown only when connectivity is not healthy (`PHIL-02`).
-    private var quietConnectionSubtitle: String? {
+    var quietConnectionSubtitle: String? {
         guard case .loaded(let snapshot) = workspace.loadState else { return nil }
         guard let active = snapshot.activeMachine else { return "Not paired" }
         switch active.status {
-        case .online: return nil
+        // A degraded route still works: RN's pill stays silent while a connection is up.
+        case .online, .degraded: return nil
         case .connecting: return "Connecting…"
-        case .degraded: return "\(active.name) · Degraded"
         case .offline: return "\(active.name) · Offline"
         case .authExpired: return "\(active.name) · Sign in required"
         }
