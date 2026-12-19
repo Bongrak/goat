@@ -200,3 +200,47 @@ extension SettingsConnectorActionsTests {
         #expect(connectors.first?.health == "needs_auth")
     }
 }
+
+@MainActor
+private final class ConnectorActionTestGate {
+    private var pending: CheckedContinuation<URL?, any Error>?
+    private var ready: CheckedContinuation<Void, Never>?
+    func hold() async throws -> URL? {
+        try await withCheckedThrowingContinuation { continuation in
+            pending = continuation
+            ready?.resume()
+            ready = nil
+        }
+    }
+    func waitUntilHeld() async {
+        if pending != nil { return }
+        await withCheckedContinuation { ready = $0 }
+    }
+    func fail() {
+        pending?.resume(throwing: GoatCoreError.rpcFailure(message: "Old computer failed"))
+        pending = nil
+    }
+}
+
+@MainActor
+private final class ConnectorSnapshotTestBox {
+    var value: SettingsBotConnectorsSnapshot
+    init(_ value: SettingsBotConnectorsSnapshot) { self.value = value }
+}
+
+extension SettingsConnectorActionsTests {
+    @Test func staleActionFailureCannotAppearOnRefreshedComputer() async {
+        let gate = ConnectorActionTestGate()
+        let state = ConnectorSnapshotTestBox(.available(connectors: []))
+        let model = SettingsBotConnectorsModel(load: { state.value }, canOpen: { _ in false }, onOpen: { _ in }, perform: { _ in try await gate.hold() })
+        await model.refresh()
+        let action = Task { await model.perform(.revokeGrant(id: "old-grant")) }
+        await gate.waitUntilHeld()
+        state.value = .noComputer
+        await model.refresh()
+        gate.fail()
+        _ = await action.value
+        #expect(model.error == nil)
+        #expect(model.snapshot == .noComputer)
+    }
+}
