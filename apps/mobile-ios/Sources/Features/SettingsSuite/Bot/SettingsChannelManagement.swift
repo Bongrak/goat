@@ -32,7 +32,7 @@ struct SettingsChannelBindings: View {
                 scope = ""; bot = ""; validation = nil
             }
             if let validation { Text(validation) }
-        }.disabled(model.busy)
+        }.disabled(model.isBusy(platform: connection.platform, connectionID: connection.id))
     }
     private func save(_ bindings: [SettingsBotChannelBinding]) {
         Task { await model.run(.updateRouting(platform: connection.platform, connectionID: connection.id, bindings: bindings)) }
@@ -75,6 +75,6 @@ struct SettingsChannelCustomBot: View {
                     if saved { botToken = ""; appToken = ""; signingSecret = ""; editingID = nil; validation = nil }
                 }
             }
-        }.disabled(model.busy)
+        }.disabled(model.isConfiguring(platform))
     }
 }

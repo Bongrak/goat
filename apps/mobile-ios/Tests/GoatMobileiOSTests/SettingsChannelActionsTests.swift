@@ -311,3 +311,21 @@ extension SettingsChannelActionsTests {
         #expect(sent.count == 2)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func duplicateActionsOnSameConnectionRemainBlocked() async {
+        let gate = ChannelActionTestGate()
+        var sent: [SettingsBotChannelOperation] = []
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { operation in
+            sent.append(operation)
+            return await gate.hold()
+        })
+        let first = Task { await model.run(.testPing(platform: .slack, connectionID: "one")) }
+        await gate.waitUntilHeld()
+        let second = await model.run(.reconnect(platform: .slack, connectionID: "one"))
+        gate.release()
+        _ = await first.value
+        #expect(!second)
+        #expect(sent.count == 1)
+    }
+}

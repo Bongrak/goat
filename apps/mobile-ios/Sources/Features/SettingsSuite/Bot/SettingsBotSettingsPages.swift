@@ -86,7 +86,7 @@ struct SettingsBotChannelsPage: View {
                             Text("From your GOAT conversations, the bot can list channels, look up members, read channels and threads, and send messages. Member lists need Server Members Intent; message text needs Message Content Intent. People writing in Discord cannot use these tools.").font(.footnote)
                         }
                         if model.canConnect(platform) {
-                            Button(SettingsChannelPresentation.connectLabel(platform, count: connections.filter { $0.platform == platform }.count)) { Task { await model.connect(platform) } }.disabled(model.busy)
+                            Button(SettingsChannelPresentation.connectLabel(platform, count: connections.filter { $0.platform == platform }.count)) { Task { await model.connect(platform) } }.disabled(model.isConnecting(platform))
                         } else {
                             Text("Sign-in is not available for this app build. Use the production app or configure a custom bot.").font(.footnote)
                         }
@@ -103,11 +103,11 @@ struct SettingsBotChannelsPage: View {
                                 if let warning = connection.remoteRevokeWarning, !warning.isEmpty { Text(SettingsChannelPresentation.redact(warning)) }
                                 if connection.platform == .slack { SettingsSlackScopeNotice(report: connection.scopeReport) }
                                 Button("Test ping") { Task { await model.run(.testPing(platform: platform, connectionID: connection.id)) } }
-                                    .disabled(model.busy)
+                                    .disabled(model.isBusy(platform: platform, connectionID: connection.id))
                                 Button("Reconnect") { Task { await model.run(.reconnect(platform: platform, connectionID: connection.id)) } }
-                                    .disabled(model.busy)
+                                    .disabled(model.isBusy(platform: platform, connectionID: connection.id))
                                 Button("Make link code") { Task { await model.run(.issueLinkCode(platform: platform, connectionID: connection.id)) } }
-                                    .disabled(model.busy)
+                                    .disabled(model.isBusy(platform: platform, connectionID: connection.id))
                                 if let code = model.linkCode(platform: platform, connectionID: connection.id) {
                                     SettingsChannelLink(code: code.code, expiresAt: code.expiresAt, url: code.deepLinkURL, platform: platform, mode: connection.mode ?? "")
                                 }
@@ -120,7 +120,7 @@ struct SettingsBotChannelsPage: View {
                                         }
                                         Spacer()
                                         Button("Unlink") { Task { await model.run(.unlinkUser(platform: platform, connectionID: connection.id, externalUserID: user.id)) } }
-                                            .disabled(model.busy)
+                                            .disabled(model.isBusy(platform: platform, connectionID: connection.id))
                                     }
                                 }
                                 SettingsChannelBindings(model: model, connection: connection)

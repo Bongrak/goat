@@ -18,7 +18,24 @@ final class SettingsBotChannelsModel {
     func linkCode(platform: SettingsBotChannelPlatform, connectionID: String) -> (code: String, expiresAt: String, deepLinkURL: URL?)? {
         linkCodes[linkKey(platform: platform, connectionID: connectionID)]
     }
-    private(set) var busy = false
+    private var busyActions: Set<String> = []
+    var busy: Bool { !busyActions.isEmpty }
+    func isBusy(platform: SettingsBotChannelPlatform, connectionID: String) -> Bool {
+        busyActions.contains("connection:" + linkKey(platform: platform, connectionID: connectionID))
+    }
+    func isConnecting(_ platform: SettingsBotChannelPlatform) -> Bool { busyActions.contains("connect:" + platform.rawValue) }
+    func isConfiguring(_ platform: SettingsBotChannelPlatform) -> Bool { busyActions.contains("configure:" + platform.rawValue) }
+    private func actionKey(_ operation: SettingsBotChannelOperation) -> String {
+        switch operation {
+        case let .testPing(platform, id), let .reconnect(platform, id), let .issueLinkCode(platform, id),
+             let .unlinkUser(platform, id, _), let .updateRouting(platform, id, _):
+            return "connection:" + linkKey(platform: platform, connectionID: id)
+        case let .configureByob(platform, _, _, _, _): return "configure:" + platform.rawValue
+        case let .startOAuth(platform, _), let .completeOAuth(platform, _, _): return "connect:" + platform.rawValue
+        case let .legacyTestPing(id), let .legacyReconnect(id), let .legacyIssueLinkCode(id),
+             let .legacyUnlinkUser(id, _), let .legacySetToolOptIns(id, _): return "legacy:" + id
+        }
+    }
     private(set) var snapshot: SettingsBotChannelsSnapshot?
     private(set) var error: String?
     private(set) var loading = true
@@ -53,8 +70,11 @@ final class SettingsBotChannelsModel {
         platform == .telegram || ["goat2", "goat2-dev", "goat2-preview"].contains(callbackScheme)
     }
     func connect(_ platform: SettingsBotChannelPlatform) async {
-        guard !busy, canConnect(platform) else { return }
-        busy = true; actionError = nil; actionFeedback = nil
+        let key = "connect:" + platform.rawValue
+        guard !busyActions.contains(key), canConnect(platform) else { return }
+        busyActions.insert(key)
+        defer { busyActions.remove(key) }
+        actionError = nil; actionFeedback = nil
         do {
             let start = try await perform(.startOAuth(platform: platform, callbackOrigin: platform == .telegram ? nil : "\(callbackScheme)://oauth/callback"))
             guard case let .oauthStart(url, state, botHandle) = start else { throw GoatCoreError.rpcFailure(message: "Missing onboarding URL") }
@@ -81,12 +101,14 @@ final class SettingsBotChannelsModel {
         } catch SettingsChannelAuthorizationError.cancelled {
             actionFeedback = "Connection was cancelled."
         } catch { actionError = "The action could not be completed. Try again." }
-        busy = false
     }
     @discardableResult
     func run(_ operation: SettingsBotChannelOperation) async -> Bool {
-        guard !busy else { return false }
-        busy = true; actionError = nil; actionFeedback = nil
+        let key = actionKey(operation)
+        guard !busyActions.contains(key) else { return false }
+        busyActions.insert(key)
+        defer { busyActions.remove(key) }
+        actionError = nil; actionFeedback = nil
         switch operation {
         case let .issueLinkCode(platform, id):
             lastLinkCode = nil; linkCodeConnectionID = nil; linkCodes.removeValue(forKey: linkKey(platform: platform, connectionID: id))
@@ -120,11 +142,9 @@ final class SettingsBotChannelsModel {
                 if case .connection = result {} else { await refresh() }
             default: break
             }
-            busy = false
             return true
         } catch {
             actionError = "The action could not be completed. Try again."
-            busy = false
             return false
         }
     }
