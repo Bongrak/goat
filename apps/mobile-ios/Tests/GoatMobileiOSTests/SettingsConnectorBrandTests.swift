@@ -1,0 +1,11 @@
+import Testing
+@testable import GoatMobileiOSCore
+
+@Suite("Settings connector brands")
+struct SettingsConnectorBrandTests {
+    @Test func resolvesPresetBeforeConnectorAndFallsBack() {
+        #expect(SettingsConnectorBrand.resolve(id: "unknown", preset: "gmail-work") == .gmail)
+        #expect(SettingsConnectorBrand.resolve(id: "google-calendar-personal", preset: nil) == .calendar)
+        #expect(SettingsConnectorBrand.resolve(id: "unknown", preset: nil) == .generic)
+    }
+}
