@@ -6,9 +6,47 @@ import XCTest
 final class S12PullRequestsPass8Tests: XCTestCase {
     private final class FlakyStackClient: GoatCoreClientProtocol, @unchecked Sendable {
         let base = PreviewGoatCoreClient()
-        var failNextStackLoad = true
-        var stackCallCount = 0
+        private let lock = NSLock()
+        private var _failNextStackLoad = true
+        private var _stackCallCount = 0
+        private var _suspendFirstDiff = false
+        private var diffStartedContinuation: CheckedContinuation<Void, Never>?
+        private var diffReleaseContinuation: CheckedContinuation<Void, Never>?
+        private var diffHasStarted = false
+        private var stackAttempted = false
         private func unused() -> GoatCoreError { .coreBindingNotAttached(operation: "unused") }
+
+        var failNextStackLoad: Bool {
+            get { lock.withLock { _failNextStackLoad } }
+            set { lock.withLock { _failNextStackLoad = newValue } }
+        }
+        var stackCallCount: Int { lock.withLock { _stackCallCount } }
+        var suspendFirstDiff: Bool {
+            get { lock.withLock { _suspendFirstDiff } }
+            set { lock.withLock { _suspendFirstDiff = newValue } }
+        }
+
+        func waitUntilLoadAllReadyForInterleave() async {
+            let ready = lock.withLock { diffHasStarted && stackAttempted }
+            if ready { return }
+            await withCheckedContinuation { cont in
+                let resumeNow = lock.withLock { () -> Bool in
+                    if diffHasStarted && stackAttempted { return true }
+                    diffStartedContinuation = cont
+                    return false
+                }
+                if resumeNow { cont.resume() }
+            }
+        }
+
+        func releaseSuspendedDiff() {
+            let cont = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                let pending = diffReleaseContinuation
+                diffReleaseContinuation = nil
+                return pending
+            }
+            cont?.resume()
+        }
 
         func loadPullRequestDetailV2(target: GoatPullRequestTarget) async throws -> PullRequestDetailRecord {
             try await base.loadPullRequestDetailV2(target: target)
@@ -17,7 +55,25 @@ final class S12PullRequestsPass8Tests: XCTestCase {
             try await base.loadPullRequestActivity(target: target)
         }
         func loadPullRequestDiff(target: GoatPullRequestTarget, commit: String?, cursor: String?) async throws -> PullRequestDiffPage {
-            try await base.loadPullRequestDiff(target: target, commit: commit, cursor: cursor)
+            let shouldSuspend = lock.withLock { () -> Bool in
+                guard _suspendFirstDiff else { return false }
+                _suspendFirstDiff = false
+                return true
+            }
+            if shouldSuspend {
+                await withCheckedContinuation { cont in
+                    let startCont = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                        diffReleaseContinuation = cont
+                        diffHasStarted = true
+                        guard stackAttempted else { return nil }
+                        let pending = diffStartedContinuation
+                        diffStartedContinuation = nil
+                        return pending
+                    }
+                    startCont?.resume()
+                }
+            }
+            return try await base.loadPullRequestDiff(target: target, commit: commit, cursor: cursor)
         }
         func loadPullRequestFilesViewed(target: GoatPullRequestTarget) async throws -> Set<String> {
             try await base.loadPullRequestFilesViewed(target: target)
@@ -35,9 +91,27 @@ final class S12PullRequestsPass8Tests: XCTestCase {
             try await base.loadPullRequestReviewGuide(target: target)
         }
         func loadPullRequestStack(target: GoatPullRequestTarget) async throws -> PullRequestStackRecord? {
-            stackCallCount += 1
-            if failNextStackLoad {
-                failNextStackLoad = false
+            let (shouldFail, startCont) = lock.withLock { () -> (Bool, CheckedContinuation<Void, Never>?) in
+                _stackCallCount += 1
+                stackAttempted = true
+                let fail: Bool
+                if _failNextStackLoad {
+                    _failNextStackLoad = false
+                    fail = true
+                } else {
+                    fail = false
+                }
+                let pending: CheckedContinuation<Void, Never>?
+                if diffHasStarted {
+                    pending = diffStartedContinuation
+                    diffStartedContinuation = nil
+                } else {
+                    pending = nil
+                }
+                return (fail, pending)
+            }
+            startCont?.resume()
+            if shouldFail {
                 throw NSError(domain: "S12Pass8Test", code: 1, userInfo: [NSLocalizedDescriptionKey: "Stack service temporarily unavailable."])
             }
             return try await base.loadPullRequestStack(target: target)
@@ -205,6 +279,41 @@ final class S12PullRequestsPass8Tests: XCTestCase {
         XCTAssertNil(vm.stackLoadError)
         XCTAssertEqual(vm.stack?.number, 1)
         XCTAssertEqual(client.stackCallCount, 2)
+    }
+
+    /// Terra R1 P1: A slower `loadAll()` carrying a stale failed stack must not overwrite a newer `reloadStack()` recovery.
+    func testReloadStackWinsOverInFlightLoadAllStaleStackFailure() async {
+        let client = FlakyStackClient()
+        client.failNextStackLoad = true
+        client.suspendFirstDiff = true
+        let prefs = PullRequestPreferencesStore(
+            storage: MemoryPullRequestStorage(),
+            settingsPreferences: SettingsPreferences(storage: MemoryPreferenceStorage())
+        )
+        let coordinator = PullRequestCoordinatorStore(client: client, preferences: prefs)
+        let target = GoatPullRequestTarget(
+            environmentId: "mac-studio",
+            projectId: "proj-goat",
+            repository: "goat-si/goat",
+            number: 6528
+        )
+        let vm = PullRequestDetailViewModel(target: target, coordinator: coordinator)
+
+        let loadTask = Task { await vm.loadAll() }
+        await client.waitUntilLoadAllReadyForInterleave()
+
+        // While loadAll() is suspended on diff (with a stale failing stackRes), retry succeeds.
+        await vm.reloadStack()
+        XCTAssertTrue(vm.isStackLoaded)
+        XCTAssertNil(vm.stackLoadError)
+        XCTAssertEqual(vm.stack?.number, 1)
+
+        // Release loadAll(); its older stack failure must not clobber the recovered stack.
+        client.releaseSuspendedDiff()
+        await loadTask.value
+        XCTAssertTrue(vm.isStackLoaded)
+        XCTAssertNil(vm.stackLoadError)
+        XCTAssertEqual(vm.stack?.number, 1)
     }
 
     /// P8B2-01, P8B2-02, P8B2-03 source parity checks on Overview, Detail, File, Reviewers, and DetailViewModel.

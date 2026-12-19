@@ -160,7 +160,9 @@ public final class PullRequestDetailViewModel {
 
     public func loadAll() async {
         loadGeneration &+= 1
+        stackGeneration &+= 1
         let generation = loadGeneration
+        let stackGen = stackGeneration
         if detail == nil { isLoading = true }
         loadErrorMessage = nil
         let client = coordinator.client
@@ -198,9 +200,11 @@ public final class PullRequestDetailViewModel {
         }
         if case .success(let loaded) = viewedResult { viewedPaths = loaded }
         if case .success(let loaded) = breakdownResult { changeBreakdown = loaded }
-        switch stackResult {
-        case .success(let loaded): stack = loaded; isStackLoaded = true; stackLoadError = nil
-        case .failure(let error): isStackLoaded = false; stackLoadError = Self.errorMessage(error, fallback: "Couldn't check stack membership.")
+        if stackGen == stackGeneration {
+            switch stackResult {
+            case .success(let loaded): stack = loaded; isStackLoaded = true; stackLoadError = nil
+            case .failure(let error): isStackLoaded = false; stackLoadError = Self.errorMessage(error, fallback: "Couldn't check stack membership.")
+            }
         }
         if case .success(let loaded) = threadsResult { linkedThreads = loaded }
         switch guideResult {
@@ -221,16 +225,15 @@ public final class PullRequestDetailViewModel {
         isReloadingStack = true
         stackGeneration &+= 1
         let generation = stackGeneration
-        let loadGen = loadGeneration
         defer { isReloadingStack = false }
         do {
             let loaded = try await coordinator.client.loadPullRequestStack(target: target)
-            guard generation == stackGeneration, loadGen == loadGeneration else { return }
+            guard generation == stackGeneration else { return }
             stack = loaded
             isStackLoaded = true
             stackLoadError = nil
         } catch {
-            guard generation == stackGeneration, loadGen == loadGeneration else { return }
+            guard generation == stackGeneration else { return }
             isStackLoaded = false
             stackLoadError = Self.errorMessage(error, fallback: "Couldn't check stack membership.")
         }

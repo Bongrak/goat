@@ -291,10 +291,10 @@ public struct PullRequestOverviewContentView: View {
                 if viewModel.isConnected, detail.autoMergeMethod == nil, let blockedReason, !blockedReason.isEmpty {
                     Text(blockedReason).font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color)
                 }
-                if viewModel.stackLoadError != nil && detail.capabilities.supportsStackActions {
-                    GoatSecondaryButton("Retry stack lookup", systemImage: "arrow.clockwise", isFullWidth: true, isDisabled: viewModel.isReloadingStack) {
-                        Task { await viewModel.reloadStack() }
-                    }
+            }
+            if viewModel.stackLoadError != nil && detail.capabilities.supportsStackActions {
+                GoatSecondaryButton("Retry stack lookup", systemImage: "arrow.clockwise", isFullWidth: true, isDisabled: viewModel.isReloadingStack) {
+                    Task { await viewModel.reloadStack() }
                 }
             }
         }
