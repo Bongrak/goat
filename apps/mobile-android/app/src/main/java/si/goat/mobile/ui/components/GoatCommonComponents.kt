@@ -3,6 +3,8 @@ package si.goat.mobile.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +61,8 @@ import si.goat.mobile.ui.theme.iconMuted
  * Mirrors iOS `WorkspaceSearchField` (`WorkspaceTabHeader.swift:159-212`): 48dp height
  * ([GoatLayout.SearchFieldHeight]), 24dp radius ([GoatRadius.SearchField]), `card` fill, 1dp
  * `border`, 18dp `iconMuted` search glyph, and [GoatType.Input] text.
- * Android deviations: uses [ImeAction.Search] clearing focus on submit, a 48dp ripple clear button,
+ * Android deviations: a focus-ink border while focused, the whole pill focusing the editor on tap,
+ * [ImeAction.Search] clearing focus on submit, a 48dp ripple clear button,
  * and exposes [placeholder] as `contentDescription` on the text field node while keeping outer
  * padding with the caller.
  */
@@ -71,43 +76,43 @@ fun GoatSearchField(
     val colors = GoatTheme.colors
     val focusManager = LocalFocusManager.current
     val shape = RoundedCornerShape(GoatRadius.SearchField)
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
 
-    Row(
+    // The whole pill is the text field's decoration, so a tap anywhere outside the clear button
+    // focuses the editor; the focused border uses the focus ink like the trunk field did.
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = GoatType.Input.copy(color = colors.foreground),
+        cursorBrush = SolidColor(colors.focus),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = GoatLayout.SearchFieldHeight)
-            .clip(shape)
-            .background(colors.card, shape)
-            .border(GoatLayout.BorderWidth, colors.border, shape)
-            .padding(
-                start = 16.dp,
-                end = if (query.isEmpty()) 16.dp else 4.dp,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = null,
-            tint = colors.iconMuted,
-            modifier = Modifier.size(GoatLayout.HeaderIconSize),
-        )
-        BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            singleLine = true,
-            textStyle = GoatType.Input.copy(color = colors.foreground),
-            cursorBrush = SolidColor(colors.focus),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = GoatLayout.SearchFieldHeight)
-                .semantics { contentDescription = placeholder },
-            decorationBox = { innerTextField ->
-                Box(
-                    contentAlignment = Alignment.CenterStart,
-                ) {
+            .semantics { contentDescription = placeholder },
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = GoatLayout.SearchFieldHeight)
+                    .clip(shape)
+                    .background(colors.card, shape)
+                    .border(GoatLayout.BorderWidth, if (focused) colors.focus else colors.border, shape)
+                    .padding(start = 16.dp, end = if (query.isEmpty()) 16.dp else 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = colors.iconMuted,
+                    modifier = Modifier.size(GoatLayout.HeaderIconSize),
+                )
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(
                             text = placeholder,
@@ -119,29 +124,26 @@ fun GoatSearchField(
                     }
                     innerTextField()
                 }
-            },
-        )
-        if (query.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .size(GoatLayout.MinTouchTarget)
-                    .clip(CircleShape)
-                    .semantics { contentDescription = "Clear search" }
-                    .clickable(
-                        role = Role.Button,
-                        onClick = { onQueryChange("") },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Cancel,
-                    contentDescription = null,
-                    tint = colors.iconMuted,
-                    modifier = Modifier.size(GoatLayout.HeaderIconSize),
-                )
+                if (query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(GoatLayout.MinTouchTarget)
+                            .clip(CircleShape)
+                            .semantics { contentDescription = "Clear search" }
+                            .clickable(role = Role.Button, onClick = { onQueryChange("") }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cancel,
+                            contentDescription = null,
+                            tint = colors.iconMuted,
+                            modifier = Modifier.size(GoatLayout.HeaderIconSize),
+                        )
+                    }
+                }
             }
-        }
-    }
+        },
+    )
 }
 
 /**

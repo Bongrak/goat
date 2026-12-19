@@ -255,9 +255,15 @@ class ComponentSemanticsTest {
         host.settle(200)
         node("Send message").click()
         assertEquals(1, sent)
+        // A sendable draft still sends while a run streams (iOS ThreadComposerComponents.swift:556).
         running = true
         host.settle(200)
-        node("Stop").click()
+        assertNull(host.nodes().firstOrNull { n -> n.labels().contains("Stop run") })
+        node("Send message").click()
+        assertEquals(2, sent)
+        canSend = false
+        host.settle(200)
+        node("Stop run").click()
         assertEquals(1, stopped)
     }
 
@@ -294,9 +300,12 @@ class ComponentSemanticsTest {
         gallerySections.forEach { section ->
             show { section.content() }
             clickables().forEach { node ->
+                // Laid-out size: a slot scrolled partly out of view keeps its full touch target.
+                val width = node.size.width / host.density
+                val height = node.size.height / host.density
                 assertTrue(
-                    "${section.name}: '${node.labels()}' is ${node.widthDp()}x${node.heightDp()}dp",
-                    node.widthDp() >= 47.5f && node.heightDp() >= 47.5f,
+                    "${section.name}: '${node.labels()}' is ${width}x${height}dp",
+                    width >= 47.5f && height >= 47.5f,
                 )
             }
         }

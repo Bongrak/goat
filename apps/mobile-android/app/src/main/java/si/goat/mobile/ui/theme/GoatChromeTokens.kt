@@ -104,6 +104,9 @@ object GoatLayout {
     /** Dock outer inset from the screen edge, WorkspaceShellView.swift:173. */
     val DockHorizontalInset: Dp = 14.dp
 
+    /** Dock vertical inset in the bottom safe area, WorkspaceShellView.swift:174. */
+    val DockVerticalInset: Dp = 6.dp
+
     /** Dock tab glyph box, WorkspaceRetainedSlots.swift:71. */
     val DockGlyphSize: Dp = 20.dp
 
@@ -148,6 +151,12 @@ object GoatGlass {
 
     /** WorkspaceGlassChrome.swift:107 */
     const val BorderAlpha = 0.85f
+
+    /**
+     * Android only: screen-colour underlay under the tint, standing in for the iOS backdrop blur.
+     * Without it a dark dock over white content left muted labels at 3.37:1 and icons at 2.38:1.
+     */
+    const val UnderlayAlpha = 0.5f
 
     /** WorkspaceGlassChrome.swift:28-29 (top, bottom) */
     const val HighlightTopDark = 0.22f

@@ -9,11 +9,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
@@ -39,14 +43,19 @@ import si.goat.mobile.ui.components.GoatComposerFieldText
 import si.goat.mobile.ui.components.GoatComposerSendButton
 import si.goat.mobile.ui.components.GoatDockComposer
 import si.goat.mobile.ui.components.GoatDockItem
+import si.goat.mobile.ui.components.GoatEmptyState
+import si.goat.mobile.ui.components.GoatErrorState
 import si.goat.mobile.ui.components.GoatFeedbackBanner
 import si.goat.mobile.ui.components.GoatFilterPill
+import si.goat.mobile.ui.components.GoatFloatingDockLayout
 import si.goat.mobile.ui.components.GoatFloatingSurface
+import si.goat.mobile.ui.components.GoatHairline
 import si.goat.mobile.ui.components.GoatHeaderCircleButton
 import si.goat.mobile.ui.components.GoatHeaderTitle
 import si.goat.mobile.ui.components.GoatIconButton
 import si.goat.mobile.ui.components.GoatInsetSection
 import si.goat.mobile.ui.components.GoatListRow
+import si.goat.mobile.ui.components.GoatLoadingSkeleton
 import si.goat.mobile.ui.components.GoatPillButton
 import si.goat.mobile.ui.components.GoatPrimaryButton
 import si.goat.mobile.ui.components.GoatSearchField
@@ -54,7 +63,10 @@ import si.goat.mobile.ui.components.GoatSecondaryButton
 import si.goat.mobile.ui.components.GoatSegmentedControl
 import si.goat.mobile.ui.components.GoatSemanticBadge
 import si.goat.mobile.ui.components.GoatSheetSurface
+import si.goat.mobile.ui.components.GoatSwitch
+import si.goat.mobile.ui.components.GoatSwitchRow
 import si.goat.mobile.ui.components.GoatTabHeader
+import si.goat.mobile.ui.components.GoatTextField
 import si.goat.mobile.ui.theme.GoatLayout
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatType
@@ -310,6 +322,89 @@ internal val gallerySections: List<GallerySection> = listOf(
                     }
                 },
             )
+            Label("Composer, running with no draft (Stop)")
+            GoatComposerCapsule(
+                leading = { GoatComposerAttachButton(onClick = {}) },
+                field = { GoatComposerFieldText(value = "", onValueChange = {}, placeholder = "Message") },
+                trailing = { GoatComposerSendButton(canSend = false, isRunning = true, onSend = {}, onStop = {}) },
+            )
+        }
+    },
+    GallerySection("10-inputs") {
+        Tile {
+            Label("Text fields")
+            GoatTextField(value = "", onValueChange = {}, placeholder = "Branch name")
+            GoatTextField(value = "ABCD-1234", onValueChange = {}, placeholder = "Pairing code", monospace = true)
+            GoatTextField(value = "hunter2", onValueChange = {}, placeholder = "Passphrase", secure = true)
+            GoatTextField(value = "main", onValueChange = {}, placeholder = "Branch name", errorMessage = "Branch exists")
+            GoatTextField(
+                value = "Notes body on two lines\nso the well grows",
+                onValueChange = {},
+                placeholder = "Write a note",
+                singleLine = false,
+                minLines = 3,
+            )
+            Label("Switches")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                GoatSwitch(checked = true, onCheckedChange = {}, contentDescription = "Amend")
+                GoatSwitch(checked = false, onCheckedChange = {}, contentDescription = "Force")
+                GoatSwitch(checked = true, onCheckedChange = {}, enabled = false, contentDescription = "Locked")
+            }
+            GoatInsetSection(title = "Notifications") {
+                GoatSwitchRow(title = "Needs you", subtitle = "Approvals and questions", checked = true, onCheckedChange = {})
+                GoatHairline(startInset = 16.dp)
+                GoatSwitchRow(title = "Finished runs", checked = false, onCheckedChange = {})
+            }
+        }
+    },
+    GallerySection("11-states") {
+        Tile {
+            GoatLoadingSkeleton(label = "Loading threads", rowCount = 1)
+            GoatErrorState(
+                title = "Could not load the thread",
+                message = "The host did not answer. Check the connection and try again.",
+                onRetry = {},
+                secondaryLabel = "Hosts",
+                onSecondary = {},
+            )
+            GoatEmptyState(
+                icon = Icons.Rounded.Inbox,
+                title = "Nothing needs you",
+                subtitle = "Approvals and questions from your threads show up here.",
+                actionLabel = "Open threads",
+                onAction = {},
+            )
+        }
+    },
+    GallerySection("12-narrow-and-dock-layout") {
+        Tile {
+            Label("Five segments in 200dp scroll instead of shrinking")
+            Box(modifier = Modifier.width(200.dp)) {
+                GoatSegmentedControl(listOf("Files", "Memory", "Notes", "Media", "Usage"), selectedIndex = 0, onSelect = {})
+            }
+            Label("Dock in 180dp keeps 48dp tabs")
+            Box(modifier = Modifier.width(180.dp)) {
+                GoatCapsuleDock(items = dockItems(), selectedKey = "threads", onSelect = {})
+            }
+            Label("Floating dock layout: rows scroll beneath the dock")
+            Box(modifier = Modifier.fillMaxWidth().height(300.dp)) {
+                GoatFloatingDockLayout(
+                    dock = {
+                        GoatCapsuleDock(
+                            items = dockItems(),
+                            selectedKey = "inbox",
+                            onSelect = {},
+                            composer = GoatDockComposer("New thread", {}),
+                        )
+                    },
+                ) { padding ->
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(padding)) {
+                        listOf("Ship the Android look", "Review lane A2", "Pair the Mac mini", "Fix the dock").forEach {
+                            GoatListRow(title = it, subtitle = "2 min ago", showDivider = true, onClick = {})
+                        }
+                    }
+                }
+            }
         }
     },
 )

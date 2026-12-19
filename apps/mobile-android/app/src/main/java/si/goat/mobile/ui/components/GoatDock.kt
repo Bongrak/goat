@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -36,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -62,6 +65,8 @@ data class GoatDockItem(
     val icon: @Composable (tint: Color) -> Unit,
     val showsAttentionDot: Boolean = false,
     val accessibilityLabel: String = label,
+    /** TalkBack state read while [showsAttentionDot] is on, so the dot is never visual-only. */
+    val attentionLabel: String = "Needs attention",
 )
 
 /**
@@ -183,9 +188,16 @@ private fun GoatDockTabStrip(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val itemWidth = maxWidth / items.size
+        // Equal slots while each keeps the 48dp floor; below that the strip scrolls sideways.
+        val shareWidth = maxWidth / items.size
+        val overflows = shareWidth < GoatLayout.MinTouchTarget
+        val itemWidth = if (overflows) GoatLayout.MinTouchTarget else shareWidth
 
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (overflows) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+        ) {
             if (selectedIndex >= 0) {
                 val pillOffsetX by animateDpAsState(
                     targetValue = itemWidth * selectedIndex,
@@ -234,13 +246,16 @@ private fun GoatDockTabStrip(
 
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .width(itemWidth)
                             .sizeIn(
                                 minWidth = GoatLayout.MinTouchTarget,
                                 minHeight = GoatLayout.DockItemMinHeight,
                             )
                             .clip(CircleShape)
-                            .semantics { contentDescription = item.accessibilityLabel }
+                            .semantics {
+                                contentDescription = item.accessibilityLabel
+                                if (item.showsAttentionDot) stateDescription = item.attentionLabel
+                            }
                             .selectable(
                                 selected = isSelected,
                                 role = Role.Tab,

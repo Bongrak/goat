@@ -43,8 +43,12 @@ import si.goat.mobile.ui.theme.icon
 import si.goat.mobile.ui.theme.iconMuted
 
 private val ExpandedFieldHorizontalPadding = 14.dp
-private val ExpandedFieldTopPaddingWithAccessory = 4.dp
-private val ExpandedFieldTopPaddingDefault = 6.dp
+// ComposerCapsuleLayout top pad: 6pt with staged attachments, else 10pt (ThreadComposerComponents.swift:243).
+private val ExpandedFieldTopPaddingWithAccessory = 6.dp
+private val ExpandedFieldTopPaddingDefault = 10.dp
+
+// The compact rail never takes the editor's last 80dp (ThreadComposerComponents.swift:233).
+private val CompactMinEditorWidth = 80.dp
 private val ExpandedFieldBottomGap = 4.dp
 private val ComposerFieldVerticalPadding = 8.dp
 private val SendArrowIconSize = 18.dp
@@ -164,7 +168,8 @@ private fun ComposerCapsuleLayout(
             val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
             val leadingPlaceable = leadingMeasurable.measure(looseConstraints)
             val trailingMaxWidth = if (hasBoundedWidth) {
-                (constraints.maxWidth - leadingPlaceable.width).coerceAtLeast(0)
+                (constraints.maxWidth - leadingPlaceable.width - CompactMinEditorWidth.roundToPx())
+                    .coerceAtLeast(0)
             } else {
                 Constraints.Infinity
             }
@@ -221,16 +226,6 @@ private fun ComposerCapsuleLayout(
             }
             val gapPx = ExpandedFieldBottomGap.roundToPx()
 
-            val fieldMaxWidth = if (hasBoundedWidth) {
-                (constraints.maxWidth - horizontalPadPx * 2).coerceAtLeast(0)
-            } else {
-                Constraints.Infinity
-            }
-            val fieldMinWidth = if (hasBoundedWidth) fieldMaxWidth else 0
-            val fieldPlaceable = fieldMeasurable.measure(
-                looseConstraints.copy(minWidth = fieldMinWidth, maxWidth = fieldMaxWidth),
-            )
-
             val leadingPlaceable = leadingMeasurable.measure(looseConstraints)
             val trailingMaxWidth = if (hasBoundedWidth) {
                 (constraints.maxWidth - leadingPlaceable.width).coerceAtLeast(0)
@@ -240,12 +235,30 @@ private fun ComposerCapsuleLayout(
             val trailingPlaceable = trailingMeasurable.measure(
                 looseConstraints.copy(maxWidth = trailingMaxWidth),
             )
+            val railHeight = maxOf(rowMinHeightPx, leadingPlaceable.height, trailingPlaceable.height)
 
-            val bottomRowHeight = maxOf(
-                rowMinHeightPx,
-                leadingPlaceable.height,
-                trailingPlaceable.height,
+            val fieldMaxWidth = if (hasBoundedWidth) {
+                (constraints.maxWidth - horizontalPadPx * 2).coerceAtLeast(0)
+            } else {
+                Constraints.Infinity
+            }
+            val fieldMinWidth = if (hasBoundedWidth) fieldMaxWidth else 0
+            // Under a bounded height (keyboard open, short window) the editor scrolls inside what is
+            // left after the rail, so the attach and send buttons always stay on screen.
+            val fieldMaxHeight = if (constraints.hasBoundedHeight) {
+                (constraints.maxHeight - topPadPx - gapPx - railHeight).coerceAtLeast(0)
+            } else {
+                Constraints.Infinity
+            }
+            val fieldPlaceable = fieldMeasurable.measure(
+                looseConstraints.copy(
+                    minWidth = fieldMinWidth,
+                    maxWidth = fieldMaxWidth,
+                    maxHeight = fieldMaxHeight,
+                ),
             )
+
+            val bottomRowHeight = railHeight
             val width = if (hasBoundedWidth) {
                 constraints.maxWidth
             } else {
@@ -319,7 +332,9 @@ fun GoatComposerAttachButton(
  * - Idle: opaque `colors.primary` fill when [canSend] else opaque `colors.iconMuted` (never
  *   alpha-faded, preserving >= 3:1 disabled contrast, `:193-196`, `:204-211`) with an upward arrow
  *   in `colors.onPrimary` (`:607-611`).
- * - Running: `colors.primary` fill (or `colors.iconMuted` while [stopPending] disables taps,
+ * - Stop shows only while [isRunning] with nothing to send (`:556`); a sendable draft sends even
+ *   while a run streams.
+ * - Stop: `colors.primary` fill (or `colors.iconMuted` while [stopPending] disables taps,
  *   `:564-566`, `:588`) with an 11dp rounded (2.5dp) `colors.onPrimary` stop square (`:157-158`,
  *   `:571-579`).
  *
@@ -337,14 +352,17 @@ fun GoatComposerSendButton(
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
     sendContentDescription: String = "Send message",
-    stopContentDescription: String = "Stop",
+    stopContentDescription: String = "Stop run",
     stopPending: Boolean = false,
 ) {
     val colors = GoatTheme.colors
-    val enabled = if (isRunning) !stopPending else canSend
-    val description = if (isRunning) stopContentDescription else sendContentDescription
+    // A sendable draft always sends, even while a run streams; Stop shows only when there is
+    // nothing to send (ThreadComposerComponents.swift:556).
+    val showsStop = isRunning && !canSend
+    val enabled = if (showsStop) !stopPending else canSend
+    val description = if (showsStop) stopContentDescription else sendContentDescription
     val fill = when {
-        isRunning -> if (stopPending) colors.iconMuted else colors.primary
+        showsStop -> if (stopPending) colors.iconMuted else colors.primary
         canSend -> colors.primary
         else -> colors.iconMuted
     }
@@ -361,7 +379,7 @@ fun GoatComposerSendButton(
                 enabled = enabled,
                 role = Role.Button,
                 onClickLabel = description,
-                onClick = if (isRunning) onStop else onSend,
+                onClick = if (showsStop) onStop else onSend,
             ),
         contentAlignment = Alignment.Center,
     ) {
@@ -372,7 +390,7 @@ fun GoatComposerSendButton(
                 .background(fill),
             contentAlignment = Alignment.Center,
         ) {
-            if (isRunning) {
+            if (showsStop) {
                 Box(
                     modifier = Modifier
                         .size(GoatLayout.ComposerStopSquare)

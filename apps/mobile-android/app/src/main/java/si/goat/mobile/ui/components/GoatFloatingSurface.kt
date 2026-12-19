@@ -78,8 +78,9 @@ private fun Path.addOutline(outline: Outline) {
 /**
  * Floating chrome surface: the iOS fallback glass (WorkspaceGlassChrome.swift:92-122) as a
  * translucent tint of the card colour, a hairline border, a thin top highlight and the L3 shadow.
- * Android draws no backdrop blur (no cheap backdrop blur exists for Compose content); the tint
- * alone keeps labels legible over any content. Use for floating chrome only (dock, header circle
+ * Android draws no backdrop blur (no cheap backdrop blur exists for Compose content). In place of
+ * the blur, a screen-colour underlay at [GoatGlass.UnderlayAlpha] sits under the iOS tint so muted
+ * labels keep 4.5:1 and muted icons 3:1 over any content (ChromeContrastTest). Use for floating chrome only (dock, header circle
  * buttons, floating pills); lists and cards stay opaque.
  */
 fun Modifier.goatFloatingSurface(
@@ -99,6 +100,7 @@ fun Modifier.goatFloatingSurface(
     }
     return shadowed
         .clip(shape)
+        .background(colors.screen.copy(alpha = GoatGlass.UnderlayAlpha), shape)
         .background(colors.glassTint, shape)
         .border(GoatLayout.BorderWidth, colors.glassBorder, shape)
         .goatGlassHighlight(colors, shape)
