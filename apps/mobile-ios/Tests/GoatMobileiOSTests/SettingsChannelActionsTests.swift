@@ -369,16 +369,22 @@ extension SettingsChannelActionsTests {
 }
 
 
+@MainActor
+private final class ChannelSnapshotTestBox {
+    var value: SettingsBotChannelsSnapshot
+    init(_ value: SettingsBotChannelsSnapshot) { self.value = value }
+}
+
 extension SettingsChannelActionsTests {
     @Test func staleActionCannotUpdateAnotherComputerAfterRefresh() async {
         let gate = ChannelActionTestGate()
         let old = SettingsBotChannelConnection(id: "old", platform: .slack, name: "Old", status: "connected")
-        var state = SettingsBotChannelsSnapshot.available(computer: "Studio", connections: [old])
-        let model = SettingsBotChannelsModel(load: { state }, run: { _ in await gate.hold() })
+        let state = ChannelSnapshotTestBox(.available(computer: "Studio", connections: [old]))
+        let model = SettingsBotChannelsModel(load: { state.value }, run: { _ in await gate.hold() })
         await model.refresh()
         let action = Task { await model.run(.reconnect(platform: .slack, connectionID: "old")) }
         await gate.waitUntilHeld()
-        state = .available(computer: "Laptop", connections: [])
+        state.value = .available(computer: "Laptop", connections: [])
         await model.refresh()
         gate.release(.connection(old))
         _ = await action.value
@@ -389,5 +395,45 @@ extension SettingsChannelActionsTests {
         #expect(computer == "Laptop")
         #expect(connections.isEmpty)
         #expect(model.feedback(platform: .slack, connectionID: "old") == nil)
+    }
+}
+
+@MainActor
+private final class ChannelAuthorizationTestGate {
+    private var pending: CheckedContinuation<URL, Never>?
+    private var ready: CheckedContinuation<Void, Never>?
+    func hold() async -> URL {
+        await withCheckedContinuation { continuation in
+            pending = continuation
+            ready?.resume()
+            ready = nil
+        }
+    }
+    func waitUntilHeld() async {
+        if pending != nil { return }
+        await withCheckedContinuation { ready = $0 }
+    }
+    func release(_ url: URL) {
+        pending?.resume(returning: url)
+        pending = nil
+    }
+}
+
+extension SettingsChannelActionsTests {
+    @Test func oauthDoesNotCompleteAfterComputerRefresh() async {
+        let gate = ChannelAuthorizationTestGate()
+        var operations: [SettingsBotChannelOperation] = []
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { operation in
+            operations.append(operation)
+            return .oauthStart(url: URL(string: "https://example.invalid/authorize")!, state: "fixture-state-1234", botHandle: nil)
+        })
+        model.setAuthorizationHandlers(authorize: { _ in await gate.hold() }, openTelegram: { _ in })
+        let connect = Task { await model.connect(.slack) }
+        await gate.waitUntilHeld()
+        await model.refresh()
+        gate.release(URL(string: "goat2://oauth/callback?state=fixture-state-1234&handoff=fixture")!)
+        await connect.value
+        #expect(operations.count == 1)
+        #expect(model.actionError == nil)
     }
 }
