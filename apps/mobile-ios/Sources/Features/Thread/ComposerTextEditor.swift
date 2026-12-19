@@ -62,6 +62,9 @@ struct ComposerTextEditor: UIViewRepresentable {
     var onFocusApplied: (UInt64) -> Void = { _ in }
     /// Each new value asks this text view, and nothing else, to give up the keyboard (a feed tap, RN collapseComposer).
     var blurRequests = 0
+    /// False while the composer slot is hidden (a question is pending): the text view takes no focus, no typing and no
+    /// hardware Return.
+    var acceptsInput = true
     let onSubmit: (_ alternate: Bool) -> Void
 
     static let font = UIFont.systemFont(ofSize: 16)
@@ -89,6 +92,7 @@ struct ComposerTextEditor: UIViewRepresentable {
 
     func updateUIView(_ view: ComposerKeyTextView, context: Context) {
         context.coordinator.parent = self
+        view.acceptsInput = acceptsInput
         // Never overwrite while IME composition (Korean, Japanese) is marked, or the syllable is lost.
         if view.markedTextRange == nil, view.text != text {
             view.text = text
@@ -172,6 +176,7 @@ struct ComposerTextEditor: UIViewRepresentable {
 final class ComposerKeyTextView: UITextView {
     let placeholderLabel = UILabel()
     var onReturn: ((ComposerReturnKeyModifiers) -> Void)?
+    var acceptsInput = true
 
     override var keyCommands: [UIKeyCommand]? {
         let combos: [(UIKeyModifierFlags, ComposerReturnKeyModifiers)] = [

@@ -11,4 +11,9 @@ extension ThreadDetailViewModel {
     public func requestComposerBlur() {
         composerBlurRequests &+= 1
     }
+
+    /// RN `composerSlotHidden` (`ThreadDetailScreen.tsx:944-947`): a pending user-input question hides the composer.
+    public var isComposerSlotHidden: Bool {
+        ThreadComposerSlot.isHidden(messages: messages)
+    }
 }

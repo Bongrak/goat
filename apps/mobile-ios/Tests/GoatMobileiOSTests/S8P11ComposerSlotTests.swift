@@ -29,7 +29,7 @@ final class S8P11ComposerSlotTests: XCTestCase {
                 .deletingLastPathComponent().appendingPathComponent("Sources/Features/Thread/ThreadDetailView.swift"),
             encoding: .utf8
         )
-        XCTAssertTrue(source.contains("ThreadComposerSlot.isHidden(messages: viewModel.messages)"))
+        XCTAssertTrue(source.contains(".threadComposerSlotHidden(viewModel.isComposerSlotHidden)"))
     }
 
     func testTheCardCapLeavesTheReserveAboveTheCard() {

@@ -325,6 +325,7 @@ public struct ThreadComposerBarView: View {
             focusRequest: viewModel.composerFocusRequest,
             onFocusApplied: { viewModel.consumeComposerFocusRequest(id: $0) },
             blurRequests: viewModel.composerBlurRequests,
+            acceptsInput: !viewModel.isComposerSlotHidden,
             onSubmit: { alternate in
                 guard viewModel.canSendDraft else { return }
                 send(alternate ? .alternate : .primary)

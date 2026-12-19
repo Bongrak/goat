@@ -34,7 +34,7 @@ final class S8P11ComposerBlurTests: XCTestCase {
 
     func testATapOnNonInteractiveQuestionCardContentClosesTheKeyboard() throws {
         let pending = try source("Sources/Features/Thread/ThreadPendingRequestsView.swift")
-        XCTAssertTrue(pending.contains(".onTapGesture { viewModel.requestKeyboardDismissal() }"),
+        XCTAssertTrue(pending.contains("onCloseKeyboard: { viewModel.requestKeyboardDismissal() }"),
                       "the question card's own tap (children with their own gestures keep theirs, as RN 'handled')")
     }
 

@@ -50,13 +50,10 @@ public struct ThreadPendingRequestsView: View {
                             },
                             onDismiss: {
                                 Task { await viewModel.dismissPendingQuestion(decisionID: question.decisionID) }
-                            }
+                            },
+                            onCloseKeyboard: { viewModel.requestKeyboardDismissal() }
                         )
                     }
-                    // RN PendingUserInputCard.tsx:198-202 (keyboardShouldPersistTaps "handled"): a tap on the card that no
-                    // option, button or field takes closes the keyboard; the children's own gestures win.
-                    .contentShape(Rectangle())
-                    .onTapGesture { viewModel.requestKeyboardDismissal() }
                     .threadFeedTapExcluded()
                 }
             }

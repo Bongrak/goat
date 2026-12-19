@@ -106,9 +106,9 @@ public struct ThreadDetailView: View {
                     scrolledMessageID = viewModel.messages.last?.id
                 }
             }
-            .threadComposerSlotHidden(ThreadComposerSlot.isHidden(messages: viewModel.messages))
+            .threadComposerSlotHidden(viewModel.isComposerSlotHidden)
             // A question that arrives while the composer is focused takes its keyboard away with it.
-            .onChange(of: ThreadComposerSlot.isHidden(messages: viewModel.messages)) { _, hidden in
+            .onChange(of: viewModel.isComposerSlotHidden) { _, hidden in
                 if hidden { viewModel.requestComposerBlur() }
             }
         }

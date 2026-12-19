@@ -16,7 +16,14 @@ struct ThreadPendingQuestionCard: View {
     var dismissRequests = 0
     let onSubmit: ([String: ThreadUserInputAnswer]) -> Void
     let onDismiss: () -> Void
+    /// The tap targets (tests read them); nil keeps the card's own.
+    var tapTargets: ThreadQuestionCardTapTargets? = nil
+    /// A tap on the card that nothing on it takes.
+    var onCloseKeyboard: () -> Void = {}
     @FocusState private var focusedQuestionID: String?
+    @State private var ownTapTargets = ThreadQuestionCardTapTargets()
+
+    private var targets: ThreadQuestionCardTapTargets { tapTargets ?? ownTapTargets }
 
     private var questionCountLabel: String {
         request.questions.count == 1 ? "1 question" : "\(request.questions.count) questions"
@@ -125,6 +132,16 @@ struct ThreadPendingQuestionCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(ThreadRNFeedStyle.cardAlt(for: palette).color))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth))
+        // RN PendingUserInputCard.tsx:198-202 (keyboardShouldPersistTaps "handled"): a tap on the card that no option,
+        // button or field takes closes the keyboard; the children's own gestures win.
+        .contentShape(Rectangle())
+        .onTapGesture { location in
+            switch targets.resolve(location) {
+            case .focusAnswer(let questionID): focusedQuestionID = questionID
+            case .closeKeyboard: onCloseKeyboard()
+            }
+        }
+        .coordinateSpace(.named(ThreadQuestionCardTapTargets.space))
     }
 
     private func questionBlock(_ question: ThreadUserInputQuestion, disabled: Bool) -> some View {
@@ -154,6 +171,10 @@ struct ThreadPendingQuestionCard: View {
                 .padding(.horizontal, 14)
                 .frame(minHeight: 48)
                 .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(ThreadRNFeedStyle.customAnswerInputBg(for: palette).color))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ThreadQuestionCardTapTargets.space)) } action: {
+                    targets.answerFields[question.id] = $0
+                }
+                .onDisappear { targets.answerFields[question.id] = nil }
                 .disabled(disabled)
             }
         }
