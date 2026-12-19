@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import si.goat.mobile.core.PreviewGoatCoreClient
+import si.goat.mobile.ui.components.GoatHapticCue
 
 /**
  * Pass-4 N5-109: Ctrl+[ goes through the same Back as the system (the open rail menu first, then the thread with its
@@ -62,6 +63,7 @@ class AdaptiveBackChordRobolectricTest {
         val clipboard = activity.getSystemService(ClipboardManager::class.java)
         errors.checkSucceeds {
             // A thread without a pull request: the chip as text, and the HTML RN's paste reads the thread record from.
+            h.haptics.reset()
             h.openThread(2)
             support.ui.settle()
             support.chord(activity, KeyEvent.KEYCODE_C, shift = true)
@@ -80,9 +82,12 @@ class AdaptiveBackChordRobolectricTest {
             // RN's paste keeps only records whose link is in the pasted text (referencedComposerContext).
             assertTrue(chipItem.text.toString().contains("/" + record.getString("contextId") + ")"))
             support.ui.assertShows("Thread copied")
+            // RN copyThreadReference.ts:19-24: a light impact after the copy.
+            assertEquals(listOf(GoatHapticCue.LIGHT_TAP), h.haptics.dispatchedCues)
         }
         errors.checkSucceeds {
             // A thread with a pull request: its link first, as plain text.
+            h.haptics.reset()
             h.openThread(0)
             support.ui.settle()
             support.chord(activity, KeyEvent.KEYCODE_C, shift = true)
@@ -90,6 +95,7 @@ class AdaptiveBackChordRobolectricTest {
             assertEquals("https://github.com/goat-si/goat/pull/6423", linkItem.text.toString())
             assertNull(linkItem.htmlText)
             support.ui.assertShows("PR link copied")
+            assertEquals(listOf(GoatHapticCue.LIGHT_TAP), h.haptics.dispatchedCues)
         }
     }
 

@@ -31,6 +31,9 @@ import si.goat.mobile.ui.adaptive.shortcuts.SharedPreferencesRecentThreadShortcu
 import si.goat.mobile.ui.adaptive.shortcuts.ShortcutManagerCompatPublisher
 import si.goat.mobile.ui.adaptive.shortcuts.launcherShortcutHref
 import si.goat.mobile.ui.adaptive.shortcuts.openLauncherShortcut
+import si.goat.mobile.ui.components.LocalGoatHaptics
+import si.goat.mobile.ui.components.NoOpGoatHapticEngine
+import si.goat.mobile.ui.components.rememberGoatHaptics
 import si.goat.mobile.ui.workspace.WorkspaceTab
 
 /**
@@ -60,6 +63,11 @@ fun AdaptiveWorkspaceRoot(
     var paletteOpen by rememberSaveable { mutableStateOf(false) }
     var copyFeedback by remember { mutableStateOf<CopyFeedback?>(null) }
     val context = LocalContext.current
+    // RN copyThreadReference plays a light impact after a successful copy (lib/copyThreadReference.ts:19-24). The
+    // app provides no LocalGoatHaptics yet, so without one the root uses the system-backed engine.
+    val providedHaptics = LocalGoatHaptics.current
+    val systemHaptics = rememberGoatHaptics()
+    val haptics = if (providedHaptics === NoOpGoatHapticEngine) systemHaptics else providedHaptics
     // RN onCommand "copyThreadReference" (HardwareKeyboardCommandProvider.tsx:98-110, 175-199): the open thread's
     // pull request link when it has one, else the thread as a chip with its context fragment. The palette's
     // "Copy PR link or thread" runs the same callback.
@@ -67,6 +75,7 @@ fun AdaptiveWorkspaceRoot(
         val summary = snapshot.threads.firstOrNull { it.id == ref.threadId && it.environmentId == ref.environmentId }
         val target = resolveThreadCopyTarget(ref, summary?.title ?: "Thread", summary?.pullRequestUrl)
         val copied = writeThreadCopyTarget(context, target)
+        if (copied) haptics.lightTap()
         copyFeedback = CopyFeedback(copied, target is ThreadCopyTarget.PullRequestLink, target.value, System.nanoTime())
     }
     HardwareKeyboardCommandHost(

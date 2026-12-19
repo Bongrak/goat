@@ -34,6 +34,8 @@ import si.goat.mobile.ui.adaptive.LocalAdaptiveWorkspace
 import si.goat.mobile.ui.adaptive.LocalWindowFoldSource
 import si.goat.mobile.ui.adaptive.WindowFold
 import si.goat.mobile.ui.adaptive.WindowFoldSource
+import si.goat.mobile.ui.components.LocalGoatHaptics
+import si.goat.mobile.ui.components.RecordingGoatHapticEngine
 import si.goat.mobile.ui.features.bots.BotsScreen
 import si.goat.mobile.ui.features.inbox.InboxScreen
 import si.goat.mobile.ui.features.library.LibraryScreen
@@ -61,6 +63,8 @@ internal class AdaptiveWorkspaceHarness(
     var fold by mutableStateOf(fold)
     var dark by mutableStateOf(dark)
     var newTaskRequests = 0
+    /** Haptic cues the workspace played. */
+    val haptics = RecordingGoatHapticEngine()
     lateinit var navigator: GoatNavigator
     /** The adaptive workspace's controller, read from inside the workspace. */
     var controller: AdaptiveWorkspaceController? = null
@@ -79,7 +83,10 @@ internal class AdaptiveWorkspaceHarness(
         val currentFold = fold
         val snapshot by client.workspace.collectAsStateWithLifecycle()
         GoatNativeTheme(darkTheme = dark, dynamicColor = false) {
-            CompositionLocalProvider(LocalWindowFoldSource provides WindowFoldSource { flowOf(currentFold) }) {
+            CompositionLocalProvider(
+                LocalWindowFoldSource provides WindowFoldSource { flowOf(currentFold) },
+                LocalGoatHaptics provides haptics,
+            ) {
                 Box(Modifier.requiredSize(size)) {
                     AdaptiveWorkspaceRoot(
                         navigator = navigator,
