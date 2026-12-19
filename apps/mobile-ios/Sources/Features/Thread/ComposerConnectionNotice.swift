@@ -41,7 +41,7 @@ public struct ComposerConnectionNotice: Sendable, Equatable {
     /// When a live connection starts reconnecting the age waits out the grace (RN ThreadDetailScreen.tsx:284-304):
     /// the start is the moment the phase left connected, kept while it stays connecting or reconnecting.
     public static func liveReconnectStart(
-        previous: ComposerConnectionPhase,
+        previous: ComposerConnectionPhase?,
         next: ComposerConnectionPhase,
         previousStart: Date?,
         now: Date

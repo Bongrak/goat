@@ -401,14 +401,14 @@ public struct ComposerPickerSession: Sendable, Equatable {
         return changed ? state.config : nil
     }
 
-    /// Follows new parent inputs (late load, host refresh) while the person has not edited anything yet.
+    /// Follows new parent inputs (late load, host refresh, a failed write's rollback). Apply-on-tap makes the parent
+    /// configuration the source of truth, so this follows it even after edits; stage, search, tab and favorites stay.
     public mutating func reconcile(
         models: [ComposerModelOption],
         config: ComposerConfiguration,
         traits: [String: ComposerModelTraits],
         extras: ComposerPickerExtras
     ) {
-        guard !hasUserEdits else { return }
         var favorites = state.extras.favoriteModelIDs
         favorites.formUnion(extras.favoriteModelIDs)
         var merged = extras

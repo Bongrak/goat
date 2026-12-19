@@ -80,4 +80,47 @@ final class S8ReviewFixTests: XCTestCase {
         context.atMessageStart = false
         XCTAssertEqual(ComposerSlashCommandCatalog.commands(context).map(\.name), ["model"])
     }
+
+    /// R2 P1: a failed newest write rolls back to the last configuration the host confirmed, never to an
+    /// optimistic predecessor that also failed.
+    @MainActor
+    func testFailedWritesRollBackToTheLastConfirmedConfiguration() async throws {
+        let client = TestGoatCoreClient()
+        let vm = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: client)
+        await vm.load()
+        let confirmed = vm.composerConfig
+        var first = confirmed
+        first.runtimeMode = .approvalRequired
+        var second = confirmed
+        second.runtimeMode = .autoAcceptEdits
+
+        client.pauseNextConfigurationUpdate = true
+        let firstWrite = Task { await vm.updateComposerConfiguration(first) }
+        while !client.isConfigurationUpdatePaused { await Task.yield() }
+        let secondWrite = Task { await vm.updateComposerConfiguration(second) }
+        for _ in 0..<50 { await Task.yield() }
+        client.forcedError = .rpcFailure(message: "host rejected")
+        client.releaseConfigurationUpdate()
+        await firstWrite.value
+        await secondWrite.value
+
+        XCTAssertEqual(vm.composerConfig, confirmed)
+    }
+
+    /// R2 P1: the open picker follows the parent's rollback after the person already edited.
+    func testPickerSessionFollowsParentRollbackAfterAnEdit() {
+        let models = PreviewGoatCoreFixtures.sampleModels
+        let confirmed = ComposerConfiguration(modelID: models[0].id, modelLabel: models[0].displayName, effort: .high)
+        var session = ComposerPickerSession(models: models, config: confirmed)
+        var edited = session.state
+        edited.setRuntime(.approvalRequired)
+        XCTAssertNotNil(session.update(edited))
+        session.reconcile(models: models, config: confirmed, traits: [:], extras: ComposerPickerExtras())
+        XCTAssertEqual(session.state.config.runtimeMode, confirmed.runtimeMode)
+    }
+
+    /// R2 P2: a cold load that is already reconnecting gets no live-reconnect grace.
+    func testColdReconnectingLoadHasNoGrace() {
+        XCTAssertNil(ComposerConnectionNotice.liveReconnectStart(previous: nil, next: .reconnecting, previousStart: nil, now: Date()))
+    }
 }

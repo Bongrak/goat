@@ -320,7 +320,7 @@ final class ComposerPickerSheetTests: XCTestCase {
         XCTAssertEqual(saved?.optionSelections, [fastSelection()])
 
         session.reconcile(models: models, config: ComposerConfiguration(modelID: "claude-opus"), traits: traits, extras: ComposerPickerExtras())
-        XCTAssertEqual(session.state.config.modelID, "gpt-astra")
+        XCTAssertEqual(session.state.config.modelID, "claude-opus", "The open picker follows the parent, including a failed write rollback")
         XCTAssertNil(session.update(session.state), "The same state is not saved twice")
 
         var reverted = ComposerPickerSession(models: models, config: ComposerConfiguration(modelID: "claude-opus", modelLabel: "Claude Opus 4.6", effort: .high))

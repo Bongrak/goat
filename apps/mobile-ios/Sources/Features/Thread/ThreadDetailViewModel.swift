@@ -42,6 +42,9 @@ public final class ThreadDetailViewModel {
     public internal(set) var isResuming: Bool = false
     public internal(set) var liveReconnectStartedAt: Date?
     private var configWriteChain: Task<Void, Never>?
+    /// The last configuration the host confirmed (load or a successful write); failed writes roll back to it.
+    private var confirmedComposerConfig: ComposerConfiguration = ComposerConfiguration()
+    private var hasAppliedDetail = false
     private var configWriteGeneration: UInt64 = 0
 
     private var loadGeneration: UInt64 = 0
@@ -301,16 +304,16 @@ public final class ThreadDetailViewModel {
     public func updateComposerConfiguration(_ next: ComposerConfiguration) async {
         configWriteGeneration &+= 1
         let generation = configWriteGeneration
-        let fallback = composerConfig
         composerConfig = next
         let previous = configWriteChain
         let write = Task { @MainActor [client, threadID] in
             await previous?.value
             do {
                 let saved = try await client.updateComposerConfiguration(threadID: threadID, configuration: next)
+                self.confirmedComposerConfig = saved
                 if generation == self.configWriteGeneration { self.composerConfig = saved }
             } catch {
-                if generation == self.configWriteGeneration { self.composerConfig = fallback }
+                if generation == self.configWriteGeneration { self.composerConfig = self.confirmedComposerConfig }
                 self.sendErrorMessage = error.localizedDescription
             }
         }
@@ -523,15 +526,17 @@ public final class ThreadDetailViewModel {
     func applyLoadedDetail(_ detail: ThreadDetailSnapshot) {
         loadState = .loaded(detail)
         composerConfig = detail.composerConfig
+        confirmedComposerConfig = detail.composerConfig
         outboxEntries = detail.outboxEntries
         runState = detail.runState
         liveReconnectStartedAt = ComposerConnectionNotice.liveReconnectStart(
-            previous: connection.phase,
+            previous: hasAppliedDetail ? connection.phase : nil,
             next: detail.connection.phase,
             previousStart: liveReconnectStartedAt,
             now: Date()
         )
         connection = detail.connection
+        hasAppliedDetail = true
         if let streaming = detail.messages.last(where: \.isStreaming) {
             streamingTail.messageID = streaming.id
             streamingTail.text = streaming.body
