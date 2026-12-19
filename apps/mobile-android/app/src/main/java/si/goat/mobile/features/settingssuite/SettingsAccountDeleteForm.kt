@@ -112,7 +112,7 @@ internal fun SettingsAccountDeleteForm(viewModel: SettingsSuiteViewModel, state:
                     colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = colors.onPrimary),
                     modifier = Modifier.fillMaxWidth().heightIn(min = GoatTokens.MinTouchTarget),
                 ) {
-                    Text(SettingsAccountDeletion.buttonLabel(account.deletionPending, form.submitting, state.isMutating))
+                    Text(SettingsAccountDeletion.buttonLabel(account.deletionPending, form.submitting, account.deletionInFlight && form.submitting))
                 }
             }
         }
@@ -143,4 +143,3 @@ private fun DeletionBlock(section: SettingsPageSection, warning: Boolean) {
 
 /** RN accessibilityLabel of the acknowledgement Switch (SettingsAccountDeleteRouteScreen.tsx:285). */
 private const val ACKNOWLEDGE_LABEL = "Confirm permanent account deletion"
-

@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import si.goat.mobile.features.settings.M4CResult
 import si.goat.mobile.features.settings.M4CServiceError
 
@@ -81,7 +84,7 @@ class SettingsSuiteViewModel(
     private val state = MutableStateFlow(SettingsSuiteUiState())
     val uiState: StateFlow<SettingsSuiteUiState> = state.asStateFlow()
     private var loadGeneration = 0
-    private var mutationGeneration = 0
+    private val writeMutex = Mutex()
 
     fun load(preserveStatus: Boolean = false) {
         val generation = ++loadGeneration
@@ -154,29 +157,20 @@ class SettingsSuiteViewModel(
             setShowAnsweredDecisions(mutation.value)
             return
         }
-        val generation = ++mutationGeneration
         state.update { it.copy(activeMutations = it.activeMutations + 1) }
         viewModelScope.launch {
             try {
-                when (val result = service.apply(mutation)) {
-                    is M4CResult.Success -> {
-                        if (generation == mutationGeneration) {
-                            state.update { current ->
-                                current.copy(
-                                    loadState = SettingsSuiteLoadState.Loaded(result.value),
-                                    actionErrorMessage = null,
-                                )
-                            }
+                writeMutex.withLock {
+                    when (val result = service.apply(mutation)) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            state.update { it.copy(loadState = SettingsSuiteLoadState.Loaded(result.value)) }
                         }
-                    }
-                    is M4CResult.Failure -> {
-                        if (generation == mutationGeneration) {
-                            state.update { it.copy(actionErrorMessage = result.error.message) }
-                        }
+                        is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
                     }
                 }
             } finally {
-                state.update { it.copy(activeMutations = (it.activeMutations - 1).coerceAtLeast(0)) }
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
             }
         }
     }
@@ -201,48 +195,72 @@ class SettingsSuiteViewModel(
         if (!allowed) return
         val form = current.deletionForm
         state.update { it.copy(deletionForm = form.copy(submitting = true), actionErrorMessage = null) }
+        state.update { it.copy(activeMutations = it.activeMutations + 1) }
         viewModelScope.launch {
             try {
-                when (val result = service.deleteAccount(form.email, form.phrase)) {
-                    is M4CResult.Failure -> {
-                        val message = if (result.error is M4CServiceError.Offline) {
-                            "Could not reach your paired computer."
-                        } else {
-                            "Could not finish deleting your account. Please try again."
+                writeMutex.withLock {
+                    when (val result = service.deleteAccount(form.email, form.phrase)) {
+                        is M4CResult.Failure -> {
+                            val message = if (result.error is M4CServiceError.Offline) {
+                                "Could not reach your paired computer."
+                            } else {
+                                "Could not finish deleting your account. Please try again."
+                            }
+                            state.update { it.copy(actionErrorMessage = message, statusBannerMessage = null) }
                         }
-                        state.update { it.copy(actionErrorMessage = message, statusBannerMessage = null) }
-                    }
-                    is M4CResult.Success -> state.update { latest ->
-                        val account = result.value.account
-                        when {
-                            account.deletionPending -> latest.copy(
-                                loadState = SettingsSuiteLoadState.Loaded(result.value),
-                                actionErrorMessage = "Account deletion is still finishing. Checking live status…",
-                                statusBannerMessage = null,
-                            )
-                            account.deleted -> latest.copy(
-                                loadState = SettingsSuiteLoadState.Loaded(result.value),
-                                actionErrorMessage = null,
-                                statusBannerMessage = "Account deleted.",
-                                deletionForm = SettingsDeletionForm(),
-                                backStack = backToAccount(latest.backStack),
-                            )
-                            else -> latest.copy(
-                                loadState = SettingsSuiteLoadState.Loaded(result.value),
-                                actionErrorMessage = "Could not finish deleting your account. Please try again.",
-                                statusBannerMessage = null,
-                            )
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            var snapshot = result.value
+                            updateDeletionSnapshot(snapshot)
+                            if (snapshot.account.deletionInFlight) {
+                                for (attempt in 1..15) {
+                                    delay(2_000)
+                                    when (val polled = service.loadSnapshot()) {
+                                        is M4CResult.Success -> {
+                                            snapshot = polled.value
+                                            ++loadGeneration
+                                            updateDeletionSnapshot(snapshot)
+                                            if (!snapshot.account.deletionInFlight || snapshot.account.deleted) break
+                                        }
+                                        is M4CResult.Failure -> Unit
+                                    }
+                                }
+                                if (snapshot.account.deletionInFlight && !snapshot.account.deleted) {
+                                    state.update { it.copy(actionErrorMessage = "Could not finish deleting your account. Please try again.") }
+                                }
+                            }
                         }
                     }
                 }
             } finally {
-                state.update { latest ->
-                    if (latest.deletionForm.submitting) {
-                        latest.copy(deletionForm = latest.deletionForm.copy(submitting = false))
-                    } else {
-                        latest
-                    }
-                }
+                state.update { latest -> latest.copy(
+                    activeMutations = latest.activeMutations - 1,
+                    deletionForm = latest.deletionForm.copy(submitting = false),
+                ) }
+            }
+        }
+    }
+
+    private fun updateDeletionSnapshot(snapshot: SettingsSuiteSnapshot) {
+        state.update { latest ->
+            when {
+                snapshot.account.deleted -> latest.copy(
+                    loadState = SettingsSuiteLoadState.Loaded(snapshot),
+                    actionErrorMessage = null,
+                    statusBannerMessage = "Account deleted.",
+                    deletionForm = SettingsDeletionForm(),
+                    backStack = backToAccount(latest.backStack),
+                )
+                snapshot.account.deletionInFlight -> latest.copy(
+                    loadState = SettingsSuiteLoadState.Loaded(snapshot),
+                    actionErrorMessage = "Account deletion is still finishing. Checking live status…",
+                    statusBannerMessage = null,
+                )
+                else -> latest.copy(
+                    loadState = SettingsSuiteLoadState.Loaded(snapshot),
+                    actionErrorMessage = "Could not finish deleting your account. Please try again.",
+                    statusBannerMessage = null,
+                )
             }
         }
     }

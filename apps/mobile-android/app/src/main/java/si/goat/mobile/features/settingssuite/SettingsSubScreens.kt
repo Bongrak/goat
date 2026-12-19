@@ -18,7 +18,7 @@ fun SettingsSubScreen(viewModel: SettingsSuiteViewModel, route: SettingsRoute, m
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = GoatTheme.colors
     BackHandler { viewModel.back() }
-    Column(modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).navigationBarsPadding().imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = viewModel::back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
             Text(route.title, style = MaterialTheme.typography.titleLarge, color = colors.foreground)

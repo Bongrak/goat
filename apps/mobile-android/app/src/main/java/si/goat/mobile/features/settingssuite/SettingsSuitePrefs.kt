@@ -298,6 +298,7 @@ data class SettingsAccountState(
     val deletionPending: Boolean,
     val activeRunsCount: Int,
     val deleted: Boolean = false,
+    val deletionInFlight: Boolean = false,
 ) {
     fun maskedAccountId(revealed: Boolean): String {
         if (revealed) return accountId
@@ -347,8 +348,8 @@ object SettingsAccountDeletion {
     fun title(pending: Boolean): String = if (pending) "Complete account deletion" else "Delete account"
 
     fun buttonLabel(pending: Boolean, submitting: Boolean, checking: Boolean): String = when {
-        submitting -> "Deleting account…"
         checking -> "Checking deletion status…"
+        submitting -> "Deleting account…"
         pending -> "Retry completing deletion"
         else -> "Permanently delete account"
     }

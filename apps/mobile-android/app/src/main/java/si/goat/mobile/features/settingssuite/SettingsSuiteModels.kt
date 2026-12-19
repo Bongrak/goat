@@ -57,6 +57,9 @@ data class SettingsEnvironment(
     val memoryReachable: Boolean = false,
     val connected: Boolean = true,
     val penTarget: String? = null,
+    val platform: String? = null,
+    val computerUseToolsAvailable: Boolean? = null,
+    val computerUseRunning: Boolean? = null,
 )
 
 data class SettingsProjectGroup(
@@ -336,6 +339,13 @@ object SettingsChecklist {
         skipped -> SettingsChecklistStatus.SKIPPED
         else -> SettingsChecklistStatus.PENDING
     }
+
+    fun computerUseSignal(snapshot: SettingsSuiteSnapshot): SettingsEnvironment? =
+        snapshot.environments.firstOrNull { it.connected }
+
+    fun computerUseCompleted(environment: SettingsEnvironment?): Boolean =
+        environment?.computerUseToolsAvailable == true ||
+            (environment?.computerUseToolsAvailable == null && environment?.computerUseRunning == true)
 
     /** Computer Use stays out until a non-other platform is known. checklistModel.ts:10-16. */
     fun steps(visibility: SettingsSurfaceVisibility, computerUsePlatform: String?): List<SettingsChecklistStep> = buildList {

@@ -22,10 +22,21 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
 class PreviewSettingsSuiteService(
     initial: SettingsSuiteSnapshot = SettingsSuiteFixtures.snapshot(),
+    private val deletionPollsUntilDeleted: Int? = null,
 ) : SettingsSuiteService {
     private var current = initial
+    private var remainingPolls: Int? = null
 
-    override suspend fun loadSnapshot(): M4CResult<SettingsSuiteSnapshot> = M4CResult.Success(current)
+    override suspend fun loadSnapshot(): M4CResult<SettingsSuiteSnapshot> {
+        val remaining = remainingPolls
+        if (remaining != null) {
+            if (remaining <= 1) {
+                current = current.copy(account = current.account.copy(signedIn = false, meshBound = false, deleted = true, deletionInFlight = false))
+                remainingPolls = null
+            } else remainingPolls = remaining - 1
+        }
+        return M4CResult.Success(current)
+    }
 
     override suspend fun apply(mutation: SettingsMutation): M4CResult<SettingsSuiteSnapshot> {
         val result = when (mutation) {
@@ -47,6 +58,11 @@ class PreviewSettingsSuiteService(
             return M4CResult.Failure(
                 M4CServiceError.ValidationFailed("Could not finish deleting your account. Please try again."),
             )
+        }
+        if (deletionPollsUntilDeleted != null) {
+            remainingPolls = deletionPollsUntilDeleted
+            current = current.copy(account = account.copy(deletionInFlight = true))
+            return M4CResult.Success(current)
         }
         val next = current.copy(
             account = account.copy(signedIn = false, meshBound = false, deleted = true, deletionPending = false),
@@ -262,6 +278,7 @@ object SettingsSuiteFixtures {
             connected = true,
             penTarget = "pen-studio",
             memoryReachable = true,
+            platform = "macos",
         )
         val build = SettingsEnvironment(
             id = "env-build",

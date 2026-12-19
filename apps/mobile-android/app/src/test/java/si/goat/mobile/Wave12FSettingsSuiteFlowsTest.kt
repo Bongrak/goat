@@ -4,6 +4,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.resetMain
@@ -124,7 +126,7 @@ class Wave12FSettingsSuiteFlowsTest {
         val viewModel = readyDeletion(service)
         viewModel.submitDeletion()
         advanceUntilIdle()
-        assertEquals("Account deletion is still finishing. Checking live status…", viewModel.uiState.value.actionErrorMessage)
+        assertEquals("Could not finish deleting your account. Please try again.", viewModel.uiState.value.actionErrorMessage)
         assertNull(viewModel.uiState.value.statusBannerMessage)
         val loaded = viewModel.uiState.value.loadState as SettingsSuiteLoadState.Loaded
         assertTrue(loaded.snapshot.account.deletionPending)
@@ -291,7 +293,7 @@ class Wave12FSettingsSuiteFlowsTest {
     }
 
     @Test
-    fun s11OverlappingMutationsDropStaleResults() = runTest(dispatcher) {
+    fun s11OverlappingMutationsAreSerialized() = runTest(dispatcher) {
         val initial = SettingsSuiteFixtures.snapshot()
         val service = DeferredApplyService(initial)
         val viewModel = SettingsSuiteViewModel(service)
@@ -300,42 +302,128 @@ class Wave12FSettingsSuiteFlowsTest {
         viewModel.apply(SettingsMutation.Toggle(SettingsControlIds.THREAD_USE_LAST_PROJECT, false))
         viewModel.apply(SettingsMutation.Toggle(SettingsControlIds.THREAD_SHOW_GOAT_BOT, true))
         advanceUntilIdle()
-        assertEquals(2, service.applies.size)
+        assertEquals(1, service.applies.size)
         assertTrue(viewModel.uiState.value.isMutating)
-        val older = service.applies.removeFirst()
-        val newer = service.applies.removeFirst()
-        val newerSnapshot = initial.copy(
-            threadBehavior = initial.threadBehavior.copy(showGoatBotThreads = true),
-        )
-        newer.complete(M4CResult.Success(newerSnapshot))
+        val first = initial.copy(threadBehavior = initial.threadBehavior.copy(useLastProject = false))
+        service.applies.removeFirst().complete(M4CResult.Success(first))
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.isMutating)
-        assertTrue(threadOf(viewModel).showGoatBotThreads)
-        assertTrue(threadOf(viewModel).useLastProject)
-        older.complete(
-            M4CResult.Success(
-                initial.copy(threadBehavior = initial.threadBehavior.copy(useLastProject = false)),
-            ),
-        )
+        service.applies.removeFirst().complete(M4CResult.Success(
+            first.copy(threadBehavior = first.threadBehavior.copy(showGoatBotThreads = true)),
+        ))
         advanceUntilIdle()
         assertFalse(viewModel.uiState.value.isMutating)
+        assertFalse(threadOf(viewModel).useLastProject)
         assertTrue(threadOf(viewModel).showGoatBotThreads)
-        assertTrue(threadOf(viewModel).useLastProject)
+    }
 
-        viewModel.apply(SettingsMutation.Toggle(SettingsControlIds.THREAD_USE_LAST_PROJECT, false))
-        advanceUntilIdle()
-        service.applies.removeFirst().complete(M4CResult.Failure(M4CServiceError.ValidationFailed("nope")))
-        advanceUntilIdle()
-        assertEquals("nope", viewModel.uiState.value.actionErrorMessage)
-        assertTrue(threadOf(viewModel).showGoatBotThreads)
-        assertTrue(threadOf(viewModel).useLastProject)
+    @Test
+    fun deletionPollingCompletesAndRejectsDuplicate() = runTest(dispatcher) {
+        val delegate = PreviewSettingsSuiteService(deletionPollsUntilDeleted = 2)
+        var calls = 0
+        val service = object : SettingsSuiteService by delegate {
+            override suspend fun deleteAccount(email: String, phrase: String): M4CResult<SettingsSuiteSnapshot> {
+                calls++
+                return delegate.deleteAccount(email, phrase)
+            }
+        }
+        val vm = loadedModel(service)
+        vm.updateDeletionForm(SettingsDeletionForm(true, "avery@example.com", SettingsAccountDeletion.REQUIRED_PHRASE))
+        vm.submitDeletion()
+        runCurrent()
+        assertTrue(vm.uiState.value.deletionForm.submitting)
+        vm.submitDeletion()
+        assertEquals(1, calls)
+        advanceTimeBy(4_000)
+        runCurrent()
+        assertEquals("Account deleted.", vm.uiState.value.statusBannerMessage)
+        assertFalse(vm.uiState.value.deletionForm.submitting)
+    }
 
-        viewModel.apply(SettingsMutation.Toggle(SettingsControlIds.THREAD_SHOW_GOAT_BOT, true))
+    @Test
+    fun deletionPollingTimesOut() = runTest(dispatcher) {
+        val service = PreviewSettingsSuiteService(deletionPollsUntilDeleted = 100)
+        val vm = loadedModel(service)
+        vm.updateDeletionForm(SettingsDeletionForm(true, "avery@example.com", SettingsAccountDeletion.REQUIRED_PHRASE))
+        vm.submitDeletion()
         advanceUntilIdle()
-        service.applies.removeFirst().complete(M4CResult.Success(newerSnapshot))
+        assertEquals("Could not finish deleting your account. Please try again.", vm.uiState.value.actionErrorMessage)
+        assertFalse(vm.uiState.value.deletionForm.submitting)
+    }
+
+    @Test
+    fun computerUseSignalUsesLiveHostStatus() {
+        val snapshot = SettingsSuiteFixtures.snapshot()
+        val host = SettingsChecklist.computerUseSignal(snapshot)!!
+        assertEquals("macos", host.platform)
+        assertFalse(SettingsChecklist.computerUseCompleted(host))
+        assertTrue(SettingsChecklist.computerUseCompleted(host.copy(computerUseToolsAvailable = true)))
+        assertTrue(SettingsChecklist.computerUseCompleted(host.copy(computerUseRunning = true)))
+        assertFalse(SettingsChecklist.computerUseCompleted(host.copy(computerUseToolsAvailable = false, computerUseRunning = true)))
+    }
+
+    @Test
+    fun staleLoadCannotOverwriteMutation() = runTest(dispatcher) {
+        val initial = SettingsSuiteFixtures.snapshot()
+        val stale = CompletableDeferred<M4CResult<SettingsSuiteSnapshot>>()
+        val delegate = PreviewSettingsSuiteService(initial)
+        var loads = 0
+        val service = object : SettingsSuiteService by delegate {
+            override suspend fun loadSnapshot(): M4CResult<SettingsSuiteSnapshot> {
+                loads++
+                return if (loads == 1) delegate.loadSnapshot() else stale.await()
+            }
+        }
+        val vm = loadedModel(service)
+        vm.load()
+        runCurrent()
+        vm.apply(SettingsMutation.Toggle(SettingsControlIds.THREAD_USE_LAST_PROJECT, false))
+        runCurrent()
+        stale.complete(M4CResult.Success(initial))
         advanceUntilIdle()
-        assertNull(viewModel.uiState.value.actionErrorMessage)
-        assertTrue(threadOf(viewModel).showGoatBotThreads)
+        assertFalse(threadOf(vm).useLastProject)
+    }
+
+    @Test
+    fun failedQueuedWriteIsVisibleAndLaterWriteSucceeds() = runTest(dispatcher) {
+        val initial = SettingsSuiteFixtures.snapshot()
+        val service = DeferredApplyService(initial)
+        val vm = loadedModel(service)
+        vm.apply(SettingsMutation.Toggle(SettingsControlIds.THREAD_USE_LAST_PROJECT, false))
+        vm.apply(SettingsMutation.Toggle(SettingsControlIds.THREAD_SHOW_GOAT_BOT, true))
+        runCurrent()
+        service.applies.removeFirst().complete(M4CResult.Failure(M4CServiceError.ValidationFailed("failed write")))
+        runCurrent()
+        assertEquals("failed write", vm.uiState.value.actionErrorMessage)
+        service.applies.removeFirst().complete(M4CResult.Success(initial.copy(
+            threadBehavior = initial.threadBehavior.copy(showGoatBotThreads = true),
+        )))
+        advanceUntilIdle()
+        assertTrue(threadOf(vm).showGoatBotThreads)
+        assertEquals("failed write", vm.uiState.value.actionErrorMessage)
+    }
+
+    @Test
+    fun staleLoadCannotUndoDeletion() = runTest(dispatcher) {
+        val initial = SettingsSuiteFixtures.snapshot()
+        val stale = CompletableDeferred<M4CResult<SettingsSuiteSnapshot>>()
+        val delegate = PreviewSettingsSuiteService(initial)
+        var loads = 0
+        val service = object : SettingsSuiteService by delegate {
+            override suspend fun loadSnapshot(): M4CResult<SettingsSuiteSnapshot> {
+                loads++
+                return if (loads == 1) delegate.loadSnapshot() else stale.await()
+            }
+        }
+        val vm = loadedModel(service)
+        vm.updateDeletionForm(SettingsDeletionForm(true, "avery@example.com", SettingsAccountDeletion.REQUIRED_PHRASE))
+        vm.load()
+        runCurrent()
+        vm.submitDeletion()
+        runCurrent()
+        stale.complete(M4CResult.Success(initial))
+        advanceUntilIdle()
+        assertTrue((vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.account.deleted)
     }
 
     @Test

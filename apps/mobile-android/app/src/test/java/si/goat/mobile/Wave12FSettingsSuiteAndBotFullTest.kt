@@ -286,4 +286,3 @@ private fun androidx.activity.ComponentActivity.setContentCompat(content: @andro
 
 private fun androidx.compose.ui.Modifier.fillMaxSizeCompat(): androidx.compose.ui.Modifier =
     this.fillMaxSize()
-

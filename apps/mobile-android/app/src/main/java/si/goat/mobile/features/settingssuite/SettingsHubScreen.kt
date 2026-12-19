@@ -34,7 +34,7 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, modifier: Modifier = Mo
     }
     val colors = GoatTheme.colors
     var scopeOpen by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxSize()) {
+    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, color = colors.foreground)
             Box {
@@ -67,14 +67,15 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, modifier: Modifier = Mo
             is SettingsSuiteLoadState.Loaded -> {
                 val snapshot = load.snapshot
                 val visibility = SettingsSurface.resolve(snapshot.environments, state.scope, snapshot.hasCloudConfig, snapshot.goatConnectEnabled, snapshot.legacyPrimarySelection)
-                val steps = SettingsChecklist.steps(visibility, null)
+                val computerUse = SettingsChecklist.computerUseSignal(snapshot)
+                val steps = SettingsChecklist.steps(visibility, computerUse?.platform)
                 fun completed(step: SettingsChecklistStep): Boolean = when (step) {
                     SettingsChecklistStep.PAIR_MACHINE -> snapshot.environments.isNotEmpty()
                     SettingsChecklistStep.VERIFY_CONNECTION -> snapshot.environments.any { it.connected }
                     SettingsChecklistStep.NOTIFICATIONS -> snapshot.notifications.permission == SettingsNotificationPermission.ENABLED
                     SettingsChecklistStep.ACCOUNT -> snapshot.account.signedIn
                     SettingsChecklistStep.PROVIDERS -> snapshot.providers.any { it.signedIn }
-                    SettingsChecklistStep.COMPUTER_USE -> false
+                    SettingsChecklistStep.COMPUTER_USE -> SettingsChecklist.computerUseCompleted(computerUse)
                 }
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (SettingsChecklist.visibleWhenQuery(state.query) && steps.isNotEmpty()) item {
