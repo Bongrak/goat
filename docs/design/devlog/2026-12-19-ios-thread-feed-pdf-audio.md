@@ -41,3 +41,16 @@ none.
 
 NOT RUN: a simulator pass of the landing and the two-step load (the headless renderer does not draw scroll views); the CSV table page
 image (`DelimitedTableView` scrolls); live client.
+
+### Review round 1 (Codex gpt-6.1-terra xhigh, source only, `d9d1fd18931`): FAIL, fixed
+
+- P1: pruning drafts on resolution dropped typed answers of a question that closed without our answer. Typed answers now go to the
+  thread's draft first (RN `user-input-drafts.ts:115-160`, `userInputDraft.ts:20-32`). The native model has no request status: a request
+  counts as answered only when this screen's answer was accepted or the host reports an answer. A question answered on another device
+  whose answer the client does not report therefore returns its typed text instead of losing it. Red: the new test failed on the old code.
+- P2: an accepted answer is no longer closed locally; the host's update closes it (RN `:471-473`).
+- P2: Latest, a send and the load are told apart from find by a jump counter on the scroll state (`ThreadScrollAnchorState.latestJumps`),
+  so a find on the newest message stays in view (RN `ThreadFeed.tsx:430-433`).
+- P2: the CSV and TSV page reads at most the first megabyte.
+- P2: a home path with no known home keeps its written form for media references (RN `mediaFileReference`); the file menu still
+  needs a full path and shows none.
