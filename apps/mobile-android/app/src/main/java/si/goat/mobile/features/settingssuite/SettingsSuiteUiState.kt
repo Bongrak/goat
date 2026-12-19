@@ -1,6 +1,8 @@
 package si.goat.mobile.features.settingssuite
 
 data class SettingsSuiteUiState(
+    /** The app's theme preferences when the page is bound to them (N6-302); they win over the host snapshot. */
+    val appTheme: SettingsAppTheme? = null,
     val loadState: SettingsSuiteLoadState = SettingsSuiteLoadState.Idle,
     val query: String = "",
     val pendingConfirmation: SettingsConfirmation? = null,
@@ -61,7 +63,7 @@ data class SettingsSuiteUiState(
 
     /** The model of one Settings page for a specific route host (e.g. per-host Memory). */
     fun page(route: SettingsRoute, environmentId: String?): SettingsPage? {
-        val snapshot = (loadState as? SettingsSuiteLoadState.Loaded)?.snapshot ?: return null
+        val snapshot = (loadState as? SettingsSuiteLoadState.Loaded)?.snapshot?.withAppTheme(appTheme) ?: return null
         val ui = if (route == SettingsRoute.MEMORY && environmentId != null) {
             pageUi().copy(memoryEnvironmentId = environmentId)
         } else {

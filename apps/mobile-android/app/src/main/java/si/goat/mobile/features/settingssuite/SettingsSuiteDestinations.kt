@@ -168,7 +168,7 @@ class SettingsSuiteViewModelHolder : ViewModel() {
         client = coreClient
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST") // The factory builds only SettingsSuiteViewModel for this private store.
-            override fun <T : ViewModel> create(modelClass: Class<T>): T = SettingsSuiteViewModel(coreClient.settingsSuite) as T
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = SettingsSuiteViewModel(coreClient.settingsSuite, appThemeStore = coreClient.settingsAppThemeStore()) as T
         }
         return ViewModelProvider(store, factory)[SettingsSuiteViewModel::class.java].also { current = it }
     }

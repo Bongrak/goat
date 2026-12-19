@@ -24,11 +24,23 @@ sealed interface SettingsSuiteLoadState {
 class SettingsSuiteViewModel(
     private val service: SettingsSuiteService = UnconfiguredSettingsSuiteService(),
     private val memoryUndoStore: MemoryUndoNoticeStore = InMemoryUndoNoticeStore(),
+    /** The app's theme preferences; when set, Appearance's theme controls read and write them (N6-302). */
+    private val appThemeStore: SettingsAppThemeStore? = null,
 ) : ViewModel() {
     private val state = MutableStateFlow(SettingsSuiteUiState())
     val uiState: StateFlow<SettingsSuiteUiState> = state.asStateFlow()
     private var loadGeneration = 0
     private val writeMutex = Mutex()
+
+    init {
+        appThemeStore?.let { store ->
+            viewModelScope.launch {
+                store.preferences.collect { prefs ->
+                    state.update { it.copy(appTheme = SettingsAppTheme(prefs, store.dynamicColorAvailable)) }
+                }
+            }
+        }
+    }
 
     fun load(preserveStatus: Boolean = false) {
         val generation = ++loadGeneration
@@ -247,6 +259,20 @@ class SettingsSuiteViewModel(
     }
 
     fun apply(mutation: SettingsMutation) {
+        val themeStore = appThemeStore
+        val themeWrite = themeStore?.let { appThemeWriteFor(mutation, it.dynamicColorAvailable) }
+        if (themeStore != null && themeWrite != null) {
+            state.update { it.copy(activeMutations = it.activeMutations + 1, actionErrorMessage = null) }
+            viewModelScope.launch {
+                try {
+                    val error = runAppThemeWrite(themeStore, themeWrite)
+                    if (error != null) state.update { it.copy(actionErrorMessage = error) }
+                } finally {
+                    state.update { it.copy(activeMutations = it.activeMutations - 1) }
+                }
+            }
+            return
+        }
         if (mutation is SettingsMutation.Toggle && mutation.id == SettingsControlIds.DECISIONS_SHOW_ANSWERED) {
             setShowAnsweredDecisions(mutation.value)
             return
