@@ -228,7 +228,7 @@ struct AddProjectDestinationPage: View {
                 environmentID: environmentID,
                 remoteURL: remote,
                 destinationPath: destination,
-                repositoryCanonicalKey: nil
+                repositoryCanonicalKey: repositoryCanonicalKey(from: remote)
             )
             busy = false
         }

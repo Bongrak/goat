@@ -157,8 +157,13 @@ public protocol IncomingShareStore: Sendable {
     func remove(id: String) async throws
 }
 
+/// The share extension handoff (RN incoming-share-native.ts + incomingShareRuntime.ts).
 public protocol IncomingShareNativeSource: Sendable {
     func pendingPayloads() async throws -> [IncomingSharePayload]
+    /// Acknowledges the handoff after the draft is written. Contract (RN incomingShareRuntime.ts:62-112,
+    /// incoming-share-model.ts:58-120): it clears the handoff list only and never deletes a file that a written
+    /// draft references through `IncomingShareAttachment.fileURI`; only app-owned temporary copies that no draft
+    /// kept may be released. The platform implementation that the trunk keeper wires must honour this.
     func clear() async
 }
 

@@ -23,13 +23,17 @@ public struct ProjectFolderBrowserView: View {
                     Button("..") { Task { await viewModel.navigate(parent: parent, repositoryName: mode.repositoryName); path = viewModel.path } }
                 }
                 if viewModel.canWrite {
-                    Button("New folder") { viewModel.openSheet(typed: "", isWindows: viewModel.isWindows) }
+                    Button("New folder") { viewModel.openSheet(typed: viewModel.filterQuery == mode.repositoryName ? "" : viewModel.filterQuery, isWindows: viewModel.isWindows) }
                 }
-                ForEach(listing.names, id: \.self) { name in
+                ForEach(listing.names.filter { name in
+                    let query = viewModel.filterQuery == mode.repositoryName ? "" : viewModel.filterQuery
+                    return (query.hasPrefix(".") || !name.hasPrefix(".")) && (query.isEmpty || name.localizedCaseInsensitiveContains(query))
+                }, id: \.self) { name in
                     Button(name) { Task { await viewModel.navigate(parent: listing.parentPath, name: name, repositoryName: mode.repositoryName); path = viewModel.path } }
                 }
             }
         }
+        .onChange(of: path) { _, value in viewModel.invalidate(value) }
         .task(id: path) { await viewModel.load(path) }
         .sheet(isPresented: Binding(get: { viewModel.sheetName != nil }, set: { if !$0 { viewModel.closeSheet() } })) {
             NavigationStack {

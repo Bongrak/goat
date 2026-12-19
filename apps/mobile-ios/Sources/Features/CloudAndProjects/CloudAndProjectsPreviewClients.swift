@@ -66,6 +66,14 @@ public actor PreviewCloudAccountClient: CloudAccountClient {
         return snapshot
     }
 
+    public func completeApprovedMachineConnection(nodeId: String) async throws -> CloudAccountSnapshot? {
+        guard snapshot.pendingApproval?.nodeId == nodeId else { return nil }
+        snapshot.status = .signedIn
+        snapshot.pendingApproval = nil
+        snapshot.error = nil
+        return snapshot
+    }
+
     public func signOut() async throws -> CloudAccountSnapshot {
         snapshot = .signedOut
         return snapshot
@@ -255,6 +263,14 @@ public actor PreviewProjectsManagerClient: ProjectsManagerClient {
 
     public func remove(groupID: String) async throws {
         projects.removeAll { $0.id == groupID }
+    }
+
+    public func removeMembers(groupID: String, members: [ManagedProjectMember]) async throws {
+        guard let index = projects.firstIndex(where: { $0.id == groupID }) else { return }
+        let ids = Set(members.map(\.id))
+        projects[index].members.removeAll { ids.contains($0.id) }
+        projects[index].groupMemberCount -= members.count
+        if projects[index].members.isEmpty { projects.remove(at: index) }
     }
 
     public func setThreadEnvMode(groupID: String, mode: ProjectThreadEnvMode) async throws {

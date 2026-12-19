@@ -15,6 +15,8 @@ public final class CloudWorkspacesViewModel {
 
     private var inputs: [CloudRunProjectionInput] = []
     private var generation: UInt64 = 0
+    private var approvalDeadline: (requestID: String, at: Int64)?
+    private var approvalInFlight = false
 
     public init(
         accountClient: any CloudAccountClient,
@@ -36,7 +38,6 @@ public final class CloudWorkspacesViewModel {
             let snapshot = try await accountClient.loadSnapshot()
             guard token == generation else { return }
             apply(snapshot)
-            reconcileApprovalExpiry()
         } catch {
             guard token == generation else { return }
             failAccount(error)
@@ -109,9 +110,52 @@ public final class CloudWorkspacesViewModel {
         linkAlert = nil
     }
 
+    // RN: apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:193-260
+    public var approvalPollID: String? {
+        guard account.status == .awaitingApproval, let pending = account.pendingApproval,
+              account.machines.contains(where: { $0.nodeId == pending.nodeId }) else { return nil }
+        return pending.requestId
+    }
+
+    public func pollApprovalOnce() async {
+        guard !approvalInFlight, let requestID = approvalPollID,
+              let pending = account.pendingApproval else { return }
+        if approvalDeadline?.requestID != requestID {
+            var firstPoll = pending
+            firstPoll.startedAtMs = now()
+            approvalDeadline = (requestID, cloudApprovalDeadlineMs(firstPoll))
+        }
+        approvalInFlight = true
+        defer { approvalInFlight = false }
+        let token = generation
+        if let deadline = approvalDeadline, now() >= deadline.at {
+            do {
+                let restored = try await accountClient.loadSnapshot()
+                guard token == generation, approvalPollID == requestID, !Task.isCancelled else { return }
+                apply(restored)
+            } catch {
+                guard token == generation, approvalPollID == requestID, !Task.isCancelled else { return }
+            }
+            var copy = account
+            copy.pendingApproval = nil
+            copy.status = copy.hasAccount ? .signedIn : .signedOut
+            copy.error = CloudAccountCopy.approvalExpired
+            account = copy
+            return
+        }
+        do {
+            let snapshot = try await accountClient.completeApprovedMachineConnection(nodeId: pending.nodeId)
+            guard token == generation, approvalPollID == requestID, !Task.isCancelled else { return }
+            if let snapshot { apply(snapshot) }
+        } catch {
+            guard token == generation, approvalPollID == requestID, !Task.isCancelled else { return }
+            failAccount(error)
+        }
+    }
+
     public func reconcileApprovalExpiry() {
-        guard let pending = account.pendingApproval else { return }
-        guard now() >= cloudApprovalDeadlineMs(pending) else { return }
+        guard let pending = account.pendingApproval, let deadline = approvalDeadline,
+              deadline.requestID == pending.requestId, now() >= deadline.at else { return }
         var copy = account
         copy.pendingApproval = nil
         copy.status = copy.hasAccount ? .signedIn : .signedOut
@@ -126,7 +170,6 @@ public final class CloudWorkspacesViewModel {
             let snapshot = try await operation()
             guard token == generation else { return }
             apply(snapshot)
-            reconcileApprovalExpiry()
         } catch {
             guard token == generation else { return }
             failAccount(error)

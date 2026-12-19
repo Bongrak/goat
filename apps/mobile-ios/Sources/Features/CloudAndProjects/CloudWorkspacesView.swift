@@ -26,6 +26,15 @@ public struct CloudAccountCardView: View {
         .task {
             await viewModel.refresh()
         }
+        // RN: MobileAccountSignInCard.tsx:193-260
+        .task(id: viewModel.approvalPollID) {
+            guard let requestID = viewModel.approvalPollID else { return }
+            while !Task.isCancelled && viewModel.approvalPollID == requestID {
+                await viewModel.pollApprovalOnce()
+                guard !Task.isCancelled, viewModel.approvalPollID == requestID else { return }
+                do { try await Task.sleep(for: .milliseconds(2500)) } catch { return }
+            }
+        }
     }
 
     // RN: MobileAccountSignInCard.tsx:590-616

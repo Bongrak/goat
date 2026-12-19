@@ -1,5 +1,39 @@
 import Foundation
 
+// RN: packages/goat2-client/src/forge-definitions/git.ts:1-90 and definition.ts:691-700.
+public func repositoryCanonicalKey(from remoteURL: String) -> String {
+    let raw = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    var host = ""
+    var path = ""
+    if let url = URLComponents(string: raw), let scheme = url.scheme,
+       ["http", "https", "ssh", "git"].contains(scheme), let hostname = url.host {
+        host = hostname
+        path = url.percentEncodedPath
+    } else if let colon = raw.firstIndex(of: ":"), !raw[..<colon].contains("/") {
+        host = String(raw[..<colon].split(separator: "@").last ?? "")
+        path = String(raw[raw.index(after: colon)...])
+    }
+    var segments = path.split(separator: "/").map { String($0) }
+    guard !host.isEmpty, segments.count > 1 else {
+        var value = raw.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if value.hasSuffix(".git") { value.removeLast(4) }
+        return value
+    }
+    segments = segments.map { segment in
+        (segment.removingPercentEncoding ?? segment).addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()")))?.lowercased() ?? segment
+    }
+    let azure = host == "dev.azure.com" || host.hasSuffix(".dev.azure.com") || host.hasSuffix(".visualstudio.com")
+    if (host == "ssh.dev.azure.com" || host == "vs-ssh.visualstudio.com"), segments.count == 4, segments[0] == "v3" {
+        host = host == "ssh.dev.azure.com" ? "dev.azure.com" : segments[1] + ".visualstudio.com"
+        segments = host == "dev.azure.com" ? [segments[1], segments[2], "_git", segments[3]] : [segments[2], "_git", segments[3]]
+    } else if !azure, segments[segments.count - 1].hasSuffix(".git") {
+        segments[segments.count - 1].removeLast(4)
+    }
+    if host == "ssh.bitbucket.org" || host == "altssh.bitbucket.org" { host = "bitbucket.org" }
+    if host == "altssh.gitlab.com" { host = "gitlab.com" }
+    return host + "/" + segments.joined(separator: "/")
+}
+
 // Wave 12C split for the 600-line charter cap. Behavior and names are unchanged.
 // RN source of truth: origin/goat2 e9ddb6dbec.
 
@@ -23,6 +57,7 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
     public var id: String
     public var label: String
     public var isConnected: Bool
+    public var displayURL: String?
     public var isWindows: Bool
     public var newProjectsRoot: String?
     public var canOperate: Bool
@@ -35,6 +70,7 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
         id: String,
         label: String,
         isConnected: Bool,
+        displayURL: String? = nil,
         isWindows: Bool = false,
         newProjectsRoot: String? = nil,
         canOperate: Bool,
@@ -46,6 +82,7 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
         self.id = id
         self.label = label
         self.isConnected = isConnected
+        self.displayURL = displayURL
         self.isWindows = isWindows
         self.newProjectsRoot = newProjectsRoot
         self.canOperate = canOperate

@@ -173,10 +173,22 @@ public struct ProjectOverviewView: View {
                     Text(member.environmentLabel ?? "Environment")
                         .font(.body)
                         .foregroundStyle(palette.foreground.color)
+                    if let displayURL = viewModel.environments.first(where: { $0.id == member.environmentId })?.displayURL, !displayURL.isEmpty {
+                        Text(displayURL)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                    }
                     Text(member.workspaceRoot)
                         .font(.subheadline)
                         .foregroundStyle(palette.foregroundMuted.color)
                         .textSelection(.enabled)
+                    if group.members.count > 1 || group.hasOtherMembers {
+                        Button("Remove checkout", role: .destructive) {
+                            viewModel.requestCheckoutRemoval(groupID: group.id, member: member, threads: threads, unloadedThreadCount: unloadedThreadCount)
+                        }
+                        .disabled(!group.canOperate || viewModel.removalPending)
+                        .accessibilityLabel("Remove checkout \(member.workspaceRoot)")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .frame(minHeight: GoatTokens.Layout.minTouchTarget)

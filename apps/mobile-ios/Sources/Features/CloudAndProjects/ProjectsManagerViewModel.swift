@@ -19,6 +19,7 @@ public final class ProjectsManagerViewModel {
     public internal(set) var isLookingUpRepository = false
 
     private var generation: UInt64 = 0
+    private var removalMembers: [ManagedProjectMember]?
 
     public init(
         client: any ProjectsManagerClient,
@@ -86,6 +87,21 @@ public final class ProjectsManagerViewModel {
         finishRemoval()
     }
 
+    // RN: SettingsProjectOverviewRouteScreen.tsx:242-264, 427-432.
+    public func requestCheckoutRemoval(groupID: String, member: ManagedProjectMember, threads: [ProjectRemovalThread], unloadedThreadCount: ProjectUnloadedThreadCount = .known(0)) {
+        guard !removalPending, let group = projects.first(where: { $0.id == groupID }), group.members.contains(member) else { return }
+        guard group.canOperate else {
+            alert = UserVisibleAlert(title: ProjectCopy.failedToRemove, message: ProjectCopy.cannotChangeProjects(in: member.environmentLabel ?? ProjectCopy.thisEnvironment))
+            return
+        }
+        let plan = planProjectRemoval(members: [member], groupMemberCount: group.groupMemberCount, hasOtherMembers: group.hasOtherMembers, displayName: group.displayName, threads: threads, unloadedThreadCount: unloadedThreadCount)
+        let title = projectRemovalConfirmTitle(plan.targetKind)
+        removalMembers = [member]
+        removalPending = true
+        removalConfirmation = ProjectRemovalConfirmation(groupID: groupID, title: title, message: plan.confirmationMessage, confirmButton: title)
+        removalPresentationCount += 1
+    }
+
     public func confirmRemoval() async {
         guard removalPending, let confirmation = removalConfirmation else { return }
         guard let group = projects.first(where: { $0.id == confirmation.groupID }), group.canOperate else {
@@ -95,8 +111,18 @@ public final class ProjectsManagerViewModel {
             return
         }
         do {
-            try await client.remove(groupID: confirmation.groupID)
-            projects.removeAll { $0.id == confirmation.groupID }
+            if let members = removalMembers {
+                try await client.removeMembers(groupID: confirmation.groupID, members: members)
+                if let index = projects.firstIndex(where: { $0.id == confirmation.groupID }) {
+                    let ids = Set(members.map(\.id))
+                    projects[index].members.removeAll { ids.contains($0.id) }
+                    projects[index].groupMemberCount -= members.count
+                    if projects[index].members.isEmpty { projects.remove(at: index) }
+                }
+            } else {
+                try await client.remove(groupID: confirmation.groupID)
+                projects.removeAll { $0.id == confirmation.groupID }
+            }
         } catch {
             alert = UserVisibleAlert(title: ProjectCopy.failedToRemoveTitle(group.displayName), message: visible(error))
         }
@@ -271,6 +297,7 @@ public final class ProjectsManagerViewModel {
     }
 
     private func finishRemoval() {
+        removalMembers = nil
         removalPending = false
         removalConfirmation = nil
     }

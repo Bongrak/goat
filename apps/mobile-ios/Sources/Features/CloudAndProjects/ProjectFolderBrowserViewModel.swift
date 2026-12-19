@@ -13,6 +13,8 @@ import Observation
     public var connected: Bool
     public var path: String = ""
     public var isWindows = false
+    public var filterQuery = ""
+    public var browseDirectory = ""
     private let client: any ProjectFolderBrowsingClient
     private var browseGeneration = 0
     private var sheetGeneration = 0
@@ -26,9 +28,19 @@ import Observation
         let generation = browseGeneration
         self.path = path
         listing = nil; error = nil
+        // RN: packages/client-runtime/src/state/filesystem.ts:53-70
+        let separatorIndex = path.lastIndex(where: { $0 == "/" || $0 == "\\" })
+        if let separatorIndex {
+            browseDirectory = String(path[...separatorIndex])
+            filterQuery = String(path[path.index(after: separatorIndex)...])
+        } else {
+            browseDirectory = path == "~" ? "~" : ""
+            filterQuery = ""
+        }
+        guard !browseDirectory.isEmpty else { return }
         guard canRead && connected else { error = "This connection cannot browse host folders."; return }
         do {
-            let result = try await client.browse(path: path)
+            let result = try await client.browse(path: browseDirectory)
             guard generation == browseGeneration else { return }
             listing = result
         } catch {
@@ -71,7 +83,7 @@ import Observation
             if sheetGeneration == generation { sheetName = nil }
             await navigate(parent: parent, name: name, repositoryName: repositoryName)
         } catch {
-            if sheetGeneration == generation { sheetError = error.localizedDescription }
+            if sheetGeneration == generation { sheetError = (error as? ProjectFolderHostRefusal)?.folderMessage ?? "The folder could not be created." }
         }
     }
 }

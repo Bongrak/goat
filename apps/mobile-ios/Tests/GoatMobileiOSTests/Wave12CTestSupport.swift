@@ -110,6 +110,7 @@ actor RecProjects: ProjectsManagerClient {
     var pinned: [(String, Bool)] = []
     var archived: [(String, Bool)] = []
     var removed: [String] = []
+    var removedMembers: [[ManagedProjectMember]] = []
     var added: [String] = []
     var created: [String] = []
     var cloned: [String] = []
@@ -133,6 +134,7 @@ actor RecProjects: ProjectsManagerClient {
     }
     func rename(groupID: String, title: String) async throws {}
     func remove(groupID: String) async throws { removed.append(groupID) }
+    func removeMembers(groupID: String, members: [ManagedProjectMember]) async throws { removedMembers.append(members) }
     func setThreadEnvMode(groupID: String, mode: ProjectThreadEnvMode) async throws {}
     func setSubmoduleMode(groupID: String, mode: ProjectWorktreeSubmoduleMode) async throws {}
     func addLocalProject(environmentID: String, path: String) async throws -> ManagedProjectGroup {
@@ -263,6 +265,7 @@ actor ThrowingAccountClient: CloudAccountClient {
     func cancelBrowserSignIn() async throws -> CloudAccountSnapshot { .signedOut }
     func startAppleSignIn() async throws -> CloudAccountSnapshot { .signedOut }
     func requestMachineApproval(nodeId: String) async throws -> CloudAccountSnapshot { .signedOut }
+    func completeApprovedMachineConnection(nodeId: String) async throws -> CloudAccountSnapshot? { nil }
     func signOut() async throws -> CloudAccountSnapshot { .signedOut }
 }
 

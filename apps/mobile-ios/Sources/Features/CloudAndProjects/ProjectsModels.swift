@@ -181,6 +181,7 @@ public protocol ProjectsManagerClient: Sendable {
     func setArchived(groupID: String, archived: Bool) async throws
     func rename(groupID: String, title: String) async throws
     func remove(groupID: String) async throws
+    func removeMembers(groupID: String, members: [ManagedProjectMember]) async throws
     func setThreadEnvMode(groupID: String, mode: ProjectThreadEnvMode) async throws
     func setSubmoduleMode(groupID: String, mode: ProjectWorktreeSubmoduleMode) async throws
     func addLocalProject(environmentID: String, path: String) async throws -> ManagedProjectGroup

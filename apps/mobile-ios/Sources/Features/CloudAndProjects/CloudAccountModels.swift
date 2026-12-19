@@ -112,6 +112,7 @@ public protocol CloudAccountClient: Sendable {
     func cancelBrowserSignIn() async throws -> CloudAccountSnapshot
     func startAppleSignIn() async throws -> CloudAccountSnapshot
     func requestMachineApproval(nodeId: String) async throws -> CloudAccountSnapshot
+    func completeApprovedMachineConnection(nodeId: String) async throws -> CloudAccountSnapshot?
     func signOut() async throws -> CloudAccountSnapshot
 }
 

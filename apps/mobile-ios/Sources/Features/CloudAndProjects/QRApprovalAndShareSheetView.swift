@@ -36,7 +36,9 @@ public struct QrApprovalSheetView: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if !isApproved {
-                        actionBar
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            actionBar
+                        }
                     }
                 }
         }
