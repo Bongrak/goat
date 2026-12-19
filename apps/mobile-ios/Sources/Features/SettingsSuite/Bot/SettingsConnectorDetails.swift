@@ -85,7 +85,7 @@ struct SettingsConnectorDetails: View {
     }
 }
 
-private struct SettingsConnectorItem: View {
+struct SettingsConnectorItem: View {
     @Bindable var model: SettingsBotConnectorsModel
     let connector: SettingsBotConnector
     let bot: SettingsConnectorBot?
@@ -152,7 +152,7 @@ private struct SettingsConnectorItem: View {
     }
 }
 
-private struct SettingsConnectorApprovalRow: View {
+struct SettingsConnectorApprovalRow: View {
     @Bindable var model: SettingsBotConnectorsModel
     let approval: SettingsConnectorApproval
     var body: some View {
