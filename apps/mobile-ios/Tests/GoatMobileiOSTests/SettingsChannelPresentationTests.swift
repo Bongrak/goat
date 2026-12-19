@@ -34,3 +34,10 @@ extension SettingsChannelPresentationTests {
         #expect(!safe.contains(telegram))
     }
 }
+
+extension SettingsChannelPresentationTests {
+    @Test func knownSlackCredentialErrorsHaveRecoveryCopy() {
+        #expect(SettingsChannelPresentation.slackError("token_revoked") == "Slack revoked the token. Paste a new one.")
+        #expect(SettingsChannelPresentation.slackError("invalid_token") == "Slack rejected the token.")
+    }
+}
