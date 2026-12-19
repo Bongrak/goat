@@ -167,6 +167,25 @@ public enum GoatAppDestinations {
                 MediaStudioRouteView(environmentId: environmentId, workspace: workspace)
             }
         }
+        // Thread model & reasoning picker routes (lane s8, P8B1-01, Stack.tsx:977-984).
+        registry.register(.threadSettingsSheet) { [weak workspace] route in
+            if let workspace, case .threadSettingsSheet(let ref) = route {
+                let machineID = ref.environmentId.isEmpty ? nil : ref.environmentId
+                ComposerPickerRouteView(
+                    viewModel: workspace.detailViewModel(for: ref.threadId, machineID: machineID),
+                    initialStage: .effort
+                )
+            }
+        }
+        registry.register(.threadModelPicker) { [weak workspace] route in
+            if let workspace, case .threadModelPicker(let ref) = route {
+                let machineID = ref.environmentId.isEmpty ? nil : ref.environmentId
+                ComposerPickerRouteView(
+                    viewModel: workspace.detailViewModel(for: ref.threadId, machineID: machineID),
+                    initialStage: .models
+                )
+            }
+        }
     }
 
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision

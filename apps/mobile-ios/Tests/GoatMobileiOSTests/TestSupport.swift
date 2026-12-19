@@ -253,8 +253,16 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
     var dismissedDecisionIDs: [String] { lock.withLock { _dismissedDecisionIDs } }
 
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {
+        if let error = lock.withLock({ _detailLoadError }) { throw error }
         if let frozen = frozenThreadDetail { return frozen }
         return try await inner.loadThreadDetail(threadID: threadID, machineID: machineID)
+    }
+
+    private var _detailLoadError: (any Error)?
+    /// Makes every `loadThreadDetail` throw this error (a cancelled request, a real failure).
+    var detailLoadError: (any Error)? {
+        get { lock.withLock { _detailLoadError } }
+        set { lock.withLock { _detailLoadError = newValue } }
     }
 
     private var _frozenThreadDetail: ThreadDetailSnapshot?
