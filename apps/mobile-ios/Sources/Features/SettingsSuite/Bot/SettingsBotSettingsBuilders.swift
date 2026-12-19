@@ -29,6 +29,13 @@ extension SettingsPageDestinations {
                     load: { try await client.loadSettingsBotModels(environmentID: id) },
                     saveFallbacks: { try await client.setSettingsBotFallbacks(environmentID: $0, botID: $1, fallbacks: $2) },
                     selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) }
+                ) },
+                proactive: { id in SettingsBotProactiveModel(
+                    load: { try await client.loadSettingsBotProactive(environmentID: id) },
+                    save: { try await client.saveSettingsBotProactive(environmentID: $0, settings: $1) },
+                    run: { try await client.runSettingsBotProactive(environmentID: $0) },
+                    token: { try await client.setSettingsBotProactiveDiscordToken(environmentID: $0, token: $1) },
+                    unmute: { try await client.unmuteSettingsBotProactiveSource(environmentID: $0, kind: $1, sourceID: $2) }
                 ) }
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
@@ -62,6 +69,13 @@ enum SettingsBotPreviewFixtures {
                 load: { try await client.loadSettingsBotModels(environmentID: id) },
                 saveFallbacks: { try await client.setSettingsBotFallbacks(environmentID: $0, botID: $1, fallbacks: $2) },
                 selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) }
+            ) },
+            proactive: { id in SettingsBotProactiveModel(
+                load: { try await client.loadSettingsBotProactive(environmentID: id) },
+                save: { try await client.saveSettingsBotProactive(environmentID: $0, settings: $1) },
+                run: { try await client.runSettingsBotProactive(environmentID: $0) },
+                token: { try await client.setSettingsBotProactiveDiscordToken(environmentID: $0, token: $1) },
+                unmute: { try await client.unmuteSettingsBotProactiveSource(environmentID: $0, kind: $1, sourceID: $2) }
             ) })
         let channels = SettingsBotChannelsModel(load: { try await client.loadBotSettingsChannels() })
         let connectors = SettingsBotConnectorsModel(load: { try await client.loadBotSettingsConnectors() }, canOpen: { _ in false }, onOpen: { _ in })

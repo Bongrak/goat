@@ -29,4 +29,27 @@ struct SettingsBotProactiveTests {
         await model.saveTime("08:30")
         #expect(writes == 0)
     }
+
+    @Test func failedSaveReportsErrorAndLeavesLoadedValues() async {
+        let model = SettingsBotProactiveModel(
+            load: { .preview(environmentID: "home") },
+            save: { _, _ in throw GoatCoreError.coreBindingNotAttached(operation: "save") }
+        )
+        await model.refresh()
+        await model.update { $0.enabled = false }
+        #expect(model.snapshot?.settings.enabled == true)
+        #expect(model.error != nil)
+        #expect(!model.busy)
+    }
+
+    @Test func tokenFailureIsReportedWithoutClaimingSuccess() async {
+        let model = SettingsBotProactiveModel(
+            load: { .preview(environmentID: "home") }, save: { _, _ in },
+            token: { _, _ in throw GoatCoreError.coreBindingNotAttached(operation: "token") }
+        )
+        await model.refresh()
+        let saved = await model.setToken("sample")
+        #expect(!saved)
+        #expect(model.error != nil)
+    }
 }

@@ -12,6 +12,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var previewBotAvatarData: Data?
     var previewBotSelectedModel = SettingsBotModelChoice(instanceID: "preview", model: "default", label: "Default", providerLabel: "Preview")
     var previewBotFallbacks: [SettingsBotFallback] = []
+    var previewProactiveSettings: SettingsBotProactiveSettings?
     let lock = NSLock()
     var snapshot: WorkspaceSnapshot
     var page2Threads: [ThreadSummary]

@@ -344,6 +344,26 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "saving bot profile")
         try await underlying.saveSettingsBotProfile(environmentID: environmentID, botID: botID, update: update)
     }
+    public func loadSettingsBotProactive(environmentID: String) async throws -> SettingsBotProactiveSnapshot {
+        try await ensureCutoverAllowed(operation: "loading proactive bot settings")
+        return try await underlying.loadSettingsBotProactive(environmentID: environmentID)
+    }
+    public func saveSettingsBotProactive(environmentID: String, settings: SettingsBotProactiveSettings) async throws {
+        try await ensureCutoverAllowed(operation: "saving proactive bot settings")
+        try await underlying.saveSettingsBotProactive(environmentID: environmentID, settings: settings)
+    }
+    public func runSettingsBotProactive(environmentID: String) async throws -> String {
+        try await ensureCutoverAllowed(operation: "running proactive bot")
+        return try await underlying.runSettingsBotProactive(environmentID: environmentID)
+    }
+    public func setSettingsBotProactiveDiscordToken(environmentID: String, token: String?) async throws {
+        try await ensureCutoverAllowed(operation: "updating proactive Discord token")
+        try await underlying.setSettingsBotProactiveDiscordToken(environmentID: environmentID, token: token)
+    }
+    public func unmuteSettingsBotProactiveSource(environmentID: String, kind: String, sourceID: String) async throws {
+        try await ensureCutoverAllowed(operation: "unmuting proactive source")
+        try await underlying.unmuteSettingsBotProactiveSource(environmentID: environmentID, kind: kind, sourceID: sourceID)
+    }
     public func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
         try await ensureCutoverAllowed(operation: "loading bot alert settings")
         return try await underlying.loadBotAlertSettings()

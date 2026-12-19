@@ -98,6 +98,11 @@ public protocol GoatCoreClientProtocol: Sendable {
     func setSettingsBotModel(environmentID: String, botID: String, selection: SettingsBotModelChoice) async throws
     func setSettingsBotFallbacks(environmentID: String, botID: String, fallbacks: [SettingsBotFallback]) async throws
     func saveSettingsBotProfile(environmentID: String, botID: String, update: SettingsBotProfileUpdate) async throws
+    func loadSettingsBotProactive(environmentID: String) async throws -> SettingsBotProactiveSnapshot
+    func saveSettingsBotProactive(environmentID: String, settings: SettingsBotProactiveSettings) async throws
+    func runSettingsBotProactive(environmentID: String) async throws -> String
+    func setSettingsBotProactiveDiscordToken(environmentID: String, token: String?) async throws
+    func unmuteSettingsBotProactiveSource(environmentID: String, kind: String, sourceID: String) async throws
 }
 
 public extension GoatCoreClientProtocol {
