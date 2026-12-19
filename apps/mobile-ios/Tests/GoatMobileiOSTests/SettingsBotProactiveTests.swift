@@ -66,4 +66,21 @@ struct SettingsBotProactiveTests {
             resolutionKnown: true, proactiveEnvironmentID: "other")
         #expect(older.resolvedProactiveTargetID == "other")
     }
+
+    @Test func failedReadDisablesPreviouslyLoadedProactiveSettings() async {
+        final class Reader { var fail = false }
+        let reader = Reader()
+        var writes = 0
+        let model = SettingsBotProactiveModel(load: {
+            if reader.fail { throw GoatCoreError.coreBindingNotAttached(operation: "read") }
+            return .preview(environmentID: "home")
+        }, save: { _, _ in writes += 1 })
+        await model.refresh()
+        reader.fail = true
+        await model.refresh()
+        await model.update { $0.enabled = false }
+        #expect(model.snapshot == nil)
+        #expect(writes == 0)
+        #expect(model.error != nil)
+    }
 }
