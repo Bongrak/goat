@@ -38,7 +38,7 @@ import si.goat.mobile.ui.theme.GoatTokens
 
 /**
  * One floating capsule: flat counter segment and flat Stop text.
- * floating-working-control.tsx:267-376 and 691-718. No inner pills and no dividers.
+ * apps/mobile/src/features/threads/floating-working-control.tsx:267-376,510-512,691-718. No inner pills and no dividers.
  * Force stop confirms first (ThreadDetailScreen.tsx:839-847).
  */
 @Composable
@@ -65,7 +65,7 @@ fun SubagentFloatingCapsule(
             if (statusLabel != null) {
                 Text(
                     text = statusLabel,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = 16.dp),
                     color = colors.foreground,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -162,7 +162,7 @@ fun SubagentFloatingCapsule(
         },
         modifier = modifier,
     )
-    state.stopMessage?.let { AgentAlertDialog(AgentAlert(it), viewModel::dismissStopMessage) }
+    state.stopAlert?.let { AgentAlertDialog(it, viewModel::dismissStopMessage) }
     state.pendingForceStopId?.let { runId ->
         AlertDialog(
             onDismissRequest = viewModel::cancelForceStop,

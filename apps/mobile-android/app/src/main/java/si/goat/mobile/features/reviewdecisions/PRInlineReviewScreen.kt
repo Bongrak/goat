@@ -9,8 +9,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
@@ -57,6 +59,7 @@ import si.goat.mobile.ui.theme.GoatTokens
  * Inline review. ReviewCommentComposerSheet.tsx:148-388 and useReviewCommentSelectionController.ts:69-132.
  * Line numbers follow getReviewUnifiedLineNumber (reviewCommentSelection.ts:181-183):
  * newLineNumber ?: oldLineNumber. Add Comment is a Material 3 sheet; system back dismisses it.
+ * Contiguous rows follow apps/mobile/src/features/review/ReviewCommentComposerSheet.tsx:55-86.
  * Add and delete rows use the diff surfaces (reviewDiffRendering.tsx:22-26). Word-diff ranges stay
  * on top of that tint (reviewDiffRendering.tsx:35-40, highlightReviewSelectedLines.ts:68-80).
  */
@@ -103,19 +106,25 @@ fun PRInlineReviewContent(
         state.files.forEach { file ->
             Text(file.path, style = MaterialTheme.typography.titleMedium, color = colors.foreground)
             when (val preview = ReviewPreviewPolicy.previewState(file, revealed = file.id in state.revealedFileIds)) {
-                ReviewFilePreview.Render -> file.rows.forEach { row ->
-                    when (row) {
-                        is ReviewRow.Hunk -> HunkHeader(row)
-                        is ReviewRow.Line -> {
-                            val index = file.lines.indexOf(row.line)
-                            ReviewLineRow(
-                                file = file,
-                                line = row.line,
-                                lineIndex = index,
-                                selected = isLineSelected(state, file.path, index),
-                                onClick = { onTapLine(file.path, index) },
-                                onLongClick = { onLongPressLine(file.path, index) },
-                            )
+                ReviewFilePreview.Render -> Column {
+                    var lineIndex = 0
+                    file.rows.forEachIndexed { rowIndex, row ->
+                        when (row) {
+                            is ReviewRow.Hunk -> {
+                                if (rowIndex > 0) Spacer(Modifier.height(12.dp))
+                                HunkHeader(row)
+                            }
+                            is ReviewRow.Line -> {
+                                val index = lineIndex++
+                                ReviewLineRow(
+                                    file = file,
+                                    line = row.line,
+                                    lineIndex = index,
+                                    selected = isLineSelected(state, file.path, index),
+                                    onClick = { onTapLine(file.path, index) },
+                                    onLongClick = { onLongPressLine(file.path, index) },
+                                )
+                            }
                         }
                     }
                 }
@@ -187,7 +196,7 @@ private fun ReviewLineRow(
         ReviewChange.DELETE -> colors.diffRemoveForeground.copy(alpha = 0.28f)
         ReviewChange.CONTEXT -> colors.foreground.copy(alpha = 0.28f)
     }
-    val ranges = wordRanges(file, line)
+    val ranges = remember(file, line) { wordRanges(file, line) }
     val content = buildAnnotatedString {
         if (ranges.isEmpty()) {
             append(line.content)
@@ -272,8 +281,7 @@ private fun SuppressedNotice(preview: ReviewFilePreview.Suppressed, onLoad: () -
 private fun RangeAction(state: ReviewDecisionsUiState, onOpenComposer: () -> Unit) {
     val colors = GoatTheme.colors
     val target = state.target
-    val multi = target != null && target.startIndex != target.endIndex
-    if (multi && target != null) {
+    if (target != null && target.startIndex != target.endIndex) {
         val label = "Comment on ${ReviewCommentFormat.rangeLabel(target)}"
         Button(
             onClick = onOpenComposer,

@@ -130,6 +130,8 @@ class Wave12GRoundTwoFixesTest {
         assertEquals("Composer trigger menu", record.rangeLabel)
         val pr = requireNotNull(record.pullRequest)
         assertEquals(42, pr.number)
+        assertEquals("open", pr.state)
+        assertFalse(pr.isDraft)
         assertEquals("https://github.com/goat-si/goat/pull/42", pr.url)
         assertEquals("Composer trigger menu", pr.title)
         assertEquals("android-composer-trigger", pr.headBranch)

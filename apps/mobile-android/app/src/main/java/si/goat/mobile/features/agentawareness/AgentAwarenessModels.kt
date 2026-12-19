@@ -101,6 +101,7 @@ data class StopOutcome(
     val label: String,
     val success: Boolean,
     val detail: String? = null,
+    val interrupted: Boolean = false,
 )
 
 
@@ -138,7 +139,7 @@ data class TriggerCandidate(
 
 /**
  * One pull request offered for a '#' trigger.
- * The menu shows these rows only for that trigger (use-composer-command-menu.ts:640-658).
+ * apps/mobile/src/features/threads/use-composer-command-menu.ts:640-658 carries state and draft status.
  * apps/mobile/src/lib/composerContext.ts:123-157 keeps the source URL and both branches.
  */
 data class PullRequestCandidate(
@@ -149,7 +150,16 @@ data class PullRequestCandidate(
     val url: String,
     val headBranch: String,
     val baseBranch: String,
-)
+    val state: String,
+    val isDraft: Boolean,
+) {
+    init { requirePullRequestState(state) }
+}
+
+/** packages/contracts/src/composerContext.ts:82-90. */
+internal fun requirePullRequestState(state: String) {
+    require(state == "open" || state == "closed" || state == "merged")
+}
 
 
 enum class ComposerTriggerAction {

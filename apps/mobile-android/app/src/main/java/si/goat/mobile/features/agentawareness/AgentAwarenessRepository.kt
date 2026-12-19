@@ -51,6 +51,8 @@ private val previewPullRequests = listOf(
         PullRequestCandidate(
             id = "pr:goat-si/goat:42",
             number = 42,
+            state = "open",
+            isDraft = false,
             title = "Composer trigger menu",
             description = "open · Composer trigger menu",
             url = "https://github.com/goat-si/goat/pull/42",
@@ -60,6 +62,8 @@ private val previewPullRequests = listOf(
         PullRequestCandidate(
             id = "pr:goat-si/goat:18",
             number = 18,
+            state = "merged",
+            isDraft = false,
             title = "Capsule stop policy",
             description = "merged · Capsule stop policy",
             url = "https://github.com/goat-si/goat/pull/18",
@@ -69,6 +73,8 @@ private val previewPullRequests = listOf(
         PullRequestCandidate(
             id = "pr:goat-si/goat:7",
             number = 7,
+            state = "open",
+            isDraft = true,
             title = "Pull request context chips",
             description = "Draft · Pull request context chips",
             url = "https://github.com/goat-si/goat/pull/7",

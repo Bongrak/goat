@@ -88,20 +88,21 @@ object CloudAccountFormat {
 }
 
 /** apps/mobile/src/features/cloud/mobileCloudSession.ts:943-954 preserves registration retries. */
-internal fun CloudAccountSnapshot.signInFailed(error: Throwable): CloudAccountSnapshot = copy(
+internal fun CloudAccountSnapshot.endAccountFlow(error: Throwable? = null): CloudAccountSnapshot = copy(
     status = when {
         status == CloudAccountStatus.AWAITING_APPROVAL && pendingApproval != null -> CloudAccountStatus.AWAITING_APPROVAL
         account != null -> CloudAccountStatus.SIGNED_IN
         else -> CloudAccountStatus.SIGNED_OUT
     },
     browserFlow = null,
-    error = browserErrorMessage(error),
+    busyMachineId = null,
+    error = error?.let(::sanitizeAccountError),
 )
 
 /** apps/mobile/src/features/cloud/mobileOAuth.ts:125-142,380-385 and
  * apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:398-406.
  */
-private fun browserErrorMessage(error: Throwable): String {
+internal fun sanitizeAccountError(error: Throwable): String {
     val message = error.message.orEmpty()
     if (error is android.content.ActivityNotFoundException || message == "ERR_NO_MATCHING_ACTIVITY" ||
         message.contains("no matching browser activity found", ignoreCase = true)

@@ -32,7 +32,8 @@ data class CloudProjectsUiState(
     val shares: List<IncomingShareDraft> = emptyList(),
     val shareImportError: String? = null,
 ) {
-    val pendingShare: IncomingShareDraft? get() = shares.lastOrNull()
+    /** apps/mobile/src/features/sharing/incoming-share-inbox.ts:32-45 and IncomingShareProvider.tsx:155. */
+    val pendingShare: IncomingShareDraft? get() = shares.firstOrNull()
     fun canRetryCloudRun(threadId: String): Boolean =
         threadId.isNotBlank() && threadId == cloudThreadId && !retryingCloudRun && cloudRun?.canRetry == true
 }
@@ -58,55 +59,56 @@ class CloudAndProjectsViewModel(
     private val signing = QrApprovalSigning(repository, signer, nowMs, generateGrantId, ::isCurrent)
     private var signInGeneration = 0L
 
+    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:388-411,498-506.
+     * A read may publish only while the same account flow is current.
+     */
     fun refreshAccount() {
+        val generation = signInGeneration
         viewModelScope.launch {
-            repository.refreshAccount().fold(
-                onSuccess = { snapshot -> update { copy(account = snapshot) } },
-                onFailure = { error -> update { copy(account = account.copy(error = messageOf(error))) } },
-            )
+            val result = repositoryResult { repository.refreshAccount() }
+            if (generation != signInGeneration) return@launch
+            update { copy(account = result.getOrElse { account.copy(error = sanitizeAccountError(it)) }) }
         }
     }
 
-    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:298-303,388-411,498-505. */
-    fun signIn() {
-        update {
-            copy(account = account.copy(status = CloudAccountStatus.SIGNING_IN, browserFlow = null, error = null))
-        }
-        browserOperation { repository.signIn() }
+    fun signIn() = mutateAccount(
+        start = { copy(status = CloudAccountStatus.SIGNING_IN, browserFlow = null, error = null, busyMachineId = null) },
+        operation = repository::signIn,
+    )
+
+    fun cancelSignIn() = mutateAccount(operation = repository::cancelSignIn)
+
+    fun continueSignIn() = mutateAccount(operation = repository::continueSignIn)
+
+    fun signOut() = mutateAccount {
+        repository.signOut().map { CloudAccountSnapshot() }
     }
 
-    fun cancelSignIn() = browserOperation { repository.cancelSignIn() }
+    fun requestMachineApproval(nodeId: String) = mutateAccount(
+        start = { copy(busyMachineId = nodeId, error = null) },
+    ) {
+        repository.requestMachineApproval(nodeId).map { it.copy(busyMachineId = null) }
+    }
 
-    fun continueSignIn() = browserOperation { repository.continueSignIn() }
-
-    private fun browserOperation(operation: suspend () -> Result<CloudAccountSnapshot>) {
+    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:298-303,498-506,539-573.
+     * Sign-out and machine approval supersede the browser flow, including late failures.
+     */
+    private fun mutateAccount(
+        start: CloudAccountSnapshot.() -> CloudAccountSnapshot = { this },
+        operation: suspend () -> Result<CloudAccountSnapshot>,
+    ) {
         val generation = ++signInGeneration
+        update { copy(account = account.start()) }
         viewModelScope.launch {
             if (generation != signInGeneration) return@launch
-            val result = operation()
+            val result = try {
+                repositoryResult(operation)
+            } catch (cancelled: CancellationException) {
+                if (generation == signInGeneration) update { copy(account = account.endAccountFlow()) }
+                throw cancelled
+            }
             if (generation != signInGeneration) return@launch
-            update { copy(account = result.getOrElse { account.signInFailed(it) }) }
-        }
-    }
-
-    fun signOut() {
-        viewModelScope.launch {
-            repository.signOut().fold(
-                onSuccess = { update { copy(account = CloudAccountSnapshot()) } },
-                onFailure = { error -> update { copy(account = account.copy(error = messageOf(error))) } },
-            )
-        }
-    }
-
-    fun requestMachineApproval(nodeId: String) {
-        viewModelScope.launch {
-            update { copy(account = account.copy(busyMachineId = nodeId, error = null)) }
-            repository.requestMachineApproval(nodeId).fold(
-                onSuccess = { snapshot -> update { copy(account = snapshot.copy(busyMachineId = null)) } },
-                onFailure = { error ->
-                    update { copy(account = account.copy(busyMachineId = null, error = messageOf(error))) }
-                },
-            )
+            update { copy(account = result.getOrElse { account.endAccountFlow(it) }) }
         }
     }
 
@@ -298,7 +300,7 @@ class CloudAndProjectsViewModel(
     private var presentedShareId: String? = null
     private var failedConsumption: String? = null
 
-    private suspend fun <T> shareResult(operation: suspend () -> Result<T>): Result<T> = try {
+    private suspend fun <T> repositoryResult(operation: suspend () -> Result<T>): Result<T> = try {
         Result.success(operation().getOrThrow())
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -310,9 +312,9 @@ class CloudAndProjectsViewModel(
     fun loadShares() {
         viewModelScope.launch {
             shareOperations.withLock {
-                val imported = shareResult { repository.pendingShares(ingestNative = true) }
+                val imported = repositoryResult { repository.pendingShares(ingestNative = true) }
                 val drafts = imported.getOrNull()
-                    ?: shareResult { repository.pendingShares(ingestNative = false) }.getOrNull()
+                    ?: repositoryResult { repository.pendingShares(ingestNative = false) }.getOrNull()
                 val error = imported.exceptionOrNull()
                 failedConsumption = null
                 update {
@@ -340,7 +342,7 @@ class CloudAndProjectsViewModel(
         viewModelScope.launch {
             shareOperations.withLock {
                 if (uiState.value.shares.none { it.id == id }) return@withLock
-                shareResult { repository.consumeShare(id) }.fold(
+                repositoryResult { repository.consumeShare(id) }.fold(
                     onSuccess = {
                         if (presentedShareId == id) presentedShareId = null
                         update { copy(shares = shares.filterNot { it.id == id }) }

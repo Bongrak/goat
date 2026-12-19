@@ -40,36 +40,36 @@ class Wave12GAgentReviewCloudTest {
         )
         val hits = mutableListOf<String>()
         expected.forEach { (dir, names) ->
+            val folder = File(base, dir)
             names.forEach { name ->
-                val file = File(base, "$dir/$name.kt")
-                if (!file.isFile) {
-                    hits += "missing $dir/$name.kt"
-                    return@forEach
+                if (!File(folder, "$name.kt").isFile) hits += "missing $dir/$name.kt"
+            }
+            for (file in folder.walkTopDown().filter { it.isFile }) {
+                val path = file.relativeTo(base).path
+                if (file.extension != "kt") {
+                    hits += "unexpected non-Kotlin file $path"
+                    continue
                 }
-                val text = file.readText()
-                text.lines().forEachIndexed { i, line ->
-                    forbidden.forEach { (re, why) -> if (re.containsMatchIn(line)) hits += "$dir/$name.kt:${i + 1} $why: ${line.trim()}" }
+                val name = file.nameWithoutExtension
+                val lines = file.readLines()
+                if (lines.size >= 600) hits += "$path has ${lines.size} lines (must be under 600)"
+                val text = lines.joinToString("\n")
+                lines.forEachIndexed { i, line ->
+                    forbidden.forEach { (re, why) -> if (re.containsMatchIn(line)) hits += "$path:${i + 1} $why: ${line.trim()}" }
                 }
                 if (name.endsWith("ViewModel")) {
-                    if (!Regex(""":\s*ViewModel\(\)""").containsMatchIn(text)) hits += "$dir/$name.kt must subclass androidx.lifecycle.ViewModel"
-                    if (!text.contains("import androidx.lifecycle.ViewModel")) hits += "$dir/$name.kt must import androidx.lifecycle.ViewModel"
-                    if (!text.contains("viewModelScope")) hits += "$dir/$name.kt must launch on viewModelScope"
+                    if (!Regex(""":\s*ViewModel\(\)""").containsMatchIn(text)) hits += "$path must subclass androidx.lifecycle.ViewModel"
+                    if (!text.contains("import androidx.lifecycle.ViewModel")) hits += "$path must import androidx.lifecycle.ViewModel"
+                    if (!text.contains("viewModelScope")) hits += "$path must launch on viewModelScope"
                 }
                 if (name.endsWith("Screen") || name.endsWith("Sheet") || name.endsWith("Capsule") || name.endsWith("Menu")) {
-                    if (!text.contains("48.dp") && !text.contains("MinTouchTarget")) hits += "$dir/$name.kt has no 48dp touch target"
-                    if (!text.contains("contentDescription") && !text.contains("semantics")) hits += "$dir/$name.kt has no TalkBack labels"
+                    if (!text.contains("48.dp") && !text.contains("MinTouchTarget")) hits += "$path has no 48dp touch target"
+                    if (!text.contains("contentDescription") && !text.contains("semantics")) hits += "$path has no TalkBack labels"
                 }
                 if (name == "SubagentFloatingCapsule" && Regex("""RoundedCornerShape\(""").findAll(text).count() > 1) {
                     hits += "SubagentFloatingCapsule.kt must use exactly one capsule shape (no inner rounded pills)"
                 }
             }
-            // Native Port Charter section 6: Kotlin files target 150-350 lines, hard cap 600.
-            File(base, dir).listFiles()?.filter { it.extension == "kt" }?.forEach { kt ->
-                val count = kt.readLines().size
-                if (count >= 600) hits += "$dir/${kt.name} has $count lines (must be under 600)"
-            }
-            val nonKotlin = File(base, dir).listFiles()?.filterNot { it.extension == "kt" }?.map { it.name }.orEmpty()
-            if (nonKotlin.isNotEmpty()) hits += "unexpected non-Kotlin files in $dir: $nonKotlin"
         }
         val tests = base.resolve("../../../../../../test/java/si/goat/mobile").canonicalFile
         val waveFiles = tests.listFiles().orEmpty().filter { it.name.startsWith("Wave12G") && it.extension == "kt" }

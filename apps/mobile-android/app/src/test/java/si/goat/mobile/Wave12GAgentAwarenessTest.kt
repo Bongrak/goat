@@ -424,7 +424,11 @@ class Wave12GAgentAwarenessTest {
             override suspend fun interruptThread(threadId: String) = Result.success(Unit)
             override suspend fun forceStop(runId: String) = Result.success(Unit)
             override suspend fun pullRequestCandidates(query: String) = listOf(
-                PullRequestCandidate(id = "pr42", number = 42, title = "Fix capsule", description = "goat2_fix", url = "https://github.com/goat-si/goat/pull/42", headBranch = "goat2_fix", baseBranch = "goat2"),
+                PullRequestCandidate(
+                    id = "pr42", number = 42, title = "Fix capsule", description = "goat2_fix",
+                    url = "https://github.com/goat-si/goat/pull/42", headBranch = "goat2_fix", baseBranch = "goat2",
+                    state = "closed", isDraft = true,
+                ),
             )
         }
         val vm = AgentAwarenessViewModel(repository = repo, parentThreadId = "p", nowMs = { 0L })
@@ -432,6 +436,9 @@ class Wave12GAgentAwarenessTest {
         assertEquals(ComposerTriggerKind.PULL_REQUEST, vm.uiState.value.trigger?.kind)
         val row = vm.uiState.value.sections.flatMap { it.rows }.single()
         vm.selectRow(row)
+        val metadata = requireNotNull(vm.uiState.value.contextRecords.single().pullRequest)
+        assertEquals("closed", metadata.state)
+        assertTrue(metadata.isDraft)
         val draft = vm.uiState.value.draft
         assertTrue(draft, draft.startsWith("fix [#42](goat-context://v1/review-comment/"))
         assertTrue(draft, draft.endsWith(") "))

@@ -47,7 +47,7 @@ object CapsuleStopPolicy {
                     kind = CapsuleStopKind.FORCE_STOP,
                     label = if (runStop.forceStopping) "Force stopping..." else "Force stop",
                     accessibilityLabel = "Force stop the agent",
-                    enabled = !runStop.forceStopping && runStop.runId != null,
+                    enabled = canOperate && !stopping && !runStop.forceStopping && runStop.runId != null,
                     runId = runStop.runId,
                 )
             }
@@ -80,11 +80,11 @@ object CapsuleStopPolicy {
         return childIds + parentThreadId
     }
 
-    /** floating-working-status.ts:309-331. */
+    /** apps/mobile/src/features/threads/floating-working-status.ts:309-331 and ThreadDetailScreen.tsx:746-756. */
     fun stopFailureSummary(outcomes: List<StopOutcome>): String? {
-        val failures = outcomes.filter { !it.success }
+        val failures = outcomes.filter { !it.success && !it.interrupted }
         if (failures.isEmpty()) return null
-        if (outcomes.size <= 1) return failures.first().detail
+        if (outcomes.size <= 1) return failures.first().detail?.takeIf { it.isNotBlank() } ?: "Try again."
         val stoppedCount = outcomes.count { it.success }
         val failedList = failures.joinToString("; ") { entry ->
             val detail = entry.detail?.trim().orEmpty()

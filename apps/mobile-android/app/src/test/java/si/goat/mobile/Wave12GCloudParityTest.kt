@@ -137,22 +137,22 @@ class Wave12GCloudParityTest {
         val vm = CloudAndProjectsViewModel(repo)
         val routed = mutableListOf<IncomingShareDraft>()
         vm.loadShares()
-        assertEquals(older, vm.uiState.value.pendingShare)
+        assertEquals(newer, vm.uiState.value.pendingShare)
         vm.handOffShare(true) { fail("A draft is already open") }
         vm.handOffShare(false) { routed += it }
         vm.loadShares()
         vm.handOffShare(false) { fail("A refresh cannot reopen the dismissed share") }
-        assertEquals(listOf(older), routed)
-        assertEquals(older, vm.uiState.value.pendingShare)
-        vm.consumeShare(older.id)
+        assertEquals(listOf(newer), routed)
         assertEquals(newer, vm.uiState.value.pendingShare)
-        vm.handOffShare(false) { routed += it }
         vm.consumeShare(newer.id)
+        assertEquals(older, vm.uiState.value.pendingShare)
+        vm.handOffShare(false) { routed += it }
+        vm.consumeShare(older.id)
         assertNull(vm.uiState.value.pendingShare)
         inbox = listOf(newer)
         vm.loadShares()
         vm.handOffShare(false) { routed += it }
-        assertEquals(listOf(older, newer, newer), routed)
+        assertEquals(listOf(newer, older, newer), routed)
     }
 
     /** apps/mobile/src/features/sharing/IncomingShareProvider.tsx:55-74,105-119. */

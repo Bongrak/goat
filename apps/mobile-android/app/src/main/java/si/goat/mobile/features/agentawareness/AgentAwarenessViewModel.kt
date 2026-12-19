@@ -32,9 +32,10 @@ data class AgentAwarenessUiState(
     val statusLabel: String? = null,
     val stopAction: CapsuleStopAction? = null,
     val stopping: Boolean = false,
-    val stopMessage: String? = null,
+    val stopAlert: AgentAlert? = null,
     val pendingForceStopId: String? = null,
 ) {
+    val stopMessage get() = stopAlert?.message ?: stopAlert?.title
     val draft get() = composer.text
     val contextRecords get() = composer.records
     val confirmForceStop get() = pendingForceStopId != null
@@ -75,7 +76,7 @@ class AgentAwarenessViewModel(
                 emptyMessage = null,
             )
         }
-        viewModelScope.launch { loadDraftMenu(text, trigger, generation) }
+        viewModelScope.launch { loadDraftMenu(trigger, generation) }
     }
 
     fun selectRow(row: TriggerMenuRow) {
@@ -135,6 +136,7 @@ class AgentAwarenessViewModel(
         _uiState.update { it.copy(pendingAction = null) }
     }
 
+    /** packages/client-runtime/src/state/threadSubagents.ts:36-42. */
     fun updateRoster(
         runs: List<TurnRun>,
         subagents: List<SubagentEntry>,
@@ -147,9 +149,9 @@ class AgentAwarenessViewModel(
         this.parentBusy = parentBusy
         this.canOperate = canOperate
         this.runStop = runStop
-        working = runs.any { it.active }
+        val active = runs.lastOrNull { it.active && !it.rolledBack }
+        working = active != null
         val turn = SubagentRoster.derive(runs, subagents)
-        val active = runs.lastOrNull { it.active }
         val now = nowMs()
         val started = if (active != null) active.startedAtMs ?: now else null
         _uiState.update { state ->
@@ -174,35 +176,54 @@ class AgentAwarenessViewModel(
         }
     }
 
-    /** Interrupts backgroundStopThreadIds in order. floating-working-status.ts:333-396. */
+    /** apps/mobile/src/features/threads/floating-working-status.ts:333-396 and ThreadDetailScreen.tsx:746-756. */
     fun stopBackgroundWork() {
         viewModelScope.launch {
+            if (!canOperate || _uiState.value.stopping || forceStoppingId != null) return@launch
             val tasks = background
             _uiState.update { state ->
                 state.copy(
                     stopping = true,
+                    stopAlert = null,
                     stopAction = CapsuleStopPolicy.resolve(runStop, tasks, true, canOperate, working),
-                )
-            }
-            val ids = CapsuleStopPolicy.backgroundStopThreadIds(parentThreadId, parentBusy, tasks)
-            val labels = stopLabels(tasks)
-            val outcomes = ArrayList<StopOutcome>(ids.size)
-            for (threadId in ids) {
-                val result = repository.interruptThread(threadId)
-                outcomes += StopOutcome(
-                    threadId = threadId,
-                    label = labels[threadId] ?: threadId,
-                    success = result.isSuccess,
-                    detail = result.exceptionOrNull()?.message,
-                )
-            }
-            _uiState.update { state ->
-                state.copy(
-                    stopping = false,
-                    stopMessage = CapsuleStopPolicy.stopFailureSummary(outcomes),
-                    stopAction = CapsuleStopPolicy.resolve(runStop, background, false, canOperate, working),
                 ).withForceStopTarget()
             }
+            try {
+                val ids = CapsuleStopPolicy.backgroundStopThreadIds(parentThreadId, parentBusy, tasks)
+                val labels = stopLabels(tasks)
+                val outcomes = ids.map { threadId ->
+                    val error = stopError { repository.interruptThread(threadId) }
+                    StopOutcome(
+                        threadId = threadId,
+                        label = labels[threadId] ?: threadId,
+                        success = error == null,
+                        detail = error?.message,
+                        interrupted = error is CancellationException,
+                    )
+                }
+                CapsuleStopPolicy.stopFailureSummary(outcomes)?.let { summary ->
+                    _uiState.update { it.copy(stopAlert = AgentAlert("Could not stop background work", summary)) }
+                }
+            } finally {
+                finishStop()
+            }
+        }
+    }
+
+    private suspend fun stopError(operation: suspend () -> Result<Unit>): Throwable? = try {
+        operation().exceptionOrNull()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        error
+    }
+
+    private fun finishStop() {
+        _uiState.update {
+            it.copy(
+                stopping = false,
+                stopAction = CapsuleStopPolicy.resolve(runStop, background, false, canOperate, working),
+            ).withForceStopTarget()
         }
     }
 
@@ -231,20 +252,18 @@ class AgentAwarenessViewModel(
         if (runId == null) return
         viewModelScope.launch {
             val state = _uiState.value
+            if (!canOperate || state.stopping || forceStoppingId != null) return@launch
             if (runId != state.pendingForceStopId || runId != state.forceStopTarget) return@launch
             forceStoppingId = runId
-            _uiState.update { it.copy(pendingForceStopId = null, stopMessage = null).withForceStopTarget() }
-            val error = repository.forceStop(runId).exceptionOrNull()
-            if (forceStoppingId != runId) return@launch
-            forceStoppingId = null
-            val failure = if (error != null && error !is CancellationException) {
-                "Could not force stop the agent"
-            } else null
-            _uiState.update {
-                it.copy(
-                    stopMessage = failure,
-                    stopAction = CapsuleStopPolicy.resolve(runStop, background, it.stopping, canOperate, working),
-                )
+            _uiState.update { it.copy(pendingForceStopId = null, stopAlert = null).withForceStopTarget() }
+            try {
+                val error = stopError { repository.forceStop(runId) }
+                if (error != null && error !is CancellationException) {
+                    _uiState.update { it.copy(stopAlert = AgentAlert("Could not force stop the agent")) }
+                }
+            } finally {
+                forceStoppingId = null
+                finishStop()
             }
         }
     }
@@ -254,11 +273,11 @@ class AgentAwarenessViewModel(
     }
 
     fun dismissStopMessage() {
-        _uiState.update { it.copy(stopMessage = null) }
+        _uiState.update { it.copy(stopAlert = null) }
     }
 
-    private suspend fun loadDraftMenu(text: String, trigger: ComposerTrigger?, generation: Long) {
-        val (sections, empty) = menuFor(text, trigger)
+    private suspend fun loadDraftMenu(trigger: ComposerTrigger?, generation: Long) {
+        val (sections, empty) = menuFor(trigger)
         if (generation != draftGeneration) return
         _uiState.update {
             it.copy(
@@ -268,8 +287,8 @@ class AgentAwarenessViewModel(
         }
     }
 
+    /** apps/mobile/src/features/threads/use-composer-command-menu.ts:230-287,668. */
     private suspend fun menuFor(
-        text: String,
         trigger: ComposerTrigger?,
     ): Pair<List<TriggerMenuSection>, String?> {
         if (trigger == null) return emptyList<TriggerMenuSection>() to null
@@ -292,10 +311,9 @@ class AgentAwarenessViewModel(
                 sections to blankMessage(ComposerTriggerKind.SKILL, trigger.query, sections)
             }
             ComposerTriggerKind.SLASH_COMMAND -> {
-                val atStart = trigger.rangeStart <= 0 || text.substring(0, trigger.rangeStart).isBlank()
                 val sections = ComposerTriggerMenuLogic.slashCommands(
                     trigger.query,
-                    slashContext.copy(atMessageStart = atStart),
+                    slashContext.copy(atMessageStart = trigger.rangeStart == 0),
                     repository.skillCandidates(trigger.query),
                 )
                 sections to blankMessage(ComposerTriggerKind.SLASH_COMMAND, trigger.query, sections)

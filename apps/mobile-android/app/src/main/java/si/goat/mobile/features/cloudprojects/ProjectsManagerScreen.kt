@@ -28,6 +28,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
+/** apps/mobile/src/components/ui/Dialog.android.tsx:81-83 and
+ * apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:477,497.
+ */
 @Composable
 fun ProjectsManagerScreen(
     viewModel: CloudAndProjectsViewModel,
@@ -80,9 +83,9 @@ fun ProjectsManagerScreen(
             confirmButton = {
                 TextButton(
                     onClick = viewModel::dismissAlert,
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Cancel" },
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "OK" },
                 ) {
-                    Text("Cancel", color = colors.foreground, style = MaterialTheme.typography.labelMedium)
+                    Text("OK", color = colors.foreground, style = MaterialTheme.typography.labelMedium)
                 }
             },
             containerColor = colors.card,
@@ -116,6 +119,7 @@ private fun ProjectGroupCard(
     val colors = GoatTheme.colors
     val shape = RoundedCornerShape(GoatTokens.CardRadius)
     val danger = ProjectRemovalPlanner.dangerRow(group)
+    val canRemoveGroup = !removing && group.members.all { it.canOperate }
     val showCheckout = ProjectRemovalPlanner.showsPerCheckoutRemove(group)
     Column(
         modifier = Modifier
@@ -150,13 +154,18 @@ private fun ProjectGroupCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (showCheckout) {
+                    val canRemove = !removing && member.canOperate
                     val label = "Remove checkout " + member.workspaceRoot
                     TextButton(
                         onClick = { onRemoveCheckout(member.key) },
-                        enabled = !removing,
+                        enabled = canRemove,
                         modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
                     ) {
-                        Text("Remove checkout", color = colors.danger, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            "Remove checkout",
+                            color = if (canRemove) colors.danger else colors.danger.copy(alpha = 0.4f),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     }
                 }
             }
@@ -166,10 +175,14 @@ private fun ProjectGroupCard(
         Column {
             TextButton(
                 onClick = onRemoveGroup,
-                enabled = !removing,
+                enabled = canRemoveGroup,
                 modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = danger.label },
             ) {
-                Text(danger.label, color = colors.danger, style = MaterialTheme.typography.labelMedium)
+                Text(
+                    danger.label,
+                    color = if (canRemoveGroup) colors.danger else colors.danger.copy(alpha = 0.4f),
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
             Text(danger.description, color = colors.foregroundMuted, style = MaterialTheme.typography.bodySmall)
         }

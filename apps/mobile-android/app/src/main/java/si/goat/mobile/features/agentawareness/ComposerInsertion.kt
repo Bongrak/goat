@@ -7,7 +7,11 @@ data class PullRequestMetadata(
     val url: String,
     val headBranch: String,
     val baseBranch: String,
-)
+    val state: String,
+    val isDraft: Boolean,
+) {
+    init { requirePullRequestState(state) }
+}
 
 data class AgentAlert(val title: String, val message: String? = null)
 
@@ -60,7 +64,9 @@ internal fun referencedComposer(text: String, records: List<ComposerContextRecor
  * packages/goat2-client/src/forge-definitions/gitlab/definition.ts:17,54.
  */
 internal fun PullRequestCandidate.contextRecord(): ComposerContextRecord {
-    val pr = PullRequestMetadata(number, title.take(2048), url.take(2048), headBranch.take(2048), baseBranch.take(2048))
+    val pr = PullRequestMetadata(
+        number, title.take(2048), url.take(2048), headBranch.take(2048), baseBranch.take(2048), state, isDraft,
+    )
     val singular = if (gitLabChangeRequest.matches(pr.url)) "merge request" else "pull request"
     return ComposerContextRecord(
         kind = "review-comment",
