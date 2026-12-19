@@ -70,3 +70,23 @@ navigator every other lane mounts its screens through. Truth is the React Native
 - Not done:
   - P3A-08 (fleet subtitle): the native workspace snapshot carries no relayed-fleet counts.
   - P3A-12 for the Library machine chip: that chip is in `LibraryTabView.swift` (lane S5).
+
+## Files inspector follow-up, pass-10 rows (trunk d4f7bd0934, branch `goat2_nt_ios_s1_inspector_followup`)
+
+- P10O2-03: Toggle sidebar closes the files inspector and shows the sidebar while the inspector suppresses
+  the sidebar (RN `AdaptiveWorkspaceLayout.tsx:401-411`). Test `S1FilesInspectorTests`.
+- P10O2-05: `goatRouteDestinations` keys each screen by its route, so a second file picked from the
+  column draws its own screen. Hosted test `S1RouteIdentityTests` (real `NavigationStack`).
+- P10O2-06, disproved: RN `ProjectFiles` has no thread, so it draws its own browser and no column
+  (`ThreadFilesRouteScreen.tsx:366`). A project file (RN `NewTaskFile`, the file screen) keeps the
+  column, which native already did. Pinned by a test.
+- Found while reading RN: `ThreadFiles` with the column is the thread with the tree in the column, and a
+  picked file replaces the page (`ThreadFilesRouteScreen.tsx:366,421-423,445-476`). Native drew a
+  second tree. Fixed with `WorkspaceThreadFilesScreen`.
+- P10T1-03: thread screens get a board service from `GoatThreadBoardProviding`; the Preview client has
+  one, the live client has no board transport yet.
+- #6669 known gap closed: the inspector is applied to the `NavigationSplitView`, so a file pushed in
+  the detail column keeps the column beside it (checked on GOAT Dev iPad).
+- P10CD-03: not reproduced on iPhone 17e (iOS 27.3) with this branch; Phone Use observe reported the
+  same element count (56) collapsed and expanded and still listed the four dock buttons.
+- Waiting: P10O2-04 needs `FileInspectorControls` from the Files lane's #6666.

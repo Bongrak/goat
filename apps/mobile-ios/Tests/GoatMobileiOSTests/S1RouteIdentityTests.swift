@@ -69,6 +69,8 @@ final class S1RouteIdentityTests: XCTestCase {
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 820, height: 1180), styleMask: [.titled], backing: .buffered, defer: false
         )
+        // The test owns the window; close() must not release it a second time.
+        window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: Host(navigator: navigator))
         window.orderFront(nil)
         #endif
