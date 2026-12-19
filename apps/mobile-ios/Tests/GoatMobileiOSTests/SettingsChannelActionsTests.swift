@@ -103,3 +103,16 @@ extension SettingsChannelActionsTests {
         #expect(model.actionError == nil)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func routingUpdateForwardsAllBindings() async {
+        var captured: SettingsBotChannelOperation?
+        let bindings = [SettingsBotChannelBinding(scopeID: "C123", botID: "bot")]
+        let model = SettingsBotChannelsModel(load: { .available(computer: "Studio", connections: []) }, run: { operation in
+            captured = operation
+            return .message("Saved")
+        })
+        await model.run(.updateRouting(platform: .slack, connectionID: "team", bindings: bindings))
+        #expect(captured == .updateRouting(platform: .slack, connectionID: "team", bindings: bindings))
+    }
+}
