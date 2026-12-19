@@ -281,7 +281,10 @@ final class SettingsBotConnectorsModel {
     private var openURL: @MainActor (URL) async throws -> Void
     private(set) var snapshot: SettingsBotConnectorsSnapshot?
     private(set) var error: String?
-    private(set) var busy = false
+    private var revision: UInt64 = 0
+    private var busyRevision: UInt64?
+    private var loading = false
+    var busy: Bool { loading || busyRevision == revision }
     init(load: @escaping @MainActor () async throws -> SettingsBotConnectorsSnapshot,
          canOpen: @escaping @MainActor (SettingsRouteName) -> Bool,
          onOpen: @escaping @MainActor (SettingsRouteRequest) -> Void,
@@ -299,7 +302,9 @@ final class SettingsBotConnectorsModel {
     var canStartOAuth: Bool { ["goat2", "goat2-dev", "goat2-preview"].contains(callbackScheme) }
     func handleOAuthReturn(_ url: URL) async {
         guard let result = SettingsConnectorOAuthReturn.parse(url, scheme: callbackScheme) else { return }
+        let expectedRevision = revision &+ 1
         await refresh()
+        guard revision == expectedRevision else { return }
         if result == "error" { error = "OAuth sign-in did not complete. Try again or use manual fallback." }
     }
     func setOpenURL(_ handler: @escaping @MainActor (URL) async throws -> Void) { openURL = handler }
@@ -314,35 +319,57 @@ final class SettingsBotConnectorsModel {
     func perform(_ action: SettingsConnectorAction) async -> Bool {
         guard !busy else { return false }
         if case let .startOAuth(_, scheme) = action, (!canStartOAuth || scheme != callbackScheme) { return false }
-        busy = true; error = nil
+        let actionRevision = revision
+        busyRevision = actionRevision
+        defer { if busyRevision == actionRevision { busyRevision = nil } }
+        error = nil
         do {
             let url = try await performAction(action)
+            guard revision == actionRevision else { return false }
             if case .startOAuth = action {
                 guard let url, url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
                     throw GoatCoreError.rpcFailure(message: "Invalid authorization URL")
                 }
                 try await openURL(url)
+                guard revision == actionRevision else { return false }
             }
+            let expectedRevision = revision &+ 1
             await refresh()
-            busy = false
-            return true
+            return revision == expectedRevision
         } catch {
+            guard revision == actionRevision else { return false }
             self.error = "The action could not be completed. Try again."
-            busy = false
             return false
         }
     }
     var canOpenChannels: Bool { canOpen(.settingsChannels) }
     func openChannels() { if canOpenChannels { onOpen(SettingsRouteRequest(.settingsChannels)) } }
     func refresh() async {
-        do { snapshot = try await load(); error = nil }
-        catch { snapshot = nil; self.error = "The action could not be completed. Try again." }
+        revision &+= 1
+        let requestRevision = revision
+        loading = true
+        do {
+            let next = try await load()
+            guard revision == requestRevision else { return }
+            snapshot = next; error = nil
+        } catch {
+            guard revision == requestRevision else { return }
+            snapshot = nil; self.error = "The action could not be completed. Try again."
+        }
+        loading = false
     }
     func toggle(_ connector: SettingsBotConnector) async {
         guard !busy, connector.onboardingState != "pending_approval" else { return }
-        busy = true
-        do { try await setEnabled(connector.id, !connector.enabled); await refresh() }
-        catch { self.error = "The action could not be completed. Try again." }
-        busy = false
+        let actionRevision = revision
+        busyRevision = actionRevision
+        defer { if busyRevision == actionRevision { busyRevision = nil } }
+        do {
+            try await setEnabled(connector.id, !connector.enabled)
+            guard revision == actionRevision else { return }
+            await refresh()
+        } catch {
+            guard revision == actionRevision else { return }
+            self.error = "The action could not be completed. Try again."
+        }
     }
 }
