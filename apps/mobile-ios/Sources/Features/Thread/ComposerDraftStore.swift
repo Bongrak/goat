@@ -104,7 +104,15 @@ public final class ComposerDraftStore: @unchecked Sendable {
     }
 
     /// An empty draft removes the record (a sent message clears it, RN use-thread-composer-state.ts:847-877).
-    public func setDraft(_ text: String, attachments: [ComposerAttachmentItem], for key: String, now: Date = Date()) {
+    /// `pruneUnlisted` false keeps saved copies the new attachment list no longer names (the caller does not yet
+    /// know which ones an outbox entry reads).
+    public func setDraft(
+        _ text: String,
+        attachments: [ComposerAttachmentItem],
+        for key: String,
+        now: Date = Date(),
+        pruneUnlisted: Bool = true
+    ) {
         let shouldSchedule = lock.withLock { () -> Bool in
             if text.isEmpty && attachments.isEmpty {
                 // Saved attachment bytes stay: a send clears the draft before dispatch or the outbox reads them.
@@ -118,7 +126,9 @@ public final class ComposerDraftStore: @unchecked Sendable {
                     attachments: attachments.map { durableAttachment($0, key: key, previous: previous) },
                     updatedAt: now
                 )
-                pruneAttachmentDirectories(key: key, keeping: Set(attachments.map(\.id)))
+                if pruneUnlisted {
+                    pruneAttachmentDirectories(key: key, keeping: Set(attachments.map(\.id)))
+                }
             }
             guard !writeScheduled else { return false }
             writeScheduled = true

@@ -38,7 +38,11 @@ public final class ThreadDetailViewModel {
     public internal(set) var inFlightDecisionIDs: Set<String> = []
     public internal(set) var loadState: ThreadDetailLoadState = .idle
     public internal(set) var composerConfig: ComposerConfiguration = ComposerConfiguration()
-    public internal(set) var outboxEntries: [OutboxMessageEntry] = []
+    public internal(set) var outboxEntries: [OutboxMessageEntry] = [] {
+        didSet { syncOutboxAttachmentPins() }
+    }
+    /// Attachment ids the outbox entries read, pinned in the draft store so a draft save never prunes them.
+    var outboxPinnedAttachmentIDs: Set<String> = []
     public let preferences: ComposerPreferences
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
@@ -257,8 +261,6 @@ public final class ThreadDetailViewModel {
                     attachments: attachmentsSnapshot
                 )
                 outboxEntries.append(queued)
-                // The outbox entry reads them until it is sent or cancelled.
-                pinDraftAttachments(attachmentsSnapshot)
                 sendErrorMessage = "Host offline. Queued in outbox for retry."
             } catch {
                 restoreFailedDraft(rawDraft: rawDraft, attachments: attachmentsSnapshot, error: error)
@@ -295,6 +297,7 @@ public final class ThreadDetailViewModel {
         isSending = true
         sendErrorMessage = nil
         pinDraftAttachments(attachments)
+        defer { unpinDraftAttachments(attachments) }
         // Clear draft & attachments BEFORE suspending so newer edits typed mid-flight are never wiped.
         draftText = ""
         stagedAttachments = []
@@ -306,11 +309,10 @@ public final class ThreadDetailViewModel {
                 text: trimmed,
                 attachments: attachments
             )
-            // Stays pinned: the outbox entry reads the files until it is sent or cancelled.
+            // The outbox entry keeps the files pinned from here (outboxEntries didSet).
             outboxEntries.append(entry)
         } catch {
             restoreFailedDraft(rawDraft: rawDraft, attachments: attachments, error: error)
-            unpinDraftAttachments(attachments)
         }
     }
 
@@ -329,7 +331,6 @@ public final class ThreadDetailViewModel {
             outboxEntries.removeAll { $0.id == id }
             upsertMessage(sent, countAsUnread: false)
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
-            unpinDraftAttachments(attachmentsSnapshot)
         } catch {
             sendErrorMessage = error.localizedDescription
         }
@@ -347,7 +348,6 @@ public final class ThreadDetailViewModel {
             try await client.cancelOutboxMessage(entryID: id)
             outboxEntries.removeAll { $0.id == id }
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
-            unpinDraftAttachments(attachmentsSnapshot)
         } catch {
             sendErrorMessage = error.localizedDescription
         }

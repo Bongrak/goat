@@ -19,7 +19,8 @@ extension ThreadDetailViewModel {
 
     func persistDraft() {
         guard !isRestoringDraft, let draftStore else { return }
-        draftStore.setDraft(draftText, attachments: stagedAttachments, for: draftKey)
+        // Until the thread (and so its outbox) has loaded, a save never prunes saved copies an outbox entry may read.
+        draftStore.setDraft(draftText, attachments: stagedAttachments, for: draftKey, pruneUnlisted: hasAppliedDetail)
         draftPersistenceError = draftStore.lastWriteError
     }
 
@@ -50,5 +51,16 @@ extension ThreadDetailViewModel {
 
     func unpinDraftAttachments(_ attachments: [ComposerAttachmentItem]) {
         draftStore?.unpinAttachments(attachments.map(\.id), for: draftKey)
+    }
+
+    /// Pins what the outbox entries read and releases what they no longer read (also after a restart, when the
+    /// loaded outbox brings entries of an earlier process).
+    func syncOutboxAttachmentPins() {
+        let ids = Set(outboxEntries.flatMap { $0.attachments.map(\.id) })
+        let added = ids.subtracting(outboxPinnedAttachmentIDs)
+        let removed = outboxPinnedAttachmentIDs.subtracting(ids)
+        outboxPinnedAttachmentIDs = ids
+        draftStore?.pinAttachments(Array(added), for: draftKey)
+        draftStore?.unpinAttachments(Array(removed), for: draftKey)
     }
 }

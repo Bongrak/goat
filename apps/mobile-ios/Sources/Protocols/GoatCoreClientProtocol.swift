@@ -60,6 +60,9 @@ public protocol GoatCoreClientProtocol: Sendable {
     /// (RN forkAsSideChat / create + startTurn, useSideChatCommand.ts:225-326).
     func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration
+    /// Queues a message for a machine that is offline. An outbox that outlives the process must own its attachment
+    /// bytes (copy them into its own storage before returning), as RN's outbox does; the composer additionally pins
+    /// the draft copies of every entry it loads, so a draft save never prunes a file a queued entry reads.
     func queueOutboxMessage(
         threadID: String,
         text: String,
