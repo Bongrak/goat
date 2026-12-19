@@ -183,4 +183,19 @@ struct SettingsBotProfileTests {
         #expect(adopted == ["image-1"])
         #expect(path == "/avatars/image-1")
     }
+
+    @Test func profileColorAndAvatarAreSavedTogether() async {
+        var received: SettingsBotProfileUpdate?
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsColor: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) }, rename: { _, _, _ in },
+            saveProfile: { _, _, update in received = update }
+        )
+        await model.refresh()
+        await model.saveProfile(botID: "main", update: .init(name: "Helper", avatarImageURL: "/avatar/image.png", colorChanged: true, color: "#5F6672"))
+        #expect(received?.name == "Helper")
+        #expect(received?.avatarImageURL == "/avatar/image.png")
+        #expect(received?.color == "#5F6672")
+    }
 }
