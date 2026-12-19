@@ -137,7 +137,8 @@ final class SettingsBotProfileModel {
         busy = true
         let clean = SettingsBotProfileUpdate(name: name, avatarImageURL: update.avatarImageURL,
             colorChanged: update.colorChanged, color: update.color, purpose: update.purpose,
-            runtimeMode: update.runtimeMode, finalConfirm: update.finalConfirm, instructions: update.instructions)
+            runtimeMode: update.runtimeMode, finalConfirm: update.finalConfirm, instructions: update.instructions,
+            avatarImageChanged: update.avatarImageChanged, avatar: update.avatar, avatarCrop: update.avatarCrop)
         do { try await saveProfileUpdate(snapshot.environmentID, botID, clean); await refresh() }
         catch { self.error = "Couldn't save bot profile. Try again." }
         busy = false

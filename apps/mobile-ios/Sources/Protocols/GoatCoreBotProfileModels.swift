@@ -15,10 +15,15 @@ public struct SettingsBotProfileUpdate: Equatable, Sendable {
     public let runtimeMode: String?
     public let finalConfirm: Bool?
     public let instructions: String?
+    public let avatarImageChanged: Bool
+    public let avatar: String?
+    public let avatarCrop: String?
     public init(name: String, avatarImageURL: String?, colorChanged: Bool, color: String?, purpose: String? = nil,
-                runtimeMode: String? = nil, finalConfirm: Bool? = nil, instructions: String? = nil) {
+                runtimeMode: String? = nil, finalConfirm: Bool? = nil, instructions: String? = nil,
+                avatarImageChanged: Bool = false, avatar: String? = nil, avatarCrop: String? = nil) {
         self.name = name; self.avatarImageURL = avatarImageURL; self.colorChanged = colorChanged; self.color = color
         self.purpose = purpose; self.runtimeMode = runtimeMode; self.finalConfirm = finalConfirm; self.instructions = instructions
+        self.avatarImageChanged = avatarImageChanged; self.avatar = avatar; self.avatarCrop = avatarCrop
     }
 }
 
@@ -36,12 +41,16 @@ public struct SettingsBotProfile: Identifiable, Equatable, Sendable {
     public let runtimeMode: String?
     public let finalConfirm: Bool?
     public let instructions: String?
+    public let avatar: String?
+    public let avatarCrop: String?
     public init(id: String, name: String, isMain: Bool, archived: Bool, sessionThreadID: String? = nil,
                 excludeSharedMemory: Bool = false, avatarImageURL: String? = nil, color: String? = nil,
-                purpose: String? = nil, runtimeMode: String? = nil, finalConfirm: Bool? = nil, instructions: String? = nil) {
+                purpose: String? = nil, runtimeMode: String? = nil, finalConfirm: Bool? = nil, instructions: String? = nil,
+                avatar: String? = nil, avatarCrop: String? = nil) {
         self.id = id; self.name = name; self.isMain = isMain; self.archived = archived
         self.sessionThreadID = sessionThreadID; self.excludeSharedMemory = excludeSharedMemory; self.avatarImageURL = avatarImageURL; self.color = color
         self.purpose = purpose; self.runtimeMode = runtimeMode; self.finalConfirm = finalConfirm; self.instructions = instructions
+        self.avatar = avatar; self.avatarCrop = avatarCrop
     }
 }
 

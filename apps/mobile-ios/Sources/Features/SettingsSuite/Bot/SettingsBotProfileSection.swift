@@ -32,8 +32,13 @@ struct SettingsBotProfileSection: View {
     @State private var runtimeMode = "full-access"
     @State private var finalConfirm = false
     @State private var instructions = ""
+    @State private var avatar = "goat"
+    @State private var originalAvatar = "goat"
+    @State private var crop = "circle"
+    @State private var clearAvatarImage = false
     #if os(iOS)
     @State private var photo: PhotosPickerItem?
+    @State private var selectedPhotoData: Data?
     #endif
     var body: some View {
         Section("Profile") {
@@ -43,8 +48,10 @@ struct SettingsBotProfileSection: View {
                         name = main.name; avatarPath = nil; color = main.color; originalColor = main.color
                         purpose = main.purpose ?? ""; runtimeMode = main.runtimeMode ?? "full-access"
                         finalConfirm = main.finalConfirm ?? false; instructions = main.instructions ?? ""
+                        avatar = main.avatar ?? "goat"; originalAvatar = main.avatar ?? "goat"
+                        crop = main.avatarCrop ?? "circle"; clearAvatarImage = false
                         #if os(iOS)
-                        photo = nil
+                        photo = nil; selectedPhotoData = nil
                         #endif
                         editing = true
                     } label: {
@@ -70,7 +77,21 @@ struct SettingsBotProfileSection: View {
                                 Text("Off by default: follows through end-to-end. On: pauses once to ask before sending, posting, purchasing, deleting, or submitting.").font(.footnote)
                                 TextField("Purpose", text: $purpose, axis: .vertical)
                                 if snapshot.supportsInstructions { TextField("Instructions", text: $instructions, axis: .vertical) }
+                                Picker("Face", selection: Binding(get: { avatar }, set: { value in
+                                    avatar = value; clearAvatarImage = true; avatarPath = nil
+                                })) {
+                                    ForEach(SettingsBotAvatarOptions.faces, id: \.self) { face in Text(face.capitalized).tag(face) }
+                                }
+                                if (main.avatarImageURL != nil && !clearAvatarImage) || avatarPath != nil {
+                                    Picker("Image crop", selection: $crop) {
+                                        Text("Circle").tag("circle"); Text("Rounded").tag("rounded"); Text("Square").tag("square")
+                                    }
+                                    Button("Use animated face") { clearAvatarImage = true; avatarPath = nil }
+                                }
                                 #if os(iOS)
+                                if let selectedPhotoData, let image = UIImage(data: selectedPhotoData), !clearAvatarImage {
+                                    Image(uiImage: image).resizable().scaledToFit().frame(width: 80, height: 80)
+                                }
                                 if snapshot.supportsAvatarUpload {
                                     PhotosPicker(selection: $photo, matching: .images) {
                                         Label(avatarPath == nil ? "Choose photo" : "Photo selected", systemImage: "photo")
@@ -83,6 +104,7 @@ struct SettingsBotProfileSection: View {
                                                     model.photoReadFailed(); return
                                                 }
                                                 let supplied = picked.supportedContentTypes.first?.preferredMIMEType ?? ""
+                                                selectedPhotoData = data; clearAvatarImage = false
                                                 let accepted = ["image/png", "image/jpeg", "image/webp", "image/gif"]
                                                 let normalized = supplied == "image/jpg" ? "image/jpeg" : supplied
                                                 if accepted.contains(normalized) {
@@ -95,7 +117,9 @@ struct SettingsBotProfileSection: View {
                                     }
                                 }
                                 #endif
-                                SettingsBotAvatarGeneration(model: model, name: name, avatarPath: $avatarPath)
+                                SettingsBotAvatarGeneration(model: model, name: name, avatarPath: Binding(
+                                    get: { avatarPath }, set: { value in avatarPath = value; if value != nil { clearAvatarImage = false } }
+                                ))
                                 if snapshot.supportsColor {
                                     Picker("Color", selection: $color) {
                                         Text("Neutral").tag(Optional<String>.none)
@@ -119,11 +143,15 @@ struct SettingsBotProfileSection: View {
                                                 let runtimeChanged = runtimeMode != (main.runtimeMode ?? "full-access")
                                                 let confirmChanged = finalConfirm != (main.finalConfirm ?? false)
                                                 let instructionsChanged = snapshot.supportsInstructions && instructions != (main.instructions ?? "")
-                                                if color != originalColor || purposeChanged || runtimeChanged || confirmChanged || instructionsChanged {
+                                                let avatarChanged = avatar != originalAvatar
+                                                let cropChanged = crop != (main.avatarCrop ?? "circle")
+                                                if color != originalColor || purposeChanged || runtimeChanged || confirmChanged || instructionsChanged || avatarChanged || cropChanged || clearAvatarImage {
                                                     await model.saveProfile(botID: main.id, update: .init(name: name,
                                                         avatarImageURL: avatarPath, colorChanged: color != originalColor, color: color,
                                                         purpose: purposeChanged ? purpose : nil, runtimeMode: runtimeChanged ? runtimeMode : nil,
-                                                        finalConfirm: confirmChanged ? finalConfirm : nil, instructions: instructionsChanged ? instructions : nil))
+                                                        finalConfirm: confirmChanged ? finalConfirm : nil, instructions: instructionsChanged ? instructions : nil,
+                                                        avatarImageChanged: clearAvatarImage || avatarPath != nil,
+                                                        avatar: avatarChanged ? avatar : nil, avatarCrop: cropChanged ? crop : nil))
                                                 } else { await model.saveName(botID: main.id, name: name, avatarImageURL: avatarPath) }
                                                 if model.error == nil { editing = false }
                                             }
