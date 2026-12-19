@@ -17,21 +17,21 @@ struct ComposerRailPhraseView: View {
     let phrase: ComposerRailPhrase
     var iconOnly: Bool = false
 
-    static func slots(for phrase: ComposerRailPhrase, iconOnly: Bool) -> [ComposerRailSlot] {
+    nonisolated static func slots(for phrase: ComposerRailPhrase, iconOnly: Bool) -> [ComposerRailSlot] {
         var result: [ComposerRailSlot] = []
-        if phrase.boltCount > 0 {
-            result.append(.speedBolts(phrase.boltCount))
-        }
         if phrase.providerLabel != nil || iconOnly {
             result.append(.provider)
         }
         if !iconOnly {
             result.append(.modelLabel(phrase.modelLabel))
-            if let effort = phrase.effortLabel {
+            if phrase.boltCount > 0 {
+                result.append(.speedBolts(phrase.boltCount))
+            }
+            if phrase.isPersistent {
+                result.append(.infinitySymbol)
+            } else if let effort = phrase.effortLabel {
                 result.append(.effortLabel(effort))
             }
-        } else if phrase.isPersistent {
-            result.append(.infinitySymbol)
         }
         result.append(.chevron)
         return result
@@ -53,7 +53,11 @@ struct ComposerRailPhraseView: View {
     private func slotView(_ slot: ComposerRailSlot) -> some View {
         switch slot {
         case .speedBolts(let count):
-            ComposerSpeedGlyph(level: count >= 2 ? .ultrafast : .fast, size: 11)
+            ComposerSpeedGlyph(
+                level: count >= 2 ? .ultrafast : .fast,
+                size: 11,
+                tint: palette.iconMuted.color
+            )
         case .provider:
             GoatProviderGlyph(
                 provider: phrase.providerLabel,
@@ -70,7 +74,7 @@ struct ComposerRailPhraseView: View {
                 .truncationMode(.middle)
         case .infinitySymbol:
             Image(systemName: "infinity")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(palette.iconMuted.color)
                 .accessibilityHidden(true)
         case .effortLabel(let effort):

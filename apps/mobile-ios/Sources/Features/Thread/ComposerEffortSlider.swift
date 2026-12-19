@@ -21,6 +21,7 @@ struct ComposerSpeedGlyph: View {
     @Environment(\.goatPalette) private var palette
     let level: ComposerSpeedTier
     var size: CGFloat = 16
+    var tint: Color?
 
     var body: some View {
         HStack(spacing: -size / 4) {
@@ -30,7 +31,7 @@ struct ComposerSpeedGlyph: View {
             }
         }
         .font(.system(size: size, weight: .medium))
-        .foregroundStyle(palette.icon.color)
+        .foregroundStyle(tint ?? palette.icon.color)
         .accessibilityHidden(true)
     }
 }
