@@ -98,7 +98,14 @@ final class SettingsBotChannelsModel {
         do {
             let start = try await perform(.startOAuth(platform: platform, callbackOrigin: platform == .telegram ? nil : "\(callbackScheme)://oauth/callback"))
             guard actionRevision == revision else { return }
-            guard case let .oauthStart(url, state, botHandle) = start else { throw GoatCoreError.rpcFailure(message: "Missing onboarding URL") }
+            let url: URL, state: String, botHandle: String?, stateRef: String?
+            switch start {
+            case let .oauthStart(value, token, handle):
+                (url, state, botHandle, stateRef) = (value, token, handle, nil)
+            case let .oauthStartWithReference(value, token, reference, handle):
+                (url, state, botHandle, stateRef) = (value, token, handle, reference)
+            default: throw GoatCoreError.rpcFailure(message: "Missing onboarding URL")
+            }
             if platform == .telegram {
                 guard let scheme = url.scheme?.lowercased(), scheme == "tg" ||
                         (scheme == "https" && ["t.me", "telegram.me"].contains(url.host?.lowercased() ?? "")) else {
@@ -117,7 +124,7 @@ final class SettingsBotChannelsModel {
                 }
                 let callback = try await authorize(url)
                 guard actionRevision == revision else { return }
-                let parsed = try SettingsChannelOAuthCallback.parse(callback, expectedScheme: callbackScheme, expectedState: state)
+                let parsed = try SettingsChannelOAuthCallback.parse(callback, expectedScheme: callbackScheme, expectedState: state, expectedStateRef: stateRef)
                 let result = try await perform(.completeOAuth(platform: platform, state: parsed.state, handoffCode: parsed.handoff))
                 guard actionRevision == revision else { return }
                 guard case let .connection(connection) = result else { throw GoatCoreError.rpcFailure(message: "Missing connection result") }
@@ -157,7 +164,7 @@ final class SettingsBotChannelsModel {
             let result = try await perform(operation)
             guard actionRevision == revision else { return false }
             switch result {
-            case .oauthStart: throw GoatCoreError.rpcFailure(message: "Unexpected channel result")
+            case .oauthStart, .oauthStartWithReference: throw GoatCoreError.rpcFailure(message: "Unexpected channel result")
             case let .connection(updated):
                 applyConnection(updated)
                 actionFeedback = "Channel settings saved."
@@ -188,8 +195,14 @@ final class SettingsBotChannelsModel {
             }
             if needsRefresh {
                 let expectedRevision = revision &+ 1
-                await refresh()
+                await refresh(preservingSnapshotOnFailure: true)
                 guard revision == expectedRevision else { return false }
+                if error != nil {
+                    actionError = "The action could not be completed. Try again."
+                    actionFeedback = nil
+                    errorsByAction[key] = actionError
+                    return false
+                }
             }
             if let completedFeedback { feedbackByAction[key] = completedFeedback }
             return true
@@ -208,7 +221,7 @@ final class SettingsBotChannelsModel {
         } else { connections.append(updated) }
         snapshot = .available(computer: computer, connections: connections)
     }
-    func refresh() async {
+    func refresh(preservingSnapshotOnFailure: Bool = false) async {
         revision &+= 1
         let requestRevision = revision
         loading = true; error = nil; actionError = nil; actionFeedback = nil
@@ -220,7 +233,8 @@ final class SettingsBotChannelsModel {
             snapshot = next
         } catch {
             guard requestRevision == revision else { return }
-            snapshot = nil; self.error = "The action could not be completed. Try again."
+            if !preservingSnapshotOnFailure { snapshot = nil }
+            self.error = "The action could not be completed. Try again."
         }
         loading = false
     }
@@ -235,10 +249,17 @@ final class SettingsBotHomeModel {
     private(set) var error: String?
     private(set) var busy = false
     let alerts: SettingsBotAlertsModel?
+    let profile: (@MainActor (String) -> SettingsBotProfileModel)?
+    let models: (@MainActor (String) -> SettingsBotModelsModel)?
+    let proactive: (@MainActor (String) -> SettingsBotProactiveModel)?
     init(load: @escaping @MainActor () async throws -> SettingsBotHomeSnapshot,
          changeHome: @escaping @MainActor (String) async throws -> Void,
-         alerts: SettingsBotAlertsModel? = nil) {
-        self.load = load; self.changeHome = changeHome; self.alerts = alerts
+         alerts: SettingsBotAlertsModel? = nil,
+         profile: (@MainActor (String) -> SettingsBotProfileModel)? = nil,
+         models: (@MainActor (String) -> SettingsBotModelsModel)? = nil,
+         proactive: (@MainActor (String) -> SettingsBotProactiveModel)? = nil) {
+        self.load = load; self.changeHome = changeHome; self.alerts = alerts; self.profile = profile
+        self.models = models; self.proactive = proactive
     }
     var targets: [SettingsBotHomeTarget] { snapshot?.targets.filter { $0.supportsHome && $0.supportsBot } ?? [] }
     var homeStatus: String {
@@ -283,6 +304,7 @@ final class SettingsBotConnectorsModel {
     private(set) var error: String?
     private var revision: UInt64 = 0
     private var busyRevision: UInt64?
+    private var pendingOAuthState: String?
     private var loading = false
     var busy: Bool { loading || busyRevision == revision }
     init(load: @escaping @MainActor () async throws -> SettingsBotConnectorsSnapshot,
@@ -301,7 +323,8 @@ final class SettingsBotConnectorsModel {
     var showsLoadedContent: Bool { snapshot != nil }
     var canStartOAuth: Bool { ["goat2", "goat2-dev", "goat2-preview"].contains(callbackScheme) }
     func handleOAuthReturn(_ url: URL) async {
-        guard let result = SettingsConnectorOAuthReturn.parse(url, scheme: callbackScheme) else { return }
+        guard let state = pendingOAuthState, let result = SettingsConnectorOAuthReturn.parse(url, scheme: callbackScheme, expectedState: state) else { return }
+        pendingOAuthState = nil
         let expectedRevision = revision &+ 1
         await refresh()
         guard revision == expectedRevision else { return }
@@ -330,21 +353,28 @@ final class SettingsBotConnectorsModel {
                 guard let url, url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
                     throw GoatCoreError.rpcFailure(message: "Invalid authorization URL")
                 }
+                let states = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == "state" } ?? []
+                guard states.count == 1, let state = states[0].value, !state.isEmpty else {
+                    throw GoatCoreError.rpcFailure(message: "Missing authorization state")
+                }
+                pendingOAuthState = state
                 try await openURL(url)
                 guard revision == actionRevision else { return false }
             }
             let expectedRevision = revision &+ 1
-            await refresh()
-            return revision == expectedRevision
+            await refresh(preservingSnapshotOnFailure: true)
+            return revision == expectedRevision && error == nil
         } catch {
             guard revision == actionRevision else { return false }
+            if case .startOAuth = action { pendingOAuthState = nil }
             self.error = "The action could not be completed. Try again."
             return false
         }
     }
     var canOpenChannels: Bool { canOpen(.settingsChannels) }
     func openChannels() { if canOpenChannels { onOpen(SettingsRouteRequest(.settingsChannels)) } }
-    func refresh() async {
+    func refresh(preservingSnapshotOnFailure: Bool = false) async {
+        if !preservingSnapshotOnFailure { pendingOAuthState = nil }
         revision &+= 1
         let requestRevision = revision
         loading = true
@@ -354,7 +384,8 @@ final class SettingsBotConnectorsModel {
             snapshot = next; error = nil
         } catch {
             guard revision == requestRevision else { return }
-            snapshot = nil; self.error = "The action could not be completed. Try again."
+            if !preservingSnapshotOnFailure { snapshot = nil }
+            self.error = "The action could not be completed. Try again."
         }
         loading = false
     }
@@ -366,7 +397,7 @@ final class SettingsBotConnectorsModel {
         do {
             try await setEnabled(connector.id, !connector.enabled)
             guard revision == actionRevision else { return }
-            await refresh()
+            await refresh(preservingSnapshotOnFailure: true)
         } catch {
             guard revision == actionRevision else { return }
             self.error = "The action could not be completed. Try again."

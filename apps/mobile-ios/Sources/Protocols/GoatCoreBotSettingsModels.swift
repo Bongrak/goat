@@ -19,8 +19,17 @@ public struct SettingsBotHomeSnapshot: Equatable, Sendable {
     public let homeID: String?
     public let targets: [SettingsBotHomeTarget]
     public let resolutionKnown: Bool
-    public init(supported: Bool, homeID: String?, targets: [SettingsBotHomeTarget], resolutionKnown: Bool) {
+    public let proactiveEnvironmentID: String?
+    // RN SettingsGoatBotRouteScreen.tsx:43-74: a supported cluster never falls back from an unknown home.
+    public var resolvedProactiveTargetID: String? {
+        guard supported else { return proactiveEnvironmentID }
+        guard resolutionKnown, let homeID, targets.contains(where: { $0.id == homeID }) else { return nil }
+        return homeID
+    }
+    public init(supported: Bool, homeID: String?, targets: [SettingsBotHomeTarget], resolutionKnown: Bool,
+                proactiveEnvironmentID: String? = nil) {
         self.supported = supported; self.homeID = homeID; self.targets = targets; self.resolutionKnown = resolutionKnown
+        self.proactiveEnvironmentID = proactiveEnvironmentID
     }
 }
 
