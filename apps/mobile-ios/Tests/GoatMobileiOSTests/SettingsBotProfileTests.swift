@@ -274,4 +274,20 @@ struct SettingsBotProfileTests {
             colorChanged: false, color: nil, instructions: "Follow the project guide"))
         #expect(calls == 0)
     }
+
+    @Test func animatedFaceCanReplaceImageAndKeepCropChoice() async {
+        var received: SettingsBotProfileUpdate?
+        let model = SettingsBotProfileModel(load: {
+            .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false, avatarImageURL: "/old")
+            ])
+        }, rename: { _, _, _ in }, saveProfile: { _, _, update in received = update })
+        await model.refresh()
+        await model.saveProfile(botID: "main", update: .init(name: "GOAT Bot", avatarImageURL: nil,
+            colorChanged: false, color: nil, avatarImageChanged: true, avatar: "goat", avatarCrop: "circle"))
+        #expect(received?.avatarImageChanged == true)
+        #expect(received?.avatarImageURL == nil)
+        #expect(received?.avatar == "goat")
+        #expect(received?.avatarCrop == "circle")
+    }
 }
