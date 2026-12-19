@@ -14,9 +14,21 @@ final class NewTaskDraftModelCache {
         self.flow = flow
     }
 
-    /// Makes the route's draft the active one and returns its view model.
-    func model(for draft: GoatThreadDraft) -> NewTaskDraftViewModel {
+    /// Makes the route's draft the active one and returns its view model. A new draft opened without a machine
+    /// and project takes the New thread destination (RN `use-initial-new-task-project.ts`), and a `prompt` param
+    /// (Work on PR, links) becomes its text; a draft seen before keeps what the person typed.
+    func model(for route: GoatThreadDraft) -> NewTaskDraftViewModel {
+        var draft = route
+        let isNew = flow.store.record(NewTaskFlowStore.draftID(for: draft)) == nil
+        if isNew, draft.environmentId == nil, draft.projectId == nil,
+           case .thread(.draft(let initial))? = initialDestination?() {
+            draft.environmentId = initial.environmentId
+            draft.projectId = initial.projectId
+        }
         let draftId = flow.activate(draft)
+        if isNew, let prompt = draft.extras["prompt"], !prompt.isEmpty {
+            flow.store.update(draftId) { $0.text = prompt }
+        }
         if let existing = models[draftId] {
             existing.syncFromStore()
             return existing
@@ -85,6 +97,10 @@ public enum NewTaskDestinations {
         }
         let goBack: @MainActor () -> Void = { [weak navigator] in navigator?.goBack() }
         models.onOpenThread = { ref in open(.thread(.existing(ref))) }
+        models.initialDestination = { [weak workspace, weak flow] in
+            guard let workspace, let flow else { return .newTaskProject(defaultMachine: true) }
+            return destination(workspace: workspace, flow: flow, preferences: preferences, listPreferences: listPreferences())
+        }
         flow.openRoute = open
         flow.canOpenAddProject = { [weak navigator] in navigator?.canOpen(.addProject) ?? false }
 
