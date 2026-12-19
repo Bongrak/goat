@@ -117,7 +117,10 @@ public enum GoatAppDestinations {
         }
         registry.register(.threadFile) { [weak workspace] route in
             if let workspace, case .threadFile(let context, let path, let line) = route {
-                FileRouteScreen(context: context, path: path, line: line, client: workspace.client)
+                FileRouteScreen(
+                    context: context, path: path, line: line, client: workspace.client,
+                    machineName: workspace.snapshot?.machines.first { $0.id == context.environmentId }?.name
+                )
             }
         }
         registry.register(.threadTerminal) { [weak workspace] route in
@@ -166,6 +169,25 @@ public enum GoatAppDestinations {
         }
         // New thread draft and NewTask routes (lane S8c, Stack.tsx:820-891).
         NewTaskDestinations.register(into: registry, workspace: workspace)
+        // Thread model & reasoning picker routes (lane s8, P8B1-01, Stack.tsx:977-984).
+        registry.register(.threadSettingsSheet) { [weak workspace] route in
+            if let workspace, case .threadSettingsSheet(let ref) = route {
+                let machineID = ref.environmentId.isEmpty ? nil : ref.environmentId
+                ComposerPickerRouteView(
+                    viewModel: workspace.detailViewModel(for: ref.threadId, machineID: machineID),
+                    initialStage: .effort
+                )
+            }
+        }
+        registry.register(.threadModelPicker) { [weak workspace] route in
+            if let workspace, case .threadModelPicker(let ref) = route {
+                let machineID = ref.environmentId.isEmpty ? nil : ref.environmentId
+                ComposerPickerRouteView(
+                    viewModel: workspace.detailViewModel(for: ref.threadId, machineID: machineID),
+                    initialStage: .models
+                )
+            }
+        }
     }
 
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision
