@@ -31,6 +31,7 @@ final class SettingsBotSnapshotTests: XCTestCase {
                 window.makeKeyAndVisible()
                 controller.view.frame = window.bounds
                 controller.view.layoutIfNeeded()
+                // discipline-allow: test-fixed-sleep layout settles before a headless render; no child process or deadline
                 try? await Task.sleep(for: .milliseconds(600))
                 controller.view.layoutIfNeeded()
                 let format = UIGraphicsImageRendererFormat()
