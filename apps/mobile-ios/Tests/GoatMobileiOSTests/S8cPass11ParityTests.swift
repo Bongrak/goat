@@ -322,4 +322,35 @@ final class S8cPass11ParityTests: XCTestCase {
         screen.openFiles()
         XCTAssertEqual(navigated.count, beforeCount)
     }
+
+    /// P11N-05: Toggling "Start from remote" on `NewTaskBranchListModel` must trigger `@Observable` invalidation
+    /// so SwiftUI's `Toggle` updates instead of snapping back.
+    func testP11N05StartFromOriginNotifiesObservationTracking() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("s8c-p11n05-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = NewTaskDraftStore(fileURL: dir.appendingPathComponent("drafts.json"), scheduler: { _, work in work() })
+        let flow = NewTaskFlowStore(client: PreviewGoatCoreClient(), store: store)
+        await flow.loadContext()
+        let draftId = flow.activate(GoatThreadDraft(requestId: "p11n05", environmentId: "mac-studio", projectId: "proj-goat"))
+        flow.store.update(draftId) { $0.workspace.mode = .worktree }
+        let model = NewTaskBranchListModel(flow: flow, draftId: draftId, debounceScheduler: { _, work in work() })
+
+        XCTAssertFalse(model.startFromOrigin)
+        let changed = Pass11ObservationFlag()
+        withObservationTracking {
+            _ = model.startFromOrigin
+        } onChange: {
+            changed.mark()
+        }
+        model.setStartFromOrigin(true)
+        XCTAssertTrue(model.startFromOrigin)
+        XCTAssertTrue(changed.value, "P11N-05: toggling Start from remote must fire @Observable change tracking")
+    }
+}
+
+private final class Pass11ObservationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var value: Bool { lock.withLock { flag } }
+    func mark() { lock.withLock { flag = true } }
 }
