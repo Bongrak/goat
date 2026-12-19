@@ -306,4 +306,9 @@ struct SettingsBotProfileTests {
         #expect(requested == ["home", "/avatar/image"])
         #expect(data == Data([1, 2]))
     }
+
+    @Test func profileEditCapabilityMustBeExplicit() {
+        let snapshot = SettingsBotProfileSnapshot(environmentID: "home", connected: true, writable: true, bots: [])
+        #expect(!snapshot.supportsProfileEditing)
+    }
 }
