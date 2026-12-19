@@ -65,7 +65,26 @@ final class ThreadsTabSnapshotTests: XCTestCase {
         let searchWorkspace = await loadedWorkspace(PreviewGoatCoreClient(), vm: searchVM)
         searchVM.openSearch(entryOffset: nil)
         searchVM.searchQuery = "keychian"
+        await ThreadListFixtures.loadHostPage(searchVM, PreviewGoatCoreClient())
         shots.append(("search-open", AnyView(ThreadsTabView(workspace: searchWorkspace, destinations: destinations, viewModel: searchVM))))
+
+        // R7-08: the host says more matches wait, so search offers Show more.
+        let searchMoreVM = viewModel(expanded: false)
+        let searchMoreClient = PreviewGoatCoreClient()
+        let searchMoreWorkspace = await loadedWorkspace(searchMoreClient, vm: searchMoreVM)
+        searchMoreVM.openSearch(entryOffset: nil)
+        searchMoreVM.searchQuery = "keychain"
+        await searchMoreVM.loadPage(fetch: { query in
+            let page = try await searchMoreClient.searchThreads(query: query)
+            return ThreadPageResult(items: page.items, nextCursor: "more", hasMore: true, totalCount: page.items.count + 40)
+        })
+        shots.append(("search-show-more", AnyView(ThreadsTabView(workspace: searchMoreWorkspace, destinations: destinations, viewModel: searchMoreVM))))
+
+        // R7-07: a page the host could not answer reads Load failed · Retry, with no fallback list.
+        let failedVM = viewModel(expanded: false)
+        let failedWorkspace = await loadedWorkspace(PreviewGoatCoreClient(), vm: failedVM)
+        await failedVM.loadPage(fetch: { _ in throw GoatCoreError.rpcFailure(message: "offline") })
+        shots.append(("paging-load-failed", AnyView(ThreadsTabView(workspace: failedWorkspace, destinations: destinations, viewModel: failedVM))))
 
         let terminalsVM = viewModel(expanded: false)
         let terminalsWorkspace = await loadedWorkspace(PreviewGoatCoreClient(), vm: terminalsVM)
