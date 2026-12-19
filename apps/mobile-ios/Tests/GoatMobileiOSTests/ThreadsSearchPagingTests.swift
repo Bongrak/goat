@@ -10,7 +10,7 @@ final class ThreadsSearchPagingTests: XCTestCase {
 
     private func titled(_ id: String, _ title: String) -> ThreadSummary {
         ThreadSummary(id: id, title: title, projectName: "goat", machineName: "mac-studio", previewText: "",
-                      updatedRelativeLabel: "2m", runState: .idle, unreadCount: 0, isPinned: false,
+                      runState: .idle, unreadCount: 0, isPinned: false,
                       isArchived: false, machineID: "mac-studio")
     }
 

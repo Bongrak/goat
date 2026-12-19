@@ -14,7 +14,7 @@ final class MachinesSheetTabFilterTests: XCTestCase {
     private func thread(_ id: String, machine: String) -> ThreadSummary {
         ThreadSummary(
             id: id, title: id, projectName: "p", machineName: machine, previewText: "",
-            updatedRelativeLabel: "now", runState: .idle, unreadCount: 0, isPinned: false, machineID: machine
+            runState: .idle, unreadCount: 0, isPinned: false, machineID: machine
         )
     }
 
