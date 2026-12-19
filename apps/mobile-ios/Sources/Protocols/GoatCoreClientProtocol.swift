@@ -75,6 +75,13 @@ public protocol GoatCoreClientProtocol: Sendable {
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem
+
+    // BotSettings (Settings lane)
+    func loadBotSettingsHome() async throws -> SettingsBotHomeSnapshot
+    func changeBotSettingsHome(environmentID: String) async throws
+    func loadBotSettingsChannels() async throws -> SettingsBotChannelsSnapshot
+    func loadBotSettingsConnectors() async throws -> SettingsBotConnectorsSnapshot
+    func setBotSettingsConnectorEnabled(id: String, enabled: Bool) async throws
 }
 
 public extension GoatCoreClientProtocol {

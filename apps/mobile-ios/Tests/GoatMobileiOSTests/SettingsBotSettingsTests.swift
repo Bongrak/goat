@@ -83,3 +83,65 @@ struct SettingsBotHomeTests {
         #expect(changes.isEmpty)
     }
 }
+
+@MainActor
+@Suite("Settings bot actions")
+struct SettingsBotActionsTests {
+    @Test func selectingWritableHomeCallsClient() async {
+        var selected: [String] = []
+        let model = SettingsBotHomeModel(
+            load: { .init(supported: true, homeID: nil, targets: [
+                .init(id: "studio", label: "Studio", connected: true, supportsHome: true, supportsBot: true, writable: true),
+            ]) },
+            changeHome: { selected.append($0) }
+        )
+        await model.refresh()
+        await model.selectHome("studio")
+        #expect(selected == ["studio"])
+    }
+
+    @Test func connectorToggleForwardsChoice() async {
+        var writes: [(String, Bool)] = []
+        let item = SettingsBotConnector(id: "mail", displayName: "Mail", enabled: false,
+                                        onboardingState: "connected", health: "ok")
+        let model = SettingsBotConnectorsModel(
+            load: { .available(connectors: [item]) }, canOpen: { _ in false }, onOpen: { _ in },
+            setEnabled: { writes.append(($0, $1)) }
+        )
+        await model.toggle(item)
+        #expect(writes.count == 1)
+        #expect(writes.first?.0 == "mail")
+        #expect(writes.first?.1 == true)
+    }
+}
+
+@Suite("Settings bot client binding")
+struct SettingsBotClientTests {
+    @Test func unconfiguredClientDoesNotPretendSettingsAreAvailable() async {
+        let client: any GoatCoreClientProtocol = UnconfiguredGoatCoreClient()
+        await #expect(throws: GoatCoreError.self) { try await client.loadBotSettingsHome() }
+        await #expect(throws: GoatCoreError.self) { try await client.loadBotSettingsChannels() }
+        await #expect(throws: GoatCoreError.self) { try await client.loadBotSettingsConnectors() }
+        await #expect(throws: GoatCoreError.self) { try await client.changeBotSettingsHome(environmentID: "studio") }
+        await #expect(throws: GoatCoreError.self) { try await client.setBotSettingsConnectorEnabled(id: "mail", enabled: true) }
+    }
+}
+
+extension SettingsBotClientTests {
+    @Test func lockedCutoverBlocksBotReadsBeforePreviewCanAnswer() async {
+        let provider = FakeProtectedDataProvider(available: false)
+        let protectedData = ProtectedDataGate(provider: provider)
+        let reader = LegacyExpoSecureStoreReader(
+            accessGroup: GoatAppIdentity.productionCutover.keychainAccessGroup,
+            backend: InMemoryKeychainBackend(), protectedDataGate: protectedData
+        )
+        let gate = BootstrapCutoverGate(migrator: LegacyExpoSecureStoreMigrator(reader: reader, protectedDataGate: protectedData))
+        let client = CutoverGatedGoatCoreClient(underlying: PreviewGoatCoreClient(), cutoverGate: gate)
+        do {
+            _ = try await client.loadBotSettingsHome()
+            Issue.record("A locked cutover must not forward the read")
+        } catch {
+            #expect(error.localizedDescription.contains("Unlock your iPhone"))
+        }
+    }
+}

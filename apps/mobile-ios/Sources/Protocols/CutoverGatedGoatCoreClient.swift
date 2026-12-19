@@ -287,4 +287,26 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "performing pull request action")
         return try await underlying.performPullRequestAction(prID: prID, action: action)
     }
+    // MARK: - BotSettings (Settings lane)
+    public func loadBotSettingsHome() async throws -> SettingsBotHomeSnapshot {
+        try await ensureCutoverAllowed(operation: "loading bot home settings")
+        return try await underlying.loadBotSettingsHome()
+    }
+    public func changeBotSettingsHome(environmentID: String) async throws {
+        try await ensureCutoverAllowed(operation: "changing bot home")
+        try await underlying.changeBotSettingsHome(environmentID: environmentID)
+    }
+    public func loadBotSettingsChannels() async throws -> SettingsBotChannelsSnapshot {
+        try await ensureCutoverAllowed(operation: "loading bot channels")
+        return try await underlying.loadBotSettingsChannels()
+    }
+    public func loadBotSettingsConnectors() async throws -> SettingsBotConnectorsSnapshot {
+        try await ensureCutoverAllowed(operation: "loading bot connectors")
+        return try await underlying.loadBotSettingsConnectors()
+    }
+    public func setBotSettingsConnectorEnabled(id: String, enabled: Bool) async throws {
+        try await ensureCutoverAllowed(operation: "updating bot connector")
+        try await underlying.setBotSettingsConnectorEnabled(id: id, enabled: enabled)
+    }
+
 }
