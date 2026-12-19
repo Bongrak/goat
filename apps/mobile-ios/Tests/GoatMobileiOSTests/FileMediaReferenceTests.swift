@@ -49,3 +49,19 @@ final class FileMediaReferenceTests: XCTestCase {
         XCTAssertEqual(media.actions.map(\.title), ["Copy full path", "Copy image", "Save or share"])
     }
 }
+
+/// O1-6651-02: a previewed image offers its media actions on touch and hold, with RN's hint
+/// (`WorkspaceFileImagePreview.tsx:31-40`).
+@MainActor
+final class FileMediaActionsMenuTests: XCTestCase {
+    func testHintOnlyWhileThereAreMediaActions() async throws {
+        XCTAssertNil(FileMediaActionsMenu.accessibilityHint(for: nil))
+        let image = FileScreenViewModel(
+            scope: FilesScope(environmentId: "mac", threadId: "t1", cwd: "/repo"),
+            client: PreviewGoatCoreClient(), path: "assets/goat-icon.png", line: nil
+        )
+        XCTAssertNil(FileMediaActionsMenu.accessibilityHint(for: image.mediaActions), "no hint before the image loads")
+        await image.load()
+        XCTAssertEqual(FileMediaActionsMenu.accessibilityHint(for: image.mediaActions), "Touch and hold for media actions")
+    }
+}

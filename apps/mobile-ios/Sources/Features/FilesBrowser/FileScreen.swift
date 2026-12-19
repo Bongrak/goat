@@ -165,11 +165,15 @@ struct FileScreen: View {
         if let image = UIImage(data: data) {
             Button { viewModel.openImage() } label: { Image(uiImage: image).resizable().scaledToFit() }
                 .buttonStyle(.plain).accessibilityLabel("Open full-screen preview of \((viewModel.path as NSString).lastPathComponent)")
+                .accessibilityHint(FileMediaActionsMenu.accessibilityHint(for: viewModel.mediaActions) ?? "")
+                .fileMediaActionsMenu(viewModel.mediaActions)
         } else { imageFailure }
         #elseif canImport(AppKit)
         if let image = NSImage(data: data) {
             Button { viewModel.openImage() } label: { Image(nsImage: image).resizable().scaledToFit() }
                 .buttonStyle(.plain).accessibilityLabel("Open full-screen preview of \((viewModel.path as NSString).lastPathComponent)")
+                .accessibilityHint(FileMediaActionsMenu.accessibilityHint(for: viewModel.mediaActions) ?? "")
+                .fileMediaActionsMenu(viewModel.mediaActions)
         } else { imageFailure }
         #endif
     }

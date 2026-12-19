@@ -397,7 +397,7 @@ public struct FileVideoPreview: View {
     private var videoCard: some View {
         if controller.phase == .poster {
             posterView
-                .modifier(FileVideoContextMenuModifier(actions: actions))
+                .fileMediaActionsMenu(actions)
         } else {
             ZStack {
                 Color.black
@@ -435,7 +435,7 @@ public struct FileVideoPreview: View {
                         .accessibilityLabel("Loading video")
                 }
             }
-            .modifier(FileVideoContextMenuModifier(actions: actions))
+            .fileMediaActionsMenu(actions)
         }
     }
 
@@ -487,29 +487,7 @@ public struct FileVideoPreview: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Play \(name)")
-        .accessibilityHint((actions?.actions.isEmpty == false) ? "Touch and hold for media actions" : "")
-    }
-}
-
-private struct FileVideoContextMenuModifier: ViewModifier {
-    let actions: FileMediaActionsModel?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if let actions, !actions.actions.isEmpty {
-            content.contextMenu {
-                ForEach(actions.actions) { action in
-                    Button {
-                        actions.start(action)
-                    } label: {
-                        Label(action.title, systemImage: action.systemImage)
-                    }
-                    .disabled(action.isDisabled)
-                }
-            }
-        } else {
-            content
-        }
+        .accessibilityHint(FileMediaActionsMenu.accessibilityHint(for: actions) ?? "")
     }
 }
 
