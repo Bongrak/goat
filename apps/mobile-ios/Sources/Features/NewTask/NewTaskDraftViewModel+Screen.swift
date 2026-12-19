@@ -24,6 +24,12 @@ extension NewTaskDraftViewModel {
         workspaceCwd != nil
     }
 
+    /// True before the first projects/models context finishes loading (`NewTaskDraftScreen.tsx:991-993`):
+    /// holds the canvas instead of flashing `noModelStateView`.
+    public var isWaitingForInitialContext: Bool {
+        flow.context == nil && flow.isLoadingContext
+    }
+
     /// Display label for the target machine (`NewTaskDraftScreen.tsx:725-728`).
     public var resolvedMachineLabel: String {
         environment?.label ?? fleetTarget?.machineLabel ?? "Environment"

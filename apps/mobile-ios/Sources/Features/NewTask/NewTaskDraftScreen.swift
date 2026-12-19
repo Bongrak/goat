@@ -57,7 +57,9 @@ public struct NewTaskDraftScreen: View {
 
     public var body: some View {
         Group {
-            if viewModel.configuration == nil {
+            if viewModel.isWaitingForInitialContext {
+                Color.clear
+            } else if viewModel.configuration == nil {
                 noModelStateView
             } else {
                 draftMainView
