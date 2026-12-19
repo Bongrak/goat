@@ -40,11 +40,13 @@ fun SettingsSubScreen(
     route: SettingsRoute,
     actions: SettingsActions,
     modifier: Modifier = Modifier,
+    environmentId: String? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = GoatTheme.colors
     LaunchedEffect(viewModel) { if (viewModel.uiState.value.loadState is SettingsSuiteLoadState.Idle) viewModel.load() }
-    val page = if (route == SettingsRoute.ACCOUNT_DELETE) null else state.page(route)
+    val page = if (route == SettingsRoute.ACCOUNT_DELETE) null else state.page(route, environmentId)
     val title = when (route) {
         SettingsRoute.ACCOUNT_DELETE -> {
             val snapshot = (state.loadState as? SettingsSuiteLoadState.Loaded)?.snapshot
@@ -55,8 +57,15 @@ fun SettingsSubScreen(
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).navigationBarsPadding().imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = actions.back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
-            Text(title, style = MaterialTheme.typography.titleLarge, color = colors.foreground)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = colors.foreground)
+            val trailing = headerTrailing ?: if (SettingsScopeHeader.isScopedRoute(route)) {
+                { SettingsScopeHeaderButton(viewModel, state) }
+            } else {
+                null
+            }
+            trailing?.invoke()
         }
+        SettingsScopeSubHeaderHint(route, state)
         state.actionErrorMessage?.let { message ->
             Surface(color = colors.dangerSurface) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

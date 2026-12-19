@@ -119,9 +119,16 @@ private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewMo
         }
         is SettingsControl.Choice -> Column {
             ControlLabel(control.label, control.subtitle, Modifier.padding(16.dp))
-            control.options.forEachIndexed { index, option -> Row(row.selectable(index == control.selectedIndex, role = Role.RadioButton) { vm.apply(SettingsMutation.Choose(control.id, index)) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = index == control.selectedIndex, onClick = null); Text(option, Modifier.padding(start = 12.dp), color = colors.foreground)
-            } }
+            control.options.forEachIndexed { index, option ->
+                val description = control.optionDescriptions.getOrNull(index)
+                Row(row.selectable(index == control.selectedIndex, role = Role.RadioButton) { vm.apply(SettingsMutation.Choose(control.id, index)) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = index == control.selectedIndex, onClick = null)
+                    Column(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                        Text(option, color = colors.foreground)
+                        description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
+                    }
+                }
+            }
         }
         is SettingsControl.Action -> {
             val context = LocalContext.current

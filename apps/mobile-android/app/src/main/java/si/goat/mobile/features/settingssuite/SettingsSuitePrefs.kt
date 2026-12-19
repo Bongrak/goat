@@ -249,7 +249,13 @@ fun settingsWeekdayLabel(days: Set<Int>): String {
     return listOf(1, 2, 3, 4, 5, 6, 0).filter { it in days }.joinToString(", ") { names[it] }
 }
 
-data class SettingsMemoryItem(val id: String, val text: String, val scope: String, val forgetPending: Boolean = false)
+data class SettingsMemoryItem(
+    val id: String,
+    val text: String,
+    val scope: String,
+    val forgetPending: Boolean = false,
+    val environmentId: String? = null,
+)
 
 data class SettingsArchivedThread(val id: String, val title: String, val machine: String, val archivedAtMillis: Long)
 

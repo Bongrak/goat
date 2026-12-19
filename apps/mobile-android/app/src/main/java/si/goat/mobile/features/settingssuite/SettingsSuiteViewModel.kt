@@ -74,9 +74,17 @@ data class SettingsSuiteUiState(
         }
 
     /** The model of one Settings page, or null before the snapshot loads. */
-    fun page(route: SettingsRoute): SettingsPage? {
+    fun page(route: SettingsRoute): SettingsPage? = page(route, environmentId = null)
+
+    /** The model of one Settings page for a specific route host (e.g. per-host Memory). */
+    fun page(route: SettingsRoute, environmentId: String?): SettingsPage? {
         val snapshot = (loadState as? SettingsSuiteLoadState.Loaded)?.snapshot ?: return null
-        return SettingsPages.build(route, snapshot, pageUi())
+        val ui = if (route == SettingsRoute.MEMORY && environmentId != null) {
+            pageUi().copy(memoryEnvironmentId = environmentId)
+        } else {
+            pageUi()
+        }
+        return SettingsPages.build(route, snapshot, ui)
     }
 
     fun pageUi(): SettingsPageUi = SettingsPageUi(

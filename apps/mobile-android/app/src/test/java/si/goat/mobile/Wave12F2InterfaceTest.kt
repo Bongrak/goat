@@ -26,19 +26,26 @@ import si.goat.mobile.features.settingssuite.SettingsDecisionState
 import si.goat.mobile.features.settingssuite.SettingsDecisionsModel
 import si.goat.mobile.features.settingssuite.SettingsEnvironment
 import si.goat.mobile.features.settingssuite.SettingsEnvironmentKind
+import si.goat.mobile.features.settingssuite.SettingsFollowUpBehavior
+import si.goat.mobile.features.settingssuite.SettingsMemoryItem
 import si.goat.mobile.features.settingssuite.SettingsMicrophoneModel
 import si.goat.mobile.features.settingssuite.SettingsMutation
 import si.goat.mobile.features.settingssuite.SettingsNotificationPermission
 import si.goat.mobile.features.settingssuite.SettingsNotificationsModel
 import si.goat.mobile.features.settingssuite.SettingsPageUi
 import si.goat.mobile.features.settingssuite.SettingsPages
+import si.goat.mobile.features.settingssuite.SettingsProjectGroup
+import si.goat.mobile.features.settingssuite.SettingsProjectGrouping
 import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsScope
+import si.goat.mobile.features.settingssuite.SettingsScopeHeader
 import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
 import si.goat.mobile.features.settingssuite.SettingsSuiteLoadState
+import si.goat.mobile.features.settingssuite.SettingsSuiteRoutes
 import si.goat.mobile.features.settingssuite.SettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsSuiteSnapshot
 import si.goat.mobile.features.settingssuite.SettingsSuiteViewModel
+import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.SettingsVoiceEnvironmentState
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 
@@ -394,5 +401,70 @@ class Wave12F2InterfaceTest {
                 .filterIsInstance<SettingsControl.Info>()
                 .any { it.label == "Could not load voice models." },
         )
+    }
+
+    @Test
+    fun n313ScopedHeaderInactiveDaysChoiceDescriptionsAndPerHostMemory() = runTest(dispatcher) {
+        // Scoped sub-pages set + Project overview header hint
+        assertTrue(SettingsScopeHeader.isScopedRoute(SettingsRoute.THREAD_BEHAVIOR))
+        assertTrue(SettingsScopeHeader.isScopedRoute(SettingsRoute.PROJECT_OVERVIEW))
+        assertTrue(SettingsScopeHeader.isScopedRoute(SettingsRoute.DECISION_INBOX))
+        assertFalse(SettingsScopeHeader.isScopedRoute(SettingsRoute.APPEARANCE))
+
+        val base = SettingsSuiteFixtures.snapshot()
+        assertEquals(
+            SettingsScopeHeader.PROJECT_OVERVIEW_CHOOSE_HINT,
+            SettingsScopeHeader.projectOverviewHint(SettingsScope(), base),
+        )
+        val withProject = base.copy(projectGroups = listOf(SettingsProjectGroup("p1", "Goat")))
+        assertNull(SettingsScopeHeader.projectOverviewHint(SettingsScope(selectedProjectKey = "p1"), withProject))
+        val offlineProject = withProject.copy(
+            environments = withProject.environments.map { it.copy(connected = false) },
+        )
+        assertEquals(
+            SettingsScopeHeader.PROJECT_OVERVIEW_NO_CHECKOUT_HINT,
+            SettingsScopeHeader.projectOverviewHint(SettingsScope(selectedProjectKey = "p1"), offlineProject),
+        )
+
+        // Inactive days hidden when autoSettleInactive is off, shown when on
+        val offThreads = SettingsPages.build(SettingsRoute.THREAD_BEHAVIOR, base, SettingsPageUi())
+        assertFalse(offThreads.sections.flatMap { it.controls }.any { it.id == SettingsControlIds.THREAD_INACTIVE_DAYS })
+        val onThreads = SettingsPages.build(
+            SettingsRoute.THREAD_BEHAVIOR,
+            base.copy(threadBehavior = base.threadBehavior.copy(autoSettleInactive = true, inactiveDays = 14)),
+            SettingsPageUi(),
+        )
+        val inactiveStepper = onThreads.sections.flatMap { it.controls }
+            .filterIsInstance<SettingsControl.Stepper>()
+            .single { it.id == SettingsControlIds.THREAD_INACTIVE_DAYS }
+        assertEquals(14, inactiveStepper.value)
+
+        // Project grouping and Follow-ups carry RN option descriptions
+        val groupingChoice = SettingsPages.build(SettingsRoute.PROJECT_GROUPING, base, SettingsPageUi())
+            .sections.single().controls.filterIsInstance<SettingsControl.Choice>().single()
+        assertEquals(SettingsProjectGrouping.entries.map { it.description }, groupingChoice.optionDescriptions)
+
+        val followUpChoice = SettingsPages.build(SettingsRoute.FOLLOW_UPS, base, SettingsPageUi())
+            .sections.single().controls.filterIsInstance<SettingsControl.Choice>().single()
+        assertEquals(SettingsFollowUpBehavior.entries.map { it.description }, followUpChoice.optionDescriptions)
+
+        // Per-host Memory reads environmentId from route (SettingsSuiteRoutes.environmentIdOf)
+        val multiHost = base.copy(
+            memory = listOf(
+                SettingsMemoryItem("m-studio", "Studio note", "machine", environmentId = "env-studio"),
+                SettingsMemoryItem("m-build", "Build note", "machine", environmentId = "env-build"),
+            ),
+        )
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(multiHost))
+        vm.load()
+        advanceUntilIdle()
+        val studioRoute = SettingsSuiteRoutes.goatRoute(SettingsTarget.Page(SettingsRoute.MEMORY, "env-studio"))!!
+        val buildRoute = SettingsSuiteRoutes.goatRoute(SettingsTarget.Page(SettingsRoute.MEMORY, "env-build"))!!
+        val studioPage = vm.uiState.value.page(SettingsRoute.MEMORY, SettingsSuiteRoutes.environmentIdOf(studioRoute))!!
+        val buildPage = vm.uiState.value.page(SettingsRoute.MEMORY, SettingsSuiteRoutes.environmentIdOf(buildRoute))!!
+        assertEquals("Studio Mac", studioPage.sections.single().title)
+        assertEquals(listOf("Studio note"), studioPage.sections.single().controls.filterIsInstance<SettingsControl.Action>().map { it.subtitle })
+        assertEquals("Build Box", buildPage.sections.single().title)
+        assertEquals(listOf("Build note"), buildPage.sections.single().controls.filterIsInstance<SettingsControl.Action>().map { it.subtitle })
     }
 }

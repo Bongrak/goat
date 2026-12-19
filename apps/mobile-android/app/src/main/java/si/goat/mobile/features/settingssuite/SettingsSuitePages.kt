@@ -25,6 +25,7 @@ sealed interface SettingsControl {
         val options: List<String>,
         val selectedIndex: Int,
         val subtitle: String? = null,
+        val optionDescriptions: List<String?> = emptyList(),
     ) : SettingsControl
 
     data class Action(
@@ -93,6 +94,7 @@ data class SettingsPageUi(
     val voiceLinkPath: String = "",
     val voiceErrorMessage: String? = null,
     val voiceBusy: Boolean = false,
+    val memoryEnvironmentId: String? = null,
 )
 
 sealed interface SettingsMutation {
@@ -182,10 +184,10 @@ object SettingsPages {
         SettingsRoute.SCHEDULED_TASKS -> scheduled(snapshot)
         SettingsRoute.PROJECT_OVERVIEW -> overview(snapshot)
         SettingsRoute.PROJECT_GROUPING -> grouping(snapshot)
-        SettingsRoute.THREAD_BEHAVIOR -> threads(snapshot)
+        SettingsRoute.THREAD_BEHAVIOR -> threads(snapshot, ui)
         SettingsRoute.FOLLOW_UPS -> followUps(snapshot)
         SettingsRoute.ARCHIVED_THREADS -> archived(snapshot, ui)
-        SettingsRoute.MEMORY -> memory(snapshot)
+        SettingsRoute.MEMORY -> memory(snapshot, ui)
         SettingsRoute.PROVIDER_ACCOUNTS -> providers(snapshot)
         SettingsRoute.NEW_THREADS -> newThreads(snapshot)
         SettingsRoute.SOURCE_CONTROL -> sourceControl(snapshot)
@@ -215,8 +217,13 @@ footer: String? = null
 internal fun toggle(id: String, label: String, checked: Boolean, subtitle: String? = null) =
     SettingsControl.Toggle(id, label, subtitle, checked)
 
-internal fun choice(id: String, label: String, options: List<String>, selected: Int) =
-    SettingsControl.Choice(id, label, options, selected)
+internal fun choice(
+    id: String,
+    label: String,
+    options: List<String>,
+    selected: Int,
+    optionDescriptions: List<String?> = emptyList(),
+) = SettingsControl.Choice(id, label, options, selected, optionDescriptions = optionDescriptions)
 
 internal fun info(id: String, label: String, value: String, subtitle: String? = null) =
     SettingsControl.Info(id, label, value, subtitle)

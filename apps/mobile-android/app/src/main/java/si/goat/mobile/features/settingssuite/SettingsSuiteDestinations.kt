@@ -28,11 +28,12 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
         SettingsHubScreen(viewModel = rememberSettingsSuiteViewModel(coreClient), actions = actions)
     }
     SettingsRoute.entries.filter { it in REGISTERED_PAGES }.forEach { page ->
-        register(SettingsSuiteRoutes.nameOf(page)) {
+        register(SettingsSuiteRoutes.nameOf(page)) { goatRoute ->
             SettingsSubScreen(
                 viewModel = rememberSettingsSuiteViewModel(coreClient),
                 route = page,
                 actions = rememberSettingsActions(),
+                environmentId = SettingsSuiteRoutes.environmentIdOf(goatRoute),
             )
         }
     }
