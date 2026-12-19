@@ -287,8 +287,10 @@ public struct ThreadReviewScreen: View {
             }
         }
 
-        ToolbarItem(placement: trailingToolbarPlacement) {
-            gitControlsMenu
+        if showsGitControlsMenu {
+            ToolbarItem(placement: trailingToolbarPlacement) {
+                gitControlsMenu
+            }
         }
 
         if viewModel.showsChangedFilesToggle(supportsAuxiliaryPane: isRegularWidth) {
@@ -306,6 +308,22 @@ public struct ThreadReviewScreen: View {
                 )
             }
         }
+    }
+
+    private var showsGitControlsMenu: Bool {
+        let canOpenPR = ThreadGitPullRequestRouting.canOpen(
+            route: viewModel.openPullRequestRoute,
+            navigator: navigator
+        )
+        return ThreadGitChromeBridge.hasActionableGitMenuEntry(
+            isRepo: viewModel.isGitRepo,
+            quickActionDisabled: viewModel.quickGitAction.disabled,
+            canOpenQuickAction: viewModel.showsQuickGitAction(canOpenPullRequest: canOpenPR),
+            canOpenReview: true,
+            canOpenGitOverview: navigator?.canOpen(.gitOverview) == true,
+            mergeBackAvailable: false,
+            canMergeBack: false
+        )
     }
 
     private var gitControlsMenu: some View {
