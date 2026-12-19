@@ -14,6 +14,8 @@ enum ThreadRowTrailing: Equatable {
 
     static func resolve(_ row: ThreadListRowModel, snoozeWakeLabel: String?, canDismissWoke: Bool) -> ThreadRowTrailing {
         if row.snoozed, let snoozeWakeLabel { return .wake(snoozeWakeLabel) }
+        // RN: `showsWoke ? Woke : statusLabel ? status : timeLabel` on a card (`thread-list-v2-items.tsx:1106-1191`).
+        if row.variant != .slim, ThreadRowVoiceOver.showsWoke(row) { return .woke(dismissible: canDismissWoke) }
         if row.variant != .slim, let status = ThreadRowStatusPresentation.presentation(for: ThreadRowVoiceOver.status(row)) {
             return .status(status)
         }
@@ -21,8 +23,8 @@ enum ThreadRowTrailing: Equatable {
         return .none
     }
 
-    /// Whether the row shows the queued-message icon.
+    /// RN `hasQueuedMessages` (`thread-list-v2-items.tsx:1097,1347`, `threadListV2ListItems.ts:325-326`).
     static func showsQueuedIcon(_ row: ThreadListRowModel) -> Bool {
-        false
+        row.lifecycle.hasQueuedSend
     }
 }

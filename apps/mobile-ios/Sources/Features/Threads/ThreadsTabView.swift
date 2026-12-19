@@ -260,6 +260,7 @@ public struct ThreadsTabView: View {
                                                       canOpen: destinations.canOpenRoute),
             onOpenPullRequest: destinations.openRoute,
             showsMachineLabel: machines.count > 1,
+            canDismissWoke: context.canDismissWoke,
             onOpen: { open(row.thread) },
             onAction: { action in
                 Task {

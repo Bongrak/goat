@@ -124,6 +124,7 @@ struct ThreadRowView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default) { onOpen() }
         .threadRowPullRequestAction(pullRequest, open: onOpenPullRequest)
+        .threadRowDismissWokeAction(canDismissWoke && ThreadRowVoiceOver.showsWoke(row) && !isSlim) { onAction(.markRead) }
         .contextMenu { ThreadRowMenuContent(entries: menu, onAction: onAction) }
         .swipeActions(edge: .trailing, allowsFullSwipe: swipe.primary != nil) {
             if let primary = swipe.primary {
@@ -363,6 +364,16 @@ extension View {
     func threadRowPullRequestAction(_ pullRequest: ThreadRowPullRequest?, open: @escaping (GoatRoute) -> Void) -> some View {
         if let pullRequest, let name = ThreadRowAccessibility.actionNames(pullRequest: pullRequest.badge).first {
             accessibilityAction(named: Text(name)) { open(pullRequest.route) }
+        } else {
+            self
+        }
+    }
+
+    /// RN's `dismissWoke` row action (`thread-list-v2-items.tsx:588-595,1295`).
+    @ViewBuilder
+    func threadRowDismissWokeAction(_ available: Bool, dismiss: @escaping () -> Void) -> some View {
+        if available {
+            accessibilityAction(named: Text("Dismiss Woke notification"), dismiss)
         } else {
             self
         }
