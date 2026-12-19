@@ -282,9 +282,11 @@ public enum GoatAppDestinations {
     /// The Environments sheet's model, started from the workspace's machines when it has them; + opens Pair a machine
     /// over it (RN `navigate("ConnectionsNew")`).
     static func connectionsModel(workspace: WorkspaceViewModel) -> ConnectionsSheetModel {
-        let model = ConnectionsSheetModel(client: GoatCoreMachinesClient(client: workspace.client)) { [weak workspace] in
-            workspace?.navigator.navigate(.connectionsNew(.none))
-        }
+        let model = ConnectionsSheetModel(
+            client: GoatCoreMachinesClient(client: workspace.client),
+            onRemoved: { [weak workspace] in await workspace?.refresh() },
+            onAdd: { [weak workspace] in workspace?.navigator.navigate(.connectionsNew(.none)) }
+        )
         if let machines = workspace.snapshot?.machines { model.adopt(machines) }
         return model
     }

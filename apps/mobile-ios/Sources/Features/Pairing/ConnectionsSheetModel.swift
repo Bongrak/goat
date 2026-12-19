@@ -31,9 +31,16 @@ public final class ConnectionsSheetModel {
 
     @ObservationIgnored private let client: any SettingsMachinesClienting
     @ObservationIgnored private let onAdd: @MainActor () -> Void
+    /// Runs after a successful removal so the workspace (and the next sheet) no longer lists the machine.
+    @ObservationIgnored private let onRemoved: @MainActor () async -> Void
 
-    public init(client: any SettingsMachinesClienting, onAdd: @escaping @MainActor () -> Void) {
+    public init(
+        client: any SettingsMachinesClienting,
+        onRemoved: @escaping @MainActor () async -> Void = {},
+        onAdd: @escaping @MainActor () -> Void
+    ) {
         self.client = client
+        self.onRemoved = onRemoved
         self.onAdd = onAdd
     }
 
@@ -88,6 +95,7 @@ public final class ConnectionsSheetModel {
             try await client.removeMachine(id: id)
             records.removeAll { $0.id == id }
             if expandedID == id { expandedID = nil }
+            await onRemoved()
         } catch {
             actionError = SettingsHostErrorText.message(error)
         }

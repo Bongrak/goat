@@ -160,6 +160,20 @@ final class ConnectionsSheetTests: XCTestCase {
         XCTAssertEqual(model.records.map(\.id), machines.map(\.id))
     }
 
+    /// A removal refreshes the workspace, so the machine does not come back when the sheet opens again.
+    func testARemovedMachineStaysGoneWhenTheSheetOpensAgain() async throws {
+        let navigator = GoatNavigator(registry: GoatDestinationRegistry(), effects: .none, onUnregisteredRoute: { _ in })
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview, navigator: navigator)
+        await workspace.refresh()
+        let removed = try XCTUnwrap(workspace.snapshot?.machines.last?.id)
+        let sheet = GoatAppDestinations.connectionsModel(workspace: workspace)
+        sheet.requestRemove(removed)
+        await sheet.confirmRemove()
+        XCTAssertFalse(sheet.records.contains { $0.id == removed })
+        let reopened = GoatAppDestinations.connectionsModel(workspace: workspace)
+        XCTAssertFalse(reopened.records.contains { $0.id == removed })
+    }
+
     func testTheLinkOpensTheSheetAndPlusOpensPairAMachineOverIt() throws {
         let navigator = GoatNavigator(registry: GoatDestinationRegistry(), effects: .none, onUnregisteredRoute: { route in
             XCTFail("Unregistered route \(route.name.rawValue)")
