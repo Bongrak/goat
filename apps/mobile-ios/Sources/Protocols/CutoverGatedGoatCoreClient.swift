@@ -362,7 +362,9 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.terminalAccess(environmentID: environmentID)
     }
     public func subscribeThreadAgents(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadAgentRoster, any Error> {
-        AsyncThrowingStream { continuation in
+        // Each roster is the whole turn, so only the newest one is kept for a slow reader (RN reads the current
+        // projected turn, ThreadAgentsSheet.tsx:54-59).
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             let task = Task {
                 do {
                     try await ensureCutoverAllowed(operation: "subscribing to thread agents")

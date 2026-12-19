@@ -2,7 +2,7 @@ import Foundation
 
 extension PreviewGoatCoreClient {
     public func subscribeThreadAgents(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadAgentRoster, any Error> {
-        AsyncThrowingStream { continuation in
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             if let forcedError = self.forcedError { continuation.finish(throwing: forcedError); return }
             let now = Date()
             func agent(_ id: String, _ title: String, _ status: AgentStatus, workflow: Bool = false, remote: Bool = false) -> AgentSnapshot {

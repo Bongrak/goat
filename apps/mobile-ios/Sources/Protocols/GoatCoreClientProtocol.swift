@@ -263,20 +263,6 @@ public extension GoatCoreClientProtocol {
         throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadChrome")
     }
 
-    func subscribeThreadAgents(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadAgentRoster, any Error> {
-        AsyncThrowingStream { continuation in
-            continuation.finish(throwing: GoatCoreError.coreBindingNotAttached(operation: "subscribeThreadAgents"))
-        }
-    }
-
-    func stopThreadAgent(environmentID: String, target: AgentStopTarget) async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "stopThreadAgent")
-    }
-
-    func canStopThreadAgents(environmentID: String) async throws -> Bool {
-        throw GoatCoreError.coreBindingNotAttached(operation: "canStopThreadAgents")
-    }
-
     func subscribeTerminalOutput(sessionID: String) async throws -> AsyncThrowingStream<Data, any Error> {
         throw GoatCoreError.coreBindingNotAttached(operation: "subscribeTerminalOutput")
     }

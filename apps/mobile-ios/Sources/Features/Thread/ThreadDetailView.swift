@@ -139,7 +139,8 @@ public struct ThreadDetailView: View {
         .task(id: viewModel.threadID) {
             await chrome.load()
         }
-        .task(id: viewModel.threadID) {
+        // Restarts once the loaded thread names its machine (RN reads agents for the resolved environment).
+        .task(id: floatingTaskKey) {
             await floating.run(
                 environmentID: viewModel.machineID ?? loadedMachineID,
                 threadID: viewModel.threadID,
@@ -152,6 +153,10 @@ public struct ThreadDetailView: View {
     private var loadedMachineID: String {
         if case .loaded(let detail) = viewModel.loadState { return detail.summary.machineID }
         return ""
+    }
+
+    private var floatingTaskKey: String {
+        "\(viewModel.machineID ?? loadedMachineID)|\(viewModel.threadID)"
     }
 
     private var floatingState: FloatingControlState {

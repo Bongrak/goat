@@ -52,20 +52,28 @@ public struct ThreadAgentsRouteScreen: View {
                 Button("Retry") { model.prepareRetry() }
             }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case .loaded:
-            TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(model.roster.flatMap { deriveAgentTurnRoster(runs: $0.runs, agents: $0.agents) }?.agents ?? []) { agent in
-                            if let group = model.roster?.workflowGroups.first(where: { $0.workflowID == agent.id }) {
-                                workflow(agent, group: group, now: timeline.date)
-                            } else {
-                                row(agent, now: timeline.date)
-                                Rectangle().fill(palette.hairlineColor).frame(height: 0.5)
-                            }
-                        }
-                    }.padding(.horizontal, 20)
-                }
+            let turn = model.roster.flatMap { deriveAgentTurnRoster(runs: $0.runs, agents: $0.agents) }
+            // RN ticks elapsed seconds only while an agent is live (ThreadAgentsSheet.tsx:69-71,140).
+            if (turn?.liveCount ?? 0) > 0 {
+                TimelineView(.periodic(from: .now, by: 1)) { timeline in roster(turn, now: timeline.date) }
+            } else {
+                roster(turn, now: Date())
             }
+        }
+    }
+
+    private func roster(_ turn: AgentTurnRoster?, now: Date) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(turn?.agents ?? []) { agent in
+                    if let group = model.roster?.workflowGroups.first(where: { $0.workflowID == agent.id }) {
+                        workflow(agent, group: group, now: now)
+                    } else {
+                        row(agent, now: now)
+                        Rectangle().fill(palette.hairlineColor).frame(height: 0.5)
+                    }
+                }
+            }.padding(.horizontal, 20)
         }
     }
 
