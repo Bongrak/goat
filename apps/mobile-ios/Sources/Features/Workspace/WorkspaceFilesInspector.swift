@@ -31,6 +31,21 @@ public struct WorkspaceFilesInspectorContent: Equatable, Sendable {
     public let selectedPath: String?
 }
 
+/// The iPad sidebar while the inspector may suppress it: RN derives the suppression and never changes the person's
+/// sidebar choice (`lib/layout.ts:308-322`).
+enum WorkspaceSidebarChoice {
+    static func shown(preferred: NavigationSplitViewVisibility, suppressed: Bool) -> NavigationSplitViewVisibility {
+        suppressed ? .detailOnly : preferred
+    }
+
+    /// The person's choice after the split view writes `written`.
+    static func afterWrite(
+        _ written: NavigationSplitViewVisibility, preferred: NavigationSplitViewVisibility, suppressed: Bool
+    ) -> NavigationSplitViewVisibility {
+        suppressed ? preferred : written
+    }
+}
+
 extension WorkspaceViewModel {
     public var inspectorLayout: WorkspaceInspectorLayout {
         .resolve(usesColumns: navigator.usesColumns, viewportWidth: inspectorViewportWidth)

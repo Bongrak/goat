@@ -100,4 +100,14 @@ final class S1FilesInspectorTests: XCTestCase {
         try XCTUnwrap(landscape.threadChromeDestinations(for: ref).openFiles)()
         XCTAssertFalse(landscape.inspectorSuppressesSidebar, "1376 - 320 - 550 leaves 506")
     }
+
+    /// The split view writes back the suppressed `.detailOnly`; that must not become the person's choice, or the
+    /// sidebar would stay hidden after Close files.
+    func testSuppressingTheSidebarKeepsThePersonsChoice() {
+        XCTAssertEqual(WorkspaceSidebarChoice.shown(preferred: .all, suppressed: true), .detailOnly)
+        XCTAssertEqual(WorkspaceSidebarChoice.shown(preferred: .all, suppressed: false), .all)
+        XCTAssertEqual(WorkspaceSidebarChoice.afterWrite(.detailOnly, preferred: .all, suppressed: true), .all)
+        XCTAssertEqual(WorkspaceSidebarChoice.afterWrite(.detailOnly, preferred: .all, suppressed: false), .detailOnly,
+                       "The sidebar button still hides it when nothing suppresses it")
+    }
 }

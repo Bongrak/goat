@@ -56,8 +56,12 @@ struct WorkspacePadShell: View {
     /// changing the person's choice, `lib/layout.ts:308-322`).
     private var splitVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(
-            get: { viewModel.inspectorSuppressesSidebar ? .detailOnly : columnVisibility },
-            set: { columnVisibility = $0 }
+            get: { WorkspaceSidebarChoice.shown(preferred: columnVisibility, suppressed: viewModel.inspectorSuppressesSidebar) },
+            set: {
+                columnVisibility = WorkspaceSidebarChoice.afterWrite(
+                    $0, preferred: columnVisibility, suppressed: viewModel.inspectorSuppressesSidebar
+                )
+            }
         )
     }
 
