@@ -89,10 +89,14 @@ public enum ThreadInlineMarkdownRenderer {
             case .link(let label, let urlString):
                 var part = AttributedString(label)
                 part.font = baseFont
-                // A file link needs its screen; a media link needs its preview and never falls back to the file screen.
-                let inertFile: Bool = if case .file(let path, let line) = ThreadFeedLink.classify(urlString) {
+                // A file link needs its screen; a media link needs its preview and never falls back to the file screen or the
+                // browser.
+                let inertFile: Bool = switch ThreadFeedLink.classify(urlString) {
+                case .file(let path, let line):
                     ThreadFeedLinkTarget.resolve(path: path, line: line, canOpenFile: canOpenFeedFile, canLoadMedia: canOpenFeedMedia) == .inert
-                } else { false }
+                case .web(let url): ThreadFeedLinkTarget.web(url) == .inert
+                case .unsupported: false
+                }
                 part.foregroundColor = inertFile ? resolvedBaseColor : palette.focus.color
                 if !inertFile { part.underlineStyle = .single }
                 if !inertFile, let url = URL(string: urlString) {
@@ -239,6 +243,7 @@ struct ThreadInlineProseView: View {
     @Environment(\.threadWorkspaceMediaLoader) private var workspaceMediaLoader
     @Environment(\.threadWorkspaceRoot) private var workspaceRoot
     @Environment(\.goatHaptics) private var haptics
+    @Environment(\.threadFeedStaticRendering) private var staticRendering
     @Environment(\.openURL) private var parentOpenURL
     @State private var mediaPreview: ThreadMediaItem?
     let source: String
@@ -278,13 +283,15 @@ struct ThreadInlineProseView: View {
                         }
                         .threadFeedLinkMenus(
                             (ref.url ?? URL(string: "goat-thread://v1/\(ref.threadID)")).flatMap {
-                                ThreadFeedLinkMenu.menu(href: $0.absoluteString, label: ref.label, workspaceRoot: workspaceRoot, canOpenFile: openFeedFile != nil)
+                                ThreadFeedLinkMenu.menu(href: $0.absoluteString, label: ref.label, workspaceRoot: workspaceRoot, canOpenFile: openFeedFile != nil, canLoadMedia: workspaceMediaLoader != nil)
                             }.map { [$0] } ?? [],
                             perform: performLinkAction
                         )
                     }
                 }
             }
+        } else if let selectable = selectableProse(spans) {
+            selectable
         } else if spans.contains(where: { if case .threadReference = $0 { return true } else { return false } }) {
             // Mixed prose + inline thread ref: single inline flowing Text with monochrome text.bubble icon (zero duplication)
             buildInlineTextWithThreadIcons(from: spans)
@@ -316,7 +323,30 @@ struct ThreadInlineProseView: View {
     }
 
     private func linkMenus(_ spans: [MarkdownInlineSpan]) -> [ThreadFeedLinkMenu] {
-        ThreadFeedLinkMenu.menus(in: spans, workspaceRoot: workspaceRoot, canOpenFile: openFeedFile != nil)
+        ThreadFeedLinkMenu.menus(in: spans, workspaceRoot: workspaceRoot, canOpenFile: openFeedFile != nil, canLoadMedia: workspaceMediaLoader != nil)
+    }
+
+    /// A body paragraph with link menus draws in a text view that keeps selection and gives each link its own menu, as RN's
+    /// `SelectableMarkdownText` does (P8A2-03). Other paragraphs, static renders and macOS keep SwiftUI text.
+    private func selectableProse(_ spans: [MarkdownInlineSpan]) -> AnyView? {
+        #if canImport(UIKit)
+        guard !staticRendering, baseFont == ThreadRNFeedStyle.bodyFont else { return nil }
+        let menus = linkMenus(spans)
+        guard !menus.isEmpty else { return nil }
+        let text = ThreadInlineMarkdownRenderer.uiAttributedString(
+            from: spans, palette: palette, baseColor: baseColor, inlineCodeBackground: resolvedInlineCodeBackground,
+            chipBackground: insideBorderedSurface ? palette.card.color : palette.groupedCard.color, lineSpacing: lineSpacing,
+            canOpenFeedFile: openFeedFile != nil, canOpenFeedMedia: workspaceMediaLoader != nil
+        )
+        return AnyView(ThreadSelectableProseText(
+            text: text,
+            menus: Dictionary(menus.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            open: { url in openFromTextView(url) },
+            perform: performLinkAction
+        ))
+        #else
+        return nil
+        #endif
     }
 
     /// RN's link menu actions (useThreadFeedMarkdown.tsx:326-380): open the thread or file as a tap does, or copy.
@@ -326,7 +356,7 @@ struct ThreadInlineProseView: View {
         case .copyLink(let text), .copyFullPath(let text), .copyRelativePath(let text):
             ThreadFeedClipboard.copy(text)
             haptics?.selectionTick()
-        case .openFile(let path, let line): openFeedFile?(path, line)
+        case .open(let href): if let url = URL(string: href) { _ = handleOpenURL(url) }
         }
     }
 
@@ -340,7 +370,22 @@ struct ThreadInlineProseView: View {
         onOpenThreadReference ?? envOpenThreadReference
     }
 
+    private enum LinkRoute { case handled, discarded, system }
+
     private func handleOpenURL(_ url: URL) -> OpenURLAction.Result {
+        switch routeLink(url) {
+        case .handled: .handled
+        case .discarded: .discarded
+        case .system: .systemAction
+        }
+    }
+
+    /// A link opened from the selectable text view: the feed's own destinations first, then the system for web pages.
+    private func openFromTextView(_ url: URL) {
+        if case .system = routeLink(url) { parentOpenURL(url) }
+    }
+
+    private func routeLink(_ url: URL) -> LinkRoute {
         if case .file(let path, let line) = ThreadFeedLink.classify(url.absoluteString) {
             // RN opens media in its preview and only plain files in the file screen (thread-feed/useThreadFeedMarkdown.tsx:196-260).
             switch ThreadFeedLinkTarget.resolve(path: path, line: line, canOpenFile: openFeedFile != nil, canLoadMedia: workspaceMediaLoader != nil) {
@@ -350,20 +395,28 @@ struct ThreadInlineProseView: View {
             case .file(let path, let line):
                 openFeedFile?(path, line)
                 return .handled
-            case .inert:
+            case .inert, .link:
                 return .discarded
             }
         }
-        // RN previews a direct image or video URL in the app (lib/markdownMedia.ts:58-120); other web links open as links.
-        if case .web(let webURL) = ThreadFeedLink.classify(url.absoluteString), let preview = ThreadMediaItem.webPreview(for: webURL) {
-            mediaPreview = preview
-            return .handled
+        // RN previews direct media URLs in the app (lib/markdownMedia.ts:58-120): the viewer's kinds open it, the others stay
+        // in the app; other web links open as links.
+        if case .web(let webURL) = ThreadFeedLink.classify(url.absoluteString) {
+            switch ThreadFeedLinkTarget.web(webURL) {
+            case .media:
+                if let preview = ThreadMediaItem.webPreview(for: webURL) { mediaPreview = preview }
+                return .handled
+            case .inert:
+                return .discarded
+            case .file, .link:
+                break
+            }
         }
         switch ThreadInlineMarkdownRenderer.resolveOpenURL(url, handler: activeThreadHandler) {
         case .handledInternally:
             return .handled
         case .fallbackToSystemURL:
-            return .systemAction
+            return .system
         case .discarded:
             return .discarded
         }
