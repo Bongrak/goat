@@ -20,8 +20,8 @@ struct ThreadPendingDraftRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if draft.isSending {
-                    // RN's unsent creation row (`thread-list-v2-items.tsx`, "Sends on reconnect").
-                    Text("Sends on reconnect")
+                    // Nothing resends a first message the outbox never confirmed, so the row promises no delivery.
+                    Text(draft.statusLabel)
                         .font(.caption)
                         .foregroundStyle(palette.iconMuted.color)
                         .lineLimit(1)
@@ -69,7 +69,11 @@ struct ThreadPendingDraftRow: View {
     }
 
     private var accessibilityLabel: String {
-        ["\(draft.title), \(draft.isSending ? "sends on reconnect" : "draft")", projectTitle, draft.branch, machineLabel]
+        Self.accessibilityLabel(draft: draft, projectTitle: projectTitle, machineLabel: machineLabel)
+    }
+
+    static func accessibilityLabel(draft: NewTaskPendingDraft, projectTitle: String?, machineLabel: String?) -> String {
+        ["\(draft.title), \(draft.statusLabel.lowercased())", projectTitle, draft.branch, machineLabel]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
