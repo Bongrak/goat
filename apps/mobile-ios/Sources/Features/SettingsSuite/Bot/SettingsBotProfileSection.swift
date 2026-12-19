@@ -55,7 +55,10 @@ struct SettingsBotProfileSection: View {
                         editing = true
                     } label: {
                         HStack {
-                            Label(main.name, systemImage: "person.crop.circle")
+                            if let path = main.avatarImageURL {
+                                SettingsBotAvatarPreview(model: model, path: path, size: 24)
+                                Text(main.name)
+                            } else { Label(main.name, systemImage: "person.crop.circle") }
                             Spacer()
                             Text(!snapshot.connected ? "Offline" : !snapshot.writable ? "Permission required" : "Edit")
                         }

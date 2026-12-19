@@ -66,7 +66,7 @@ public struct SettingsBotProfileSnapshot: Equatable, Sendable {
     public let supportsInstructions: Bool
     public let imageModels: [String]
     public let bots: [SettingsBotProfile]
-    public init(environmentID: String, connected: Bool, writable: Bool, supportsProfileEditing: Bool = true, canManage: Bool = false,
+    public init(environmentID: String, connected: Bool, writable: Bool, supportsProfileEditing: Bool = false, canManage: Bool = false,
                 supportsMemoryIsolation: Bool = false, supportsAvatarUpload: Bool = false,
                 supportsColor: Bool = false, supportsInstructions: Bool = false, imageModels: [String] = [], bots: [SettingsBotProfile]) {
         self.environmentID = environmentID; self.connected = connected; self.writable = writable; self.supportsProfileEditing = supportsProfileEditing

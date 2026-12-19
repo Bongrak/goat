@@ -12,7 +12,7 @@ struct SettingsBotProfileTests {
     @Test func nameSaveCallsClientAndRefreshes() async {
         var names: [String] = []
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) },
             rename: { _, _, name in names.append(name) }
@@ -26,7 +26,7 @@ struct SettingsBotProfileTests {
     @Test func offlineAndBlankNamesDoNotSave() async {
         var calls = 0
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: false, writable: true, bots: [
+            load: { .init(environmentID: "home", connected: false, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) },
             rename: { _, _, _ in calls += 1 }
@@ -39,7 +39,7 @@ struct SettingsBotProfileTests {
 
     @Test func failedSaveSurfacesErrorAndKeepsLoadedName() async {
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) },
             rename: { _, _, _ in throw GoatCoreError.coreBindingNotAttached(operation: "rename") }
@@ -54,7 +54,7 @@ struct SettingsBotProfileTests {
     @Test func memberArchiveNeedsConfirmationAndRestoreDoesNot() async {
         var actions: [String] = []
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, canManage: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, canManage: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false),
                 .init(id: "member", name: "Member", isMain: false, archived: false),
                 .init(id: "old", name: "Old", isMain: false, archived: true)
@@ -73,7 +73,7 @@ struct SettingsBotProfileTests {
     @Test func memoryResetRequiresConfirmationAndOnlyTargetsActiveBots() async {
         var resets: [String] = []
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false),
                 .init(id: "old", name: "Old", isMain: false, archived: true)
             ]) }, rename: { _, _, _ in }, resetMemory: { _, id in resets.append(id) }
@@ -89,7 +89,7 @@ struct SettingsBotProfileTests {
     @Test func sessionResetUsesTheBotsSessionThread() async {
         var threads: [String] = []
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false, sessionThreadID: "thread-1")
             ]) }, rename: { _, _, _ in }, resetSession: { _, thread in threads.append(thread) }
         )
@@ -102,7 +102,7 @@ struct SettingsBotProfileTests {
         var changes: [Bool] = []
         let permissions = IsolationPermissions()
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: permissions.writable, supportsMemoryIsolation: permissions.supported, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: permissions.writable, supportsProfileEditing: true, supportsMemoryIsolation: permissions.supported, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) }, rename: { _, _, _ in }, setMemoryIsolation: { _, _, value in changes.append(value) }
         )
@@ -121,7 +121,7 @@ struct SettingsBotProfileTests {
     @Test func uploadProducesDraftWithoutChangingProfileUntilSave() async {
         var uploads = 0
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, supportsAvatarUpload: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, supportsAvatarUpload: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) }, rename: { _, _, _ in }, uploadAvatar: { _, data, mime in
                 uploads += 1
@@ -139,7 +139,7 @@ struct SettingsBotProfileTests {
     @Test func profileSaveSendsNameAndSelectedImageTogether() async {
         var result: [String] = []
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) }, rename: { _, _, _ in result.append("unexpected rename") },
             updateProfile: { _, id, name, image in result = [id, name, image] }
@@ -151,7 +151,7 @@ struct SettingsBotProfileTests {
 
     @Test func failedAvatarUploadReportsError() async {
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, supportsAvatarUpload: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, supportsAvatarUpload: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) }, rename: { _, _, _ in }, uploadAvatar: { _, _, _ in
                 throw GoatCoreError.coreBindingNotAttached(operation: "upload")
@@ -167,7 +167,7 @@ struct SettingsBotProfileTests {
     @Test func avatarGenerationIsPreviewedBeforeAdoption() async {
         var adopted: [String] = []
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, imageModels: ["provider::model"], bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, imageModels: ["provider::model"], bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) }, rename: { _, _, _ in },
             generateAvatar: { _, prompt, _ in
@@ -187,7 +187,7 @@ struct SettingsBotProfileTests {
     @Test func profileColorAndAvatarAreSavedTogether() async {
         var received: SettingsBotProfileUpdate?
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, supportsColor: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, supportsColor: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) }, rename: { _, _, _ in },
             saveProfile: { _, _, update in received = update }
@@ -205,7 +205,7 @@ struct SettingsBotProfileTests {
         let model = SettingsBotProfileModel(
             load: {
                 if reader.fail { throw GoatCoreError.coreBindingNotAttached(operation: "profile read") }
-                return .init(environmentID: "home", connected: true, writable: true, bots: [
+                return .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                     .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
                 ])
             }, rename: { _, _, _ in }
@@ -225,7 +225,7 @@ struct SettingsBotProfileTests {
         let model = SettingsBotProfileModel(
             load: {
                 if reader.offline { throw GoatCoreError.environmentOffline(environmentID: "home") }
-                return .init(environmentID: "home", connected: true, writable: true, bots: [
+                return .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                     .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
                 ])
             }, rename: { _, _, _ in writes += 1 }
@@ -250,7 +250,7 @@ struct SettingsBotProfileTests {
     @Test func profileSheetSavesRuntimeAndPurposeWithOtherEdits() async {
         var received: SettingsBotProfileUpdate?
         let model = SettingsBotProfileModel(load: {
-            .init(environmentID: "home", connected: true, writable: true, bots: [
+            .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ])
         }, rename: { _, _, _ in }, saveProfile: { _, _, update in received = update })
@@ -265,7 +265,7 @@ struct SettingsBotProfileTests {
     @Test func unsupportedInstructionsAreNotSent() async {
         var calls = 0
         let model = SettingsBotProfileModel(load: {
-            .init(environmentID: "home", connected: true, writable: true, bots: [
+            .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ])
         }, rename: { _, _, _ in }, saveProfile: { _, _, _ in calls += 1 })
@@ -278,7 +278,7 @@ struct SettingsBotProfileTests {
     @Test func animatedFaceCanReplaceImageAndKeepCropChoice() async {
         var received: SettingsBotProfileUpdate?
         let model = SettingsBotProfileModel(load: {
-            .init(environmentID: "home", connected: true, writable: true, bots: [
+            .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false, avatarImageURL: "/old")
             ])
         }, rename: { _, _, _ in }, saveProfile: { _, _, update in received = update })
@@ -294,7 +294,7 @@ struct SettingsBotProfileTests {
     @Test func avatarPreviewLoadsThroughTheHomeClient() async throws {
         var requested: [String] = []
         let model = SettingsBotProfileModel(load: {
-            .init(environmentID: "home", connected: true, writable: true, bots: [
+            .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ])
         }, rename: { _, _, _ in }, loadAvatar: { environment, path in
@@ -310,5 +310,22 @@ struct SettingsBotProfileTests {
     @Test func profileEditCapabilityMustBeExplicit() {
         let snapshot = SettingsBotProfileSnapshot(environmentID: "home", connected: true, writable: true, bots: [])
         #expect(!snapshot.supportsProfileEditing)
+    }
+
+    @Test func avatarPreviewIsNotReadAfterAccessIsLost() async {
+        final class Reader { var denied = false }
+        let reader = Reader()
+        var calls = 0
+        let model = SettingsBotProfileModel(load: {
+            if reader.denied { throw GoatCoreError.coreBindingNotAttached(operation: "read") }
+            return .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true,
+                bots: [.init(id: "main", name: "GOAT Bot", isMain: true, archived: false)])
+        }, rename: { _, _, _ in }, loadAvatar: { _, _ in calls += 1; return Data([1]) })
+        await model.refresh()
+        reader.denied = true
+        await model.refresh()
+        do { _ = try await model.loadAvatar(path: "/avatar"); Issue.record("Preview was unexpectedly read") }
+        catch { }
+        #expect(calls == 0)
     }
 }

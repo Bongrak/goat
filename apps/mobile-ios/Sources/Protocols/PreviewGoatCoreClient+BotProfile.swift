@@ -4,7 +4,7 @@ extension PreviewGoatCoreClient {
     public func loadBotProfileSettings(environmentID: String) async throws -> SettingsBotProfileSnapshot {
         try checkForcedError()
         return lock.withLock {
-            .init(environmentID: environmentID, connected: true, writable: true, canManage: true,
+            .init(environmentID: environmentID, connected: true, writable: true, supportsProfileEditing: true, canManage: true,
                   supportsMemoryIsolation: true, supportsAvatarUpload: true, supportsColor: true, supportsInstructions: true, bots: previewBotProfiles)
         }
     }

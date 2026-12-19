@@ -19,7 +19,7 @@ final class SettingsBotProfileSnapshotTests: XCTestCase {
         let client = PreviewGoatCoreClient()
         let loaded = SettingsBotProfileModel(load: { try await client.loadBotProfileSettings(environmentID: "studio") }, rename: { _, _, _ in })
         let offline = SettingsBotProfileModel(load: {
-            .init(environmentID: "studio", connected: false, writable: true, canManage: true, supportsMemoryIsolation: true,
+            .init(environmentID: "studio", connected: false, writable: true, supportsProfileEditing: true, canManage: true, supportsMemoryIsolation: true,
                   bots: [.init(id: "main", name: "GOAT Bot", isMain: true, archived: false)])
         }, rename: { _, _, _ in })
         let failed = SettingsBotProfileModel(load: { throw GoatCoreError.coreBindingNotAttached(operation: "profile") }, rename: { _, _, _ in })
