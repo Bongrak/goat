@@ -102,15 +102,29 @@ final class ThreadsTabSnapshotTests: XCTestCase {
         shots.append(("terminals-roster", AnyView(ThreadsTabView(workspace: terminalsWorkspace, destinations: destinations, viewModel: terminalsVM))))
 
         let scopedVM = viewModel(expanded: false)
-        let scopedClient = PreviewGoatCoreClient()
+        // A picked machine with no threads: RN's "No threads in {scope}" (`HomeScreen.tsx:976-980`).
+        let busyMachine = MachineSummary(id: "mac-studio", name: "mac-studio", transportLabel: "Direct LAN", status: .online,
+                                         activeThreadCount: 0)
+        let idleMachine = MachineSummary(id: "cc-linux-01", name: "cc-linux-01", transportLabel: "Tailscale", status: .online,
+                                         activeThreadCount: 0)
+        let scopedClient = PreviewGoatCoreClient(snapshot: emptySnapshot(machines: [busyMachine, idleMachine]),
+                                                 page2Threads: [], messagesByThreadID: [:])
         let scopedWorkspace = await loadedWorkspace(scopedClient, vm: scopedVM)
         // The tab attaches the shared Machines sheet pick before any filter change (ThreadsTabView.makeViewModel).
         scopedVM.fleetUI = scopedWorkspace.fleetUI
         scopedVM.selectMachine("cc-linux-01")
-        scopedVM.selectProject("pen-node")
-        // The machine and project picks change the page scope; load that page as the tab does after a pick.
+        // The machine pick changes the page scope; load that page as the tab does after a pick.
         await ThreadListFixtures.loadHostPage(scopedVM, scopedClient)
         shots.append(("empty-scope", AnyView(ThreadsTabView(workspace: scopedWorkspace, destinations: destinations, viewModel: scopedVM))))
+
+        // P12O2-07: a saved project key no listed project carries reads as All projects, chip unselected, full list.
+        let staleVM = viewModel(expanded: false)
+        let staleClient = PreviewGoatCoreClient()
+        let staleWorkspace = await loadedWorkspace(staleClient, vm: staleVM)
+        staleVM.fleetUI = staleWorkspace.fleetUI
+        staleVM.selectProject("mac-studio:p1")
+        await ThreadListFixtures.loadHostPage(staleVM, staleClient)
+        shots.append(("stale-project", AnyView(ThreadsTabView(workspace: staleWorkspace, destinations: destinations, viewModel: staleVM))))
 
         let hubClient = PreviewGoatCoreClient(snapshot: emptySnapshot(machines: []), page2Threads: [], messagesByThreadID: [:])
         let hubVM = viewModel(expanded: false)
