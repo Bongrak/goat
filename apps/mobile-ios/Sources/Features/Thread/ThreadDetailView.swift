@@ -86,20 +86,24 @@ public struct ThreadDetailView: View {
             // feed (ThreadQueuedMessages), so many long ones never take this capped slot from the feed.
             ThreadPendingRequestsView(viewModel: viewModel)
         } composer: {
-            // Composer hooks (P8B1-03, P8B1-11). Media Studio comes from the composer's own navigator read (#6652);
-            // Status, Fork and Clear stay nil until their screens and client calls exist, which hides their rows.
-            ThreadComposerBarView(
-                viewModel: viewModel,
-                onOpenBoard: composerBoardOpener,
-                onOpenSideChat: sideChatOpener
-            ) {
-                // RN ThreadDetailScreen.tsx:1319-1333: follow the end, close the keyboard, then scroll on the next turn so
-                // the scroll does not freeze the keyboard inset.
-                viewModel.markJumpedToBottom()
-                viewModel.requestKeyboardDismissal()
-                Task { @MainActor in
-                    await Task.yield()
-                    scrolledMessageID = viewModel.messages.last?.id
+            // RN hides the composer slot while a question is pending; its card takes the answer
+            // (ThreadDetailScreen.tsx:944-947). An approval alone keeps 'Decline with a message'.
+            if !ThreadComposerSlot.isHidden(messages: viewModel.messages) {
+                // Composer hooks (P8B1-03, P8B1-11). Media Studio comes from the composer's own navigator read (#6652);
+                // Status, Fork and Clear stay nil until their screens and client calls exist, which hides their rows.
+                ThreadComposerBarView(
+                    viewModel: viewModel,
+                    onOpenBoard: composerBoardOpener,
+                    onOpenSideChat: sideChatOpener
+                ) {
+                    // RN ThreadDetailScreen.tsx:1319-1333: follow the end, close the keyboard, then scroll on the next
+                    // turn so the scroll does not freeze the keyboard inset.
+                    viewModel.markJumpedToBottom()
+                    viewModel.requestKeyboardDismissal()
+                    Task { @MainActor in
+                        await Task.yield()
+                        scrolledMessageID = viewModel.messages.last?.id
+                    }
                 }
             }
         }

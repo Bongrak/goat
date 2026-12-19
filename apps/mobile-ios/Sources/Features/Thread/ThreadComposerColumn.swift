@@ -15,15 +15,21 @@ enum ThreadPendingRequestsLayout {
 
     /// RN's cap, never taller than the room above the composer. RN floats its composer over the cards; here they
     /// share one column, so the 160 pt floor must not push the composer under the keyboard on a short screen.
+    /// `topReserve` is room kept above the card (the floating control the thread chrome lane lifts to the card's top
+    /// edge), so the card's top minus that reserve stays below the header.
     static func cap(available: CGFloat, composerHeight: CGFloat, topReserve: CGFloat = 0) -> CGFloat {
-        min(rnMaxHeight(available: available, composerHeight: composerHeight), max(0, available - max(0, composerHeight)))
+        let reserve = max(0, topReserve)
+        let room = max(0, available - max(0, composerHeight) - reserve)
+        return min(rnMaxHeight(available: available - reserve, composerHeight: composerHeight), room)
     }
 }
 
 /// RN `composerSlotHidden` (`ThreadDetailScreen.tsx:944-947`): whether the thread screen draws its composer.
 enum ThreadComposerSlot {
+    /// Hidden while a user-input question is pending (its card takes the answer); an approval alone keeps the composer
+    /// for 'Decline with a message'.
     static func isHidden(messages: [ThreadMessageItem]) -> Bool {
-        false
+        !ThreadPendingRequests.questions(in: messages).isEmpty
     }
 }
 
@@ -36,6 +42,9 @@ struct ThreadComposerColumn<Feed: View, Pending: View, Composer: View>: View {
     @ViewBuilder let feed: () -> Feed
     @ViewBuilder let pending: () -> Pending
     @ViewBuilder let composer: () -> Composer
+    /// Room above the pending card for the floating control (set by the thread chrome lane when it moves the band to
+    /// the card's top edge).
+    var pendingTopReserve: CGFloat = 0
 
     @State private var composerHeight: CGFloat = 0
     @State private var pendingContentHeight: CGFloat = 0
@@ -55,7 +64,9 @@ struct ThreadComposerColumn<Feed: View, Pending: View, Composer: View>: View {
                 .threadFeedTapArea()
                 .frame(height: min(
                     pendingContentHeight,
-                    ThreadPendingRequestsLayout.cap(available: proxy.size.height, composerHeight: composerHeight)
+                    ThreadPendingRequestsLayout.cap(
+                        available: proxy.size.height, composerHeight: composerHeight, topReserve: pendingTopReserve
+                    )
                 ))
                 VStack(spacing: 0) { composer() }
                     .fixedSize(horizontal: false, vertical: true)
