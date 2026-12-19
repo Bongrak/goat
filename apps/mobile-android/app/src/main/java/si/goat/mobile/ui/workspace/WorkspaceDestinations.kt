@@ -16,6 +16,7 @@ import si.goat.mobile.features.pullrequests.PullRequestsScreen
 import si.goat.mobile.features.remotebrowser.RemoteBrowserDestination
 import si.goat.mobile.features.remotebrowser.RemoteBrowserSource
 import si.goat.mobile.features.settingssuite.registerSettingsSuite
+import si.goat.mobile.features.usage.registerUsageDestinations
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
@@ -56,6 +57,7 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
         )
     }
     registerPairingDestinations(coreClient)
+    registerUsageDestinations(coreClient)
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
     }
