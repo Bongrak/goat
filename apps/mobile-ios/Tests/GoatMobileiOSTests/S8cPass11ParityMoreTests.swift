@@ -110,6 +110,83 @@ final class S8cPass11ParityMoreTests: XCTestCase {
             "P11N-14: retry must not call uploadDraftAttachment when relaying host lacks canOperate"
         )
     }
+
+    /// P11N-11: Starting a scratch ("No project") thread must not overwrite `lastThreadProject`, and starting
+    /// a thread on project B after previously viewing project A must make project B the next destination.
+    func testP11N11LastThreadProjectIgnoresScratchAndUpdatesPreferencesOnNewThreadStart() async {
+        let navigator = GoatNavigator(
+            registry: GoatDestinationRegistry(),
+            effects: GoatNavigatorEffects(dismissKeyboard: {}, selectionHaptic: {}),
+            onUnregisteredRoute: { _ in }
+        )
+        let suite = "S8cPass11ParityMoreTests.p11n11.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let workspace = WorkspaceViewModel(
+            client: PreviewGoatCoreClient(),
+            identity: .preview,
+            navigator: navigator,
+            fleetUI: FleetUIStore(defaults: defaults)
+        )
+        await workspace.refresh()
+
+        let preferences = SettingsPreferences(storage: MemoryPreferenceStorage())
+        preferences.update {
+            $0.lastThreadProject = SettingsThreadProjectRef(environmentId: "mac-studio", projectId: "proj-goat")
+            $0.useLastProjectForNewThreads = true
+        }
+        let store = makeStore("p11n11.json")
+        let flow = NewTaskDestinations.register(
+            into: navigator.registry,
+            workspace: workspace,
+            store: store,
+            preferences: preferences,
+            listPreferences: { ThreadListPreferencesStore(defaults: defaults) }
+        )
+        await flow.loadContext()
+
+        // Part 1: Starting a scratch ("No project") thread must NOT overwrite lastThreadProject.
+        let scratchDraftId = flow.activate(
+            GoatThreadDraft(requestId: "scratch-1", environmentId: "mac-studio", projectId: newTaskNoProjectStartLocationID)
+        )
+        let scratchVM = NewTaskDraftViewModel(draftId: scratchDraftId, flow: flow, onOpenThread: { _ in })
+        scratchVM.text = "Quick scratch note"
+        let scratchRef = await scratchVM.send()
+        XCTAssertNotNil(scratchRef)
+        XCTAssertNil(
+            flow.store.lastThreadProject,
+            "P11N-11: starting a scratch thread must not record a scratch project as lastThreadProject"
+        )
+        XCTAssertEqual(
+            preferences.document.lastThreadProject,
+            SettingsThreadProjectRef(environmentId: "mac-studio", projectId: "proj-goat")
+        )
+
+        // Part 2: Starting a non-scratch thread on proj-kim-wiki after previously viewing proj-goat
+        // must make NewTaskDestinations.destination pick proj-kim-wiki.
+        let projectBDraftId = flow.activate(
+            GoatThreadDraft(requestId: "proj-b", environmentId: "mac-studio", projectId: "proj-kim-wiki")
+        )
+        let projectBVM = NewTaskDraftViewModel(draftId: projectBDraftId, flow: flow, onOpenThread: { _ in })
+        projectBVM.text = "Start on project B"
+        let projectBRef = await projectBVM.send()
+        XCTAssertNotNil(projectBRef)
+
+        let nextRoute = NewTaskDestinations.destination(
+            workspace: workspace,
+            flow: flow,
+            preferences: preferences,
+            listPreferences: ThreadListPreferencesStore(defaults: defaults)
+        )
+        guard case .thread(.draft(let nextDraft)) = nextRoute else {
+            return XCTFail("Expected a draft route, got \(nextRoute)")
+        }
+        XCTAssertEqual(
+            nextDraft.projectId,
+            "proj-kim-wiki",
+            "P11N-11: newly started project B must win over stale preferences lastThreadProject (project A)"
+        )
+    }
 }
 
 private final class AsyncLoadGate: @unchecked Sendable {
