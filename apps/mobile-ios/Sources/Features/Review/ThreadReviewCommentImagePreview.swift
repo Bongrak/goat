@@ -12,7 +12,7 @@ struct ThreadReviewCommentImagePreview: View {
     @Binding var selectedID: String
     let onClose: () -> Void
 
-    @State private var dragOffset: CGFloat = 0
+    @GestureState private var activeDragY: CGFloat = 0
     @State private var isZoomed = false
 
     private var currentAttachment: ThreadReviewCommentImageAttachment? {
@@ -27,35 +27,44 @@ struct ThreadReviewCommentImagePreview: View {
     var body: some View {
         ZStack(alignment: .top) {
             Color.black
-                .opacity(1 - min(abs(dragOffset) / 400, 0.6))
+                .opacity(1 - min(abs(activeDragY) / 400, 0.6))
                 .ignoresSafeArea()
 
             TabView(selection: $selectedID) {
                 ForEach(attachments) { attachment in
-                    ReviewCommentZoomableAttachmentPage(attachment: attachment, isZoomed: $isZoomed)
-                        .tag(attachment.id)
+                    ReviewCommentZoomableAttachmentPage(
+                        attachment: attachment,
+                        isSelected: attachment.id == selectedID,
+                        isZoomed: $isZoomed
+                    )
+                    .tag(attachment.id)
                 }
             }
             #if os(iOS)
             .tabViewStyle(.page(indexDisplayMode: .never))
             #endif
-            .offset(y: dragOffset)
+            .offset(y: activeDragY)
+            .animation(.snappy, value: activeDragY == 0)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 20)
-                    .onChanged { value in
-                        guard !isZoomed, abs(value.translation.height) > abs(value.translation.width) else { return }
-                        dragOffset = value.translation.height
+                    .updating($activeDragY) { value, state, _ in
+                        guard !isZoomed, abs(value.translation.height) > abs(value.translation.width) else {
+                            return
+                        }
+                        state = value.translation.height
                     }
                     .onEnded { value in
-                        if !isZoomed, abs(value.translation.height) > 120 {
+                        let isVertical = abs(value.translation.height) > abs(value.translation.width)
+                        if !isZoomed, isVertical, abs(value.translation.height) > 120 {
                             onClose()
-                        } else {
-                            withAnimation(.snappy) { dragOffset = 0 }
                         }
                     }
             )
 
             headerOverlay
+        }
+        .accessibilityAction(.escape) {
+            onClose()
         }
         .onAppear {
             #if canImport(UIKit)
@@ -84,13 +93,14 @@ struct ThreadReviewCommentImagePreview: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(.white.opacity(0.16)))
+                    .accessibilityLabel("Image \(currentIndex + 1) of \(attachments.count)")
             }
 
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: GoatTokens.Layout.minTouchTarget, height: GoatTokens.Layout.minTouchTarget)
                     .background(Circle().fill(.white.opacity(0.18)))
             }
             .buttonStyle(GoatPlainChromeButtonStyle())
@@ -111,39 +121,57 @@ struct ThreadReviewCommentImagePreview: View {
 
 private struct ReviewCommentZoomableAttachmentPage: View {
     let attachment: ThreadReviewCommentImageAttachment
+    let isSelected: Bool
     @Binding var isZoomed: Bool
 
-    @State private var scale: CGFloat = 1
-    @State private var lastScale: CGFloat = 1
+    @State private var baseScale: CGFloat = 1
+    @GestureState private var pinchScale: CGFloat = 1
+    @State private var decodedImage: Image?
+
+    init(
+        attachment: ThreadReviewCommentImageAttachment,
+        isSelected: Bool,
+        isZoomed: Binding<Bool>
+    ) {
+        self.attachment = attachment
+        self.isSelected = isSelected
+        _isZoomed = isZoomed
+        _decodedImage = State(initialValue: Self.decodeImage(from: attachment.data))
+    }
+
+    private var effectiveScale: CGFloat {
+        min(max(baseScale * pinchScale, 1), 4)
+    }
 
     var body: some View {
         Group {
-            if let image = decodedImage {
-                image
+            if let decodedImage {
+                decodedImage
                     .resizable()
                     .scaledToFit()
-                    .scaleEffect(scale)
+                    .scaleEffect(effectiveScale)
+                    .accessibilityLabel(attachment.filename)
                     .gesture(
                         MagnifyGesture()
+                            .updating($pinchScale) { value, state, _ in
+                                state = value.magnification
+                            }
                             .onChanged { value in
-                                let next = min(max(lastScale * value.magnification, 1), 4)
-                                scale = next
+                                let next = min(max(baseScale * value.magnification, 1), 4)
                                 isZoomed = next > 1.05
                             }
-                            .onEnded { _ in
-                                lastScale = scale
-                                isZoomed = scale > 1.05
+                            .onEnded { value in
+                                baseScale = min(max(baseScale * value.magnification, 1), 4)
+                                isZoomed = baseScale > 1.05
                             }
                     )
                     .onTapGesture(count: 2) {
                         withAnimation(.snappy) {
-                            if scale > 1.05 {
-                                scale = 1
-                                lastScale = 1
+                            if baseScale > 1.05 {
+                                baseScale = 1
                                 isZoomed = false
                             } else {
-                                scale = 2.5
-                                lastScale = 2.5
+                                baseScale = 2.5
                                 isZoomed = true
                             }
                         }
@@ -156,58 +184,109 @@ private struct ReviewCommentZoomableAttachmentPage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 8)
+        .onChange(of: attachment.id) { _, _ in
+            decodedImage = Self.decodeImage(from: attachment.data)
+            baseScale = 1
+        }
+        .onChange(of: isSelected) { _, selected in
+            if !selected {
+                baseScale = 1
+            } else {
+                isZoomed = baseScale > 1.05
+            }
+        }
+        .onChange(of: pinchScale) { _, currentPinch in
+            if currentPinch == 1, isSelected {
+                isZoomed = baseScale > 1.05
+            }
+        }
     }
 
-    private var decodedImage: Image? {
+    private static func decodeImage(from data: Data) -> Image? {
         #if canImport(UIKit)
-        return UIImage(data: attachment.data).map { Image(uiImage: $0) }
+        return UIImage(data: data).map { Image(uiImage: $0) }
         #elseif canImport(AppKit)
-        return NSImage(data: attachment.data).map { Image(nsImage: $0) }
+        return NSImage(data: data).map { Image(nsImage: $0) }
         #else
         return nil
         #endif
     }
 }
 
-extension View {
-    /// Presents the review-comment image preview full-screen on iOS and as a sheet on macOS.
-    @ViewBuilder
-    func reviewCommentImagePreview(
-        attachments: [ThreadReviewCommentImageAttachment],
-        selectedID: Binding<String?>
-    ) -> some View {
-        let isPresented = Binding<Bool>(
+private struct ReviewCommentImagePreviewModifier: ViewModifier {
+    let attachments: [ThreadReviewCommentImageAttachment]
+    @Binding var selectedID: String?
+    @State private var lastPresentedID: String?
+
+    private var isPresented: Binding<Bool> {
+        Binding(
             get: {
-                guard let id = selectedID.wrappedValue else { return false }
+                guard let id = selectedID else { return false }
                 return attachments.contains { $0.id == id }
             },
             set: { presented in
                 if !presented {
-                    selectedID.wrappedValue = nil
+                    selectedID = nil
                 }
             }
         )
-        let activeID = Binding<String>(
-            get: { selectedID.wrappedValue ?? attachments.first?.id ?? "" },
-            set: { selectedID.wrappedValue = $0 }
+    }
+
+    private var activeID: Binding<String> {
+        Binding(
+            get: {
+                if let selectedID, attachments.contains(where: { $0.id == selectedID }) {
+                    return selectedID
+                }
+                if let lastPresentedID, attachments.contains(where: { $0.id == lastPresentedID }) {
+                    return lastPresentedID
+                }
+                return attachments.first?.id ?? ""
+            },
+            set: { next in
+                guard selectedID != nil,
+                      attachments.contains(where: { $0.id == next }) else {
+                    return
+                }
+                lastPresentedID = next
+                selectedID = next
+            }
         )
+    }
+
+    func body(content: Content) -> some View {
+        let base = content.onChange(of: selectedID) { _, newValue in
+            if let newValue, attachments.contains(where: { $0.id == newValue }) {
+                lastPresentedID = newValue
+            }
+        }
         #if os(iOS)
-        fullScreenCover(isPresented: isPresented) {
+        base.fullScreenCover(isPresented: isPresented) {
             ThreadReviewCommentImagePreview(
                 attachments: attachments,
                 selectedID: activeID,
-                onClose: { selectedID.wrappedValue = nil }
+                onClose: { selectedID = nil }
             )
         }
         #else
-        sheet(isPresented: isPresented) {
+        base.sheet(isPresented: isPresented) {
             ThreadReviewCommentImagePreview(
                 attachments: attachments,
                 selectedID: activeID,
-                onClose: { selectedID.wrappedValue = nil }
+                onClose: { selectedID = nil }
             )
             .frame(minWidth: 520, minHeight: 420)
         }
         #endif
+    }
+}
+
+extension View {
+    /// Presents the review-comment image preview full-screen on iOS and as a sheet on macOS.
+    func reviewCommentImagePreview(
+        attachments: [ThreadReviewCommentImageAttachment],
+        selectedID: Binding<String?>
+    ) -> some View {
+        modifier(ReviewCommentImagePreviewModifier(attachments: attachments, selectedID: selectedID))
     }
 }

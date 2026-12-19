@@ -269,9 +269,11 @@ public struct ThreadReviewCommentSheet: View {
                                 .foregroundStyle(palette.primaryForeground.color)
                                 .frame(width: 22, height: 22)
                                 .background(Circle().fill(palette.primary.color))
+                                .frame(width: 34, height: 34)
+                                .contentShape(Circle())
                         }
                         .buttonStyle(GoatPlainChromeButtonStyle())
-                        .offset(x: 5, y: -5)
+                        .offset(x: 11, y: -11)
                         .accessibilityLabel("Remove \(attachment.filename)")
                     }
                     .padding(.top, 6)
