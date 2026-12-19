@@ -3,23 +3,30 @@ import SwiftUI
 public struct AgentStatusDot: View {
     var tone: AgentRowTone
     @Environment(\.goatPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(tone: AgentRowTone) { self.tone = tone }
 
     public var body: some View {
-        Circle().fill(agentToneColor(tone, palette: palette))
+        Circle().fill(agentToneColor(tone, palette: palette, scheme: colorScheme))
         .frame(width: 8, height: 8)
         .accessibilityHidden(true)
     }
 }
 
-private func agentToneColor(_ tone: AgentRowTone, palette: GoatColorPalette) -> Color {
+/// RN SubagentStatusDot.tsx:6-18: adaptive-sky, -emerald and -rose (Tailwind 600 in Light, 400 in Dark), fixed
+/// across themes; stopped (nil) uses the muted foreground.
+func agentToneHex(_ tone: AgentRowTone, dark: Bool) -> GoatHexColor? {
     switch tone {
-    case .working: palette.focus.color
-    case .completed: palette.statusOnline.color
-    case .failed: palette.danger.color
-    case .stopped: palette.foregroundMuted.color
+    case .working: GoatHexColor(hex: dark ? 0x38BDF8 : 0x0284C7)
+    case .completed: GoatHexColor(hex: dark ? 0x34D399 : 0x059669)
+    case .failed: GoatHexColor(hex: dark ? 0xFB7185 : 0xE11D48)
+    case .stopped: nil
     }
+}
+
+private func agentToneColor(_ tone: AgentRowTone, palette: GoatColorPalette, scheme: ColorScheme) -> Color {
+    agentToneHex(tone, dark: scheme == .dark)?.color ?? palette.foregroundMuted.color
 }
 
 public struct SubagentRowStop {
@@ -37,6 +44,7 @@ public struct SubagentRowStop {
 
 public struct SubagentRowView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
     private let row: AgentRowModel
     private let elapsed: String?
     private let metadata: String?
@@ -124,7 +132,7 @@ public struct SubagentRowView: View {
                             .accessibilityHidden(true)
                         Text(row.statusLabel)
                             .agentText(size: 12, weight: .medium, relativeTo: .caption)
-                            .foregroundStyle(agentToneColor(row.tone, palette: palette))
+                            .foregroundStyle(agentToneColor(row.tone, palette: palette, scheme: colorScheme))
                             .lineLimit(1)
                             .layoutPriority(1)
                     }
