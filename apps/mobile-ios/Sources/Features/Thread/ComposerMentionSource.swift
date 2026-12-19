@@ -90,6 +90,14 @@ final class ComposerMentionSearch {
     var canRetry: Bool { errorMessage != nil && lastQuery != nil }
 
     func load(_ query: String?) async {
+        await runLoad(query, debounce: true)
+    }
+
+    func retry() async {
+        await runLoad(lastQuery, debounce: false)
+    }
+
+    private func runLoad(_ query: String?, debounce: Bool) async {
         generation &+= 1
         let current = generation
         lastQuery = query
@@ -102,6 +110,10 @@ final class ComposerMentionSearch {
         }
         isLoading = true
         do {
+            if debounce, debounceDuration > .zero {
+                try await sleep(debounceDuration)
+                guard current == generation, !Task.isCancelled else { return }
+            }
             let matches = try await search(query)
             guard current == generation else { return }
             isLoading = false
@@ -115,10 +127,6 @@ final class ComposerMentionSearch {
             guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
-    }
-
-    func retry() async {
-        await load(lastQuery)
     }
 
     func emptyMessage(for trigger: ComposerTrigger) -> String {
