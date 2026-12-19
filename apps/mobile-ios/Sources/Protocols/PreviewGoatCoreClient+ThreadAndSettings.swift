@@ -91,6 +91,10 @@ extension PreviewGoatCoreClient {
     public func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot {
         try checkForcedError()
         lock.withLock {
+            // RN interrupts with holdQueue: the stopped run is "interrupted", so Resume thread shows next.
+            if streamingActiveByThreadID[threadID] == true {
+                resumableThreadIDs.insert(threadID)
+            }
             streamingActiveByThreadID[threadID] = false
             if var list = messagesByThreadID[threadID], let last = list.last, last.isStreaming {
                 list[list.count - 1] = ThreadMessageItem(

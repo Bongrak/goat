@@ -364,6 +364,18 @@ final class S8SendSemanticsTests: XCTestCase {
         XCTAssertTrue(source.contains("wifi.slash"))
     }
 
+
+    @MainActor
+    func testStoppingARunningTurnOffersResumeThread() async {
+        let client = PreviewGoatCoreClient()
+        let vm = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: client)
+        await vm.load()
+        XCTAssertEqual(vm.trailingControl, .stop(accessibilityLabel: "Stop agent"))
+        await vm.stopActiveRun()
+        XCTAssertTrue(vm.runState.canResume)
+        XCTAssertEqual(vm.trailingControl, .resume)
+    }
+
     private func makeInput(
         draftEmpty: Bool = false,
         stopping: Bool = false,
