@@ -217,3 +217,14 @@ extension SettingsChannelActionsTests {
         }
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func oauthStateReferenceRequiresLongOriginalState() throws {
+        let url = URL(string: "goat2://oauth/callback?state_ref=fixture&handoff=code")!
+        let result = try SettingsChannelOAuthCallback.parse(url, expectedScheme: "goat2", expectedState: "0123456789abcdef")
+        #expect(result.state == "0123456789abcdef")
+        #expect(throws: GoatCoreError.self) {
+            _ = try SettingsChannelOAuthCallback.parse(url, expectedScheme: "goat2", expectedState: "short")
+        }
+    }
+}
