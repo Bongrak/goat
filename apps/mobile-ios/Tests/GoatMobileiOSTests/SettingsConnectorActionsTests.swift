@@ -99,3 +99,19 @@ extension SettingsConnectorActionsTests {
         #expect(model.error != nil)
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func lockedCutoverRejectsConnectorMutation() async {
+        let provider = FakeProtectedDataProvider(available: false)
+        let protectedData = ProtectedDataGate(provider: provider)
+        let reader = LegacyExpoSecureStoreReader(accessGroup: GoatAppIdentity.productionCutover.keychainAccessGroup, backend: InMemoryKeychainBackend(), protectedDataGate: protectedData)
+        let gate = BootstrapCutoverGate(migrator: LegacyExpoSecureStoreMigrator(reader: reader, protectedDataGate: protectedData))
+        let client = CutoverGatedGoatCoreClient(underlying: PreviewGoatCoreClient(), cutoverGate: gate)
+        do {
+            _ = try await client.performSettingsConnectorAction(.setBotAccess(botID: "bot", connectorID: "mail", access: .off))
+            Issue.record("Locked cutover must block connector mutations")
+        } catch {
+            #expect(error.localizedDescription.contains("Unlock your iPhone"))
+        }
+    }
+}
