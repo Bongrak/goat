@@ -87,8 +87,7 @@ public struct ThreadAgentsRouteScreen: View {
             }
         } else { nil }
         let childOpen: (() -> Void)? = resolved.openTarget.flatMap { target in
-            let route = GoatRoute.thread(.existing(GoatThreadRef(environmentId: target.environmentID, threadId: target.threadID)))
-            return navigator.registry.canDraw(route) ? { open(target) } : nil
+            navigator.canOpen(.thread) ? { open(target) } : nil
         }
         return SubagentRowView(row: resolved.model, elapsed: resolved.elapsedLabel, metadata: resolved.metadata,
             openHint: workflowOpen == nil ? resolved.openHint : (workflowExpanded == true ? "Collapses the workflow" : "Opens the current phase"),
