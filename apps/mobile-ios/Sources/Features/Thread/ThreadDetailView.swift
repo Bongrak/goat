@@ -36,6 +36,9 @@ public struct ThreadDetailView: View {
         ThreadComposerColumn {
             ZStack(alignment: .bottomTrailing) {
                 feedBody
+                    // RN handleFeedTouchStart/End (ThreadDetailScreen.tsx:1393-1405): a tap on the feed, not a scroll,
+                    // closes the keyboard; links and buttons in the feed still get their tap.
+                    .simultaneousGesture(TapGesture().onEnded { viewModel.requestKeyboardDismissal() })
 
                 if !viewModel.scrollState.isPinnedToBottom && !viewModel.messages.isEmpty {
                     JumpToBottomPill(unreadCount: viewModel.scrollState.unreadWhileDetachedCount) {
@@ -60,9 +63,18 @@ public struct ThreadDetailView: View {
                 onOpenBoard: composerBoardOpener,
                 onOpenSideChat: sideChatOpener
             ) {
-                scrolledMessageID = viewModel.messages.last?.id
+                // RN ThreadDetailScreen.tsx:1319-1333: follow the end, close the keyboard, then scroll on the next turn so
+                // the scroll does not freeze the keyboard inset.
                 viewModel.markJumpedToBottom()
+                viewModel.requestKeyboardDismissal()
+                Task { @MainActor in
+                    await Task.yield()
+                    scrolledMessageID = viewModel.messages.last?.id
+                }
             }
+        }
+        .onChange(of: viewModel.keyboardDismissRequests) { _, _ in
+            (navigator?.effects ?? .platformDefault).dismissKeyboard()
         }
         .background(ThreadRNFeedStyle.threadCanvas(for: palette).color.ignoresSafeArea())
         .navigationTitle(navigationTitle)
