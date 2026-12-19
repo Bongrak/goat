@@ -284,7 +284,21 @@ private fun OverlayLayer(
         },
         label = "goat-split-overlay",
     ) { entry ->
-        if (entry != null) EntryContent(entry, navigator, router, holder, fill = true)
+        if (entry != null) {
+            val progress = if (entry.key == navigator.stack.lastOrNull()?.key) router.popProgress else 0f
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    if (progress > 0f) {
+                        val scale = 1f - 0.1f * progress
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = size.width * 0.05f * progress
+                    }
+                },
+            ) {
+                EntryContent(entry, navigator, router, holder, fill = true)
+            }
+        }
     }
     val stackTop = navigator.stack.lastOrNull()?.key
     overlays.drop(opaqueIndex + 1).forEach { entry ->
@@ -293,7 +307,7 @@ private fun OverlayLayer(
                 presentation = entry.route.presentation as GoatRoutePresentation.FormSheet,
                 title = entry.route.title,
                 isTop = entry.key == stackTop,
-                backProgress = 0f,
+                backProgress = if (entry.key == stackTop) router.popProgress else 0f,
                 dismissRequests = router.sheetDismissRequests,
                 onDismissed = { navigator.dismissEntry(entry.key) },
             ) {
