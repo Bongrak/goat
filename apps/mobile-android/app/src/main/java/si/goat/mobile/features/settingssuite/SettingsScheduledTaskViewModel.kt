@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,6 +82,11 @@ class SettingsScheduledTaskEditorViewModel(
     private val state = MutableStateFlow(SettingsScheduledTaskEditorUiState())
     val uiState: StateFlow<SettingsScheduledTaskEditorUiState> = state.asStateFlow()
 
+    /** Each open starts a new session; a load answer from an older session is dropped (review round 1 #2). */
+    private var loadSession = 0
+    private var loadJob: Job? = null
+    private var branchRequest = 0
+
     fun openNew() {
         val current = state.value
         if (current.loaded && current.draft != null && current.draft.task == null && current.editingTaskId == null) {
@@ -98,8 +104,11 @@ class SettingsScheduledTaskEditorViewModel(
                 pendingDiscardConfirm = false,
             )
         }
-        viewModelScope.launch {
-            when (val result = service.loadScheduledTaskEditorData()) {
+        val session = startLoadSession()
+        loadJob = viewModelScope.launch {
+            val result = service.loadScheduledTaskEditorData()
+            if (session != loadSession) return@launch
+            when (result) {
                 is M4CResult.Success -> {
                     val catalog = result.value
                     val env = catalog.environments.firstOrNull()
@@ -123,6 +132,12 @@ class SettingsScheduledTaskEditorViewModel(
         }
     }
 
+    private fun startLoadSession(): Int {
+        loadJob?.cancel()
+        branchRequest++
+        return ++loadSession
+    }
+
     fun openEdit(taskId: String?, environmentIdHint: String? = null) {
         if (taskId.isNullOrBlank()) {
             state.update { it.copy(loaded = true, loading = false, draft = null, taskMissing = true) }
@@ -144,8 +159,11 @@ class SettingsScheduledTaskEditorViewModel(
                 pendingDiscardConfirm = false,
             )
         }
-        viewModelScope.launch {
-            when (val result = service.loadScheduledTaskEditorData()) {
+        val session = startLoadSession()
+        loadJob = viewModelScope.launch {
+            val result = service.loadScheduledTaskEditorData()
+            if (session != loadSession || state.value.editingTaskId != taskId) return@launch
+            when (result) {
                 is M4CResult.Success -> {
                     val catalog = result.value
                     val task = catalog.tasks.firstOrNull { candidate ->
@@ -267,8 +285,13 @@ class SettingsScheduledTaskEditorViewModel(
             return
         }
         state.update { it.copy(branchQuery = query, branchesLoading = true, branchesError = null) }
+        val request = ++branchRequest
+        val session = loadSession
         viewModelScope.launch {
-            when (val result = service.loadScheduledTaskBranches(envId, projectId, query)) {
+            val result = service.loadScheduledTaskBranches(envId, projectId, query)
+            // Only the newest search of the open editor may show its branches.
+            if (request != branchRequest || session != loadSession) return@launch
+            when (result) {
                 is M4CResult.Success -> state.update {
                     it.copy(branchesLoading = false, branches = result.value, branchesError = null)
                 }
