@@ -60,12 +60,16 @@ final class ThreadsGoatBotVisibilityTests: XCTestCase {
 
     /// P10O2-01: a host whose only threads are hidden GOAT Bot threads reads as having no threads (No threads yet),
     /// not as a list with nothing in it.
-    func testOnlyHiddenBotThreadsCountAsNoThreads() {
+    func testOnlyHiddenBotThreadsCountAsNoThreads() async {
         let vm = viewModel(showBotThreads: nil)
         let bots = [thread("goat-bot-session:abc"), thread("mac-studio::channel-worker:t1")]
+        let host = ThreadsHostDouble { query in
+            ThreadPageResult(items: query.runStates == nil ? bots : [], nextCursor: nil, hasMore: false, totalCount: 2)
+        }
+        await vm.loadPage(fetch: host.fetch)
         let snapshot = WorkspaceSnapshot(accountInitials: "J", activeMachine: nil, machines: [], bots: [], threads: bots,
                                          inboxItems: [], librarySections: [])
-        let layout = vm.layout(threads: bots, selectedThreadID: nil)
+        let layout = vm.layout(threads: vm.listedThreads(snapshot: snapshot), selectedThreadID: nil)
         XCTAssertFalse(vm.hasAnyThreads(layout: layout, snapshot: snapshot))
         let shown = viewModel(showBotThreads: true)
         XCTAssertTrue(shown.hasAnyThreads(layout: shown.layout(threads: bots, selectedThreadID: nil), snapshot: snapshot))

@@ -115,7 +115,11 @@ extension ThreadsViewModel {
 
     /// RN `hasAnyThreads` (`HomeScreen.tsx:775-778`): any thread at all, a settled row, or a page to load.
     public func hasAnyThreads(layout: ThreadListLayout, snapshot: WorkspaceSnapshot) -> Bool {
-        layout.hasAnyThreads || snapshot.threads.contains { !$0.isArchived } || layout.settledCount > 0
+        let hidesBots = !appPreferences.document.resolvedShowGoatBotThreads
+        let listable = snapshot.threads.contains { thread in
+            !thread.isArchived && !(hidesBots && ThreadGoatBotVisibility.isGoatBotThread(id: thread.id))
+        }
+        return layout.hasAnyThreads || listable || layout.settledCount > 0
             || paging(layout: layout)?.offersMore == true
     }
 }
