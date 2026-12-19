@@ -1,37 +1,29 @@
 package si.goat.mobile.features.devicepreview
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Where the device preview gets the host's device list and input calls. The Android core client has no device
- * transport yet (`GoatCoreClient` carries no device list, frames or input), so the workspace passes
- * [UnboundDevicePreviewSource] until one exists.
+ * A host connection that carries device previews: the host's device list ([devices], null until it loads), input
+ * and shutdown through [client], and frames pushed into the view model by [connect]. The workspace registers
+ * `ThreadDevicePreview` only when it has one; the Android core client carries no device transport yet.
  */
 interface DevicePreviewSource {
-    /** The host's device previews, or null while they have not loaded. */
     val devices: StateFlow<List<DevicePreview>?>
     val client: DevicePreviewClient
-}
 
-/** No host connection: no device is shared, so the list is loaded and empty, and every call fails. */
-object UnboundDevicePreviewSource : DevicePreviewSource {
-    override val devices: StateFlow<List<DevicePreview>?> = MutableStateFlow(emptyList())
-    override val client: DevicePreviewClient = object : DevicePreviewClient {
-        override suspend fun sendInput(key: DevicePreviewKey, input: DeviceInput) = throw IllegalStateException(UNBOUND)
-        override suspend fun shutdown(key: DevicePreviewKey) = throw IllegalStateException(UNBOUND)
-    }
-    private const val UNBOUND = "No host connection carries device previews."
+    /** Starts streaming the selected device's frames into [viewModel]; closing the handle stops the stream. */
+    fun connect(threadId: String, viewModel: DevicePreviewViewModel): AutoCloseable
 }
 
 /**
  * RN `ThreadDevicePreview` (`DevicePreviewRouteScreen.tsx`). Like RN (lines 133-134), the route closes itself
- * when the loaded list has no preview for this thread.
+ * once the loaded list has no preview for this thread; until it loads, the screen shows its spinner.
  */
 @Composable
 fun DevicePreviewDestination(
@@ -47,6 +39,10 @@ fun DevicePreviewDestination(
         val loaded = devices ?: return@LaunchedEffect
         viewModel.setDevices(loaded)
         if (threadDevicePreviews(loaded, threadId).isEmpty()) onClose()
+    }
+    DisposableEffect(source, threadId, viewModel) {
+        val feed = source.connect(threadId, viewModel)
+        onDispose { feed.close() }
     }
     DevicePreviewScreen(viewModel = viewModel, onClose = onClose)
 }

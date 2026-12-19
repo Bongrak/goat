@@ -108,6 +108,8 @@ class RemoteBrowserViewModel(
     private var requestedTabId: String? = initialControl.tabId
     private var activeLeaseToken: Long? = null
     private var pendingOpenedControl: RemoteBrowserControlState? = null
+    /** Ownership token taken when the open request that produced [pendingOpenedControl] began. */
+    private var pendingOpenedToken: Long = 0L
     private val pendingReleaseTabs = mutableMapOf<String, Int>()
     @Volatile private var disconnected = false
 
@@ -261,13 +263,16 @@ class RemoteBrowserViewModel(
                 }
                 if (epoch != controlEpoch) return@enqueue
             }
+            // Taken before the call: a viewer that claims the tab while this request is in flight holds a newer
+            // token, so a stale grant released below never releases that viewer's lease.
+            val requestToken = controlQueue.allocateToken()
             try {
                 val result = client.takeControl(control.threadId, control.surface, tabId)
                 val resolvedTabId = result.tabId ?: tabId
                 if (epoch != controlEpoch) {
                     if (result.controller == RemoteBrowserController.YOU) {
                         controlQueue.releaseInLockedSlot(
-                            target, resolvedTabId, controlQueue.allocateToken(), client, releaseScope,
+                            target, resolvedTabId, requestToken, client, releaseScope,
                             isDisconnected = { disconnected },
                         )
                     }
@@ -377,16 +382,22 @@ class RemoteBrowserViewModel(
                 val tabId = snap.selectedTabId ?: snap.control.tabId
                 _uiState.update { it.copy(addressOpening = true, addressError = null, addressText = parsed.url) }
                 val epoch = controlEpoch
+                // See takeControl: the token predates any claim made while the open is in flight (RN
+                // useGoat2LiveView.ts:523-537 drops stale navigations).
+                val requestToken = controlQueue.allocateToken()
                 releaseScope.launch {
                     try {
                         val result = client.openAddress(threadId, tabId, parsed.url)
                         if (epoch != controlEpoch) {
                             if (result.control.controller == RemoteBrowserController.YOU) {
-                                enqueueUnownedRelease(result.control.copy(tabId = result.control.tabId ?: result.openedTabId ?: tabId))
+                                enqueueUnownedRelease(
+                                    result.control.copy(tabId = result.control.tabId ?: result.openedTabId ?: tabId),
+                                    requestToken,
+                                )
                             }
                             return@launch
                         }
-                        applyOpenResult(result)
+                        applyOpenResult(result, requestToken)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -470,7 +481,7 @@ class RemoteBrowserViewModel(
         }
     }
 
-    private fun applyOpenResult(result: RemoteBrowserOpenResult) {
+    private fun applyOpenResult(result: RemoteBrowserOpenResult, requestToken: Long) {
         val openedTabId = result.openedTabId
         if (openedTabId != null) {
             requestedTabId = openedTabId
@@ -480,7 +491,7 @@ class RemoteBrowserViewModel(
                 val previousPending = pendingOpenedControl
                 pendingOpenedControl = null
                 if (previousPending != null && previousPending.controller == RemoteBrowserController.YOU && previousPending.tabId != resolved) {
-                    enqueueUnownedRelease(previousPending)
+                    enqueueUnownedRelease(previousPending, pendingOpenedToken)
                 }
                 invalidateControlEpoch(releasePendingOpened = false)
                 if (snap.hasControlLease && snap.control.tabId != resolved) startRelease(snap.control)
@@ -493,9 +504,10 @@ class RemoteBrowserViewModel(
             if (result.control.tabId == openedTabId) {
                 val previousPending = pendingOpenedControl
                 if (previousPending != null && previousPending.controller == RemoteBrowserController.YOU && previousPending.tabId != openedTabId) {
-                    enqueueUnownedRelease(previousPending)
+                    enqueueUnownedRelease(previousPending, pendingOpenedToken)
                 }
                 pendingOpenedControl = result.control
+                pendingOpenedToken = requestToken
             } else if (controlTabId == activeTabId) {
                 onControlState(result.control)
             }
@@ -511,7 +523,7 @@ class RemoteBrowserViewModel(
             val pending = pendingOpenedControl
             pendingOpenedControl = null
             if (pending != null && pending.controller == RemoteBrowserController.YOU && !disconnected) {
-                enqueueUnownedRelease(pending)
+                enqueueUnownedRelease(pending, pendingOpenedToken)
             }
         }
         _uiState.update { state ->
@@ -568,9 +580,10 @@ class RemoteBrowserViewModel(
         )
     }
 
-    private fun enqueueUnownedRelease(control: RemoteBrowserControlState) {
+    /** [token] must be the one taken when the request that granted [control] began, never a fresh one. */
+    private fun enqueueUnownedRelease(control: RemoteBrowserControlState, token: Long) {
         controlQueue.enqueueRelease(
-            targetOf(control), control.tabId, controlQueue.allocateToken(), client, releaseScope,
+            targetOf(control), control.tabId, token, client, releaseScope,
             isDisconnected = { disconnected },
         )
     }

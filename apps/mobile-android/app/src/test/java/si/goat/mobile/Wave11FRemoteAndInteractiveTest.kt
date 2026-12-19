@@ -3124,6 +3124,28 @@ class Wave11FRemoteBrowserReviewR1Test {
         }
     }
 
+    /** Review r2 P1: a stale open reply must not release a lease a newer viewer claimed after the request began (RN useGoat2LiveView.ts:523-537). */
+    @Test fun t_RB_32_staleOpenReplyDoesNotReleaseNewerVmLease() {
+        val client = Client()
+        client.openGate = CompletableDeferred()
+        val heldA = RemoteBrowserControlState("thr-stale-open", RemoteBrowserSurface.BROWSER, "a", RemoteBrowserController.YOU, canOperate = true)
+        val vm1 = RemoteBrowserViewModel(client, heldA)
+        vm1.onTabs(listOf(RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT)), ownersReady = true)
+        vm1.onFrame(frameImage())
+        vm1.updateAddress("example.com")
+        vm1.submitAddress()
+        vm1.releaseControl()
+        assertEquals(listOf<String?>("a"), client.releases)
+
+        val heldB = heldA.copy(tabId = "b", generation = 5)
+        val vm2 = RemoteBrowserViewModel(client, heldB)
+        assertTrue(vm2.uiState.value.hasControlLease)
+
+        client.openGate!!.complete(RemoteBrowserOpenResult(control = heldB.copy(generation = 4), openedTabId = "b"))
+        assertTrue(client.releases.none { it == "b" })
+        assertTrue(vm2.uiState.value.hasControlLease)
+    }
+
     @Test fun t_RB_25_takeControlSerializedBehindReleaseAcrossVms() {
         val client = Client()
         client.releaseGate = CompletableDeferred()
@@ -3299,46 +3321,64 @@ class Wave11FRemoteBrowserReviewR1Test {
     }
 }
 
-/** Wave 11F routes registered through the A1 navigator, bound to honest unbound sources. */
+/** Wave 11F routes register through the A1 navigator only with a host source for their streams. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class Wave11FNavigatorRegistrationTest {
     @Before fun setup() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
     @After fun teardown() { Dispatchers.resetMain() }
 
-    @Test fun t_NAV_1_browserAndDevicePreviewRoutesAreRegistered() {
-        val registry = si.goat.mobile.navigation.GoatDestinationRegistry()
-        registry.registerWorkspaceDestinations(
+    private val ref = si.goat.mobile.navigation.GoatThreadRef("env", "thr_1")
+
+    private fun registry(
+        browser: RemoteBrowserSource? = null,
+        device: si.goat.mobile.features.devicepreview.DevicePreviewSource? = null,
+    ) = si.goat.mobile.navigation.GoatDestinationRegistry().apply {
+        registerWorkspaceDestinations(
             si.goat.mobile.core.UnboundGoatCoreClient(),
             si.goat.mobile.ui.features.thread.ThreadDraftStore(),
             isPreviewDemoActive = false,
+            remoteBrowserSource = browser,
+            devicePreviewSource = device,
         ) { null }
-        val ref = si.goat.mobile.navigation.GoatThreadRef("env", "thr_1")
-        assertTrue(registry.isRegistered(si.goat.mobile.navigation.GoatRouteName.ThreadBrowserPreview))
-        assertTrue(registry.isRegistered(si.goat.mobile.navigation.GoatRouteName.ThreadDevicePreview))
+    }
+
+    @Test fun t_NAV_1_withoutHostSourcesBothRoutesStayClosed() {
+        val registry = registry()
+        assertFalse(registry.isRegistered(si.goat.mobile.navigation.GoatRouteName.ThreadBrowserPreview))
+        assertFalse(registry.isRegistered(si.goat.mobile.navigation.GoatRouteName.ThreadDevicePreview))
+        assertFalse(registry.canDraw(si.goat.mobile.navigation.GoatRoute.ThreadBrowserPreview(ref)))
+        assertFalse(registry.canDraw(si.goat.mobile.navigation.GoatRoute.ThreadDevicePreview(ref)))
+        assertTrue(registry.isRegistered(si.goat.mobile.navigation.GoatRouteName.PullRequests))
+    }
+
+    @Test fun t_NAV_2_hostSourcesRegisterAndDrawBothRoutes() {
+        val browser = object : RemoteBrowserSource {
+            override val client: RemoteBrowserClient = Wave11FNavFakes.browserClient
+            override fun connect(threadId: String, viewModel: RemoteBrowserViewModel) = AutoCloseable {}
+        }
+        val device = object : si.goat.mobile.features.devicepreview.DevicePreviewSource {
+            override val devices = kotlinx.coroutines.flow.MutableStateFlow<List<DevicePreview>?>(null)
+            override val client: DevicePreviewClient = Wave11FNavFakes.deviceClient
+            override fun connect(threadId: String, viewModel: DevicePreviewViewModel) = AutoCloseable {}
+        }
+        val registry = registry(browser, device)
         assertTrue(registry.canDraw(si.goat.mobile.navigation.GoatRoute.ThreadBrowserPreview(ref)))
         assertTrue(registry.canDraw(si.goat.mobile.navigation.GoatRoute.ThreadDevicePreview(ref)))
     }
+}
 
-    @Test fun t_NAV_2_unboundBrowserShowsDisconnectedCurtainAndFailsCalls() = runTest {
-        assertNull(UnboundRemoteBrowserSource.client)
-        val vm = RemoteBrowserViewModel(
-            client = UnboundRemoteBrowserClient,
-            initialControl = RemoteBrowserControlState(threadId = "thr_1", surface = RemoteBrowserSurface.BROWSER),
-        )
-        vm.onDisconnected()
-        val state = vm.uiState.value
-        assertEquals("disconnected", state.unavailableReason)
-        assertEquals("Browser viewer stopped. Reconnect to try again.", state.unavailableMessage)
-        assertFalse(state.canTakeControl)
-        assertFalse(state.canInteract)
-        val failure = runCatching { UnboundRemoteBrowserClient.takeControl("thr_1", RemoteBrowserSurface.BROWSER, null) }
-        assertTrue(failure.exceptionOrNull()?.let(::isRemoteBrowserSessionClosedError) == true)
+private object Wave11FNavFakes {
+    val browserClient = object : RemoteBrowserClient {
+        override suspend fun takeControl(threadId: String, surface: RemoteBrowserSurface, tabId: String?) =
+            RemoteBrowserControlState(threadId, surface, tabId)
+        override suspend fun releaseControl(threadId: String, surface: RemoteBrowserSurface, tabId: String?) = Unit
+        override suspend fun sendInput(threadId: String, surface: RemoteBrowserSurface, tabId: String?, generation: Long, input: RemoteBrowserInput) = Unit
+        override suspend fun openAddress(threadId: String, tabId: String?, url: String) =
+            RemoteBrowserOpenResult(RemoteBrowserControlState(threadId, RemoteBrowserSurface.BROWSER, tabId))
+        override suspend fun emergencyStop(threadId: String, surface: RemoteBrowserSurface, reason: String) = Unit
     }
-
-    @Test fun t_NAV_3_unboundDeviceSourceIsLoadedEmptyAndFailsCalls() = runTest {
-        val source = si.goat.mobile.features.devicepreview.UnboundDevicePreviewSource
-        assertEquals(emptyList<DevicePreview>(), source.devices.value)
-        val key = DevicePreviewKey("host", "device")
-        assertTrue(runCatching { source.client.shutdown(key) }.isFailure)
+    val deviceClient = object : DevicePreviewClient {
+        override suspend fun sendInput(key: DevicePreviewKey, input: DeviceInput) = Unit
+        override suspend fun shutdown(key: DevicePreviewKey) = Unit
     }
 }

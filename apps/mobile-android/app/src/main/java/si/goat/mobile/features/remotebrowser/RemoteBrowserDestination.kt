@@ -1,39 +1,19 @@
 package si.goat.mobile.features.remotebrowser
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 /**
- * Where the remote browser gets its host connection. The Android core client has no live-view transport yet
- * (`GoatCoreClient` carries no browser frames, tabs or control calls), so the workspace passes
- * [UnboundRemoteBrowserSource] until one exists.
+ * A host connection that carries a thread's browser: control, input, address and Stop calls through [client], and
+ * frames, tabs, control state and capabilities pushed into the view model by [connect]. The workspace registers
+ * `ThreadBrowserPreview` only when it has one; the Android core client carries no live-view transport yet.
  */
 interface RemoteBrowserSource {
-    /** The client for control, input, address and Stop calls, or null when no host connection carries them. */
-    val client: RemoteBrowserClient?
-}
+    val client: RemoteBrowserClient
 
-/** No host connection: the viewer shows RN's disconnected curtain and every call fails. */
-object UnboundRemoteBrowserSource : RemoteBrowserSource {
-    override val client: RemoteBrowserClient? = null
-}
-
-/** Fails every call the same way a closed host connection does; it never reports a fake success. */
-internal object UnboundRemoteBrowserClient : RemoteBrowserClient {
-    private fun closed(): Nothing = throw RemoteBrowserSessionClosedException()
-
-    override suspend fun takeControl(threadId: String, surface: RemoteBrowserSurface, tabId: String?) = closed()
-    override suspend fun releaseControl(threadId: String, surface: RemoteBrowserSurface, tabId: String?) = closed()
-    override suspend fun sendInput(
-        threadId: String,
-        surface: RemoteBrowserSurface,
-        tabId: String?,
-        generation: Long,
-        input: RemoteBrowserInput,
-    ) = closed()
-    override suspend fun openAddress(threadId: String, tabId: String?, url: String) = closed()
-    override suspend fun emergencyStop(threadId: String, surface: RemoteBrowserSurface, reason: String) = closed()
+    /** Starts feeding [viewModel] for [threadId]; closing the handle stops the feed. */
+    fun connect(threadId: String, viewModel: RemoteBrowserViewModel): AutoCloseable
 }
 
 /**
@@ -46,15 +26,15 @@ fun RemoteBrowserDestination(
     source: RemoteBrowserSource,
     onBack: () -> Unit,
 ) {
-    val client = source.client
     val viewModel: RemoteBrowserViewModel = viewModel(key = "remote-browser:$threadId") {
         RemoteBrowserViewModel(
-            client = client ?: UnboundRemoteBrowserClient,
+            client = source.client,
             initialControl = RemoteBrowserControlState(threadId = threadId, surface = RemoteBrowserSurface.BROWSER),
         )
     }
-    LaunchedEffect(viewModel, client) {
-        if (client == null) viewModel.onDisconnected()
+    DisposableEffect(source, threadId, viewModel) {
+        val feed = source.connect(threadId, viewModel)
+        onDispose { feed.close() }
     }
     RemoteBrowserScreen(viewModel = viewModel, onBack = onBack)
 }

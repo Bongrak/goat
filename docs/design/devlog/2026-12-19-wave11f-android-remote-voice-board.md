@@ -11,11 +11,12 @@ multi-agent thread board (Needs you, stale items, resolve, Quick steer, overview
 ## Baseline and scope
 
 - Started stacked on `goat2_wave7b_android_design_sync` (#6474). #6474 merged into `goat2` by merge commit, so the
-  branch merged `origin/goat2` `67b5a7b11ab` (includes #6522, the native Android trunk) cleanly and the PR targets
-  `goat2`.
+  branch merged `origin/goat2` `67b5a7b11ab` (includes #6522, the native Android trunk) cleanly.
+- 2026-12-19 (coordinator): the Android trunk `goat2_native_android_trunk` moved to `5454b173fcd` (12F Settings and
+  GOAT Bot, lane A1 navigator). The branch merged it cleanly (`de2eccc4a8f`); the diff against the trunk is only
+  Wave 11F files plus two registration lines in `ui/workspace/WorkspaceDestinations.kt`. The PR targets the trunk.
 - New files only, in `features/{remotebrowser,devicepreview,voiceinput,conversationfind,threadboard}/` and
-  `src/test/.../Wave11FRemoteAndInteractiveTest.kt`. No existing file is edited; nothing is wired into
-  `MainActivity`/`WorkspaceShell` yet (the ViewModels take injected clients; wiring is a follow-up lane).
+  `src/test/.../Wave11FRemoteAndInteractiveTest.kt`, plus the navigator registration below.
   Two files beyond the original list keep files under 600 lines: `RemoteBrowserAutomationStrip.kt` and
   `ThreadBoardOverview.kt`.
 
@@ -40,6 +41,30 @@ multi-agent thread board (Needs you, stale items, resolve, Quick steer, overview
 - Board overview ports `MobileBoardOverview.tsx`: Goal, first three outcomes with Show all, status/channel/host
   meta and jump, Add outcome sending the whole plan at its revision, `plan_conflict` notice, Try again re-attaching
   the board (`ThreadBoardClient.reload`), read-only notice, Members.
+
+- Navigator (coordinator 2026-12-19): `registerWorkspaceDestinations` registers `ThreadBrowserPreview` and
+  `ThreadDevicePreview` (`RemoteBrowserDestination`, `DevicePreviewDestination`, view models in the stack entry's
+  store) only when it is given a `RemoteBrowserSource` / `DevicePreviewSource`. `GoatCoreClient` carries no browser or
+  device transport on Android yet, so the shell passes none and both routes stay closed (the navigator refuses them,
+  entry points gated on `canOpen` stay hidden). A first cut bound them to unbound sources; review round 2 rejected
+  that as a placeholder, and the device source's loaded empty list was invented data, so it was removed.
+- Open dependency (not in this PR's scope): voice, find and the board have no RN route; they mount inside the thread
+  screen (RN `ThreadScreenHost.tsx`, `ThreadDetailScreen.tsx`), which belongs to the thread lane (A3), and the
+  original brief forbade editing existing files. Voice also needs an Android transcriber, and the browser/device
+  routes need a host transport. Until then these surfaces are reachable from tests and renders only.
+- Review round 1 (Gemini Neon xhigh, `0b79ff1ff9a`): FAIL with 4 P1s, all fixed red-first. Remote browser (worker on
+  Gemini Neon high): a process-wide control queue per (thread, surface) with ownership tokens and a reconciler outside
+  any view model; Stop clears control and enters the stopped state without waiting on the release; an opened tab's
+  control waits until the tab is listed; takes queue behind releases and are fenced by the control epoch;
+  session-closed errors end retries; OFF and stopped curtains win over stream reasons. Board (lead): a read-only or
+  tombstoned board blocks resolve, clear, Quick steer and Try again; member titles are keyed by thread key.
+- Review round 2 (Codex Terra xhigh, `e1398569d14`): FAIL with 3 P1s. (1) A stale `openAddress` or `takeControl`
+  reply released with a token taken at reply time, so it could release a lease a newer viewer claimed meanwhile:
+  fixed red-first (`t_RB_32`), the token is now taken when the request starts (RN `useGoat2LiveView.ts:523-537`).
+  (2) Unbound route registration: fixed as above. (3) Board, voice and find unused by production code: the open
+  dependency above, outside this lane's files. Round 2 is the last round (AGENTS.md), so the fixes have no round 3.
+- P2 findings fix forward (not in this PR): device preview state reset across switches, SteerField keyed by
+  recipient, voice prepare/transcribe cancellation and availability gate, find step clamping, Compose UI tests.
 
 ## Verification
 
