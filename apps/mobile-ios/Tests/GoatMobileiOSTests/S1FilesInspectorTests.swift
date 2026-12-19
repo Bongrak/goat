@@ -151,4 +151,23 @@ final class S1FilesInspectorTests: XCTestCase {
         XCTAssertEqual(workspace.navigator.path, [route, .threadFile(context, path: "Package.swift")],
                        "A file picked in the column replaces the focused file")
     }
+
+    /// RN `ThreadFilesTreeScreen` with the column and a thread draws the thread with the tree in the column
+    /// (`ThreadFilesRouteScreen.tsx:366,455-476`), and a file picked there replaces the Files page (`:421-423`).
+    func testThreadFilesWithTheColumnShowsTheThreadAndAPickedFileReplacesIt() async throws {
+        let workspace = await padWorkspace()
+        let context = GoatFilesContext(ref)
+        workspace.navigator.navigate(.threadFiles(context))
+        XCTAssertEqual(workspace.threadFilesPageThread(context), ref, "The page is the thread")
+        XCTAssertEqual(workspace.filesInspector, WorkspaceFilesInspectorContent(context: context, selectedPath: nil))
+
+        workspace.selectInspectorFile("README.md")
+        XCTAssertEqual(workspace.navigator.path, [.thread(.existing(ref)), .threadFile(context, path: "README.md")],
+                       "The file replaces the Files page")
+
+        let narrow = await padWorkspace(width: 700)
+        XCTAssertNil(narrow.threadFilesPageThread(context), "Without the column the page is the Files browser")
+        let project = GoatFilesContext(environmentId: "mac-studio", projectId: "proj-goat", cwd: "/srv/goat")
+        XCTAssertNil(workspace.threadFilesPageThread(project), "Without a thread the page is the Files browser")
+    }
 }

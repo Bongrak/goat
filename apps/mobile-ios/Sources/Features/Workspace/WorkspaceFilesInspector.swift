@@ -116,11 +116,26 @@ extension WorkspaceViewModel {
     public func selectInspectorFile(_ path: String) {
         guard let content = filesInspector else { return }
         let route = GoatRoute.threadFile(content.context, path: path)
-        if case .threadFile = navigator.path.last, navigator.canOpen(.threadFile) {
+        let replacesTop: Bool
+        switch navigator.path.last {
+        case .threadFile: replacesTop = true
+        // RN replaces the Files page that shows the thread beside the column (`ThreadFilesRouteScreen.tsx:421-423`).
+        case .threadFiles(let context): replacesTop = threadFilesPageThread(context) != nil
+        default: replacesTop = false
+        }
+        if replacesTop, navigator.canOpen(.threadFile) {
             navigator.path[navigator.path.count - 1] = route
         } else {
             navigator.navigate(route)
         }
+    }
+
+    /// The thread a `ThreadFiles` page draws in place of its own browser, or nil when it draws the browser. With the
+    /// column and a thread, RN's Files page is the thread with the tree in the column (`ThreadFilesRouteScreen.tsx:
+    /// 366,455-476`).
+    func threadFilesPageThread(_ context: GoatFilesContext) -> GoatThreadRef? {
+        guard inspectorLayout.supported, let threadId = context.threadId else { return nil }
+        return GoatThreadRef(environmentId: context.environmentId, threadId: threadId)
     }
 
     /// The thread chrome's destinations (the client for the Git bridge and View PR routing), with the files inspector
@@ -177,5 +192,22 @@ private struct WorkspaceFilesInspectorModifier: ViewModifier {
     /// column keeps the column beside it (RN `ThreadFilesRouteScreen.tsx:741-749`).
     private var shown: Binding<Bool> {
         Binding(get: { workspace.isFilesInspectorPresented }, set: { _ in })
+    }
+}
+
+/// The `ThreadFiles` page (RN `ThreadFilesTreeScreen`): with the files column and a thread it is the thread, with
+/// the tree in the column, which it reveals when it opens (`ThreadFilesRouteScreen.tsx:445-450,455-476`);
+/// otherwise the Files lane's browser.
+struct WorkspaceThreadFilesScreen: View {
+    let context: GoatFilesContext
+    let workspace: WorkspaceViewModel
+
+    var body: some View {
+        if let ref = workspace.threadFilesPageThread(context) {
+            GoatRouteView(route: .thread(.existing(ref)))
+                .onAppear { workspace.filesInspectorPreferredVisible = true }
+        } else {
+            FilesRouteScreen(context: context, client: workspace.client)
+        }
     }
 }

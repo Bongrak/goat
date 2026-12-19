@@ -104,7 +104,7 @@ public enum GoatAppDestinations {
         // Files, Terminal and Project Files (lane s6b, #6561).
         registry.register(.threadFiles) { [weak workspace] route in
             if let workspace, case .threadFiles(let context) = route {
-                FilesRouteScreen(context: context, client: workspace.client)
+                WorkspaceThreadFilesScreen(context: context, workspace: workspace)
             }
         }
         registry.register(.projectFiles) { [weak workspace] route in
