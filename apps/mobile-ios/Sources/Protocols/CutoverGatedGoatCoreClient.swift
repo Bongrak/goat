@@ -4,7 +4,7 @@ import Foundation
 /// so neither Pairing, Threads, Inbox, Bots, Thread Detail, nor Library can ever bypass incomplete
 /// or failed Keychain cutover migration.
 public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable {
-    private let underlying: any GoatCoreClientProtocol
+    let underlying: any GoatCoreClientProtocol
     public let cutoverGate: BootstrapCutoverGate
 
     public init(underlying: any GoatCoreClientProtocol, cutoverGate: BootstrapCutoverGate) {
@@ -22,7 +22,7 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await body(underlying)
     }
 
-    private func ensureCutoverAllowed(operation: String) async throws {
+    func ensureCutoverAllowed(operation: String) async throws {
         let (bootstrapState, uiState) = await cutoverGate.awaitMigration(waitForUnlock: false)
         guard bootstrapState.allowsClientStartup else {
             switch uiState {
@@ -142,6 +142,28 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
     public func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot {
         try await ensureCutoverAllowed(operation: "stopping run")
         return try await underlying.stopThreadRun(threadID: threadID)
+    }
+
+    public func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        try await ensureCutoverAllowed(operation: "sending message")
+        return try await underlying.dispatchMessage(
+            threadID: threadID,
+            text: text,
+            attachments: attachments,
+            configuration: configuration,
+            dispatchMode: dispatchMode
+        )
+    }
+
+    public func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        try await ensureCutoverAllowed(operation: "resuming thread")
+        return try await underlying.resumeThread(threadID: threadID)
     }
 
     public func updateComposerConfiguration(
