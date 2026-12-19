@@ -208,6 +208,10 @@ public struct UsageResetCredits: Sendable, Equatable {
     public var expiresIn: String?
     public var canManage: Bool
 
+    /// RN UsageLimitsSection.tsx:280-303.
+    public var showsAction: Bool { availableCount > 0 }
+    public func actionDisabled(busy: Bool) -> Bool { busy || !canManage }
+
     public init(availableCount: Int, expiresIn: String? = nil, canManage: Bool = false) {
         self.availableCount = availableCount
         self.expiresIn = expiresIn

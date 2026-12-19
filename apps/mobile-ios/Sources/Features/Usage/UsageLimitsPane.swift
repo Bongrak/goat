@@ -159,11 +159,12 @@ struct UsageLimitsPane: View {
             Text(choice.summary)
                 .font(GoatTokens.Typography.caption)
                 .foregroundStyle(palette.foregroundMuted.color)
-            if credits.canManage {
+            if credits.showsAction {
                 Button(viewModel.resettingAccountID == account.id ? "Using…" : choice.actionLabel) { pendingCredit = account }
                     .foregroundStyle(palette.foreground.color)
-                    .disabled(viewModel.resettingAccountID != nil)
-            } else {
+                    .disabled(credits.actionDisabled(busy: viewModel.resettingAccountID != nil))
+            }
+            if !credits.canManage {
                 Text("This connection cannot manage provider accounts.")
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(palette.foregroundMuted.color)
@@ -240,9 +241,9 @@ struct UsageAccountDetail: View {
                 Section("Reset credits") {
                     let choice = UsageResetCreditChoice.banked(count: credits.availableCount, expiresIn: credits.expiresIn)
                     Text(choice.summary)
-                    if credits.availableCount > 0 {
+                    if credits.showsAction {
                         Button(redeeming ? "Using…" : choice.actionLabel) { confirmingCredit = true }
-                            .disabled(!credits.canManage || redeeming)
+                            .disabled(credits.actionDisabled(busy: redeeming))
                     }
                     if let creditStatus { Text(creditStatus) }
                 }
