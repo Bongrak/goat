@@ -7,21 +7,18 @@ public struct AgentStatusDot: View {
     public init(tone: AgentRowTone) { self.tone = tone }
 
     public var body: some View {
-        let color = switch tone {
-        case .working: palette.foreground.color
-        case .completed: palette.iconMuted.color
-        case .failed: palette.danger.color
-        case .stopped: palette.iconMuted.color
-        }
-        Group {
-            if tone == .stopped {
-                Circle().strokeBorder(color, lineWidth: 1.5)
-            } else {
-                Circle().fill(color)
-            }
-        }
+        Circle().fill(agentToneColor(tone, palette: palette))
         .frame(width: 8, height: 8)
         .accessibilityHidden(true)
+    }
+}
+
+private func agentToneColor(_ tone: AgentRowTone, palette: GoatColorPalette) -> Color {
+    switch tone {
+    case .working: palette.focus.color
+    case .completed: palette.statusOnline.color
+    case .failed: palette.danger.color
+    case .stopped: palette.foregroundMuted.color
     }
 }
 
@@ -46,6 +43,9 @@ public struct SubagentRowView: View {
     private let openHint: String
     private let onOpen: (() -> Void)?
     private let stop: SubagentRowStop?
+    private let workflowExpanded: Bool?
+    private let details: ThreadAgentRowDetails?
+    private let providerDriver: String?
     @State private var confirming = false
 
     public init(
@@ -54,7 +54,10 @@ public struct SubagentRowView: View {
         metadata: String?,
         openHint: String,
         onOpen: (() -> Void)?,
-        stop: SubagentRowStop?
+        stop: SubagentRowStop?,
+        workflowExpanded: Bool? = nil,
+        details: ThreadAgentRowDetails? = nil,
+        providerDriver: String? = nil
     ) {
         self.row = row
         self.elapsed = elapsed
@@ -62,6 +65,9 @@ public struct SubagentRowView: View {
         self.openHint = openHint
         self.onOpen = onOpen
         self.stop = stop
+        self.workflowExpanded = workflowExpanded
+        self.details = details
+        self.providerDriver = providerDriver
     }
 
     public var body: some View {
@@ -79,7 +85,7 @@ public struct SubagentRowView: View {
                 .buttonStyle(.plain)
                 .disabled(stop.stopping)
                 .accessibilityLabel(stop.confirmation.accessibilityLabel(stopping: stop.stopping))
-                .confirmationDialog(stop.confirmation.title, isPresented: $confirming, titleVisibility: .visible) {
+                .alert(stop.confirmation.title, isPresented: $confirming) {
                     Button(stop.confirmation.confirmLabel, role: .destructive) { stop.perform() }
                     Button("Cancel", role: .cancel) {}
                 } message: {
@@ -118,7 +124,7 @@ public struct SubagentRowView: View {
                             .accessibilityHidden(true)
                         Text(row.statusLabel)
                             .agentText(size: 12, weight: .medium, relativeTo: .caption)
-                            .foregroundStyle(row.tone == .failed ? palette.danger.color : palette.foreground.color)
+                            .foregroundStyle(agentToneColor(row.tone, palette: palette))
                             .lineLimit(1)
                             .layoutPriority(1)
                     }
@@ -131,17 +137,31 @@ public struct SubagentRowView: View {
                             .layoutPriority(1)
                     }
                     if onOpen != nil {
-                        Image(systemName: "chevron.right")
+                        Image(systemName: workflowExpanded.map { $0 ? "chevron.up" : "chevron.down" } ?? "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(palette.iconMuted.color)
                     }
                 }
                 .frame(minHeight: 20)
-                if let metadata, !metadata.isEmpty {
-                    Text(metadata)
-                        .agentText(size: 12, relativeTo: .caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .lineLimit(1)
+                HStack(spacing: 6) {
+                    if let driver = details?.providerDriver ?? providerDriver {
+                        GoatProviderGlyph(provider: driver, size: 12)
+                    } else {
+                        Image(systemName: "person.2").font(.system(size: 11))
+                    }
+                    if let metadata, !metadata.isEmpty {
+                        Text(metadata).agentText(size: 12, relativeTo: .caption).lineLimit(1)
+                    }
+                    if let branch = details?.branch, !branch.isEmpty {
+                        workspaceItem("Branch", value: branch, symbol: "arrow.triangle.branch")
+                    }
+                    if let folder = details?.folder, !folder.isEmpty {
+                        workspaceItem("Folder", value: folder, symbol: "folder")
+                    }
+                }
+                .foregroundStyle(palette.foregroundMuted.color)
+                if let memory = details?.memoryLabel {
+                    Text(memory).agentText(size: 12, relativeTo: .caption).foregroundStyle(palette.foregroundMuted.color)
                 }
                 if let detail = row.detail, !detail.isEmpty {
                     Text(detail)
@@ -158,6 +178,14 @@ public struct SubagentRowView: View {
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+    }
+
+    private func workspaceItem(_ label: String, value: String, symbol: String) -> some View {
+        HStack(spacing: 6) {
+            Text("·").accessibilityHidden(true)
+            Image(systemName: symbol)
+            Text(value).lineLimit(1)
+        }.agentText(size: 12, relativeTo: .caption).accessibilityElement(children: .ignore).accessibilityLabel("\(label): \(value)")
     }
 }
 
