@@ -213,7 +213,7 @@ final class ThreadDetailComposerTests: XCTestCase {
         await vm.sendDraft() // Must be ignored because isSending == true
 
         client.resumePausedSend()
-        await firstEnqueue.value
+        _ = await firstEnqueue.value
 
         // Exactly 1 outbox entry created and newer draft text survived untouched!
         XCTAssertEqual(vm.outboxEntries.count, 1)

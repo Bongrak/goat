@@ -81,7 +81,7 @@ final class S8bAttachmentSafetyTests: XCTestCase {
         vm.draftText = "next thought"
         XCTAssertTrue(fileExists(durable), "the in-flight send still reads this file")
         client.resumePausedSend()
-        await send.value
+        _ = await send.value
     }
 
     func testALateRetryDoesNotOverwriteANewerSearch() async throws {

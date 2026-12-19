@@ -403,8 +403,7 @@ public struct ThreadComposerBarView: View {
                     phaseAfter: voice.state.phase,
                     canSend: viewModel.canSendDraft
                 ) else { return }
-                await viewModel.sendDraft(action: .primary)
-                if Self.sendSucceeded(viewModel) { onMessageSent() }
+                if await viewModel.sendDraft(action: .primary) { onMessageSent() }
             }
         } label: {
             actionCircle(
@@ -419,15 +418,9 @@ public struct ThreadComposerBarView: View {
 
     private func send(_ action: ComposerSendAction) {
         Task {
-            await viewModel.sendDraft(action: action)
             // RN follows the end and closes the keyboard only after a send went out (ThreadDetailScreen.tsx:1295-1333).
-            if Self.sendSucceeded(viewModel) { onMessageSent() }
+            if await viewModel.sendDraft(action: action) { onMessageSent() }
         }
-    }
-
-    /// A send went out: no error, and the draft it took is gone.
-    static func sendSucceeded(_ viewModel: ThreadDetailViewModel) -> Bool {
-        viewModel.sendErrorMessage == nil && viewModel.draftText.isEmpty
     }
 
     private var attachmentButton: some View {

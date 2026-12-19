@@ -92,7 +92,7 @@ final class S8bReviewFixTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: saved.path), "Saved bytes stay readable while dispatch is in flight")
 
         client.resumePausedSend()
-        await send.value
+        _ = await send.value
         XCTAssertFalse(FileManager.default.fileExists(atPath: saved.path), "Unpinned durable copy is pruned once send completes")
     }
 

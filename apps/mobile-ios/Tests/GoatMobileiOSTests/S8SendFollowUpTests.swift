@@ -8,16 +8,16 @@ final class S8SendFollowUpTests: XCTestCase {
     func testASendThatCouldNotGoOutDoesNotScrollOrCloseTheKeyboard() async {
         let viewModel = ThreadDetailViewModel(threadID: "thr-ios-scaffold", client: TestGoatCoreClient())
         viewModel.draftText = "Not loaded yet"
-        await viewModel.sendDraft()
-        XCTAssertFalse(ThreadComposerBarView.sendSucceeded(viewModel))
+        let sent = await viewModel.sendDraft()
+        XCTAssertFalse(sent)
     }
 
     func testASendThatWentOutFollowsUp() async {
         let viewModel = ThreadDetailViewModel(threadID: "thr-ios-scaffold", client: TestGoatCoreClient())
         await viewModel.load()
         viewModel.draftText = "Hello"
-        await viewModel.sendDraft()
-        XCTAssertTrue(ThreadComposerBarView.sendSucceeded(viewModel))
+        let sent = await viewModel.sendDraft()
+        XCTAssertTrue(sent)
     }
 
     /// Review round 2 P2: typing while the send is on its way must not cancel the follow-up of a send that went out.
@@ -31,10 +31,22 @@ final class S8SendFollowUpTests: XCTestCase {
         await client.waitUntilSendPaused()
         viewModel.draftText = "Typed meanwhile"
         client.resumePausedSend()
-        await send.value
+        let sent = await send.value
         XCTAssertNil(viewModel.sendErrorMessage)
         XCTAssertEqual(viewModel.draftText, "Typed meanwhile")
-        XCTAssertTrue(ThreadComposerBarView.sendSucceeded(viewModel), "the send went out, so the feed follows the end")
+        XCTAssertTrue(sent, "the send went out, so the feed follows the end")
+    }
+
+    /// A message queued because the host is offline went out to the outbox; RN follows up after the enqueue.
+    func testAnOfflineQueuedSendFollowsUp() async {
+        let client = TestGoatCoreClient()
+        let viewModel = ThreadDetailViewModel(threadID: "thr-ios-scaffold", client: client)
+        await viewModel.load()
+        client.simulateOfflineForThreadIDs = ["thr-ios-scaffold"]
+        viewModel.draftText = "Later"
+        let sent = await viewModel.sendDraft()
+        XCTAssertTrue(sent)
+        XCTAssertEqual(viewModel.outboxEntries.count, 1)
     }
 
     func testACancelledFirstLoadReturnsToIdle() async {

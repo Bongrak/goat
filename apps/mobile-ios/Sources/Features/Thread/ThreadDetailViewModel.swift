@@ -241,25 +241,30 @@ public final class ThreadDetailViewModel {
 
     /// Sends the draft. While a turn runs the tap steers or queues per the follow-up preference and the
     /// long-press alternate picks the other (RN `use-thread-composer-state.ts:815-867`).
-    public func sendDraft(action: ComposerSendAction = .primary) async {
-        guard !isSending, !isStagingAttachments else { return }
+    /// Returns whether the message went out (dispatched, or queued in the outbox), so the caller follows up on the
+    /// send itself and never on whatever the draft holds after it (RN ThreadDetailScreen.tsx:1295-1333).
+    @discardableResult
+    public func sendDraft(action: ComposerSendAction = .primary) async -> Bool {
+        guard !isSending, !isStagingAttachments else { return false }
         guard case .loaded(let loadedDetail) = loadState else {
             sendErrorMessage = "Cannot send while thread is not loaded."
-            return
+            return false
         }
         if let scopedMachineID = machineID, loadedDetail.summary.machineID != scopedMachineID {
             sendErrorMessage = "Thread belongs to a different host."
-            return
+            return false
         }
         let rawDraft = draftText
         let trimmed = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsSnapshot = stagedAttachments
-        guard !trimmed.isEmpty || !attachmentsSnapshot.isEmpty else { return }
-        if let side = ComposerSideChatCommand.parse(rawDraft) { return await startSideChat(side) }
+        guard !trimmed.isEmpty || !attachmentsSnapshot.isEmpty else { return false }
+        if let side = ComposerSideChatCommand.parse(rawDraft) {
+            await startSideChat(side)
+            return false
+        }
 
         if isMachineOffline {
-            await enqueueSnapshotToOutbox(rawDraft: rawDraft, trimmed: trimmed, attachments: attachmentsSnapshot)
-            return
+            return await enqueueSnapshotToOutbox(rawDraft: rawDraft, trimmed: trimmed, attachments: attachmentsSnapshot)
         }
 
         let dispatchMode = ComposerSendPresentation.dispatchMode(trailingControlInput, action: action)
@@ -305,6 +310,7 @@ public final class ThreadDetailViewModel {
             recordRecentlyConfirmed(appended)
             replaceOptimisticMessage(optimisticID: optimisticID, with: appended)
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
+            return true
         } catch GoatCoreError.environmentOffline {
             pendingOptimisticMessages.removeAll { $0.id == optimisticID }
             removeMessage(id: optimisticID)
@@ -317,13 +323,16 @@ public final class ThreadDetailViewModel {
                 locallyQueuedOutboxEntries.append(LocallyQueuedOutboxEntry(entry: queued, queuedAfter: snapshotRequestCounter))
                 outboxEntries.append(queued)
                 sendErrorMessage = "Host offline. Queued in outbox for retry."
+                return true
             } catch {
                 restoreFailedDraft(rawDraft: rawDraft, attachments: attachmentsSnapshot, error: error)
+                return false
             }
         } catch {
             pendingOptimisticMessages.removeAll { $0.id == optimisticID }
             removeMessage(id: optimisticID)
             restoreFailedDraft(rawDraft: rawDraft, attachments: attachmentsSnapshot, error: error)
+            return false
         }
     }
 
@@ -344,11 +353,12 @@ public final class ThreadDetailViewModel {
         await enqueueSnapshotToOutbox(rawDraft: rawDraft, trimmed: trimmed, attachments: attachmentsSnapshot)
     }
 
+    @discardableResult
     func enqueueSnapshotToOutbox(
         rawDraft: String,
         trimmed: String,
         attachments: [ComposerAttachmentItem]
-    ) async {
+    ) async -> Bool {
         isSending = true
         sendErrorMessage = nil
         pinDraftAttachments(attachments)
@@ -367,8 +377,10 @@ public final class ThreadDetailViewModel {
             // The outbox entry keeps the files pinned from here (outboxEntries didSet).
             locallyQueuedOutboxEntries.append(LocallyQueuedOutboxEntry(entry: entry, queuedAfter: snapshotRequestCounter))
             outboxEntries.append(entry)
+            return true
         } catch {
             restoreFailedDraft(rawDraft: rawDraft, attachments: attachments, error: error)
+            return false
         }
     }
 
