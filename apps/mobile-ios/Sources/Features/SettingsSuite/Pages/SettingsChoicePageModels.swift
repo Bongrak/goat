@@ -21,7 +21,7 @@ public final class SettingsLanguagePageModel {
         let selected = preferences.document.resolvedLanguage
         var rows = [SettingsMarkedChoice(id: "system", label: "System default", isSelected: selected == "system")]
         for code in Self.orderedCodes {
-            let label = GoatSupportedLocale(rawValue: code)?.nativeDisplayName ?? code
+            let label = SettingsHubModel.nativeLanguageNames[code] ?? code
             rows.append(SettingsMarkedChoice(id: code, label: label, isSelected: selected == code))
         }
         return rows

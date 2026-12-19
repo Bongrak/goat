@@ -104,7 +104,7 @@ struct SettingsDeviceList: View {
             Toggle(isOn: Binding(get: { isOn }, set: { _ in perform(row.id) })) {
                 copy(row, destructive: false)
             }
-            .tint(palette.foreground.color)
+            .tint(palette.primary.color)
         case .choice(let selected):
             Button { perform(row.id) } label: {
                 HStack {

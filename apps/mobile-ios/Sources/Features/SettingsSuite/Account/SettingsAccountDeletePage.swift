@@ -42,6 +42,7 @@ public struct SettingsAccountDeletePage: View {
                         .font(.subheadline)
                         .foregroundStyle(palette.foreground.color)
                 }
+                .tint(palette.primary.color)
                 .accessibilityLabel("Confirm permanent account deletion")
                 if model.requiresEmail {
                     TextField("Type your account email \(model.expectedEmail)", text: $model.typedEmail)

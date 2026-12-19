@@ -85,6 +85,8 @@ struct SettingsSymbolToggle: View {
                 }
             }
         }
+        // RN ThemedSwitch: the active track is the neutral primary ink (mobileTheme.ts:447).
+        .tint(palette.primary.color)
         .listRowBackground(palette.groupedCard.color)
     }
 }

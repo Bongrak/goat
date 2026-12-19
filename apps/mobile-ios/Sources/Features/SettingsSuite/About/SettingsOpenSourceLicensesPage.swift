@@ -52,7 +52,17 @@ public struct SettingsOpenSourceLicensesPage: View {
 private struct LicenseSearch: ViewModifier {
     @Bindable var model: SettingsLicensesViewModel
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        // RN shows no search when the build has no license manifest (SettingsOpenSourceLicensesRouteScreen.tsx:113-122).
+        if model.isUnavailable {
+            content
+        } else {
+            searchable(content)
+        }
+    }
+
+    private func searchable(_ content: Content) -> some View {
         #if os(iOS)
         content.searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: model.searchPrompt)
         #else

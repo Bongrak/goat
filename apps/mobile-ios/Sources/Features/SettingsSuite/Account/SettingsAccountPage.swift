@@ -88,6 +88,7 @@ public struct SettingsAccountPage: View {
             }
             if let web = model.webSessions {
                 Section {
+                    Group {
                     Text(web.intro).font(.caption).foregroundStyle(palette.foregroundMuted.color)
                     if let empty = web.empty { Text(empty).font(.caption).foregroundStyle(palette.foregroundMuted.color) }
                     if let error = web.error { Text(error).font(.caption).foregroundStyle(palette.danger.color) }
@@ -111,12 +112,15 @@ public struct SettingsAccountPage: View {
                                 .accessibilityLabel(row.revokeAccessibility)
                         }
                     }
+                    }
+                    .listRowBackground(palette.groupedCard.color)
                 } header: {
                     Text("Active web sessions")
                 }
             }
             if let mesh = model.meshDevices {
                 Section {
+                    Group {
                     Text(mesh.intro).font(.caption).foregroundStyle(palette.foregroundMuted.color)
                     if let empty = mesh.empty { Text(empty).font(.caption).foregroundStyle(palette.foregroundMuted.color) }
                     if let error = mesh.error { Text(error).font(.caption).foregroundStyle(palette.danger.color) }
@@ -134,6 +138,8 @@ public struct SettingsAccountPage: View {
                                 .accessibilityLabel("Revoke \(row.name)")
                         }
                     }
+                    }
+                    .listRowBackground(palette.groupedCard.color)
                 } header: {
                     Text("Paired devices")
                 }
