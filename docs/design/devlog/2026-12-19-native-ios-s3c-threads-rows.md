@@ -20,7 +20,8 @@ the screen makes the text, as RN does.
 - `projectID`: `FfiThreadSummary.project_id`; `projectTitle` and `projectWorkspaceRoot`: `FfiProjectRecord.title`
   and `workspace_root`, joined by environment and project id. Leave them nil when the record is missing.
 - `updatedAt`: `FfiThreadSummary.updated_at_ms` as a `Date`.
-- `pullRequests`: the thread's linked pull requests (RN thread shell `pullRequests`); `FfiThreadSummary` has none.
+- Linked pull requests: `FfiThreadSummary` has none, so the list loads each listed thread's links through
+  `loadThreadLinkedPullRequests`. Missing host field: the links on the list summary (RN thread shell `pullRequests`).
 - `machineName` is the joined machine record name; `previewText` has no FFI source and stays empty.
 
 ## Decisions
@@ -38,13 +39,13 @@ the screen makes the text, as RN does.
 
 ## Review round 1 (codex gpt-6.1-terra xhigh, head a7c587edfe): FAIL, fixed
 
-- P1 the badge read \`ThreadSummary.pullRequests\`, which \`FfiThreadSummary\` does not have, and Preview invented
+- P1 the badge read `ThreadSummary.pullRequests`, which `FfiThreadSummary` does not have, and Preview invented
   them: the field is gone, the list loads links per thread through the client's call, and Preview's call returns a
   thread's own links only (it fell back to another thread's). Red f38d274e99, fix 246096c1a1.
 - P2 fixed (red 4148b3d4eb, fix b796b1a4d7): the project key is environment and project id; the row time redraws
   when its label next changes; the badge's touch target grows 10 pt into the row padding.
 - P2 fix-forward: the Woke label with its dismiss tap and the queued-message icon on the row
-  (\`thread-list-v2-items.tsx:1095-1135\`).
+  (`thread-list-v2-items.tsx:1095-1135`).
 
 ## Verification
 
