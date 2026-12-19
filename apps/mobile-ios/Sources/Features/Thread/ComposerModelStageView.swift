@@ -29,8 +29,8 @@ struct ComposerModelStageView: View {
         }
     }
 
-    nonisolated static let title = "Model & Effort"
-    nonisolated static let collapseLabel = "Back to effort"
+    nonisolated static let title = "Model & reasoning"
+    nonisolated static let collapseLabel = "Back to reasoning"
 
     private var topBar: some View {
         HStack(spacing: 0) {

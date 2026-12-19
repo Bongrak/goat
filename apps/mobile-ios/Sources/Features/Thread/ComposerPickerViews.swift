@@ -102,8 +102,7 @@ struct ComposerEffortStageView: View {
 
     @ViewBuilder
     private var optionsCorner: some View {
-        let hasMenu = !state.extraDescriptors.isEmpty || state.showsInteractionMode || !state.runtimeChoices.isEmpty
-        if hasMenu {
+        if state.showsOptionsCornerMenu {
             ComposerOptionsMenu(state: $state, includesRuntime: true) {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 16, weight: .medium))

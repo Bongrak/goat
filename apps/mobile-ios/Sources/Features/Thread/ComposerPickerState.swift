@@ -205,7 +205,7 @@ public struct ComposerPickerState: Sendable, Equatable {
         config.runtimeMode = ComposerRuntimeOptions.displayed(
             current: config.runtimeMode,
             choices: ComposerRuntimeOptions.choices(for: model),
-            canUpdate: true
+            canUpdate: canUpdateRuntime
         )
         if !ComposerProviderOptions.showsInteractionMode(for: model, planModeEnabled: planModeEnabled) {
             config.interactionMode = .build
@@ -252,11 +252,14 @@ public struct ComposerPickerState: Sendable, Equatable {
     }
 
     public var showsDefaultTag: Bool {
-        isEffortAvailable && !isPersistent && activeTraits.defaultEffort == config.effort
+        showsDefaultTag(previewIndex: nil)
     }
 
     public func showsDefaultTag(previewIndex: Int?) -> Bool {
-        showsDefaultTag && previewIndex == nil
+        guard isEffortAvailable, !isPersistent else { return false }
+        guard let index = previewIndex ?? sliderIndex,
+              activeTraits.effortLevels.indices.contains(index) else { return false }
+        return activeTraits.defaultEffort == activeTraits.effortLevels[index]
     }
 
     public var effortUnavailableNote: String? {
@@ -320,7 +323,7 @@ public struct ComposerPickerState: Sendable, Equatable {
     }
 
     public var displayedRuntime: ComposerRuntimeMode {
-        ComposerRuntimeOptions.displayed(current: config.runtimeMode, choices: runtimeChoices, canUpdate: true)
+        ComposerRuntimeOptions.displayed(current: config.runtimeMode, choices: runtimeChoices, canUpdate: canUpdateRuntime)
     }
 
     public var runtimeLabel: String {
@@ -328,16 +331,16 @@ public struct ComposerPickerState: Sendable, Equatable {
     }
 
     public mutating func setRuntime(_ mode: ComposerRuntimeMode) {
-        guard runtimeChoices.contains(where: { $0.mode == mode }) else { return }
+        guard isRuntimeEditable, runtimeChoices.contains(where: { $0.mode == mode }) else { return }
         config.runtimeMode = mode
     }
 
     public var isRuntimeEditable: Bool {
-        !runtimeChoices.isEmpty
+        canUpdateRuntime && !runtimeChoices.isEmpty
     }
 
     public var showsReadOnlyRuntime: Bool {
-        false
+        !isRuntimeEditable
     }
 
     public var showsInteractionMode: Bool {
@@ -345,7 +348,11 @@ public struct ComposerPickerState: Sendable, Equatable {
     }
 
     public var showsFooterOptionsMenu: Bool {
-        !extraDescriptors.isEmpty
+        !extraDescriptors.isEmpty || showsInteractionMode
+    }
+
+    public var showsOptionsCornerMenu: Bool {
+        showsFooterOptionsMenu || isRuntimeEditable || showsReadOnlyRuntime
     }
 
     public mutating func setInteractionMode(_ mode: ComposerInteractionMode) {
