@@ -72,6 +72,9 @@ public enum GoatAppDestinations {
         registry.registerPartial(.artifactViewer) { [weak workspace] route in
             workspace.flatMap { ArtifactViewerDestination.view(for: route, workspace: $0) }
         }
+        registry.register(.goatBot) { [weak workspace] route in
+            if let workspace { GoatBotRouteScreen(route: route, workspace: workspace) }
+        }
     }
 
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision
