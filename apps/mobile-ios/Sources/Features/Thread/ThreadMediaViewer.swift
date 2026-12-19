@@ -32,11 +32,11 @@ final class ThreadMediaLoader: ObservableObject {
 
     func hasFailed(_ item: ThreadMediaItem) -> Bool { failed.contains(item.sourceKey) }
 
-    /// The URL Copy image and Save or share may use: a web image once it has drawn, a workspace file once the client
-    /// delivered it, an exported file always (RN disables these actions until the media can be read,
-    /// `state/mediaActions.ts:217-232`).
+    /// The URL Copy image and Save or share may use: a web image once it has drawn, a web video at once (it never reports an
+    /// image load; sharing downloads it), a workspace file once the client delivered it, an exported file always (RN disables
+    /// these actions until the media can be read, `state/mediaActions.ts:217-232`).
     func actionURL(for item: ThreadMediaItem) -> URL? {
-        if case .web = item.source, !loaded.contains(item.sourceKey) { return nil }
+        if case .web = item.source, item.kind == .image, !loaded.contains(item.sourceKey) { return nil }
         return url(for: item)
     }
 
