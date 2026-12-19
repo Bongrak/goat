@@ -300,6 +300,10 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "changing bot archive status")
         try await underlying.setBotProfileArchived(environmentID: environmentID, botID: botID, archived: archived)
     }
+    public func resetSettingsBotMemory(environmentID: String, botID: String) async throws {
+        try await ensureCutoverAllowed(operation: "resetting bot memory")
+        try await underlying.resetSettingsBotMemory(environmentID: environmentID, botID: botID)
+    }
     public func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
         try await ensureCutoverAllowed(operation: "loading bot alert settings")
         return try await underlying.loadBotAlertSettings()

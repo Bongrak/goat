@@ -15,7 +15,8 @@ extension SettingsPageDestinations {
                 profile: { id in SettingsBotProfileModel(
                     load: { try await client.loadBotProfileSettings(environmentID: id) },
                     rename: { try await client.renameBotProfile(environmentID: $0, botID: $1, name: $2) },
-                    setArchived: { try await client.setBotProfileArchived(environmentID: $0, botID: $1, archived: $2) }
+                    setArchived: { try await client.setBotProfileArchived(environmentID: $0, botID: $1, archived: $2) },
+                    resetMemory: { try await client.resetSettingsBotMemory(environmentID: $0, botID: $1) }
                 ) }
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
@@ -35,7 +36,12 @@ enum SettingsBotPreviewFixtures {
         let client = PreviewGoatCoreClient()
         let home = SettingsBotHomeModel(load: { try await client.loadBotSettingsHome() }, changeHome: { _ in },
             alerts: SettingsBotAlertsModel(load: { try await client.loadBotAlertSettings() },
-                save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }))
+                save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }),
+            profile: { id in SettingsBotProfileModel(
+                load: { try await client.loadBotProfileSettings(environmentID: id) },
+                rename: { try await client.renameBotProfile(environmentID: $0, botID: $1, name: $2) },
+                setArchived: { try await client.setBotProfileArchived(environmentID: $0, botID: $1, archived: $2) }
+            ) })
         let channels = SettingsBotChannelsModel(load: { try await client.loadBotSettingsChannels() })
         let connectors = SettingsBotConnectorsModel(load: { try await client.loadBotSettingsConnectors() }, canOpen: { _ in false }, onOpen: { _ in })
         await home.refresh(); await channels.refresh(); await connectors.refresh()

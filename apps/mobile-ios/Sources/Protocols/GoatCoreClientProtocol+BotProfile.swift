@@ -10,4 +10,7 @@ public extension GoatCoreClientProtocol {
     func setBotProfileArchived(environmentID: String, botID: String, archived: Bool) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "setBotProfileArchived")
     }
+    func resetSettingsBotMemory(environmentID: String, botID: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "resetSettingsBotMemory")
+    }
 }

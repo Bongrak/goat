@@ -5,6 +5,7 @@ struct SettingsBotProfileHost: View {
     init(makeModel: () -> SettingsBotProfileModel) { _model = State(initialValue: makeModel()) }
     var body: some View {
         SettingsBotProfileSection(model: model)
+        SettingsBotMemorySection(model: model)
         SettingsBotMembersSection(model: model)
     }
 }

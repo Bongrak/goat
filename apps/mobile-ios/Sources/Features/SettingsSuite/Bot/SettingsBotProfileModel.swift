@@ -7,15 +7,19 @@ final class SettingsBotProfileModel {
     private let load: @MainActor () async throws -> SettingsBotProfileSnapshot
     private let rename: @MainActor (String, String, String) async throws -> Void
     private let archive: @MainActor (String, String, Bool) async throws -> Void
+    private let reset: @MainActor (String, String) async throws -> Void
     private(set) var snapshot: SettingsBotProfileSnapshot?
     private(set) var error: String?
     private(set) var busy = false
+    private(set) var feedback: String?
     init(load: @escaping @MainActor () async throws -> SettingsBotProfileSnapshot,
          rename: @escaping @MainActor (String, String, String) async throws -> Void,
          setArchived: @escaping @MainActor (String, String, Bool) async throws -> Void = { _, _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "setBotProfileArchived")
+         }, resetMemory: @escaping @MainActor (String, String) async throws -> Void = { _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "resetSettingsBotMemory")
          }) {
-        self.load = load; self.rename = rename; self.archive = setArchived
+        self.load = load; self.rename = rename; self.archive = setArchived; self.reset = resetMemory
     }
     func refresh() async {
         do { snapshot = try await load(); error = nil }
@@ -38,6 +42,16 @@ final class SettingsBotProfileModel {
         busy = true
         do { try await archive(snapshot.environmentID, botID, archived); await refresh() }
         catch { self.error = "Couldn't change bot archive status. Try again." }
+        busy = false
+    }
+    func resetMemory(botID: String, confirmed: Bool) async {
+        guard let snapshot, snapshot.connected, !busy, confirmed,
+              snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
+        busy = true; feedback = nil; error = nil
+        do {
+            try await reset(snapshot.environmentID, botID)
+            feedback = "Bot memory reset. Active sessions will start fresh without prior memory."
+        } catch { self.error = "Couldn't reset bot memory. Try again." }
         busy = false
     }
 }
