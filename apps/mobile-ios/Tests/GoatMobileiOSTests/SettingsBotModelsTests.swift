@@ -100,4 +100,30 @@ struct SettingsBotModelsTests {
         await model.setSessionRouting(false)
         #expect(writes == 0)
     }
+
+    @Test func rejectsFullListAndStaleCrossProviderConsent() async {
+        var writes = 0
+        let main = SettingsBotModelChoice(instanceID: "one", model: "main", label: "Main", providerLabel: "One")
+        let other = SettingsBotModelChoice(instanceID: "two", model: "other", label: "Other", providerLabel: "Two")
+        let third = SettingsBotModelChoice(instanceID: "one", model: "third", label: "Third", providerLabel: "One")
+        let invalid = SettingsBotFallback(selection: other, consent: .init(fromProvider: "old", selection: other,
+                                                                          consentedAt: Date(), scope: "bot_fallback"))
+        let model = SettingsBotModelsModel(load: {
+            .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                  selected: main, choices: [main, other, third], backupsSupported: true, fallbacks: [invalid])
+        }, saveFallbacks: { _, _, _ in writes += 1 })
+        await model.refresh()
+        await model.addBackup(third, consented: false)
+        #expect(writes == 0)
+        #expect(model.error != nil)
+
+        let full = SettingsBotModelsModel(load: {
+            .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                  selected: main, choices: [main, third], backupsSupported: true,
+                  fallbacks: [invalid, invalid, invalid, invalid])
+        }, saveFallbacks: { _, _, _ in writes += 1 })
+        await full.refresh()
+        await full.addBackup(third, consented: false)
+        #expect(writes == 0)
+    }
 }

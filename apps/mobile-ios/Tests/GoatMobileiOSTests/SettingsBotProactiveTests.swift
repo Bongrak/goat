@@ -96,4 +96,15 @@ struct SettingsBotProactiveTests {
         await model.unmuteSource(kind: "github", sourceID: "repo")
         #expect(calls == ["run:home", "unmute:home:github:repo"])
     }
+
+    @Test func sourceChangeKeepsOtherHostSettings() async {
+        var saved: SettingsBotProactiveSettings?
+        let model = SettingsBotProactiveModel(load: { .preview(environmentID: "home") },
+            save: { _, settings in saved = settings })
+        await model.refresh()
+        await model.update { $0.sources.slackEnabled = true }
+        #expect(saved?.sources.slackEnabled == true)
+        #expect(saved?.sources.threadsEnabled == true)
+        #expect(saved?.morningBriefingTime == "08:30")
+    }
 }
