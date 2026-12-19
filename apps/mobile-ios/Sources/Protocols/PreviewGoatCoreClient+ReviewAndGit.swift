@@ -16,10 +16,6 @@ final class PreviewReviewAndGitBacking: @unchecked Sendable {
         seedPullRequestDemoThreads()
     }
 
-    func status(for threadId: String) -> ThreadGitStatusSnapshot {
-        statusByThread[threadId] ?? Self.sampleDirtyGitStatus()
-    }
-
     func branches(for threadId: String) -> [ThreadGitBranchEntry] {
         branchesByThread[threadId] ?? Self.sampleBranches()
     }
@@ -54,7 +50,7 @@ extension PreviewGoatCoreClient {
         }
     }
 
-    private func resolvedPreviewProjectIDUnsafe(for threadID: String) -> String? {
+    func resolvedPreviewProjectIDUnsafe(for threadID: String) -> String? {
         let allThreads = snapshot.threads + page2Threads + Array(sideChatChildByParentID.values)
         guard let projectID = allThreads.first(where: { $0.id == threadID })?.projectID,
               !projectID.isEmpty else {
@@ -63,27 +59,13 @@ extension PreviewGoatCoreClient {
         return projectID
     }
 
-    private func previewGitStatusUnsafe(for threadID: String) -> ThreadGitStatusSnapshot {
+    func previewGitStatusUnsafe(for threadID: String) -> ThreadGitStatusSnapshot {
         if let stored = reviewAndGit.statusByThread[threadID] {
             return stored
         }
-        let fallback = PreviewReviewAndGitBacking.sampleDirtyGitStatus()
-        guard let threadProjectID = resolvedPreviewProjectIDUnsafe(for: threadID),
-              threadProjectID != fallback.projectId else {
-            return fallback
-        }
-        let repo = threadProjectID == PreviewGoatCoreFixtures.penProjectID ? "goat-si/pen" : fallback.repository
-        return reviewAndGit.updatingStatus(
-            fallback,
-            refName: fallback.refName,
-            isDefaultRef: fallback.isDefaultRef,
-            hasUpstream: fallback.hasUpstream,
-            hasWorkingTreeChanges: fallback.hasWorkingTreeChanges,
-            workingTreeFiles: fallback.workingTreeFiles,
-            aheadCount: fallback.aheadCount,
-            behindCount: fallback.behindCount,
-            aheadOfDefaultCount: fallback.aheadOfDefaultCount,
-            pr: fallback.pr,
+        let threadProjectID = resolvedPreviewProjectIDUnsafe(for: threadID)
+        let repo = threadProjectID == PreviewGoatCoreFixtures.penProjectID ? "goat-si/pen" : "goat-si/goat"
+        return PreviewReviewAndGitBacking.sampleUnseededGitStatus(
             projectId: threadProjectID,
             repository: repo
         )

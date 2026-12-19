@@ -250,6 +250,31 @@ final class ThreadGitWalkFixesTests: XCTestCase {
         XCTAssertEqual(review.openPullRequestRoute, expectedRoute)
     }
 
+    // MARK: - P14B-06: Unseeded Preview Threads Agree Between Chrome And Git Overview
+
+    func testUnseededPreviewThreadsAgreeBetweenThreadChromeAndGitOverview() async throws {
+        let client = PreviewGoatCoreClient()
+        let unseededThreads = [
+            GoatThreadRef(environmentId: "mac-studio", threadId: "thr-page2-markdown"),
+            GoatThreadRef(environmentId: "macbookpro2", threadId: "thr-page2-push"),
+        ]
+
+        for ref in unseededThreads {
+            let chrome = try await client.loadThreadChrome(threadID: ref.threadId)
+            let overviewStatus = try await client.loadThreadGitStatus(thread: ref)
+            let chromeStatus = try XCTUnwrap(chrome.gitStatus)
+
+            XCTAssertEqual(chrome.currentBranch, overviewStatus.refName, "Branch mismatch for \(ref.threadId)")
+            XCTAssertEqual(chromeStatus.refName, overviewStatus.refName, "Git ref mismatch for \(ref.threadId)")
+            XCTAssertEqual(chromeStatus.hasWorkingTreeChanges, overviewStatus.hasWorkingTreeChanges)
+            XCTAssertEqual(chromeStatus.changedFileCount, overviewStatus.workingTreeFiles.count)
+            XCTAssertEqual(chromeStatus.aheadCount, overviewStatus.aheadCount)
+            XCTAssertEqual(chromeStatus.behindCount, overviewStatus.behindCount)
+            XCTAssertEqual(chromeStatus.openChangeRequest?.number, overviewStatus.pr?.number)
+            XCTAssertEqual(chrome.projectId, overviewStatus.projectId)
+        }
+    }
+
     private func waitUntil(
         maxTicks: Int = 200,
         file: StaticString = #filePath,

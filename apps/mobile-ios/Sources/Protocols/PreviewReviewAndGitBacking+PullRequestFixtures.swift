@@ -238,10 +238,15 @@ extension PreviewReviewAndGitBacking {
         )
     }
 
-    static func sampleDirtyGitStatus() -> ThreadGitStatusSnapshot {
+    static func sampleDirtyGitStatus(
+        refName: String = "feat/ios-review-git",
+        worktreePath: String? = "/Users/dev/goat/worktrees/feat-ios-review-git",
+        projectId: String? = PreviewGoatCoreFixtures.goatProjectID,
+        repository: String? = "goat-si/goat"
+    ) -> ThreadGitStatusSnapshot {
         ThreadGitStatusSnapshot(
             isRepo: true,
-            refName: "feat/ios-review-git",
+            refName: refName,
             isDefaultRef: false,
             hasPrimaryRemote: true,
             hasUpstream: true,
@@ -255,10 +260,24 @@ extension PreviewReviewAndGitBacking {
             aheadOfDefaultCount: 2,
             pr: nil,
             sourceControlProviderKind: .github,
-            worktreePath: "/Users/dev/goat/worktrees/feat-ios-review-git",
-            projectId: PreviewGoatCoreFixtures.goatProjectID,
-            repository: "goat-si/goat",
+            worktreePath: worktreePath,
+            projectId: projectId,
+            repository: repository,
             capabilities: ThreadGitCapabilities()
+        )
+    }
+
+    /// Single shared fallback for unseeded Preview threads (`P14B-06`) so `loadThreadChrome` and `loadThreadGitStatus`
+    /// always read the same branch, file counts, ahead/behind counts, and project identity.
+    static func sampleUnseededGitStatus(
+        projectId: String?,
+        repository: String?
+    ) -> ThreadGitStatusSnapshot {
+        sampleDirtyGitStatus(
+            refName: "goat/thread-chrome",
+            worktreePath: "/Users/dev/goat/worktrees/goat-thread-chrome",
+            projectId: projectId,
+            repository: repository
         )
     }
 
