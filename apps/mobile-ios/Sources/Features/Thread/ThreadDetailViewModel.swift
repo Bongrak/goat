@@ -184,6 +184,7 @@ public final class ThreadDetailViewModel {
         explicitLoadGeneration &+= 1
         silentRefreshGeneration &+= 1
         let gen = explicitLoadGeneration
+        let shown = loadState
         loadState = .loading
         let requested = beginSnapshotRequest()
         do {
@@ -192,6 +193,11 @@ public final class ThreadDetailViewModel {
             applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             guard gen == explicitLoadGeneration else { return }
+            // A cancelled request (a newer load, the stream, the view going away) is not a failure.
+            if Self.isCancellation(error) {
+                if case .loaded = shown { loadState = shown }
+                return
+            }
             loadState = .failed(error.localizedDescription)
         }
     }
@@ -209,12 +215,21 @@ public final class ThreadDetailViewModel {
             applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             guard explicitGen == explicitLoadGeneration, silentGen == silentRefreshGeneration else { return }
+            // A cancelled refresh is replaced by whatever cancelled it; it is never shown (L9 live run).
+            if Self.isCancellation(error) { return }
             if case .loaded = loadState {
                 sendErrorMessage = "Saved, but failed to refresh thread: \(error.localizedDescription)"
             } else {
                 loadState = .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// Swift task cancellation, a cancelled URL request, or the calling task cancelled while it waited.
+    static func isCancellation(_ error: any Error) -> Bool {
+        if error is CancellationError || Task.isCancelled { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
     }
 
     /// Sends the draft. While a turn runs the tap steers or queues per the follow-up preference and the
