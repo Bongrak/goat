@@ -238,4 +238,12 @@ struct SettingsBotProfileTests {
         await model.saveName(botID: "main", name: "Helper")
         #expect(writes == 0)
     }
+
+    @Test func unsupportedProfileIsHidden() async {
+        let model = SettingsBotProfileModel(load: {
+            .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: false, bots: [])
+        }, rename: { _, _, _ in })
+        await model.refresh()
+        #expect(!model.profileVisible)
+    }
 }
