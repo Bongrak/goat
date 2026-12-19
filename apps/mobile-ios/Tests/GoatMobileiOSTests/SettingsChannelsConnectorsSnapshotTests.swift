@@ -63,13 +63,15 @@ final class SettingsChannelsConnectorsSnapshotTests: XCTestCase {
         await populatedDetails.refresh()
         pages.append(("connectors-details", AnyView(NavigationStack { SettingsBotConnectorsPage(model: populatedDetails) })))
         let loadingChannels = SettingsBotChannelsModel(load: {
-            try await Task.sleep(for: .seconds(60))
-            return .noComputer
+            let stream = AsyncStream<SettingsBotChannelsSnapshot> { _ in }
+            for await state in stream { return state }
+            throw CancellationError()
         })
         pages.append(("channels-loading", AnyView(NavigationStack { SettingsBotChannelsPage(model: loadingChannels) })))
         let loadingConnectors = SettingsBotConnectorsModel(load: {
-            try await Task.sleep(for: .seconds(60))
-            return .noComputer
+            let stream = AsyncStream<SettingsBotConnectorsSnapshot> { _ in }
+            for await state in stream { return state }
+            throw CancellationError()
         }, canOpen: { _ in false }, onOpen: { _ in })
         pages.append(("connectors-loading", AnyView(NavigationStack { SettingsBotConnectorsPage(model: loadingConnectors) })))
         for (name, page) in pages {
