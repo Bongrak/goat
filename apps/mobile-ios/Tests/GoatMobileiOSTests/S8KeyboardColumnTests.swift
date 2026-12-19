@@ -79,7 +79,9 @@ final class S8KeyboardColumnTests: XCTestCase {
         XCTAssertLessThanOrEqual(frames.composer.maxY, Self.heightWithKeyboard + 0.5, "composer \(frames.composer) runs under the keyboard")
         XCTAssertEqual(frames.composer.height, 60, accuracy: 0.5)
         XCTAssertGreaterThanOrEqual(frames.pending.minY, -0.5, "pending card \(frames.pending) runs under the header")
-        XCTAssertLessThanOrEqual(frames.pending.maxY, frames.composer.minY + 0.5)
+        // The card's content is taller than its slot and scrolls; its top shows above the composer.
+        XCTAssertLessThan(frames.pending.minY, frames.composer.minY)
+        XCTAssertEqual(frames.composer.minY, Self.heightWithKeyboard - 60, accuracy: 0.5)
     }
 
     func testAShortPendingCardKeepsItsHeightAndTheComposerSitsAtTheBottom() {
@@ -93,5 +95,16 @@ final class S8KeyboardColumnTests: XCTestCase {
         let frames = layOut(pendingHeight: nil)
         XCTAssertEqual(frames.composer.maxY, Self.heightWithKeyboard, accuracy: 0.5)
         XCTAssertEqual(frames.composer.height, 60, accuracy: 0.5)
+    }
+
+    /// RN `derivePendingUserInputMaxHeight` values (`pendingUserInputLayout.ts:10-28`).
+    func testPendingCapFollowsRN() {
+        XCTAssertEqual(ThreadPendingRequestsLayout.rnMaxHeight(available: 538, composerHeight: 60), 466)
+        XCTAssertEqual(ThreadPendingRequestsLayout.rnMaxHeight(available: 2000, composerHeight: 60), 560)
+        XCTAssertEqual(ThreadPendingRequestsLayout.rnMaxHeight(available: 100, composerHeight: 60), 160)
+        // The native column never lets the floor push the composer down.
+        XCTAssertEqual(ThreadPendingRequestsLayout.cap(available: 538, composerHeight: 60), 466)
+        XCTAssertEqual(ThreadPendingRequestsLayout.cap(available: 200, composerHeight: 60), 140)
+        XCTAssertEqual(ThreadPendingRequestsLayout.cap(available: 40, composerHeight: 60), 0)
     }
 }
