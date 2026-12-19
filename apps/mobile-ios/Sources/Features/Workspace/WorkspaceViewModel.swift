@@ -61,6 +61,12 @@ public final class WorkspaceViewModel {
     /// Set by the Library tab: a pick in the Machines sheet opened from Library stays Library's own
     /// (`LibraryTabScreen.tsx:154-185`) and does not change the shared machine.
     @ObservationIgnored public var libraryMachinePick: ((String) -> Void)?
+    /// Set by the Library tab: the machine Library shows, checked in the Machines sheet opened from Library
+    /// (LibraryTabScreen.tsx:708 passes effectiveEnvId).
+    @ObservationIgnored public var librarySelectedMachineID: (() -> String?)?
+    /// Pinned, recent and selected machines (goat.fleet.ui.v1). Bots, Inbox and Threads filter on
+    /// fleetUI.selectedEnvironmentId (nil = All machines).
+    public let fleetUI = FleetUIStore()
     /// Top-left account avatar menu (RN `AccountMenuPopover`), opened from every tab header.
     public var isAccountMenuPresented: Bool = false
     /// The popover shows its inline machine list for Media Studio (`AccountMenuPopover.tsx:194-204`).
