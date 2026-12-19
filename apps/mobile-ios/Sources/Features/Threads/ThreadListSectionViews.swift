@@ -31,6 +31,25 @@ struct ThreadListSectionLabel: View {
     }
 }
 
+/// The Priority header's menu entries.
+enum ThreadListPriorityMenu {
+    struct Entry: Equatable {
+        let id: String
+        let title: String
+        let systemImage: String
+        let disabled: Bool
+    }
+
+    static func entries(canMarkAllRead: Bool, canClearRead: Bool) -> [Entry] {
+        var entries: [Entry] = []
+        if canMarkAllRead {
+            entries.append(Entry(id: "mark-all-read", title: "Mark all as read", systemImage: "envelope.open", disabled: false))
+        }
+        entries.append(Entry(id: "clear-read", title: "Clear read threads", systemImage: "eye.slash", disabled: !canClearRead))
+        return entries
+    }
+}
+
 /// RN `ThreadListV2PriorityHeader`: "Priority (n)" with Mark all as read and Clear read threads.
 struct ThreadListPriorityHeader: View {
     @Environment(\.goatPalette) private var palette
@@ -45,11 +64,13 @@ struct ThreadListPriorityHeader: View {
             ThreadListSectionLabel(label: "Priority (\(count))")
                 .padding(.trailing, -GoatTokens.Layout.screenHorizontalPadding)
             Menu {
-                if canMarkAllRead {
-                    Button("Mark all as read", systemImage: "envelope.open", action: onMarkAllRead)
+                ForEach(ThreadListPriorityMenu.entries(canMarkAllRead: canMarkAllRead, canClearRead: canClearRead),
+                        id: \.id) { entry in
+                    Button(entry.title, systemImage: entry.systemImage) {
+                        entry.id == "mark-all-read" ? onMarkAllRead() : onClearRead()
+                    }
+                    .disabled(entry.disabled)
                 }
-                Button("Clear read threads", systemImage: "eye.slash", action: onClearRead)
-                    .disabled(!canClearRead)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.caption.weight(.semibold))
