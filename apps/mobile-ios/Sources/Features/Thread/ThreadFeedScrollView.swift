@@ -9,6 +9,7 @@ import SwiftUI
 public struct ThreadFeedScrollView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
+    @Environment(\.threadFeedStaticRendering) private var staticRendering
     @Bindable public var viewModel: ThreadDetailViewModel
     public let detail: ThreadDetailSnapshot
     @Binding public var scrolledRowID: String?
@@ -17,6 +18,11 @@ public struct ThreadFeedScrollView: View {
     public let onOpenArtifact: ((GoatTurnArtifactItem) -> Void)?
     @State private var disclosureSettling = false
     @State private var settleTask: Task<Void, Never>?
+    /// Landing at the newest row and following it (RN `ThreadFeed.tsx:381,407,808-825,855-856`).
+    @State private var endFollow = ThreadFeedEndFollow()
+    @State private var landingTask: Task<Void, Never>?
+    @State private var landingStartedAt: Date?
+    @State private var userScrolling = false
 
     public init(
         viewModel: ThreadDetailViewModel,
@@ -70,42 +76,77 @@ public struct ThreadFeedScrollView: View {
             isStreamingActive: detail.isStreamingActive
         )
         let rows = feedState.rows(for: resolved)
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(rows) { row in
-                    ThreadFeedRowView(
-                        row: row,
-                        viewModel: viewModel,
-                        disclose: disclose,
-                        onOpenThread: rowOpenThread,
-                        onOpenTurnDiff: openTurnDiff,
-                        onOpenArtifact: openArtifact
-                    )
-                    .id(row.id)
+        let lastRowID = rows.last?.id
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(rows) { row in
+                        ThreadFeedRowView(
+                            row: row,
+                            viewModel: viewModel,
+                            disclose: disclose,
+                            onOpenThread: rowOpenThread,
+                            onOpenTurnDiff: openTurnDiff,
+                            onOpenArtifact: openArtifact
+                        )
+                        .id(row.id)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(GoatTokens.Layout.screenHorizontalPadding)
+            }
+            // RN hides the list until it has landed at the end, so the reader never sees it jump (`ThreadFeed.tsx:407,767`).
+            .opacity(endFollow.isSettling && !staticRendering ? 0 : 1)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .alignment)
+            // Opening or closing a row keeps the toggled row in place (`useThreadFeedDisclosureMotion.ts:96-141`);
+            // otherwise a growing reply stays pinned to the bottom.
+            .defaultScrollAnchor(disclosureSettling ? .top : .bottom, for: .sizeChanges)
+            .scrollPosition(id: $scrolledRowID, anchor: .bottom)
+            // RN's feed never dismisses the keyboard on scroll (`keyboardDismissMode="none"`, `ThreadFeed.tsx:844-845`, U3-32).
+            .scrollDismissesKeyboard(.never)
+            .onScrollGeometryChange(for: ThreadFeedScrollMetrics.self) { geometry in
+                let bottomOffset = geometry.contentOffset.y + geometry.containerSize.height
+                return ThreadFeedScrollMetrics(
+                    nearBottom: bottomOffset >= max(0, geometry.contentSize.height - 48),
+                    contentHeight: geometry.contentSize.height,
+                    viewportHeight: geometry.containerSize.height
+                )
+            } action: { old, new in
+                endFollow.geometryChanged(nearBottom: new.nearBottom, userScrolling: userScrolling)
+                viewModel.updateScrollPinnedToBottom(endFollow.isPinned(nearBottom: new.nearBottom))
+                guard new.contentHeight != old.contentHeight || new.viewportHeight != old.viewportHeight else { return }
+                // Rows arrived or grew (a second load step, a streamed reply, measured heights): stay at the end while following.
+                if endFollow.shouldScrollToEnd(nearBottom: new.nearBottom, disclosing: disclosureSettling), let lastRowID {
+                    proxy.scrollTo(lastRowID, anchor: .bottom)
+                }
+                if endFollow.isSettling { scheduleLandingSettle() }
+            }
+            .onScrollPhaseChange { _, phase in
+                viewModel.updateScrollDragging(phase == .interacting)
+                userScrolling = phase == .interacting || phase == .decelerating
+                if phase == .interacting {
+                    endFollow.userScrollBegan()
+                    landingTask?.cancel()
                 }
             }
-            .scrollTargetLayout()
-            .padding(GoatTokens.Layout.screenHorizontalPadding)
-        }
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(.bottom, for: .alignment)
-        // Opening or closing a row keeps the toggled row in place (`useThreadFeedDisclosureMotion.ts:96-141`);
-        // otherwise a growing reply stays pinned to the bottom.
-        .defaultScrollAnchor(disclosureSettling ? .top : .bottom, for: .sizeChanges)
-        .scrollPosition(id: $scrolledRowID, anchor: .bottom)
-        // RN's feed never dismisses the keyboard on scroll (`keyboardDismissMode="none"`, `ThreadFeed.tsx:844-845`, U3-32).
-        .scrollDismissesKeyboard(.never)
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            let bottomOffset = geometry.contentOffset.y + geometry.containerSize.height
-            return bottomOffset >= max(0, geometry.contentSize.height - 48)
-        } action: { _, isNearBottom in
-            viewModel.updateScrollPinnedToBottom(isNearBottom)
-        }
-        .onScrollPhaseChange { _, phase in
-            viewModel.updateScrollDragging(phase == .interacting)
-        }
-        .onChange(of: detail.messages.last?.id) { _, lastID in
-            if viewModel.scrollState.isPinnedToBottom, let lastID { scrolledRowID = lastID }
+            // The list opened or first filled: land at its newest row (RN `initialScrollAtEnd`; the list key is the thread plus
+            // empty or filled, `ThreadFeed.tsx:381`).
+            .onChange(of: ThreadFeedEndFollow.landingKey(threadID: viewModel.threadID, hasRows: !rows.isEmpty), initial: true) { _, key in
+                guard endFollow.begin(key: key) else { return }
+                landingStartedAt = Date()
+                viewModel.markJumpedToBottom()
+                if let lastRowID { proxy.scrollTo(lastRowID, anchor: .bottom) }
+                scheduleLandingSettle()
+            }
+            // The screen moved the feed: Latest or a send goes to the newest message, find in thread to a match.
+            .onChange(of: scrolledRowID) { _, rowID in
+                guard !userScrolling, let rowID else { return }
+                let toEnd = endFollow.screenMoved(
+                    to: rowID, lastMessageID: detail.messages.last?.id, tailRowIDs: rows.suffix(3).map(\.id)
+                )
+                if toEnd, let lastRowID, rowID != lastRowID { proxy.scrollTo(lastRowID, anchor: .bottom) }
+            }
         }
         .onChange(of: resolved.source.latestRun, initial: true) { _, latest in
             feedState.observeLatestRun(latest)
@@ -131,6 +172,7 @@ public struct ThreadFeedScrollView: View {
     /// the disclosure, `thread-feed/useThreadFeedDisclosureMotion.ts:96-141`).
     private func disclose(_ change: () -> Void) {
         disclosureSettling = true
+        endFollow.disclosed()
         change()
         settleTask?.cancel()
         settleTask = Task { @MainActor in
@@ -139,6 +181,27 @@ public struct ThreadFeedScrollView: View {
             disclosureSettling = false
         }
     }
+
+    /// Reveals the landed feed once its rows hold still for a moment, and at the latest half a second after landing began
+    /// (RN reveals when the list settles, with a 500 ms fallback, `ThreadFeed.tsx:871-890`).
+    private func scheduleLandingSettle() {
+        landingTask?.cancel()
+        let elapsed = landingStartedAt.map { Date().timeIntervalSince($0) } ?? 0
+        let wait = max(0, min(0.15, 0.5 - elapsed))
+        landingTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            endFollow.settled()
+        }
+    }
+}
+
+/// What the feed reads from its scroll geometry: whether the newest row is in view, and the content and viewport heights
+/// whose changes mean rows arrived, grew or the keyboard moved.
+struct ThreadFeedScrollMetrics: Equatable {
+    let nearBottom: Bool
+    let contentHeight: CGFloat
+    let viewportHeight: CGFloat
 }
 
 
