@@ -34,6 +34,9 @@ public enum GoatAppDestinations {
                 )
             }
         }
+        registry.registerPartial(.artifactViewer) { [weak workspace] route in
+            workspace.flatMap { ArtifactViewerDestination.view(for: route, workspace: $0) }
+        }
     }
 
     // MARK: - Settings (RN Settings tab and its pages)

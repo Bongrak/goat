@@ -75,7 +75,7 @@ public final class WorkspaceViewModel {
     /// set by the lane that owns the draft. Without it New thread opens Choose project.
     @ObservationIgnored public var newTaskDestination: (@MainActor () -> GoatRoute)?
     /// Library's selected segment, kept here so it survives tab switches (RN keeps the tab mounted).
-    public var librarySegment: LibrarySegment = .files
+    public var librarySegment: LibrarySegment = .memory
     /// Device settings (Appearance, Notification privacy, Storage, Diagnostics) opened from the account menu.
     public let deviceSettings: LibraryViewModel
     public var appearancePreference: AppearancePreference = .system
