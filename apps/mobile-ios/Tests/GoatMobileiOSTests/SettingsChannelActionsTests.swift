@@ -1,0 +1,47 @@
+import Foundation
+import Testing
+@testable import GoatMobileiOSCore
+
+@MainActor
+@Suite("Settings channel management")
+struct SettingsChannelActionsTests {
+    @Test func reconnectAndLinkCodeForwardConnectionIdentity() async {
+        var operations: [SettingsBotChannelOperation] = []
+        let model = SettingsBotChannelsModel(load: { .available(computer: "Studio", connections: []) }, run: { operation in
+            operations.append(operation)
+            return .message("Done")
+        })
+        await model.run(.reconnect(platform: .slack, connectionID: "workspace"))
+        await model.run(.issueLinkCode(platform: .slack, connectionID: "workspace"))
+        #expect(operations == [.reconnect(platform: .slack, connectionID: "workspace"), .issueLinkCode(platform: .slack, connectionID: "workspace")])
+    }
+
+    @Test func failedOperationShowsErrorAndDoesNotPretendSuccess() async {
+        let model = SettingsBotChannelsModel(load: { .available(computer: "Studio", connections: []) }, run: { _ in
+            throw GoatCoreError.rpcFailure(message: "No response")
+        })
+        await model.run(.testPing(platform: .discord, connectionID: "server"))
+        #expect(model.actionError != nil)
+        #expect(model.actionFeedback == nil)
+    }
+}
+
+extension SettingsChannelActionsTests {
+    @Test func linkCodeResultIsAvailableForDisplay() async {
+        let model = SettingsBotChannelsModel(load: { .available(computer: "Studio", connections: []) }, run: { _ in
+            .linkCode(code: "ABCD", expiresAt: "soon", deepLinkURL: nil)
+        })
+        await model.run(.issueLinkCode(platform: .telegram, connectionID: "bot"))
+        #expect(model.lastLinkCode?.code == "ABCD")
+        #expect(model.actionError == nil)
+    }
+}
+
+extension SettingsChannelActionsTests {
+    @Test func legacySlackDesktopOnlyExplainsWhereToFinish() async {
+        let model = SettingsBotChannelsModel(load: { .legacySlack(.desktopOnly(computer: "Studio")) })
+        await model.refresh()
+        #expect(model.notice?.contains("Settings › Channels › Slack") == true)
+        #expect(!model.showsPlatforms)
+    }
+}
