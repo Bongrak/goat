@@ -189,7 +189,7 @@ public struct ThreadDetailView: View {
             scrolledMessageID = viewModel.messages.last?.id
             viewModel.markJumpedToBottom()
         }
-        .task(id: viewModel.threadID) {
+        .task(id: ThreadChromeReloadKey(threadID: viewModel.threadID, thread: gitActionThread, store: .shared)) {
             await chrome.load()
         }
         // Restarts once the loaded thread names its machine (RN reads agents for the resolved environment).
