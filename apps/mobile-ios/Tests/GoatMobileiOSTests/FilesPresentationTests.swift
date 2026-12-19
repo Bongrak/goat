@@ -11,10 +11,45 @@ final class FilesPresentationTests: XCTestCase {
         let image = FilePresentation(path: "assets/photo.png", line: nil)
         XCTAssertEqual(image.mode, .preview)
         XCTAssertFalse(image.hasModeSwitch)
-        for path in ["main.swift", "movie.mp4", "index.html", "file.pdf", "table.csv", "archive.zip", "image.SVG"] {
+        for path in ["main.swift", "archive.zip"] {
             let file = FilePresentation(path: path, line: nil)
             XCTAssertEqual(file.mode, .source, path)
             XCTAssertFalse(file.hasModeSwitch, path)
+        }
+        for path in ["movie.mp4", "index.html", "file.pdf", "table.csv", "image.SVG"] {
+            XCTAssertEqual(FilePresentation(path: path, line: nil).mode, .preview, path)
+        }
+        XCTAssertTrue(FilePresentation(path: "index.html", line: nil).hasModeSwitch)
+        XCTAssertFalse(FilePresentation(path: "file.pdf", line: nil).hasModeSwitch)
+        XCTAssertEqual(FilePresentation(path: "table.csv", line: 7).mode, .source)
+    }
+
+    func testPreviewExtensionTable() {
+        let extensions = [
+            "md", "mdx", "markdown", "mdown", "mkd", "htm", "html", "pdf",
+            "avif", "bmp", "gif", "ico", "heic", "heif", "jpeg", "jpg", "png", "svg", "tif", "tiff", "webp",
+            "avi", "m4v", "mkv", "mov", "mp4", "ogv", "webm",
+            "mp3", "wav", "ogg", "oga", "flac", "aac", "m4a", "opus", "aiff", "webm-audio", "weba", "csv", "tsv"
+        ]
+        for ext in extensions {
+            XCTAssertEqual(FilePresentation(path: "file.\(ext.uppercased())", line: nil).mode, .preview, ext)
+        }
+        for ext in ["csv", "tsv", "md", "mdx", "markdown", "mdown", "mkd"] {
+            XCTAssertEqual(FilePresentation(path: "file.\(ext)", line: 2).mode, .source, ext)
+        }
+    }
+
+    @MainActor
+    func testMenuModeActionsMatchPreviewableKinds() {
+        for path in ["readme.md", "index.html", "file.pdf", "table.csv", "table.tsv"] {
+            let model = FileScreenViewModel(scope: .thread(nil), client: PreviewGoatCoreClient(), path: path, line: nil)
+            XCTAssertTrue(model.actions.contains(.preview), path)
+            XCTAssertTrue(model.actions.contains(.source), path)
+        }
+        for path in ["image.svg", "photo.png", "movie.mp4", "sound.mp3", "main.swift"] {
+            let model = FileScreenViewModel(scope: .thread(nil), client: PreviewGoatCoreClient(), path: path, line: nil)
+            XCTAssertFalse(model.actions.contains(.preview), path)
+            XCTAssertFalse(model.actions.contains(.source), path)
         }
     }
 
