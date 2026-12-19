@@ -51,7 +51,7 @@ extension ThreadDetailViewModel {
             insertText: insertText,
             title: command.label,
             subtitle: command.description,
-            sfSymbol: "slash.circle"
+            sfSymbol: "terminal"
         )
     }
 
