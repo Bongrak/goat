@@ -220,6 +220,8 @@ extension ThreadMarkdownImageGalleryContent {
         case .pdf: "doc.richtext"
         case .audio: "waveform"
         case .video: "play.rectangle"
+        case .image: "photo"
+        case .document: item.page == .webView ? "doc.text" : "tablecells"
         default: "doc"
         }
         return Button {

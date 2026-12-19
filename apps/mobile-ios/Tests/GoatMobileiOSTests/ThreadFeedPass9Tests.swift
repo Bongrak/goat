@@ -21,10 +21,10 @@ final class ThreadFeedPass9Tests: XCTestCase {
         XCTAssertEqual(target("docs/report.pdf", media: false), .inert, "no loader: text, never the file screen")
     }
 
-    func testWebPDFAndAudioOpenTheViewerAndDocumentsStayText() {
+    func testWebPDFAudioAndDocumentsOpenTheViewer() {
         XCTAssertEqual(ThreadFeedLinkTarget.web(URL(string: "https://x.dev/report.pdf")!), .media(.pdf))
         XCTAssertEqual(ThreadFeedLinkTarget.web(URL(string: "https://x.dev/take.mp3")!), .media(.audio))
-        XCTAssertEqual(ThreadFeedLinkTarget.web(URL(string: "https://x.dev/budget.xlsx")!), .inert)
+        XCTAssertEqual(ThreadFeedLinkTarget.web(URL(string: "https://x.dev/budget.xlsx")!), .media(.document), "P9O2-04")
         XCTAssertEqual(ThreadFeedLinkTarget.web(URL(string: "http://localhost:3000/report.pdf")!), .inert)
         XCTAssertEqual(ThreadMediaItem.webPreview(for: URL(string: "https://x.dev/report.pdf")!)?.kind, .pdf)
     }
