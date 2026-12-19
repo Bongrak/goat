@@ -137,7 +137,8 @@ extension ThreadDetailSnapshot {
             attachmentCapabilities: attachmentCapabilities,
             providerSlashCommands: providerSlashCommands,
             sideChatAllowed: sideChatAllowed,
-            feed: feed
+            feed: feed,
+            workspaceRoot: workspaceRoot
         )
     }
 }

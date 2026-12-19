@@ -38,7 +38,7 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             id: "bot-main",
             name: "GOAT",
             roleSummary: "Primary coordinator",
-            machineName: "Mac Studio",
+            machineID: "Mac Studio",
             activityState: .working,
             needsYou: false,
             unreadCount: 1,
@@ -50,7 +50,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "Mac Studio",
             previewText: "Running checks",
-            updatedRelativeLabel: "1m",
             runState: .running,
             unreadCount: 1,
             isPinned: false,
@@ -74,7 +73,7 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
 
         // Even if a caller passes the display name, openThread resolves canonical machineID
         // so subsequent workspace.refresh() never evicts the open thread.
-        workspace.openThread(id: "thr-bot-1", machineID: bot.machineName)
+        workspace.openThread(id: "thr-bot-1", machineID: bot.machineID)
         XCTAssertEqual(workspace.selectedThreadMachineID, "env-mac-studio-01")
         await workspace.refresh()
         XCTAssertEqual(workspace.selectedThreadID, "thr-bot-1")
@@ -239,34 +238,35 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     // MARK: - P1-1..P1-5: Design philosophy & presentation model contracts
 
     func testP1_1_And_P1_2_PurePresentationModelsEnforceMonochromeAndSilentDefaults() {
-        // Threads: idle is silent, running & failed are neutral ink, only needsApproval is attention.
-        XCTAssertNil(ThreadRowStatusPresentation.presentation(for: .idle))
-        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .running)?.tone, .neutral)
-        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .failed)?.tone, .neutral)
-        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .needsApproval)?.tone, .attention)
+        // Threads (pass 8 L8-03, RN thread-list-v2-row-meta.tsx:23-66): ready is silent, running work is muted
+        // ink, a failure is danger and an approval is warning.
+        XCTAssertNil(ThreadRowStatusPresentation.presentation(for: .ready))
+        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .working)?.tone, .muted)
+        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .failed)?.tone, .danger)
+        XCTAssertEqual(ThreadRowStatusPresentation.presentation(for: .approval)?.tone, .warning)
 
         let workingBot = BotRosterItem(
-            id: "m", name: "M", roleSummary: "ignored", machineName: "Studio",
+            id: "m", name: "M", roleSummary: "ignored", machineID: "Studio",
             activityState: .working, needsYou: false, unreadCount: 0, activeThreadID: nil
         )
-        let workingLine = BotStatusLine.resolve(workingBot, isMain: false)
+        let workingLine = rosterStatusLine(workingBot, isMain: false)
         XCTAssertEqual(workingLine.subtitle, "Working · Studio")
         XCTAssertTrue(workingLine.working)
         let attentionBot = BotRosterItem(
-            id: "a", name: "A", roleSummary: "", machineName: "Studio",
+            id: "a", name: "A", roleSummary: "", machineID: "Studio",
             activityState: .needsAttention, needsYou: false, unreadCount: 4, activeThreadID: nil
         )
-        XCTAssertEqual(BotStatusLine.resolve(attentionBot, isMain: false).subtitle, "Needs you · Studio")
+        XCTAssertEqual(rosterStatusLine(attentionBot, isMain: false).subtitle, "Needs you · Studio")
         let idleMain = BotRosterItem(
-            id: "bot-main", name: "GOAT", roleSummary: "Coordinator", machineName: "Studio",
+            id: "bot-main", name: "GOAT", roleSummary: "Coordinator", machineID: "Studio",
             activityState: .idle, needsYou: false, unreadCount: 0, activeThreadID: nil
         )
-        XCTAssertEqual(BotStatusLine.resolve(idleMain, isMain: true).subtitle, "Main assistant")
+        XCTAssertEqual(rosterStatusLine(idleMain, isMain: true).subtitle, "Main assistant")
         let offlineBot = BotRosterItem(
-            id: "o", name: "O", roleSummary: "", machineName: "Studio",
+            id: "o", name: "O", roleSummary: "", machineID: "Studio",
             activityState: .offline, needsYou: false, unreadCount: 0, activeThreadID: nil
         )
-        XCTAssertEqual(BotStatusLine.resolve(offlineBot, isMain: false).subtitle, "Member bot")
+        XCTAssertEqual(rosterStatusLine(offlineBot, isMain: false).subtitle, "Member bot")
 
         // Inbox kind chips follow RN labels and hide zero counts. Reviews/Updates buckets are gone.
         let approval = InboxDecisionItem(
@@ -275,9 +275,8 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             kind: .approval,
             title: "Stored title",
             summary: "Summary",
-            sourceLabel: "mac-studio",
-            ageLabel: "5m",
             requiresBiometricApproval: false,
+            machineID: "m",
             approval: InboxApprovalRequest(detail: "detail", appName: "codesign")
         )
         XCTAssertEqual(inboxItemTitle(approval), "codesign")
@@ -292,8 +291,9 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     func testP1_1_And_P1_2_NoChromaticRunningFailedCompletedOrIdleNoise() throws {
         let threadRow = try readSource("Features/Threads/ThreadRowView.swift")
         XCTAssertFalse(threadRow.contains("palette.statusOnline"), "Thread rows must not use green statusOnline")
-        // Only RN's destructive swipe (Stop) is tinted danger; a failed row's status stays neutral ink.
-        XCTAssertEqual(threadRow.components(separatedBy: "palette.danger").count - 1, 1, "Failed thread rows must stay neutral ink, never red")
+        // RN tints the destructive swipe (Stop) and the Failed status word danger (pass 8 L8-03,
+        // thread-list-v2-row-meta.tsx:54-59); nothing else on the row is.
+        XCTAssertEqual(threadRow.components(separatedBy: "palette.danger").count - 1, 2, "Only Stop and Failed are danger")
         XCTAssertTrue(threadRow.contains("primary.destructive ? palette.danger.color"))
 
         let botsComponents = try readSource("Features/Bots/BotsComponents.swift")
@@ -391,7 +391,7 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
               let threadID = reviewer.activeThreadID else {
             return XCTFail("Missing bot-review fixture")
         }
-        XCTAssertEqual(reviewer.machineName, "macbookpro2")
+        XCTAssertEqual(reviewer.machineID, "macbookpro2")
         let resolvedMachine = workspace.resolvedMachineID(for: reviewer, threadID: threadID)
         XCTAssertEqual(resolvedMachine, "mac-studio")
 
@@ -411,7 +411,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Ready for review",
-            updatedRelativeLabel: "2m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -424,7 +423,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Part A",
-            updatedRelativeLabel: "3m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -437,7 +435,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Part B",
-            updatedRelativeLabel: "4m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -538,7 +535,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Hi",
-            updatedRelativeLabel: "Now",
             runState: .running,
             unreadCount: 0,
             isPinned: false,
@@ -624,7 +620,7 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             id: "bot-b",
             name: "Reviewer",
             roleSummary: "Host B reviewer",
-            machineName: "MacBook Pro",
+            machineID: "MacBook Pro",
             activityState: .idle,
             needsYou: false,
             unreadCount: 0,
@@ -636,7 +632,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "Mac Studio",
             previewText: "Host A",
-            updatedRelativeLabel: "1m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -648,7 +643,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             projectName: "goat",
             machineName: "MacBook Pro",
             previewText: "Host B",
-            updatedRelativeLabel: "2m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -814,14 +808,13 @@ private final class CanonicalMachineIDLaunchClient: GoatCoreClientProtocol, @unc
             guard let bot = snapshot.bots.first(where: { $0.id == botID }) else {
                 throw GoatCoreError.rpcFailure(message: "Bot not found")
             }
-            let canonicalID = snapshot.machines.first(where: { $0.name == bot.machineName || $0.id == bot.machineName })?.id ?? bot.machineName
+            let canonicalID = snapshot.machines.first(where: { $0.name == bot.machineID || $0.id == bot.machineID })?.id ?? bot.machineID
             let created = ThreadSummary(
                 id: "thr-new-\(snapshot.threads.count + 1)",
                 title: prompt,
                 projectName: "goat",
-                machineName: bot.machineName,
+                machineName: bot.machineID,
                 previewText: prompt,
-                updatedRelativeLabel: "Now",
                 runState: .running,
                 unreadCount: 0,
                 isPinned: false,

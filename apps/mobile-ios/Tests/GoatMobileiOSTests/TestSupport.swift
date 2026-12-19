@@ -90,7 +90,7 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     id: "bot-main",
                     name: "GOAT",
                     roleSummary: "Coordinating native iOS M2-B scaffold",
-                    machineName: "mac-studio",
+                    machineID: "mac-studio",
                     activityState: .working,
                     needsYou: true,
                     unreadCount: 1,
@@ -104,7 +104,6 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     projectName: "goat",
                     machineName: "mac-studio",
                     previewText: "SQLite WAL quiesce verified across 50 cycles.",
-                    updatedRelativeLabel: "2m",
                     runState: .running,
                     unreadCount: 1,
                     isPinned: true
@@ -115,7 +114,6 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     projectName: "goat",
                     machineName: "mac-studio",
                     previewText: "Protected data gate ready for iOS 18.",
-                    updatedRelativeLabel: "18m",
                     runState: .needsApproval,
                     unreadCount: 0,
                     isPinned: false
@@ -128,9 +126,8 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     kind: .approval,
                     title: "Approve production signing verification",
                     summary: "Confirm U9ATA49N28 Keychain access group configuration.",
-                    sourceLabel: "mac-studio",
-                    ageLabel: "4m",
-                    requiresBiometricApproval: true
+                    requiresBiometricApproval: true,
+                    machineID: "mac-studio"
                 ),
             ],
             librarySections: [

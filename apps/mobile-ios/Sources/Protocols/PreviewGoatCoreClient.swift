@@ -5,6 +5,21 @@ import Foundation
 /// Production app launch (`GoatMobileiOSApp` / `GoatAppRootView`) ALWAYS defaults to `UnconfiguredGoatCoreClient`
 /// until `M3-INT` attaches live UniFFI + `GoatMobileKit` handles.
 public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
+    var previewBotProfiles: [SettingsBotProfile] = [
+        .init(id: "main", name: "GOAT Bot", isMain: true, archived: false, sessionThreadID: "thr-ios-scaffold"),
+        .init(id: "member", name: "Research", isMain: false, archived: false),
+    ]
+    var previewBotAvatarData: Data?
+    var previewBotAvatarCandidate: Data?
+    var previewBotMemory: [String: [String]] = ["main": ["Preview memory"]]
+    var previewBotSessionContexts: [String: [String]] = ["thr-ios-scaffold": ["Preview context"]]
+    var previewBotSelectedModel = SettingsBotModelChoice(instanceID: "preview", model: "default", label: "Default", providerLabel: "Preview")
+    var previewBotFallbacks: [SettingsBotFallback] = []
+    var previewBotSessionRouting = "session"
+    var previewBotAutoPlacement = false
+    var previewProactiveSettings: SettingsBotProactiveSettings?
+    var previewProactiveDiscordConfigured = false
+    var previewProactiveAudit: [SettingsBotProactiveAudit] = []
     let lock = NSLock()
     var snapshot: WorkspaceSnapshot
     var page2Threads: [ThreadSummary]
@@ -35,6 +50,22 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     let reviewAndGit = PreviewReviewAndGitBacking()
     let mediaStudioBacking = PreviewMediaStudioClient()
     let newTask = PreviewNewTaskBacking()
+    var previewChannelSnapshot: SettingsBotChannelsSnapshot = .available(computer: "Studio", connections: [
+        .init(id: "slack", platform: .slack, name: "Slack", status: "connected"),
+    ])
+    var previewConnectors: [SettingsBotConnector] = [
+        .init(id: "mail", displayName: "Mail", enabled: true, onboardingState: "connected", health: "ok", oauthSupported: true),
+    ]
+    var previewConnectorBots: [SettingsConnectorBot] = [
+        .init(id: "bot", name: "GOAT Bot", defaultAccess: .readWrite, connectorAccess: [:]),
+    ]
+    var previewConnectorGrants: [SettingsConnectorGrant] = []
+    var previewConnectorApprovals: [SettingsConnectorApproval] = []
+    var previewConnectorSecrets: [String: String] = [:]
+    var botAlertComputers: [SettingsBotAlertComputer] = [
+        .init(id: "studio", label: "Studio", connected: true, supportsAttention: true,
+              writable: true, alerts: .needsYou),
+    ]
 
     private var _forcedError: GoatCoreError?
     private var _simulateOfflineForThreadIDs: Set<String> = []
@@ -133,7 +164,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             let remainingThreads = snapshot.threads.filter { $0.machineID != id && $0.machineName != removedName }
             page2Threads = page2Threads.filter { $0.machineID != id && $0.machineName != removedName }
             let remainingThreadIDs = Set((remainingThreads + page2Threads).map(\.id))
-            let remainingBots = snapshot.bots.filter { $0.machineName != removedName && $0.machineName != id }
+            let remainingBots = snapshot.bots.filter { $0.machineID != id }
             let remainingInbox = snapshot.inboxItems.filter { remainingThreadIDs.contains($0.threadID) }
             let active = snapshot.activeMachine?.id == id ? remaining.first : snapshot.activeMachine
             snapshot = copySnapshot(
@@ -189,20 +220,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             }
             let threadID = "thr-\(bot.id)-\(snapshot.threads.count + 1)"
             let title = String(trimmed.prefix(48))
-            let thread = ThreadSummary(
-                id: threadID,
-                title: title,
-                projectName: "goat",
-                machineName: bot.machineName,
-                previewText: trimmed,
-                updatedRelativeLabel: "Now",
-                runState: .running,
-                unreadCount: 0,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: bot.isOwnedAgent,
-                machineID: bot.machineName
-            )
+            let thread = PreviewThreadRecord(
+                environmentID: bot.machineID, threadID: threadID, projectID: PreviewGoatCoreFixtures.goatProjectID,
+                title: title, status: .working, isOwnedAgent: bot.isOwnedAgent, updatedAtMs: PreviewGoatCoreFixtures.agoMs(0)
+            ).summary(projects: PreviewGoatCoreFixtures.sampleProjects, machines: snapshot.machines)
             snapshot = copySnapshot(threads: [thread] + snapshot.threads)
             messagesByThreadID[threadID] = [
                 ThreadMessageItem(
@@ -210,8 +231,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                     role: .user,
                     authorLabel: "You",
                     body: trimmed,
-                    timestampLabel: "Now",
-                    isStreaming: false
+                    timestampLabel: "",
+                    isStreaming: false,
+                    createdAt: Date(),
+                    updatedAt: Date()
                 ),
             ]
             if let modelID, let model = PreviewGoatCoreFixtures.sampleModels.first(where: { $0.id == modelID }) {
@@ -248,42 +271,12 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
 
     public func setThreadPinned(threadID: String, isPinned: Bool) async throws -> ThreadSummary {
         try checkForcedError()
-        return try updateThread(id: threadID) { old in
-            ThreadSummary(
-                id: old.id,
-                title: old.title,
-                projectName: old.projectName,
-                machineName: old.machineName,
-                previewText: old.previewText,
-                updatedRelativeLabel: old.updatedRelativeLabel,
-                runState: old.runState,
-                unreadCount: old.unreadCount,
-                isPinned: isPinned,
-                isArchived: old.isArchived,
-                isOwnedAgent: old.isOwnedAgent,
-                machineID: old.machineID
-            )
-        }
+        return try updateThread(id: threadID) { old in old.pinned(isPinned) }
     }
 
     public func setThreadArchived(threadID: String, isArchived: Bool) async throws -> ThreadSummary {
         try checkForcedError()
-        return try updateThread(id: threadID) { old in
-            ThreadSummary(
-                id: old.id,
-                title: old.title,
-                projectName: old.projectName,
-                machineName: old.machineName,
-                previewText: old.previewText,
-                updatedRelativeLabel: old.updatedRelativeLabel,
-                runState: old.runState,
-                unreadCount: old.unreadCount,
-                isPinned: isArchived ? false : old.isPinned,
-                isArchived: isArchived,
-                isOwnedAgent: old.isOwnedAgent,
-                machineID: old.machineID
-            )
-        }
+        return try updateThread(id: threadID) { old in old.archived(isArchived) }
     }
 
     // MARK: - Priority Inbox
