@@ -22,10 +22,14 @@ public final class ThreadDetailViewModel {
     public let biometricAuthorizer: any BiometricApprovalAuthorizer
     public let streamingTail = ThreadStreamingTailStore()
 
-    public var draftText: String = ""
+    public var draftText: String = "" {
+        didSet { persistDraft() }
+    }
     public var sendErrorMessage: String?
     public var isModelPickerPresented: Bool = false
-    public var stagedAttachments: [ComposerAttachmentItem] = []
+    public var stagedAttachments: [ComposerAttachmentItem] = [] {
+        didSet { persistDraft() }
+    }
     public var inlineAskDrafts: [String: String] = [:]
     public var scrollState: ThreadScrollAnchorState = ThreadScrollAnchorState()
 
@@ -36,6 +40,9 @@ public final class ThreadDetailViewModel {
     public private(set) var composerConfig: ComposerConfiguration = ComposerConfiguration()
     public private(set) var outboxEntries: [OutboxMessageEntry] = []
     public let preferences: ComposerPreferences
+    /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
+    public let draftStore: ComposerDraftStore?
+    var isRestoringDraft = false
     public internal(set) var runState: ComposerRunState = .idle
     public internal(set) var connection: ComposerConnectionState = .connected
     public internal(set) var resumeFailureTitle: String?
@@ -55,14 +62,17 @@ public final class ThreadDetailViewModel {
         client: any GoatCoreClientProtocol,
         renderContract: ThreadFeedRenderContract = .nativeDefault,
         biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
-        preferences: ComposerPreferences = .load()
+        preferences: ComposerPreferences = .load(),
+        draftStore: ComposerDraftStore? = nil
     ) {
         self.preferences = preferences
+        self.draftStore = draftStore
         self.threadID = threadID
         self.machineID = machineID
         self.client = client
         self.renderContract = renderContract
         self.biometricAuthorizer = biometricAuthorizer
+        restoreDraft()
     }
 
     /// Composite machine + thread identity used by SwiftUI `.task(id:)` so switching to an identical
@@ -72,14 +82,6 @@ public final class ThreadDetailViewModel {
     }
 
     /// Switches composer pill corner radius (`27pt` compact / `31pt` multiline) as draft text wraps.
-    public var isMultilineDraft: Bool {
-        draftText.contains("\n") || draftText.count > 44
-    }
-
-    public var composerCornerRadius: CGFloat {
-        isMultilineDraft ? GoatTokens.Radius.composerMultiline : GoatTokens.Radius.composerCompact
-    }
-
     public var streamingTailMessageID: String? {
         streamingTail.messageID
     }

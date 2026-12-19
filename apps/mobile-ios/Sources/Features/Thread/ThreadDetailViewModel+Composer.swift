@@ -1,7 +1,16 @@
 import Foundation
+import SwiftUI
 
 /// Composer-facing state of the thread view model: follow-up, trailing control, placeholder and resume.
 extension ThreadDetailViewModel {
+    public var isMultilineDraft: Bool {
+        draftText.contains("\n") || draftText.count > 44
+    }
+
+    public var composerCornerRadius: CGFloat {
+        isMultilineDraft ? GoatTokens.Radius.composerMultiline : GoatTokens.Radius.composerCompact
+    }
+
     /// An approval in the feed still waits for a decision (RN `activePendingApproval`).
     public var hasOpenApproval: Bool {
         messages.contains { $0.inlineApproval != nil && $0.inlineApproval?.resolutionLabel == nil }

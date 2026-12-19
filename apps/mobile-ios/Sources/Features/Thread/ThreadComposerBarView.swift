@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 public struct ThreadComposerBarView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable public var viewModel: ThreadDetailViewModel
     public let onMessageSent: () -> Void
     /// Destinations outside the composer go out as closures until the shell route table lands (coordinator ruling);
@@ -90,6 +91,9 @@ public struct ThreadComposerBarView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(viewModel.sendErrorMessage ?? "")
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { viewModel.flushDraft() }
         }
         .onChange(of: viewModel.draftText) { _, newDraft in
             updateWrapLatch(draftLength: newDraft.count, editorHeight: measuredEditorHeight)
