@@ -33,6 +33,18 @@ final class FilesPresentationTests: XCTestCase {
         XCTAssertEqual(created, .created)
     }
 
+    /// P6G2-04: a ThreadFile path that is a folder shows the Files browser for that folder, titled Files with the folder
+    /// path below, and its files push ThreadFile in the same context (RN ThreadFilesRouteScreen.tsx:906-933).
+    @MainActor
+    func testFolderOpenedAsAFileRouteKeepsItsContext() {
+        let context = GoatFilesContext(environmentId: "mac", threadId: "t1", projectId: "p1", cwd: "/repo", projectName: "goat")
+        let model = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "apps/mobile-ios", line: nil, context: context)
+        let browser = model.directoryBrowser()
+        XCTAssertEqual(browser.currentDirectoryPath, "apps/mobile-ios")
+        XCTAssertEqual(browser.context, GoatFilesContext(environmentId: "mac", threadId: "t1", projectId: "p1", cwd: "/repo", projectName: "apps/mobile-ios"))
+        XCTAssertEqual(browser.scope, FilesScope(environmentId: "mac", threadId: "t1", projectId: "p1", cwd: "/repo"))
+    }
+
     /// RN FileMarkdownPreview omits `preserveSoftBreaks`, so a single newline inside a paragraph reads as a space.
     @MainActor
     func testMarkdownPreviewJoinsSoftBreaksWithASpace() async throws {
