@@ -12,19 +12,24 @@ public struct ThreadDetailView: View {
     #endif
     @Bindable public var viewModel: ThreadDetailViewModel
     @State private var chrome: ThreadChromeViewModel
+    @State private var floating = ThreadFloatingControlModel()
     @State private var scrolledMessageID: String?
     @State private var windowMetrics: ThreadWindowMetrics?
     private let destinations: ThreadChromeDestinations
+    private let liveSurfaces: LiveSurfaceClients
 
     /// `destinations` come from the shell's navigator; a destination left nil hides its control.
     /// `boardService` makes the thread's Board reachable from Thread actions.
+    /// `liveSurfaces` are the device and browser clients whose counts the floating control shows.
     public init(
         viewModel: ThreadDetailViewModel,
         destinations: ThreadChromeDestinations = .none,
-        boardService: (any ThreadBoardServiceProtocol)? = nil
+        boardService: (any ThreadBoardServiceProtocol)? = nil,
+        liveSurfaces: LiveSurfaceClients = .current
     ) {
         self.viewModel = viewModel
         self.destinations = destinations
+        self.liveSurfaces = liveSurfaces
         _chrome = State(initialValue: ThreadChromeViewModel(
             threadID: viewModel.threadID,
             client: viewModel.client,
@@ -34,24 +39,18 @@ public struct ThreadDetailView: View {
 
     public var body: some View {
         ThreadComposerColumn {
-            ZStack(alignment: .bottomTrailing) {
-                feedBody
-                    // RN handleFeedTouchStart/End (ThreadDetailScreen.tsx:1393-1405): a tap on the feed, not a scroll,
-                    // closes the keyboard; links and buttons in the feed still get their tap.
-                    .simultaneousGesture(TapGesture().onEnded { viewModel.requestKeyboardDismissal() })
-
-                if !viewModel.scrollState.isPinnedToBottom && !viewModel.messages.isEmpty {
-                    JumpToBottomPill(unreadCount: viewModel.scrollState.unreadWhileDetachedCount) {
-                        scrolledMessageID = viewModel.messages.last?.id
-                        viewModel.markJumpedToBottom()
-                    }
-                    .padding(.trailing, GoatTokens.Layout.screenHorizontalPadding)
-                    .padding(.bottom, 12)
+            feedBody
+                // RN handleFeedTouchStart/End (ThreadDetailScreen.tsx:1393-1405): a tap on the feed, not a scroll,
+                // closes the keyboard; links and buttons in the feed still get their tap.
+                .simultaneousGesture(TapGesture().onEnded { viewModel.requestKeyboardDismissal() })
+                // RN floats the working control over the feed above the composer and insets the list by its
+                // coverage (`ThreadDetailScreen.tsx:1603-1665`); the feed scrolls under the band.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    ThreadFloatingControlBand(state: floatingState, actions: floatingActions)
                 }
-            }
-            .overlay(alignment: .top) {
-                findBar
-            }
+                .overlay(alignment: .top) {
+                    findBar
+                }
         } pending: {
             // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView). Queued messages are in the
             // feed (ThreadQueuedMessages), so many long ones never take this capped slot from the feed.
@@ -140,6 +139,55 @@ public struct ThreadDetailView: View {
         .task(id: viewModel.threadID) {
             await chrome.load()
         }
+        .task(id: viewModel.threadID) {
+            await floating.run(
+                environmentID: viewModel.machineID ?? loadedMachineID,
+                threadID: viewModel.threadID,
+                client: viewModel.client,
+                live: liveSurfaces
+            )
+        }
+    }
+
+    private var loadedMachineID: String {
+        if case .loaded(let detail) = viewModel.loadState { return detail.summary.machineID }
+        return ""
+    }
+
+    private var floatingState: FloatingControlState {
+        let entries = resolvedDestinations.floating
+        var input = ThreadFloatingControlInput()
+        input.isDraft = chrome.snapshot.isDraft
+        if case .loaded = viewModel.loadState { input.isReady = !viewModel.messages.isEmpty }
+        input.followsEnd = viewModel.scrollState.isPinnedToBottom
+        input.devicePreviewCount = floating.devicePreviewCount
+        input.browserTabCount = floating.browserTabCount
+        input.agents = floating.agents
+        input.queuedCount = viewModel.outboxEntries.count
+        input.canOpenDevicePreview = entries.openDevicePreview != nil
+        input.canOpenBrowserPreview = entries.openBrowserPreview != nil
+        input.canOpenAgents = entries.openAgents != nil
+        input.canOpenQueue = entries.openQueue != nil
+        return ThreadFloatingControlLogic.state(input)
+    }
+
+    /// RN dismisses the keyboard before each segment opens its screen (`ThreadDetailScreen.tsx:330-361,1652-1664`).
+    private var floatingActions: FloatingControlActions {
+        let entries = resolvedDestinations.floating
+        func open(_ action: (() -> Void)?) -> () -> Void {
+            { viewModel.requestKeyboardDismissal(); action?() }
+        }
+        return FloatingControlActions(
+            openDevicePreview: open(entries.openDevicePreview),
+            openBrowserPreview: open(entries.openBrowserPreview),
+            openAgents: open(entries.openAgents),
+            openQueue: open(entries.openQueue),
+            stop: {},
+            scrollToEnd: {
+                scrolledMessageID = viewModel.messages.last?.id
+                viewModel.markJumpedToBottom()
+            }
+        )
     }
 
     private var localModelPickerPresented: Binding<Bool> {
