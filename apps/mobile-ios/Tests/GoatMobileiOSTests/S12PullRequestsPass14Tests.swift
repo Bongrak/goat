@@ -53,4 +53,20 @@ final class S12PullRequestsPass14Tests: XCTestCase {
         XCTAssertTrue(overview.contains("PullRequestNumberFormatting.stackLayerPrimaryTitle(title: layer.title, headBranch: layer.headBranch)"))
         XCTAssertTrue(overview.contains("PullRequestNumberFormatting.stackLayerDetail(number: layer.number, position: index + 1, total: stack.layers.count)"))
     }
+
+    /// P14C-07: Submit review sheet subtitle falls back to `#number · repository` when `headSHA` is missing (RN `PullRequestReviewSheet.tsx:148`).
+    func testSubmitReviewSubtitleFallsBackToRepositoryWhenHeadSHAMissing() {
+        XCTAssertEqual(
+            PRReviewRules.reviewSubtitle(number: 6599, headSHA: nil, repository: "goat-si/goat"),
+            "#6599 \u{00B7} goat-si/goat"
+        )
+        XCTAssertEqual(
+            PRReviewRules.reviewSubtitle(number: 6599, headSHA: "", repository: "goat-si/goat"),
+            "#6599 \u{00B7} goat-si/goat"
+        )
+        XCTAssertEqual(
+            PRReviewRules.reviewSubtitle(number: 6599, headSHA: "4f1c2a9e", repository: "goat-si/goat"),
+            "#6599 \u{00B7} reviewing 4f1c2a9"
+        )
+    }
 }
