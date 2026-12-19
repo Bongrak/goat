@@ -26,6 +26,7 @@ class DevicePreviewUiState(
     val orientation: DeviceOrientation = DeviceOrientation.PORTRAIT,
     val consecutiveErrors: Int = 0,
     val errorMessage: String? = null,
+    val loadError: String? = null,
     val shuttingDown: Boolean = false,
     val controlsVisible: Boolean = true,
     val screenWidth: Int = 0,
@@ -60,6 +61,7 @@ class DevicePreviewUiState(
         orientation: DeviceOrientation = this.orientation,
         consecutiveErrors: Int = this.consecutiveErrors,
         errorMessage: String? = this.errorMessage,
+        loadError: String? = this.loadError,
         shuttingDown: Boolean = this.shuttingDown,
         controlsVisible: Boolean = this.controlsVisible,
         screenWidth: Int = this.screenWidth,
@@ -78,6 +80,7 @@ class DevicePreviewUiState(
         orientation = orientation,
         consecutiveErrors = consecutiveErrors,
         errorMessage = errorMessage,
+        loadError = loadError,
         shuttingDown = shuttingDown,
         controlsVisible = controlsVisible,
         screenWidth = screenWidth,
@@ -107,6 +110,7 @@ class DevicePreviewUiState(
             orientation == other.orientation &&
             consecutiveErrors == other.consecutiveErrors &&
             errorMessage == other.errorMessage &&
+            loadError == other.loadError &&
             shuttingDown == other.shuttingDown &&
             controlsVisible == other.controlsVisible &&
             screenWidth == other.screenWidth &&
@@ -127,6 +131,7 @@ class DevicePreviewUiState(
         result = 31 * result + orientation.hashCode()
         result = 31 * result + consecutiveErrors
         result = 31 * result + (errorMessage?.hashCode() ?: 0)
+        result = 31 * result + (loadError?.hashCode() ?: 0)
         result = 31 * result + shuttingDown.hashCode()
         result = 31 * result + controlsVisible.hashCode()
         result = 31 * result + screenWidth
@@ -146,16 +151,23 @@ class DevicePreviewUiState(
 class DevicePreviewViewModel(
     private val client: DevicePreviewClient,
     private val threadId: String,
+    initialDeviceKey: String? = null,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(DevicePreviewUiState())
+    private val _uiState = MutableStateFlow(
+        DevicePreviewUiState(selectedKey = DevicePreviewKey.parse(initialDeviceKey)),
+    )
     val uiState: StateFlow<DevicePreviewUiState> = _uiState.asStateFlow()
+
+    fun setLoadError(message: String?) {
+        _uiState.update { it.copy(loadError = message?.trim()?.ifEmpty { null }) }
+    }
 
     fun setDevices(all: List<DevicePreview>) {
         _uiState.update { state ->
             val previews = threadDevicePreviews(all, threadId)
             val resolved = selectDevicePreview(previews, state.selectedKey)
             val changed = resolved?.key != state.selected?.key
-            val next = state.copy(previews = previews, selectedKey = resolved?.key)
+            val next = state.copy(previews = previews, selectedKey = resolved?.key, loadError = null)
             if (changed) {
                 next.copy(
                     streamGeneration = state.streamGeneration + 1,

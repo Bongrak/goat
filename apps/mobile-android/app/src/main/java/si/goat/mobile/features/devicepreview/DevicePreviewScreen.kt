@@ -1,34 +1,29 @@
 package si.goat.mobile.features.devicepreview
 
-import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
@@ -54,12 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -94,6 +84,7 @@ fun DevicePreviewScreen(
     viewModel: DevicePreviewViewModel,
     onClose: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onRetryLoad: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -131,7 +122,7 @@ fun DevicePreviewScreen(
     Box(modifier = modifier.fillMaxSize().background(colors.screen)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                DeviceStreamPane(state = state, viewModel = viewModel)
+                DeviceStreamPane(state = state, viewModel = viewModel, onRetryLoad = onRetryLoad)
                 DeviceStreamBanners(
                     state = state,
                     includeBottomInset = !state.isViewOnly,
@@ -400,12 +391,19 @@ private fun DeviceMenuItem(label: String, icon: ImageVector, enabled: Boolean, o
 }
 
 @Composable
-private fun DeviceStreamPane(state: DevicePreviewUiState, viewModel: DevicePreviewViewModel) {
+private fun DeviceStreamPane(
+    state: DevicePreviewUiState,
+    viewModel: DevicePreviewViewModel,
+    onRetryLoad: () -> Unit,
+) {
     val colors = GoatTheme.colors
     val blockReason = state.blockReason
+    val loadError = state.loadError?.takeIf { it.isNotBlank() }
     Box(modifier = Modifier.fillMaxSize().background(colors.screen), contentAlignment = Alignment.Center) {
         when {
             blockReason != null -> DevicePrivacyCurtain(message = blockReason)
+            // RN DevicePreviewRouteScreen.tsx:322-330: device-list load failure with selectable message and Retry.
+            state.selected == null && loadError != null -> DeviceLoadErrorState(message = loadError, onRetry = onRetryLoad)
             !state.isFocused || !state.isForeground -> Unit
             state.selected == null -> {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp), color = colors.foreground, strokeWidth = 2.dp)
@@ -439,6 +437,54 @@ private fun DeviceStreamPane(state: DevicePreviewUiState, viewModel: DevicePrevi
                         viewModel = viewModel,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceLoadErrorState(message: String, onRetry: () -> Unit) {
+    val colors = GoatTheme.colors
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+    ) {
+        SelectionContainer {
+            Text(
+                text = message,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = colors.foregroundMuted,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+        Surface(
+            onClick = onRetry,
+            shape = CircleShape,
+            color = colors.secondarySurface,
+            border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+            modifier = Modifier
+                .defaultMinSize(minWidth = GoatTokens.MinTouchTarget, minHeight = GoatTokens.MinTouchTarget)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = "Retry"
+                },
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Retry",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.onSecondarySurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -516,110 +562,5 @@ private fun DeviceViewOnlyBanner(message: String) {
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         )
-    }
-}
-
-@Composable
-private fun DeviceFrame(
-    state: DevicePreviewUiState,
-    label: String,
-    physical: Boolean,
-    viewModel: DevicePreviewViewModel,
-) {
-    val bytes = state.frame
-    val image = remember(bytes) {
-        bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
-    }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val frameModifier = if (physical || !maxWidth.value.isFinite() || !maxHeight.value.isFinite()) {
-            Modifier.fillMaxSize()
-        } else {
-            val fitted = fittedFrameSize(maxWidth, maxHeight, hubFrameAspect(state))
-            Modifier.size(fitted.first, fitted.second)
-        }
-        Box(
-            modifier = frameModifier
-                .clipToBounds()
-                .then(if (image == null) Modifier.semantics { contentDescription = label } else Modifier)
-                .devicePointerInput(canControl = state.canControl, physical = physical, viewModel = viewModel),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (image != null) {
-                val degrees = streamRotationDegrees(state, physical)
-                BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val sideways = degrees == 90f || degrees == -90f
-                    Image(
-                        bitmap = image,
-                        contentDescription = label,
-                        contentScale = if (physical) ContentScale.Fit else ContentScale.FillBounds,
-                        modifier = (
-                            if (sideways) Modifier.requiredSize(width = maxHeight, height = maxWidth) else Modifier.fillMaxSize()
-                        ).graphicsLayer { rotationZ = degrees },
-                    )
-                }
-            }
-        }
-    }
-}
-
-private fun Modifier.devicePointerInput(
-    canControl: Boolean,
-    physical: Boolean,
-    viewModel: DevicePreviewViewModel,
-): Modifier = pointerInput(canControl, physical) {
-    if (!canControl) return@pointerInput
-    if (physical) {
-        detectTapGestures { offset ->
-            viewModel.tapPhysical(size.width.toDouble(), size.height.toDouble(), offset.x.toDouble(), offset.y.toDouble())
-        }
-    } else {
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            val width = size.width.toDouble()
-            val height = size.height.toDouble()
-            fun send(phase: DeviceTouchPhase, x: Float, y: Float) {
-                viewModel.touch(phase, 0.0, 0.0, width, height, x.toDouble(), y.toDouble())
-            }
-            send(DeviceTouchPhase.BEGIN, down.position.x, down.position.y)
-            while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                if (!change.pressed) {
-                    send(DeviceTouchPhase.END, change.position.x, change.position.y)
-                    break
-                }
-                send(DeviceTouchPhase.MOVE, change.position.x, change.position.y)
-            }
-        }
-    }
-}
-
-private fun hubFrameAspect(state: DevicePreviewUiState): Float {
-    val width = state.screenWidth
-    val height = state.screenHeight
-    if (width <= 0 || height <= 0) return 9f / 19.5f
-    val landscape = state.orientation == DeviceOrientation.LANDSCAPE_LEFT ||
-        state.orientation == DeviceOrientation.LANDSCAPE_RIGHT
-    val longSide = maxOf(width, height).toFloat()
-    val shortSide = minOf(width, height).toFloat()
-    if (shortSide <= 0f) return 9f / 19.5f
-    return if (landscape) longSide / shortSide else shortSide / longSide
-}
-
-private fun fittedFrameSize(maxWidth: Dp, maxHeight: Dp, aspect: Float): Pair<Dp, Dp> {
-    if (maxWidth <= 0.dp || maxHeight <= 0.dp || aspect <= 0f) return maxWidth to maxHeight
-    val boxAspect = maxWidth.value / maxHeight.value
-    return if (boxAspect > aspect) (maxHeight * aspect) to maxHeight else maxWidth to (maxWidth / aspect)
-}
-
-private fun streamRotationDegrees(state: DevicePreviewUiState, physical: Boolean): Float {
-    if (physical) return 0f
-    val portraitFramebuffer = state.screenWidth > 0 && state.screenHeight > 0 && state.screenWidth <= state.screenHeight
-    if (!portraitFramebuffer || state.selected?.kind != DevicePreviewKind.IOS_SIMULATOR) return 0f
-    return when (state.orientation) {
-        DeviceOrientation.LANDSCAPE_LEFT -> 90f
-        DeviceOrientation.LANDSCAPE_RIGHT -> -90f
-        DeviceOrientation.PORTRAIT_UPSIDE_DOWN -> 180f
-        DeviceOrientation.PORTRAIT -> 0f
     }
 }

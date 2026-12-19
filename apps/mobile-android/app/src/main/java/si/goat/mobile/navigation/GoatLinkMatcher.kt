@@ -102,7 +102,10 @@ internal object GoatLinkMatcher {
             GoatRouteName.NewTaskAttachment -> p["attachmentId"]?.let { GoatRoute.NewTaskAttachment(it) }
             GoatRouteName.NewTaskThreadSettings -> GoatRoute.NewTaskThreadSettings
             GoatRouteName.ThreadTerminal -> ref()?.let { GoatRoute.ThreadTerminal(it) }
-            GoatRouteName.ThreadDevicePreview -> ref()?.let { GoatRoute.ThreadDevicePreview(it) }
+            // Hook for Wave 11F (N5-203/N5-205): parse deviceKey (RN DevicePreviewRouteScreen.tsx:61-83).
+            GoatRouteName.ThreadDevicePreview -> ref()?.let {
+                GoatRoute.ThreadDevicePreview(it, deviceKey = query["deviceKey"]?.ifEmpty { null })
+            }
             // Hook for Wave 11F (N5-203/N5-205): parse tabId and surface (RN BrowserPreviewRouteScreen.tsx:71-108).
             GoatRouteName.ThreadBrowserPreview -> ref()?.let {
                 GoatRoute.ThreadBrowserPreview(

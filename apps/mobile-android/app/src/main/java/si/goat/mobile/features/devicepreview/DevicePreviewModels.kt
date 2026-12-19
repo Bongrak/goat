@@ -63,7 +63,96 @@ fun devicePreviewCapabilities(kind: DevicePreviewKind, hasDeviceRecord: Boolean)
     return if (hasDeviceRecord) base else base.copy(canShutdown = false)
 }
 
-data class DevicePreviewKey(val hostId: String, val deviceId: String)
+data class DevicePreviewKey(val hostId: String, val deviceId: String) {
+    /** RN `threadDevicePreviews.ts:93`: `JSON.stringify([session.hostId, session.deviceId])`. */
+    fun toRouteKey(): String = "[${encodeJsonString(hostId)},${encodeJsonString(deviceId)}]"
+
+    companion object {
+        /** Parses RN `deviceKey` (`JSON.stringify([hostId, deviceId])`), or null when absent or malformed. */
+        fun parse(raw: String?): DevicePreviewKey? {
+            if (raw.isNullOrBlank()) return null
+            return parseRouteKeyJson(raw)
+        }
+    }
+}
+
+private fun encodeJsonString(value: String): String = buildString(value.length + 2) {
+    append('"')
+    for (ch in value) {
+        when (ch) {
+            '"' -> append("\\\"")
+            '\\' -> append("\\\\")
+            '\b' -> append("\\b")
+            '\u000C' -> append("\\f")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            else -> if (ch.code < 0x20) {
+                append(String.format(Locale.US, "\\u%04x", ch.code))
+            } else {
+                append(ch)
+            }
+        }
+    }
+    append('"')
+}
+
+private fun parseRouteKeyJson(raw: String): DevicePreviewKey? {
+    var i = skipJsonWhitespace(raw, 0)
+    if (i >= raw.length || raw[i] != '[') return null
+    i = skipJsonWhitespace(raw, i + 1)
+    val first = readJsonString(raw, i) ?: return null
+    i = skipJsonWhitespace(raw, first.second)
+    if (i >= raw.length || raw[i] != ',') return null
+    i = skipJsonWhitespace(raw, i + 1)
+    val second = readJsonString(raw, i) ?: return null
+    i = skipJsonWhitespace(raw, second.second)
+    if (i >= raw.length || raw[i] != ']') return null
+    i = skipJsonWhitespace(raw, i + 1)
+    if (i != raw.length) return null
+    return DevicePreviewKey(hostId = first.first, deviceId = second.first)
+}
+
+private fun skipJsonWhitespace(raw: String, start: Int): Int {
+    var i = start
+    while (i < raw.length && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r')) i++
+    return i
+}
+
+private fun readJsonString(raw: String, start: Int): Pair<String, Int>? {
+    if (start >= raw.length || raw[start] != '"') return null
+    val out = StringBuilder()
+    var i = start + 1
+    while (i < raw.length) {
+        val ch = raw[i]
+        when {
+            ch == '"' -> return out.toString() to (i + 1)
+            ch == '\\' -> {
+                i++
+                if (i >= raw.length) return null
+                when (val esc = raw[i]) {
+                    '"', '\\', '/' -> out.append(esc)
+                    'b' -> out.append('\b')
+                    'f' -> out.append('\u000C')
+                    'n' -> out.append('\n')
+                    'r' -> out.append('\r')
+                    't' -> out.append('\t')
+                    'u' -> {
+                        if (i + 4 >= raw.length) return null
+                        val code = raw.substring(i + 1, i + 5).toIntOrNull(16) ?: return null
+                        out.append(code.toChar())
+                        i += 4
+                    }
+                    else -> return null
+                }
+            }
+            ch.code < 0x20 -> return null
+            else -> out.append(ch)
+        }
+        i++
+    }
+    return null
+}
 
 data class DevicePreview(
     val hostId: String,

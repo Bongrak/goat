@@ -59,7 +59,11 @@ sealed class GoatRoute(val name: GoatRouteName) {
         val terminal: GoatTerminalTarget = GoatTerminalTarget.New,
     ) : GoatRoute(GoatRouteName.ThreadTerminal), ThreadTool
     data class ThreadInspectorFullscreen(override val ref: GoatThreadRef) : GoatRoute(GoatRouteName.ThreadInspectorFullscreen), ThreadTool
-    data class ThreadDevicePreview(override val ref: GoatThreadRef) : GoatRoute(GoatRouteName.ThreadDevicePreview), ThreadTool
+    // Hook for Wave 11F (N5-203/N5-205): optional deviceKey (RN DevicePreviewRouteScreen.tsx:61-83,107).
+    data class ThreadDevicePreview(
+        override val ref: GoatThreadRef,
+        val deviceKey: String? = null,
+    ) : GoatRoute(GoatRouteName.ThreadDevicePreview), ThreadTool
     // Hook for Wave 11F (N5-203/N5-205): optional tabId and surface (RN BrowserPreviewRouteScreen.tsx:71-108).
     data class ThreadBrowserPreview(
         override val ref: GoatThreadRef,
