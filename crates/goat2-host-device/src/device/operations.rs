@@ -351,12 +351,20 @@ pub async fn list_devices_with_avds(
         details.push(bound_diagnostics(&msg));
     }
 
+    let discovery = super::android_env::discover_android_sdk();
     let mut android_discovery_incomplete = false;
     // An adb server setting GOAT cannot follow is a refusal on every list, never a quiet fall back to 5037.
     if android_available && let Err(message) = super::android_env::adb_server_addr() {
         android_discovery_incomplete = true;
         details.push(message);
     }
+    append_missing_android_tool_details(
+        &hub_list.errors,
+        android_available,
+        avds_available,
+        &discovery,
+        &mut details,
+    );
     if android_available && needs_own_adb_listing(&hub_list.errors) {
         if let Some((found, notes)) = super::android_adb::list_adb_devices(host_id).await {
             for device in found {
@@ -377,7 +385,12 @@ pub async fn list_devices_with_avds(
         } else {
             android_discovery_incomplete = true;
             details.push("Could not list Android devices (adb devices -l).".into());
-            if let Some(problem) = super::android_adb::adb_server_problem().await
+            if discovery.sdk.is_none() {
+                let msg = discovery.missing_tool_message(super::android_env::AndroidTool::Adb);
+                if !details.contains(&msg) {
+                    details.push(msg);
+                }
+            } else if let Some(problem) = super::android_adb::adb_server_problem().await
                 && !details.contains(&problem)
             {
                 details.push(problem);
@@ -414,6 +427,18 @@ pub async fn list_devices_with_avds(
                 details.push(bound_diagnostics(&format!(
                     "Could not list Android virtual devices (exit {code:?}): {error}"
                 )));
+                if discovery
+                    .sdk
+                    .as_ref()
+                    .and_then(|s| s.emulator.as_ref())
+                    .is_none()
+                {
+                    let msg =
+                        discovery.missing_tool_message(super::android_env::AndroidTool::Emulator);
+                    if !details.contains(&msg) {
+                        details.push(msg);
+                    }
+                }
             }
         }
     }
@@ -441,6 +466,35 @@ fn needs_own_adb_listing(errors: &[HubErrorEntry]) -> bool {
     errors
         .iter()
         .any(|e| e.message.starts_with("[android-utils] "))
+}
+
+/// Appends actionable missing-tool diagnostics to host status details when Android discovery
+/// failed because a required tool was not found (#6582).
+fn append_missing_android_tool_details(
+    hub_errors: &[HubErrorEntry],
+    android_available: bool,
+    avds_available: bool,
+    discovery: &super::android_env::AndroidSdkDiscovery,
+    details: &mut Vec<String>,
+) {
+    if android_available
+        && avds_available
+        && hub_errors
+            .iter()
+            .any(|e| e.message.starts_with(AVDMANAGER_LIST_FAILED))
+        && discovery
+            .sdk
+            .as_ref()
+            .and_then(|s| s.avdmanager.as_ref())
+            .is_none()
+    {
+        let msg = bound_diagnostics(
+            &discovery.missing_tool_message(super::android_env::AndroidTool::AvdManager),
+        );
+        if !details.contains(&msg) {
+            details.push(msg);
+        }
+    }
 }
 
 /// Whether adb's output says it could not reach or start its server.
@@ -937,6 +991,52 @@ mod tests {
         assert!(!needs_own_adb_listing(&[entry(
             "[apple-utils] Failed to run `xcrun simctl list devices`"
         )]));
+    }
+
+    /// #6582: when the hub fails `avdmanager list avd` and GOAT could not find `avdmanager`
+    /// anywhere, host status details name `avdmanager` and the places tried.
+    #[test]
+    fn hub_avdmanager_failure_reports_missing_avdmanager_places_tried() {
+        let discovery = super::super::android_env::AndroidSdkDiscovery {
+            sdk: Some(super::super::android_env::AndroidSdkInfo {
+                root: PathBuf::from("/Users/studio/Library/Android/sdk"),
+                adb: PathBuf::from("/Users/studio/Library/Android/sdk/platform-tools/adb"),
+                emulator: Some(PathBuf::from(
+                    "/Users/studio/Library/Android/sdk/emulator/emulator",
+                )),
+                avdmanager: None,
+                has_sdk_root: true,
+            }),
+            env_hints: vec![
+                (
+                    "ANDROID_HOME",
+                    Some(PathBuf::from("/Users/studio/Library/Android/sdk")),
+                ),
+                ("ANDROID_SDK_ROOT", None),
+            ],
+            adb_tried: Vec::new(),
+            emulator_tried: Vec::new(),
+            avdmanager_tried: vec![
+                PathBuf::from(
+                    "/Users/studio/Library/Android/sdk/cmdline-tools/latest/bin/avdmanager",
+                ),
+                PathBuf::from("/opt/homebrew/bin/avdmanager"),
+            ],
+            path_dir_count: 2,
+            platform: "macos",
+        };
+        let hub_errors = vec![HubErrorEntry {
+            message: "[android-utils] Failed to run `avdmanager list avd`:".to_owned(),
+            error: Some("spawn avdmanager ENOENT".to_owned()),
+        }];
+        let mut details = Vec::new();
+        append_missing_android_tool_details(&hub_errors, true, true, &discovery, &mut details);
+        let joined = details.join("\n");
+        assert!(joined.contains("avdmanager"), "{joined}");
+        assert!(
+            joined.contains("/opt/homebrew/bin/avdmanager"),
+            "must include Homebrew path tried: {joined}"
+        );
     }
 
     #[test]
