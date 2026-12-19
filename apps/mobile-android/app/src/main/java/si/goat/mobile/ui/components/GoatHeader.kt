@@ -43,6 +43,9 @@ import si.goat.mobile.ui.theme.iconMuted
 
 private const val DISABLED_ALPHA = 0.45f
 
+// Space between a 48dp touch slot's edge and the 38dp circle centred in it.
+private val HeaderSlotInset = (GoatLayout.MinTouchTarget - GoatLayout.HeaderActionButtonSize) / 2
+
 /**
  * Floating circular header action button rendered with an [ImageVector].
  *
@@ -254,7 +257,10 @@ fun GoatTabHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(GoatLayout.HeaderHeight)
-                .padding(horizontal = GoatLayout.ScreenHorizontalPadding),
+                // The 38dp circles sit centred in 48dp touch slots; pull the row out by the 5dp
+                // difference so their visible edge lands 16dp from the screen edge, as on iOS
+                // (WorkspaceTabHeader.swift:78).
+                .padding(horizontal = GoatLayout.ScreenHorizontalPadding - HeaderSlotInset),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(GoatLayout.HeaderSpacing),
         ) {

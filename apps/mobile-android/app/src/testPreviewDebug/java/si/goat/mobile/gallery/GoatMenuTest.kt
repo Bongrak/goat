@@ -1,8 +1,13 @@
 package si.goat.mobile.gallery
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Link
@@ -10,6 +15,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -26,12 +32,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import si.goat.mobile.contactsheet.ComposeWindowDriver
 import si.goat.mobile.ui.components.GoatHeaderCircleButton
 import si.goat.mobile.ui.components.GoatHeaderMenuButton
 import si.goat.mobile.ui.components.GoatMenuAction
 import si.goat.mobile.ui.components.GoatMenuGroup
 import si.goat.mobile.ui.components.GoatMenuPanel
+import si.goat.mobile.ui.theme.GoatTheme
 
 /**
  * The shared header menu (RN AppBarMenu, iOS toolbar Menu): inline sections with headings, check
@@ -93,8 +99,8 @@ class GoatMenuTest {
         outputDir.mkdirs()
         menuRowsBehave()
         headerButtonStates()
-        // Last: the popup itself. Robolectric does not update popup windows after they open, so the
-        // popup is only opened and rendered here; the rows' behaviour is checked in menuRowsBehave.
+        // Last: the popup itself. Robolectric neither updates nor draws popup windows after they open,
+        // so the popup is only opened here; the rows' behaviour and renders come from the panel.
         for (dark in listOf(false, true)) {
             ComponentHost().use { popupHost ->
                 popupHost.show(darkTheme = dark) {
@@ -109,13 +115,33 @@ class GoatMenuTest {
                 listOf("Thread", "Copy link", "Sort", "Open in", "Delete thread").forEach {
                     assertTrue("open menu shows $it", popupNode(it) != null)
                 }
-                val theme = if (dark) "dark" else "light"
-                ComposeWindowDriver().writePng(ComposeWindowDriver().render(822, 1300), File(outputDir, "a4-header-menu-$theme.png"))
             }
         }
     }
 
     private fun menuRowsBehave() {
+        // Evidence: the panel inside the popup's chrome (card colour, hairline border, 14dp corners).
+        for (dark in listOf(false, true)) {
+            host.show(darkTheme = dark) {
+                val colors = GoatTheme.colors
+                val shape = RoundedCornerShape(14.dp)
+                Box(Modifier.padding(24.dp)) {
+                    GoatMenuPanel(
+                        items(),
+                        onDismissRequest = {},
+                        title = "Thread",
+                        modifier = Modifier
+                            .width(260.dp)
+                            .shadow(8.dp, shape)
+                            .background(colors.card, shape)
+                            .border(1.dp, colors.border, shape)
+                            .padding(vertical = 8.dp),
+                    )
+                }
+            }
+            val theme = if (dark) "dark" else "light"
+            ComponentHost.writePng(host.renderContent(), File(outputDir, "a4-header-menu-panel-$theme.png"))
+        }
         var dismissed = 0
         host.show(darkTheme = false) { GoatMenuPanel(items(), onDismissRequest = { dismissed++ }, title = "Thread") }
         // Inline section heading, check marks, subtitle and the submenu row.
