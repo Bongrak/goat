@@ -105,6 +105,8 @@ public enum GoatAppDestinations {
                 TerminalRouteScreen(ref: ref, target: target, client: workspace.client)
             }
         }
+        // Pull Requests (lane s12: all 13 RN pull request routes).
+        PullRequestsDestinations.register(into: registry, workspace: workspace)
         // Review and Git sheets (lane s10, TICKET-16 / TICKET-20).
         registry.register(.threadReview) { [weak workspace] route in
             if let workspace, case .threadReview(let ref) = route {
