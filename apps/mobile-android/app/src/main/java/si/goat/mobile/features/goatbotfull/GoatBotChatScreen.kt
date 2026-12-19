@@ -1,5 +1,10 @@
 package si.goat.mobile.features.goatbotfull
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +14,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -18,11 +22,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,8 +40,9 @@ import si.goat.mobile.ui.theme.GoatTokens
 fun GoatBotChatScreen(
     viewModel: GoatBotFullViewModel,
     modifier: Modifier = Modifier,
-    onOpenArtifact: (artifactId: String, version: Int?) -> Unit = { _, _ -> },
-    onOpenRoutines: () -> Unit = {},
+    onBack: () -> Unit,
+    /** Opens RN ArtifactViewer; null while that screen is not registered, and artifact rows are then inert. */
+    onOpenArtifact: ((artifactId: String, version: Int?) -> Unit)?,
 ) {
     val colors = GoatTheme.colors
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -57,7 +60,7 @@ fun GoatBotChatScreen(
             .navigationBarsPadding()
             .imePadding(),
     ) {
-        GoatBotChatHeader(botName = botName, onOpenRoutines = onOpenRoutines)
+        GoatBotChatHeader(botName = botName, onBack = onBack)
         HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.divider)
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (state.rows.isEmpty()) {
@@ -98,15 +101,19 @@ fun GoatBotChatScreen(
 }
 
 @Composable
-private fun GoatBotChatHeader(botName: String, onOpenRoutines: () -> Unit) {
+private fun GoatBotChatHeader(botName: String, onBack: () -> Unit) {
     val colors = GoatTheme.colors
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(GoatTokens.HeaderRowHeight)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // RN MobileBotHomeChip.tsx:27-79 leads with Android Back.
+        IconButton(onClick = onBack, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.foreground)
+        }
         Text(
             text = botName,
             style = MaterialTheme.typography.titleLarge,
@@ -115,15 +122,8 @@ private fun GoatBotChatHeader(botName: String, onOpenRoutines: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 4.dp),
         )
-        TextButton(
-            onClick = onOpenRoutines,
-            modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
-            colors = ButtonDefaults.textButtonColors(contentColor = colors.foreground),
-        ) {
-            Text("Routines", style = MaterialTheme.typography.labelLarge)
-        }
     }
 }
 
@@ -131,7 +131,7 @@ private fun GoatBotChatHeader(botName: String, onOpenRoutines: () -> Unit) {
 private fun GoatBotTranscript(
     state: GoatBotFullUiState,
     botName: String,
-    onOpenArtifact: (String, Int?) -> Unit,
+    onOpenArtifact: ((String, Int?) -> Unit)?,
     onAnswer: (String, Int) -> Unit,
     onRespond: (String, String) -> Unit,
     onResolve: (String, Boolean) -> Unit,
@@ -187,7 +187,7 @@ private fun GoatBotEntryBody(
     botName: String,
     canAnswer: Boolean,
     state: GoatBotFullUiState,
-    onOpenArtifact: (String, Int?) -> Unit,
+    onOpenArtifact: ((String, Int?) -> Unit)?,
     onAnswer: (String, Int) -> Unit,
     onRespond: (String, String) -> Unit,
     onResolve: (String, Boolean) -> Unit,
@@ -228,7 +228,7 @@ private fun GoatBotEntryBody(
         is GoatBotEntry.Artifact -> GoatBotArtifactRow(
             title = entry.displayTitle,
             version = entry.version,
-            onClick = { onOpenArtifact(entry.artifactId, entry.version) },
+            onClick = onOpenArtifact?.let { open -> { open(entry.artifactId, entry.version) } },
         )
         is GoatBotEntry.Event -> GoatBotEventRow(entry.text)
     }

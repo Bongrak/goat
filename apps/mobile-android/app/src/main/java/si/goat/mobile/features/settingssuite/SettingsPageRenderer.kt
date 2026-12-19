@@ -21,7 +21,7 @@ import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
 @Composable
-internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteViewModel, onOpenExternalUrl: (String) -> Unit = {}, onOpenDiagnostics: () -> Unit = {}, onPairMachine: () -> Unit = {}) {
+internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteViewModel, actions: SettingsActions) {
     val colors = GoatTheme.colors
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (page.sections.isEmpty()) item {
@@ -33,7 +33,7 @@ internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteVie
                 Surface(color = colors.card, shape = RoundedCornerShape(GoatTokens.SheetRadius)) {
                     Column { section.controls.forEachIndexed { index, control ->
                         if (index > 0) HorizontalDivider(color = colors.divider)
-                        SettingsControlRow(control, viewModel, onOpenExternalUrl, onOpenDiagnostics, onPairMachine)
+                        SettingsControlRow(control, viewModel, actions)
                     } }
                 }
                 section.footer?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
@@ -43,7 +43,7 @@ internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteVie
 }
 
 @Composable
-private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewModel, url: (String) -> Unit, diagnostics: () -> Unit, pair: () -> Unit) {
+private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewModel, actions: SettingsActions) {
     val colors = GoatTheme.colors
     val row = Modifier.fillMaxWidth().heightIn(min = GoatTokens.MinTouchTarget)
     when (control) {
@@ -56,16 +56,26 @@ private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewMo
                 RadioButton(selected = index == control.selectedIndex, onClick = null); Text(option, Modifier.padding(start = 12.dp), color = colors.foreground)
             } }
         }
-        is SettingsControl.Action -> Row(row.alpha(if (control.enabled) 1f else 0.45f).clickable(enabled = control.enabled) {
-            when (val effect = control.effect) {
-                SettingsActionEffect.Mutate -> vm.apply(SettingsMutation.Act(control.id))
-                is SettingsActionEffect.Confirm -> vm.request(effect.confirmation)
-                is SettingsActionEffect.Navigate -> vm.open(effect.route)
-                is SettingsActionEffect.External -> when { effect.key == "about.diagnostics" -> diagnostics(); effect.key == "pair.machine" -> pair(); effect.key.startsWith("url:") -> url(effect.key.removePrefix("url:")) }
+        is SettingsControl.Action -> {
+            val target = when (val effect = control.effect) {
+                is SettingsActionEffect.Navigate -> SettingsTarget.Page(effect.route)
+                is SettingsActionEffect.External -> effect.target()
+                else -> null
             }
-        }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { ControlLabel(control.label, control.subtitle, Modifier.weight(1f), control.destructive) }
+            // A control that leads to an unregistered screen is not shown (rule c); an unknown external key neither.
+            val leaves = control.effect is SettingsActionEffect.Navigate || control.effect is SettingsActionEffect.External
+            if (!leaves || (target != null && actions.canOpen(target))) {
+                Row(row.alpha(if (control.enabled) 1f else 0.45f).clickable(enabled = control.enabled) {
+                    when (val effect = control.effect) {
+                        SettingsActionEffect.Mutate -> vm.apply(SettingsMutation.Act(control.id))
+                        is SettingsActionEffect.Confirm -> vm.request(effect.confirmation)
+                        is SettingsActionEffect.Navigate, is SettingsActionEffect.External -> target?.let(actions.open)
+                    }
+                }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { ControlLabel(control.label, control.subtitle, Modifier.weight(1f), control.destructive) }
+            }
+        }
         is SettingsControl.Info -> Row(row.padding(16.dp), verticalAlignment = Alignment.CenterVertically) { ControlLabel(control.label, null, Modifier.weight(1f)); Text(control.value, color = colors.foregroundMuted) }
-        is SettingsControl.Navigate -> Row(row.clickable { vm.open(control.route) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        is SettingsControl.Navigate -> if (actions.canOpen(SettingsTarget.Page(control.route))) Row(row.clickable { actions.open(SettingsTarget.Page(control.route)) }.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             ControlLabel(control.label, control.value, Modifier.weight(1f)); Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.foregroundMuted)
         }
         is SettingsControl.Stepper -> Row(row.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {

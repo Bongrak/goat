@@ -23,15 +23,15 @@ import si.goat.mobile.ui.components.GoatSearchField
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
-/** RN-parity Settings list. Entry contract: opened from the account avatar menu (RN AccountMenuPopover: Account, Paired hosts, Pull requests, Media Studio, Usage, divider, Settings, Pair a machine), never from Library. */
+/**
+ * RN-parity Settings list (route Settings). Entry contract: opened from the account avatar menu (RN
+ * AccountMenuPopover: Account, Paired hosts, Pull requests, Media Studio, Usage, divider, Settings, Pair a machine)
+ * and the rail, never from Library. Rows push their page route; a row whose screen is not registered is hidden.
+ */
 @Composable
-fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, modifier: Modifier = Modifier, onOpenExternalUrl: (String) -> Unit = {}, onOpenDiagnostics: () -> Unit = {}, onPairMachine: () -> Unit = {}) {
+fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, actions: SettingsActions, modifier: Modifier = Modifier) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { if (state.loadState is SettingsSuiteLoadState.Idle) viewModel.load() }
-    if (state.backStack.isNotEmpty()) {
-        SettingsSubScreen(viewModel, state.backStack.last(), modifier, onOpenExternalUrl, onOpenDiagnostics, onPairMachine)
-        return
-    }
     val colors = GoatTheme.colors
     var scopeOpen by remember { mutableStateOf(false) }
     Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).navigationBarsPadding().imePadding()) {
@@ -85,7 +85,8 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, modifier: Modifier = Mo
                                 Text(SettingsChecklist.HEADER, style = MaterialTheme.typography.titleMedium)
                                 Text(SettingsChecklist.progress(steps.count(::completed), steps.size), style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
                                 if (expanded) steps.forEach { step ->
-                                    Column(Modifier.fillMaxWidth().clickable { SettingsChecklist.routeFor(step)?.let(viewModel::open) ?: onPairMachine() }.padding(vertical = 8.dp)) {
+                                    val stepTarget = checklistTarget(step)
+                                    Column(Modifier.fillMaxWidth().clickable(enabled = actions.canOpen(stepTarget)) { actions.open(stepTarget) }.padding(vertical = 8.dp)) {
                                         Text(step.title, style = MaterialTheme.typography.bodyLarge)
                                         Text(step.description, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
                                         Text(SettingsChecklist.status(completed(step), skipped = false).label, style = MaterialTheme.typography.labelMedium)
@@ -100,10 +101,11 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, modifier: Modifier = Mo
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             section.section.title?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = colors.foregroundMuted) }
                             Surface(color = colors.card, shape = RoundedCornerShape(GoatTokens.SheetRadius)) { Column {
-                                section.rows.forEachIndexed { index, row ->
-                                    if (index > 0) HorizontalDivider(color = colors.divider)
-                                    SettingsHubRowItem(row) { row.externalUrl?.let(onOpenExternalUrl) ?: row.route?.let(viewModel::open) }
-                                }
+                                section.rows.mapNotNull { row -> hubTarget(row)?.takeIf(actions.canOpen)?.let { row to it } }
+                                    .forEachIndexed { index, (row, target) ->
+                                        if (index > 0) HorizontalDivider(color = colors.divider)
+                                        SettingsHubRowItem(row) { actions.open(target) }
+                                    }
                             } }
                         }
                     } }
@@ -149,3 +151,18 @@ private fun settingsIcon(route: SettingsRoute?): ImageVector = when (route) {
     SettingsRoute.ABOUT -> Icons.Outlined.Info
     else -> Icons.Outlined.Settings
 }
+
+/** Where a hub row leads: its page (Memory rows carry their host), or the external guide of the GOAT Connect row. */
+internal fun hubTarget(row: SettingsHubRow): SettingsTarget? = when {
+    row.externalUrl != null -> SettingsTarget.Url(row.externalUrl)
+    row.route == SettingsRoute.MEMORY && row.id.startsWith(MEMORY_ROW_PREFIX) ->
+        SettingsTarget.Page(SettingsRoute.MEMORY, row.id.removePrefix(MEMORY_ROW_PREFIX))
+    row.route != null -> SettingsTarget.Page(row.route)
+    else -> null
+}
+
+/** Where a checklist step leads (MobileSetupChecklistSection.tsx:190-214). */
+internal fun checklistTarget(step: SettingsChecklistStep): SettingsTarget =
+    SettingsChecklist.routeFor(step)?.let { SettingsTarget.Page(it) } ?: SettingsTarget.PairMachine
+
+private const val MEMORY_ROW_PREFIX = "memory-"

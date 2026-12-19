@@ -9,7 +9,9 @@ import androidx.compose.runtime.setValue
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
+import si.goat.mobile.features.goatbotfull.registerGoatBot
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
+import si.goat.mobile.features.settingssuite.registerSettingsSuite
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
@@ -46,6 +48,8 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
     }
+    registerSettingsSuite(coreClient) // Wave 12F: Settings list and pages (N3-01)
+    registerGoatBot(coreClient) // Wave 12F: GoatBot chat (N2-09)
 }
 
 /**

@@ -24,7 +24,6 @@ sealed interface SettingsSuiteLoadState {
 data class SettingsSuiteUiState(
     val loadState: SettingsSuiteLoadState = SettingsSuiteLoadState.Idle,
     val query: String = "",
-    val backStack: List<SettingsRoute> = emptyList(),
     val pendingConfirmation: SettingsConfirmation? = null,
     val deletionForm: SettingsDeletionForm = SettingsDeletionForm(),
     val revealAccountId: Boolean = false,
@@ -36,9 +35,10 @@ data class SettingsSuiteUiState(
     val activeMutations: Int = 0,
     val actionErrorMessage: String? = null,
     val statusBannerMessage: String? = null,
+    /** Counts completed account deletions; the delete page leaves when it changes (RN goBack after completion). */
+    val deletionCompletions: Int = 0,
 ) {
     val isMutating: Boolean get() = activeMutations > 0
-    val currentRoute: SettingsRoute? get() = backStack.lastOrNull()
 
     val hubSections: List<SettingsHubSectionRows>
         get() {
@@ -62,13 +62,11 @@ data class SettingsSuiteUiState(
             return SettingsSearch.filter(SettingsHub.build(visibility, inputs), query, snapshot.goatConnectEnabled)
         }
 
-    val currentPage: SettingsPage?
-        get() {
-            val route = currentRoute ?: return null
-            if (route == SettingsRoute.ACCOUNT_DELETE) return null
-            val snapshot = (loadState as? SettingsSuiteLoadState.Loaded)?.snapshot ?: return null
-            return SettingsPages.build(route, snapshot, pageUi())
-        }
+    /** The model of one Settings page, or null before the snapshot loads. */
+    fun page(route: SettingsRoute): SettingsPage? {
+        val snapshot = (loadState as? SettingsSuiteLoadState.Loaded)?.snapshot ?: return null
+        return SettingsPages.build(route, snapshot, pageUi())
+    }
 
     fun pageUi(): SettingsPageUi = SettingsPageUi(
         revealAccountId = revealAccountId,
@@ -122,10 +120,6 @@ class SettingsSuiteViewModel(
     }
 
     fun setQuery(query: String) = state.update { it.copy(query = query) }
-
-    fun open(route: SettingsRoute) = state.update { it.copy(backStack = it.backStack + route) }
-
-    fun back() = state.update { if (it.backStack.isEmpty()) it else it.copy(backStack = it.backStack.dropLast(1)) }
 
     fun setScope(scope: SettingsScope) = state.update { it.copy(scope = scope) }
 
@@ -270,7 +264,7 @@ class SettingsSuiteViewModel(
                     actionErrorMessage = null,
                     statusBannerMessage = "Account deleted.",
                     deletionForm = SettingsDeletionForm(),
-                    backStack = backToAccount(latest.backStack),
+                    deletionCompletions = latest.deletionCompletions + 1,
                 )
                 snapshot.account.deletionInFlight -> latest.copy(
                     loadState = SettingsSuiteLoadState.Loaded(snapshot),
@@ -284,11 +278,5 @@ class SettingsSuiteViewModel(
                 )
             }
         }
-    }
-
-    private fun backToAccount(stack: List<SettingsRoute>): List<SettingsRoute> {
-        val kept = stack.filter { it != SettingsRoute.ACCOUNT_DELETE }
-        val index = kept.lastIndexOf(SettingsRoute.ACCOUNT)
-        return if (index >= 0) kept.take(index + 1) else kept + SettingsRoute.ACCOUNT
     }
 }
