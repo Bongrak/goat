@@ -392,6 +392,8 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var fleetProviders: [UsageProviderAmount]
     public var fleetDaily: [UsageBucket]
     public var fleetHourly: [UsageBucket]
+    /// Scoped machine ledgers, keyed by machine ID (RN ledger/UsageLedgerScope.tsx:180-210).
+    public var peerLedgers: [String: UsageEnvironmentRecord]
 
     public init(
         environments: [UsageEnvironmentRecord] = [],
@@ -406,7 +408,8 @@ public struct UsageSnapshot: Sendable, Equatable {
         fleetTotals: UsageTotals? = nil,
         fleetProviders: [UsageProviderAmount] = [],
         fleetDaily: [UsageBucket] = [],
-        fleetHourly: [UsageBucket] = []
+        fleetHourly: [UsageBucket] = [],
+        peerLedgers: [String: UsageEnvironmentRecord] = [:]
     ) {
         self.environments = environments
         self.peers = peers
@@ -421,6 +424,7 @@ public struct UsageSnapshot: Sendable, Equatable {
         self.fleetProviders = fleetProviders
         self.fleetDaily = fleetDaily
         self.fleetHourly = fleetHourly
+        self.peerLedgers = peerLedgers
     }
 
     public static let noEnvironments = UsageSnapshot()

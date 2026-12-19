@@ -89,8 +89,7 @@ public final class UsageViewModel {
 
     public var merged: UsageMergedSeries {
         if let selectedPeer {
-            let totals = snapshot.fleetLedgerMachines.first { $0.id == selectedPeer.id }?.totals ?? UsageTotals()
-            return UsageMergedSeries(totals: totals, providers: [], models: [], daily: [], hourly: [], activeDayCount: 0, activeHourCount: 0)
+            return mergeUsage(snapshot.peerLedgers[selectedPeer.id].map { [$0] } ?? [])
         }
         if scopeIsFleet, let totals = snapshot.fleetTotals {
             return UsageMergedSeries(
@@ -132,12 +131,19 @@ public final class UsageViewModel {
 
     public var tokensPhase: UsageTokensPhase {
         if let selectedPeer {
-            guard let machine = snapshot.fleetLedgerMachines.first(where: { $0.id == selectedPeer.id }) else {
-                return .message(selectedPeer.online ? "This machine's usage is unavailable." : "Offline")
+            if snapshot.peerLedgers[selectedPeer.id] != nil { return .content }
+            let name = selectedPeer.name.isEmpty ? selectedPeer.id : selectedPeer.name
+            switch snapshot.fleetLedgerStatus {
+            case .unsupported:
+                return .message("\(snapshot.fleetLedgerHost ?? "The connected host") runs an older build that can't read other machines' usage. Update GOAT there to see it.")
+            case .loading: return .loading("Reading \(name)…")
+            case .failed: return .message("Couldn't read \(name)'s usage. Try again.")
+            case .ready, nil:
+                let status = snapshot.fleetLedgerMachines.first { $0.id == selectedPeer.id }?.status
+                return .message(status == .unsupported
+                    ? "\(name) runs an older build that doesn't share its usage. Update GOAT there to see it."
+                    : "\(name) didn't answer. It may be offline or asleep.")
             }
-            if let notice = machine.status.notice(name: machine.name) { return .message(notice) }
-            guard machine.totals != nil else { return .message("This machine's usage is unavailable.") }
-            return .content
         }
         return makeTokensPhase(snapshot: snapshot, selected: selectedEnvironments, isLoading: isLoading, loadError: loadError)
     }

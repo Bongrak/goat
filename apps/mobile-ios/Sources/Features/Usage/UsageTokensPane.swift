@@ -43,12 +43,7 @@ struct UsageTokensPane: View {
                     }
                 }
             case .content:
-                if viewModel.selectedPeer != nil {
-                    Section("Totals") {
-                        LabeledContent("Processed tokens", value: UsageFormatting.formatTokens(viewModel.merged.totals.totalTokens))
-                        LabeledContent("Cost", value: UsageFormatting.formatUsd(viewModel.merged.totals.costUsd))
-                    }
-                } else if !viewModel.allMachinesSelected || viewModel.snapshot.fleetTotals != nil {
+                if !viewModel.allMachinesSelected || viewModel.snapshot.fleetTotals != nil {
                     content
                 }
             }
@@ -141,14 +136,14 @@ struct UsageTokensPane: View {
                     .foregroundStyle(palette.foregroundMuted.color)
             }
         }
-        if !viewModel.snapshot.duplicateSources.isEmpty {
+        if viewModel.selectedPeer == nil && !viewModel.snapshot.duplicateSources.isEmpty {
             Section {
                 Text("Counted once across environments sharing a transcript directory: \(viewModel.snapshot.duplicateSources.joined(separator: ", "))")
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(palette.foregroundMuted.color)
             }
         }
-        if !viewModel.snapshot.sourceMessages.isEmpty {
+        if viewModel.selectedPeer == nil && !viewModel.snapshot.sourceMessages.isEmpty {
             Section {
                 ForEach(viewModel.snapshot.sourceMessages, id: \.self) { message in
                     Text(message)
