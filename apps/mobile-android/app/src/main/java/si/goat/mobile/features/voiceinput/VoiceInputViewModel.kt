@@ -1,7 +1,6 @@
 package si.goat.mobile.features.voiceinput
 
 import androidx.lifecycle.ViewModel
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +23,8 @@ class VoiceInputViewModel(
     private val location: VoiceLocation = VoiceLocation.ThisDevice,
     private val teardownScope: CoroutineScope = applicationScope,
     private val onSend: (() -> Unit)? = null,
+    private val label: String? = null,
+    private val registry: GlobalVoiceInputRegistry = GlobalVoiceInputRegistry.Default,
 ) : ViewModel() {
     private val _state = MutableStateFlow(VoiceInputState())
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
@@ -43,6 +44,9 @@ class VoiceInputViewModel(
     private var capturedDraft: VoiceDraftSnapshot? = null
 
     @Volatile
+    private var activeOwnerKey: String? = null
+
+    @Volatile
     private var pendingSendOp: Int = -1
 
     @Volatile
@@ -58,17 +62,18 @@ class VoiceInputViewModel(
             return
         }
         val op = ++operationToken
-        _state.update {
-            it.copy(
-                phase = VoicePhase.PREPARING,
-                error = null,
-                errorAction = null,
-                location = location,
-                elapsedSeconds = 0.0,
-                level = 0.0,
-            )
-        }
-        if (!acquireSession()) {
+        activeOwnerKey = initiating.ownerKey
+        val preparingState = _state.value.copy(
+            phase = VoicePhase.PREPARING,
+            error = null,
+            errorAction = null,
+            location = location,
+            elapsedSeconds = 0.0,
+            level = 0.0,
+        )
+        _state.value = preparingState
+        if (!acquireSession(preparingState, initiating.ownerKey)) {
+            activeOwnerKey = null
             enterError(VoiceInputMessages.ALREADY_ACTIVE, VoiceErrorAction.RETRY)
             return
         }
@@ -113,6 +118,7 @@ class VoiceInputViewModel(
                 location = location,
             )
         }
+        publishState()
         if (active == null) {
             clearPendingSend()
             if (isCurrent(op)) enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
@@ -178,9 +184,13 @@ class VoiceInputViewModel(
         }
     }
 
-    fun setOwnerFocused(focused: Boolean) {
+    fun setOwnerFocused(focused: Boolean, ownerKey: String? = null) {
         if (!focused) {
             clearPendingSend()
+        }
+        val resolvedKey = ownerKey ?: activeOwnerKey ?: draft.capture()?.ownerKey
+        if (resolvedKey != null) {
+            registry.setOwnerFocused(resolvedKey, focused)
         }
     }
 
@@ -230,10 +240,12 @@ class VoiceInputViewModel(
 
     fun onElapsed(seconds: Double) {
         _state.update { it.copy(elapsedSeconds = seconds) }
+        publishState()
     }
 
     fun onMeter(db: Double?) {
         _state.update { it.copy(level = voiceMeterLevel(db)) }
+        publishState()
     }
 
     override fun onCleared() {
@@ -295,6 +307,7 @@ class VoiceInputViewModel(
                     location = location,
                 )
             }
+            publishState()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -342,15 +355,18 @@ class VoiceInputViewModel(
     }
 
     private fun enterIdle() {
-        if (pendingOperations == 0) releaseSession()
         capturedDraft = null
+        activeOwnerKey = null
         _state.update { VoiceInputState() }
+        publishState()
+        if (pendingOperations == 0) releaseSession()
     }
 
     private fun enterError(message: String, action: VoiceErrorAction?) {
-        if (pendingOperations == 0) releaseSession()
         capturedDraft = null
         _state.update { it.copy(phase = VoicePhase.ERROR, error = message, errorAction = action) }
+        publishState()
+        if (pendingOperations == 0) releaseSession()
     }
 
     private fun isCurrent(op: Int): Boolean = op == operationToken
@@ -397,19 +413,32 @@ class VoiceInputViewModel(
         pendingSendAction = null
     }
 
-    private fun isAnotherSessionActive(): Boolean {
-        val current = owner.get()
-        return current != null && current !== this
+    private fun isAnotherSessionActive(): Boolean = registry.isAnotherSessionActive(this)
+
+    private fun acquireSession(initialState: VoiceInputState, ownerKey: String?): Boolean =
+        registry.acquire(
+            vm = this,
+            state = initialState,
+            ownerKey = ownerKey,
+            label = label,
+            isAvailable = transcriber != null,
+        )
+
+    private fun publishState() {
+        registry.publish(
+            vm = this,
+            state = _state.value,
+            ownerKey = activeOwnerKey,
+            label = label,
+            isAvailable = transcriber != null,
+        )
     }
 
-    private fun acquireSession(): Boolean = owner.compareAndSet(null, this)
-
     private fun releaseSession() {
-        owner.compareAndSet(this, null)
+        registry.releaseActive(this)
     }
 
     private companion object {
-        val owner = AtomicReference<Any?>(null)
         val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 }

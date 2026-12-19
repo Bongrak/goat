@@ -56,19 +56,33 @@ fun VoiceInputBar(
     viewModel: VoiceInputViewModel,
     onSend: (() -> Unit)?,
     modifier: Modifier = Modifier,
-    isAvailable: Boolean = viewModel.isAvailable,
+    isAvailable: Boolean? = null,
     showIdleSend: Boolean = onSend != null,
     disabled: Boolean = false,
+    ownerKey: String? = null,
+    isFocused: Boolean = true,
+    registry: GlobalVoiceInputRegistry = GlobalVoiceInputRegistry.Default,
 ) {
     val state by viewModel.state.collectAsState()
+    val globalSnapshot by registry.snapshot.collectAsState()
+    val effectiveAvailable = isAvailable ?: run {
+        @Suppress("UNUSED_VARIABLE")
+        val observeGlobalOwner = globalSnapshot.activeOwnerId
+        viewModel.isAvailable
+    }
     val presentation = voicePresentation(
         state = state,
-        isAvailable = isAvailable,
+        isAvailable = effectiveAvailable,
         canStopAndSend = onSend != null && !disabled,
     )
     val colors = GoatTheme.colors
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(viewModel, ownerKey, isFocused) {
+        viewModel.setOwnerFocused(focused = isFocused, ownerKey = ownerKey)
+        onDispose { viewModel.setOwnerFocused(focused = false, ownerKey = ownerKey) }
+    }
 
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
