@@ -28,7 +28,9 @@ public struct ThreadAgentsRouteScreen: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
+                // RN tints the header with the foreground ink (tintColorClassName "accent-foreground").
                 Button { navigator.goBack() } label: { Image(systemName: "xmark") }
+                    .tint(palette.foreground.color)
                     .accessibilityLabel("Close agents")
             }
         }
