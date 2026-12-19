@@ -28,14 +28,18 @@ public struct ComposerModelTraits: Sendable, Equatable, Hashable {
         self.isDefault = isDefault
     }
 
-    /// Traits implied by `ComposerModelOption` alone: every effort step when it reasons, nothing else.
+    /// Traits implied by `ComposerModelOption` alone: every effort step when it reasons, plus `isDefault`.
     public static func inferred(from model: ComposerModelOption?) -> ComposerModelTraits {
-        guard let model, model.supportsReasoningEffort else {
+        guard let model else {
             return ComposerModelTraits(effortLevels: [])
+        }
+        guard model.supportsReasoningEffort else {
+            return ComposerModelTraits(effortLevels: [], isDefault: model.isDefault)
         }
         return ComposerModelTraits(
             effortLevels: ReasoningEffortLevel.allCases,
-            defaultEffort: ComposerConfiguration().effort
+            defaultEffort: ComposerConfiguration().effort,
+            isDefault: model.isDefault
         )
     }
 }
@@ -181,7 +185,7 @@ public struct ComposerPickerState: Sendable, Equatable {
     }
 
     public func isDefaultModel(_ model: ComposerModelOption) -> Bool {
-        traits(for: model).isDefault
+        traits(for: model).isDefault || model.isDefault
     }
 
     public mutating func toggleFavorite(modelID: String) {
@@ -197,10 +201,14 @@ public struct ComposerPickerState: Sendable, Equatable {
         guard let model = models.first(where: { $0.id == id }) else { return }
         config.modelID = model.id
         config.modelLabel = model.displayName
-        let next = traits(for: model)
-        if !next.effortLevels.isEmpty, !next.effortLevels.contains(config.effort) {
-            config.effort = next.defaultEffort.flatMap { next.effortLevels.contains($0) ? $0 : nil }
-                ?? next.effortLevels[next.effortLevels.count - 1]
+        config.optionSelections = ComposerProviderOptions.selections(validOn: model, from: config.optionSelections)
+        let hasDescriptor = model.optionDescriptors.contains(where: ComposerProviderOptions.isReasoning)
+        if !hasDescriptor {
+            let next = traits(for: model)
+            if !next.effortLevels.isEmpty, !next.effortLevels.contains(config.effort) {
+                config.effort = next.defaultEffort.flatMap { next.effortLevels.contains($0) ? $0 : nil }
+                    ?? next.effortLevels[next.effortLevels.count - 1]
+            }
         }
         config.runtimeMode = ComposerRuntimeOptions.displayed(
             current: config.runtimeMode,
@@ -210,18 +218,35 @@ public struct ComposerPickerState: Sendable, Equatable {
         if !ComposerProviderOptions.showsInteractionMode(for: model, planModeEnabled: planModeEnabled) {
             config.interactionMode = .build
         }
-        config.optionSelections = ComposerProviderOptions.selections(validOn: model, from: config.optionSelections)
     }
 
     // MARK: Effort
 
-    public var isEffortAvailable: Bool {
-        !activeTraits.effortLevels.isEmpty
+    /// Effort model derived from the selected model's `role == .reasoning` descriptor (and Ultracode), if present.
+    public var effortModel: ComposerEffortModel? {
+        ComposerEffortModel.derive(
+            descriptors: selectedModel?.optionDescriptors ?? [],
+            selections: config.optionSelections
+        )
     }
 
-    /// The model's selectable reasoning steps (or empty when none).
+    private var hasReasoningDescriptor: Bool {
+        selectedModel?.optionDescriptors.contains(where: ComposerProviderOptions.isReasoning) == true
+    }
+
+    public var isEffortAvailable: Bool {
+        !effortSteps.isEmpty
+    }
+
+    /// The model's selectable reasoning steps (from its reasoning descriptor, or legacy traits fallback).
     public var effortSteps: [ComposerEffortStep] {
-        activeTraits.effortLevels.map {
+        if let effortModel {
+            return effortModel.steps
+        }
+        if hasReasoningDescriptor {
+            return []
+        }
+        return activeTraits.effortLevels.map {
             ComposerEffortStep(
                 id: $0.rawValue.lowercased(),
                 label: $0.rawValue,
@@ -243,6 +268,12 @@ public struct ComposerPickerState: Sendable, Equatable {
     /// The stop the thumb sits on. An effort the model does not offer shows on the model's default step (else its
     /// top step) without changing the saved value, so the slider and VoiceOver adjustment never go dead.
     public var sliderIndex: Int? {
+        if let effortModel {
+            return effortModel.index
+        }
+        if hasReasoningDescriptor {
+            return nil
+        }
         let steps = activeTraits.effortLevels
         guard !steps.isEmpty else { return nil }
         if let exact = steps.firstIndex(of: config.effort) { return exact }
@@ -255,7 +286,8 @@ public struct ComposerPickerState: Sendable, Equatable {
     /// The saved effort is not one of the model's steps, so the thumb shows a fallback stop; committing that stop
     /// (even unchanged) saves it.
     public var isSliderOnFallback: Bool {
-        isEffortAvailable && !activeTraits.effortLevels.contains(config.effort)
+        if effortModel != nil || hasReasoningDescriptor { return false }
+        return isEffortAvailable && !activeTraits.effortLevels.contains(config.effort)
     }
 
     /// Persistent keeps the chosen step but shows the slider quiet until the person picks a step again.
@@ -263,8 +295,8 @@ public struct ComposerPickerState: Sendable, Equatable {
 
     public var effortTitle: String {
         if isPersistent { return "Persistent" }
-        guard let index = sliderIndex else { return "Standard" }
-        return activeTraits.effortLevels[index].rawValue
+        guard let index = sliderIndex, effortSteps.indices.contains(index) else { return "Standard" }
+        return effortSteps[index].label
     }
 
     public var showsDefaultTag: Bool {
@@ -274,8 +306,8 @@ public struct ComposerPickerState: Sendable, Equatable {
     public func showsDefaultTag(previewIndex: Int?) -> Bool {
         guard isEffortAvailable, !isPersistent else { return false }
         guard let index = previewIndex ?? sliderIndex,
-              activeTraits.effortLevels.indices.contains(index) else { return false }
-        return activeTraits.defaultEffort == activeTraits.effortLevels[index]
+              effortSteps.indices.contains(index) else { return false }
+        return effortSteps[index].isDefault
     }
 
     public var effortUnavailableNote: String? {
@@ -286,6 +318,14 @@ public struct ComposerPickerState: Sendable, Equatable {
 
     /// Commits a step. A commit while Persistent leaves Persistent, like the RN slider.
     public mutating func setEffort(_ level: ReasoningEffortLevel) {
+        if let effortModel {
+            guard let index = effortModel.steps.firstIndex(where: {
+                $0.id.caseInsensitiveCompare(level.rawValue) == .orderedSame
+                    || $0.label.caseInsensitiveCompare(level.rawValue) == .orderedSame
+            }) else { return }
+            setEffort(index: index)
+            return
+        }
         guard isEffortAvailable, activeTraits.effortLevels.contains(level) else { return }
         config.effort = level
         if showsPersistentButton && isPersistent {
@@ -294,6 +334,27 @@ public struct ComposerPickerState: Sendable, Equatable {
     }
 
     public mutating func setEffort(index: Int) {
+        if let effortModel {
+            let changes = effortModel.changes(forStepAt: index, selections: config.optionSelections)
+            guard !changes.isEmpty else { return }
+            for change in changes {
+                upsert(change)
+            }
+            if effortModel.steps.indices.contains(index) {
+                let step = effortModel.steps[index]
+                if let matched = ReasoningEffortLevel.allCases.first(where: {
+                    $0.rawValue.caseInsensitiveCompare(step.id) == .orderedSame
+                        || $0.rawValue.caseInsensitiveCompare(step.label) == .orderedSame
+                }) {
+                    config.effort = matched
+                }
+            }
+            if showsPersistentButton && isPersistent {
+                upsert(ProviderOptionSelection(id: "persistenceMode", value: .bool(false)))
+            }
+            return
+        }
+        guard !hasReasoningDescriptor else { return }
         let steps = activeTraits.effortLevels
         guard steps.indices.contains(index) else { return }
         setEffort(steps[index])

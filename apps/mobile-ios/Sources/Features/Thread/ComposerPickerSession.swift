@@ -106,6 +106,10 @@ public struct ComposerRailPhrase: Sendable, Equatable {
         self.isPersistent = persistent
         if persistent {
             self.effortLabel = "∞"
+        } else if let effortModel = ComposerEffortModel.derive(descriptors: descriptors, selections: config.optionSelections) {
+            self.effortLabel = effortModel.currentStep?.label
+        } else if descriptors.contains(where: ComposerProviderOptions.isReasoning) {
+            self.effortLabel = nil
         } else {
             self.effortLabel = supportsEffort ? config.effort.rawValue : nil
         }
