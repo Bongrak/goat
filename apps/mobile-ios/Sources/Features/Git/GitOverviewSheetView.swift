@@ -28,6 +28,35 @@ public struct GitOverviewSheetView: View {
             VStack(alignment: .leading, spacing: 14) {
                 ThreadGitActionFailureBanner(thread: viewModel.thread, store: viewModel.feedbackStore)
 
+                if let connectionError = viewModel.connectionErrorMessage, !connectionError.isEmpty {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "wifi.exclamationmark")
+                            .font(.subheadline)
+                            .foregroundStyle(palette.warning.color)
+                        Text(connectionError)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button {
+                            viewModel.dismissConnectionError()
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(palette.icon.color)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss connection error")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(palette.card.color)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
+                    )
+                }
+
                 if viewModel.status == nil, let errorMessage = viewModel.loadErrorMessage {
                     GitSheetLoadErrorCard(
                         title: "Could not load git status",

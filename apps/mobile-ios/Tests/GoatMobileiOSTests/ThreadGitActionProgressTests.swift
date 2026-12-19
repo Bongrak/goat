@@ -261,6 +261,111 @@ final class ThreadGitActionProgressTests: XCTestCase {
         XCTAssertNil(store.failure(for: threadA))
     }
 
+    // MARK: - P11O-02: Manual Refresh Running + Connection Error, Outcome Description, Phase & Hook Progress
+
+    func testManualRefreshEntersRunningAndShowsConnectionErrorWithoutFailureBanner() async {
+        let driver = ManualTimerDriver()
+        let store = ThreadGitActionFeedbackStore(autoDismissScheduler: driver.schedule)
+        let client = ControlledGitProgressClient()
+        client.statusResult = .success(ThreadGitStatusSnapshot(isRepo: true, refName: "feat/x"))
+
+        let vm = GitOverviewViewModel(thread: threadA, client: client, feedbackStore: store)
+        await vm.load()
+        XCTAssertNotNil(vm.status)
+        XCTAssertNil(vm.connectionErrorMessage)
+
+        // Manual refresh enters .running("Refreshing source control status") while in flight.
+        client.suspendNextStatusLoad()
+        let refreshTask = Task { await vm.refresh() }
+        await waitUntil { store.isRunning(for: self.threadA) && client.hasPendingStatusLoad }
+        guard case .running(let label, _, _) = store.progress(for: threadA) else {
+            return XCTFail("Expected .running state during manual refresh")
+        }
+        XCTAssertEqual(label, "Refreshing source control status")
+
+        // On refresh error with existing status, record sheet-local connectionErrorMessage, NOT feedbackStore failure.
+        client.resumeNextStatusLoad(.failure(TestGitError("Host offline")))
+        await refreshTask.value
+        XCTAssertEqual(store.progress(for: threadA), .idle)
+        XCTAssertNil(store.failure(for: threadA))
+        XCTAssertEqual(vm.connectionErrorMessage, "Host offline")
+
+        // Subsequent successful refresh clears connectionErrorMessage and returns to .idle.
+        client.statusResult = .success(ThreadGitStatusSnapshot(isRepo: true, refName: "feat/x"))
+        await vm.refresh()
+        XCTAssertNil(vm.connectionErrorMessage)
+        XCTAssertEqual(store.progress(for: threadA), .idle)
+    }
+
+    func testStackedActionPropagatesOutcomeDescriptionAndStreamingPhaseHookEvents() async throws {
+        let driver = ManualTimerDriver()
+        let store = ThreadGitActionFeedbackStore(autoDismissScheduler: driver.schedule)
+        let client = ControlledGitProgressClient()
+        let nav = GoatNavigator(registry: GoatDestinationRegistry())
+        let actions = ThreadGitChromeBridge.actions(
+            for: threadA,
+            projectId: "proj-goat",
+            navigator: nav,
+            client: client,
+            feedbackStore: store
+        )
+
+        let runAction = try XCTUnwrap(actions.runGitAction)
+        runAction(.commitPushPR)
+        await waitUntil { store.isRunning(for: self.threadA) && client.hasPendingAction }
+
+        client.emitActionProgress(.phaseStarted(label: "Committing..."))
+        guard case .running(let p1Label, _, let p1Line) = store.progress(for: threadA) else {
+            return XCTFail("Expected .running after phaseStarted")
+        }
+        XCTAssertEqual(p1Label, "Committing...")
+        XCTAssertNil(p1Line)
+
+        client.emitActionProgress(.hookStarted(hookName: "pre-commit"))
+        guard case .running(let h1Label, _, let h1Line) = store.progress(for: threadA) else {
+            return XCTFail("Expected .running after hookStarted")
+        }
+        XCTAssertEqual(h1Label, "Running pre-commit...")
+        XCTAssertNil(h1Line)
+
+        client.emitActionProgress(.hookOutput(text: "swiftlint passed"))
+        guard case .running(let h2Label, _, let h2Line) = store.progress(for: threadA) else {
+            return XCTFail("Expected .running after hookOutput")
+        }
+        XCTAssertEqual(h2Label, "Running pre-commit...")
+        XCTAssertEqual(h2Line, "swiftlint passed")
+
+        client.emitActionProgress(.hookFinished)
+        guard case .running(let p2Label, _, let p2Line) = store.progress(for: threadA) else {
+            return XCTFail("Expected .running after hookFinished")
+        }
+        XCTAssertEqual(p2Label, "Committing...")
+        XCTAssertNil(p2Line)
+
+        client.resumeNextAction(
+            .success(
+                ThreadGitActionOutcome(
+                    summary: "Created PR #99",
+                    description: "Pushed feat/x to origin",
+                    updatedStatus: ThreadGitStatusSnapshot(isRepo: true, refName: "feat/x"),
+                    prURL: "https://github.com/goat-si/goat/pull/99"
+                )
+            )
+        )
+        await waitUntil {
+            if case .success = store.progress(for: self.threadA) { return true }
+            return false
+        }
+        XCTAssertEqual(
+            store.progress(for: threadA),
+            .success(
+                title: "Created PR #99",
+                description: "Pushed feat/x to origin",
+                prUrl: "https://github.com/goat-si/goat/pull/99"
+            )
+        )
+    }
+
     private func waitUntil(
         maxTicks: Int = 200,
         file: StaticString = #filePath,
@@ -284,7 +389,10 @@ private struct TestGitError: LocalizedError, Sendable {
 private final class ControlledGitProgressClient: GoatCoreClientProtocol, @unchecked Sendable {
     private let lock = NSLock()
     private var actionContinuation: CheckedContinuation<ThreadGitActionOutcome, any Error>?
+    private var actionProgressCallback: (@MainActor @Sendable (ThreadGitActionProgressEvent) -> Void)?
     private var pullContinuation: CheckedContinuation<ThreadGitActionOutcome, any Error>?
+    private var statusContinuation: CheckedContinuation<ThreadGitStatusSnapshot, any Error>?
+    private var shouldSuspendNextStatusLoad = false
     private var _statusResult: Result<ThreadGitStatusSnapshot, any Error>?
 
     var statusResult: Result<ThreadGitStatusSnapshot, any Error>? {
@@ -294,16 +402,55 @@ private final class ControlledGitProgressClient: GoatCoreClientProtocol, @unchec
 
     var hasPendingAction: Bool { lock.withLock { actionContinuation != nil } }
     var hasPendingPull: Bool { lock.withLock { pullContinuation != nil } }
+    var hasPendingStatusLoad: Bool { lock.withLock { statusContinuation != nil } }
+
+    func suspendNextStatusLoad() {
+        lock.withLock { shouldSuspendNextStatusLoad = true }
+    }
+
+    func resumeNextStatusLoad(_ result: Result<ThreadGitStatusSnapshot, any Error>) {
+        let cont = lock.withLock { () -> CheckedContinuation<ThreadGitStatusSnapshot, any Error>? in
+            defer { statusContinuation = nil }
+            return statusContinuation
+        }
+        cont?.resume(with: result)
+    }
 
     func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
+        let suspend = lock.withLock { () -> Bool in
+            defer { shouldSuspendNextStatusLoad = false }
+            return shouldSuspendNextStatusLoad
+        }
+        if suspend {
+            return try await withCheckedThrowingContinuation { continuation in
+                lock.withLock { statusContinuation = continuation }
+            }
+        }
         guard let result = statusResult else { throw unused() }
         return try result.get()
     }
 
     func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome {
+        try await runThreadGitAction(thread: thread, input: input, onProgress: nil)
+    }
+
+    func runThreadGitAction(
+        thread: GoatThreadRef,
+        input: ThreadGitActionRequest,
+        onProgress: (@MainActor @Sendable (ThreadGitActionProgressEvent) -> Void)?
+    ) async throws -> ThreadGitActionOutcome {
         try await withCheckedThrowingContinuation { continuation in
-            lock.withLock { actionContinuation = continuation }
+            lock.withLock {
+                actionContinuation = continuation
+                actionProgressCallback = onProgress
+            }
         }
+    }
+
+    @MainActor
+    func emitActionProgress(_ event: ThreadGitActionProgressEvent) {
+        let callback = lock.withLock { actionProgressCallback }
+        callback?(event)
     }
 
     func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome {
@@ -314,7 +461,10 @@ private final class ControlledGitProgressClient: GoatCoreClientProtocol, @unchec
 
     func resumeNextAction(_ result: Result<ThreadGitActionOutcome, any Error>) {
         let cont = lock.withLock { () -> CheckedContinuation<ThreadGitActionOutcome, any Error>? in
-            defer { actionContinuation = nil }
+            defer {
+                actionContinuation = nil
+                actionProgressCallback = nil
+            }
             return actionContinuation
         }
         cont?.resume(with: result)

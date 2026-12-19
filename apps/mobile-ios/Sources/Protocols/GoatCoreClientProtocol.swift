@@ -162,6 +162,11 @@ public protocol GoatCoreClientProtocol: Sendable, GoatCoreBotSettingsCalling {
     func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot
     func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage
     func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome
+    func runThreadGitAction(
+        thread: GoatThreadRef,
+        input: ThreadGitActionRequest,
+        onProgress: (@MainActor @Sendable (ThreadGitActionProgressEvent) -> Void)?
+    ) async throws -> ThreadGitActionOutcome
     func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome
     func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
     func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
@@ -350,6 +355,14 @@ public extension GoatCoreClientProtocol {
 
     func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome {
         throw GoatCoreError.coreBindingNotAttached(operation: "runThreadGitAction(\(input.action.rawValue))")
+    }
+
+    func runThreadGitAction(
+        thread: GoatThreadRef,
+        input: ThreadGitActionRequest,
+        onProgress: (@MainActor @Sendable (ThreadGitActionProgressEvent) -> Void)?
+    ) async throws -> ThreadGitActionOutcome {
+        try await runThreadGitAction(thread: thread, input: input)
     }
 
     func pullThreadGitBranch(thread: GoatThreadRef) async throws -> ThreadGitActionOutcome {

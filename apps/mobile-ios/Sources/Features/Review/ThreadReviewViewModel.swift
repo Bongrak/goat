@@ -496,6 +496,7 @@ public final class ThreadReviewViewModel {
                 let title = outcome.summary.trimmingCharacters(in: .whitespacesAndNewlines)
                 feedbackStore.recordSuccess(
                     title: title.isEmpty ? "Pulled latest" : title,
+                    description: outcome.description,
                     prUrl: outcome.prURL,
                     for: thread,
                     actionToken: token
@@ -529,12 +530,16 @@ public final class ThreadReviewViewModel {
             do {
                 let outcome = try await client.runThreadGitAction(
                     thread: thread,
-                    input: ThreadGitActionRequest(action: action)
+                    input: ThreadGitActionRequest(action: action),
+                    onProgress: { [feedbackStore, thread] event in
+                        feedbackStore.applyProgressEvent(event, for: thread, actionToken: token)
+                    }
                 )
                 gitStatus = outcome.updatedStatus
                 let title = outcome.summary.trimmingCharacters(in: .whitespacesAndNewlines)
                 feedbackStore.recordSuccess(
                     title: title.isEmpty ? "Source control updated" : title,
+                    description: outcome.description,
                     prUrl: outcome.prURL,
                     for: thread,
                     actionToken: token
