@@ -74,8 +74,6 @@ struct SettingsBotChannelsPage: View {
                         ForEach(model.platforms, id: \.self) { Text($0.label).tag(Optional($0)) }
                     }
                 }
-                if let actionError = model.actionError { Text(actionError) }
-                if let actionFeedback = model.actionFeedback { Text(actionFeedback) }
                 ForEach(model.platforms.filter { model.filter == nil || model.filter == $0 }, id: \.self) { platform in
                     Section(platform.label) {
                         HStack {
@@ -83,13 +81,18 @@ struct SettingsBotChannelsPage: View {
                             Text(SettingsChannelPresentation.subtitle(platform)).font(.footnote)
                         }
                         if platform == .discord {
-                            Text("From your GOAT conversations, the bot can list channels, look up members, read channels and threads, and send messages. Member lists need Server Members Intent; message text needs Message Content Intent. People writing in Discord cannot use these tools.").font(.footnote)
+                            Text("From your GOAT conversations, the bot can list channels, look up members, read channels and threads, and send messages. Member lists need Server Members Intent; message text needs Message Content Intent (Developer Portal > Bot > Privileged Gateway Intents). People writing in Discord cannot use these tools.").font(.footnote)
                         }
                         if model.canConnect(platform) {
                             Button(SettingsChannelPresentation.connectLabel(platform, count: connections.filter { $0.platform == platform }.count)) { Task { await model.connect(platform) } }.disabled(model.isConnecting(platform))
                         } else {
                             Text("Sign-in is not available for this app build. Use the production app or configure a custom bot.").font(.footnote)
                         }
+                        if model.shouldRefreshAfterConnect(platform) {
+                            Button("Refresh") { Task { await model.refresh() } }
+                        }
+                        if let error = model.connectFailure(platform) { Text(error) }
+                        if let feedback = model.connectFeedback(platform) { Text(feedback) }
                         ForEach(connections.filter { $0.platform == platform }) { connection in
                             VStack(alignment: .leading) {
                                 HStack { Text(connection.name); Spacer(); Text(connection.status == "disabled" ? "Off" : connection.status.capitalized) }
@@ -123,10 +126,14 @@ struct SettingsBotChannelsPage: View {
                                             .disabled(model.isBusy(platform: platform, connectionID: connection.id))
                                     }
                                 }
+                                if let error = model.actionFailure(platform: platform, connectionID: connection.id) { Text(error) }
+                                if let feedback = model.feedback(platform: platform, connectionID: connection.id) { Text(feedback) }
                                 SettingsChannelBindings(model: model, connection: connection)
                             }
                         }
                         SettingsChannelCustomBot(model: model, platform: platform, connections: connections.filter { $0.platform == platform })
+                        if let error = model.configurationFailure(platform) { Text(error) }
+                        if let feedback = model.configurationFeedback(platform) { Text(feedback) }
                         Text("Disconnect and Remove stay in the GOAT desktop app on \(computer): Settings › Channels.").font(.footnote)
                     }
                 }

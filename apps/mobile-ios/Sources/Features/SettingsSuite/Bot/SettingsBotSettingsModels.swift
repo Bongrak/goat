@@ -19,6 +19,20 @@ final class SettingsBotChannelsModel {
         linkCodes[linkKey(platform: platform, connectionID: connectionID)]
     }
     private var busyActions: Set<String> = []
+    private var refreshAfterConnect: Set<SettingsBotChannelPlatform> = []
+    func shouldRefreshAfterConnect(_ platform: SettingsBotChannelPlatform) -> Bool { refreshAfterConnect.contains(platform) }
+    private var feedbackByAction: [String: String] = [:]
+    private var errorsByAction: [String: String] = [:]
+    func feedback(platform: SettingsBotChannelPlatform, connectionID: String) -> String? {
+        feedbackByAction["connection:" + linkKey(platform: platform, connectionID: connectionID)]
+    }
+    func actionFailure(platform: SettingsBotChannelPlatform, connectionID: String) -> String? {
+        errorsByAction["connection:" + linkKey(platform: platform, connectionID: connectionID)]
+    }
+    func connectFeedback(_ platform: SettingsBotChannelPlatform) -> String? { feedbackByAction["connect:" + platform.rawValue] }
+    func connectFailure(_ platform: SettingsBotChannelPlatform) -> String? { errorsByAction["connect:" + platform.rawValue] }
+    func configurationFeedback(_ platform: SettingsBotChannelPlatform) -> String? { feedbackByAction["configure:" + platform.rawValue] }
+    func configurationFailure(_ platform: SettingsBotChannelPlatform) -> String? { errorsByAction["configure:" + platform.rawValue] }
     var busy: Bool { !busyActions.isEmpty }
     func isBusy(platform: SettingsBotChannelPlatform, connectionID: String) -> Bool {
         busyActions.contains("connection:" + linkKey(platform: platform, connectionID: connectionID))
@@ -53,7 +67,7 @@ final class SettingsBotChannelsModel {
         switch snapshot {
         case .noComputer: return "Pair a computer to connect Slack, Discord, or Telegram. Channels run on the computer GOAT Bot works from."
         case let .offline(computer): return "\(computer) is offline. Channel settings show here when it's back."
-        case let .legacySlack(.desktopOnly(computer)): return "Slack on \(computer) is set up in the GOAT desktop app: Settings › Channels › Slack."
+        case let .legacySlack(.desktopOnly(computer)): return "Slack on \(computer) is set up in the GOAT desktop app: Settings › Channels › Slack. There you paste the tokens, check the connection and make link codes. GOAT on this computer doesn't share Slack tokens or link codes with phones yet. You can still create the Slack app from here."
         case let .legacySlack(.unsupported(computer)): return "\(computer) can't run Slack. Update GOAT on it to connect Slack."
         case .legacySlack(.checking): return "Checking..."
         case let .legacySlack(.error(_, message)): return SettingsChannelPresentation.redact(message)
@@ -75,6 +89,8 @@ final class SettingsBotChannelsModel {
         busyActions.insert(key)
         defer { busyActions.remove(key) }
         actionError = nil; actionFeedback = nil
+        refreshAfterConnect.remove(platform)
+        errorsByAction.removeValue(forKey: key); feedbackByAction.removeValue(forKey: key)
         do {
             let start = try await perform(.startOAuth(platform: platform, callbackOrigin: platform == .telegram ? nil : "\(callbackScheme)://oauth/callback"))
             guard case let .oauthStart(url, state, botHandle) = start else { throw GoatCoreError.rpcFailure(message: "Missing onboarding URL") }
@@ -84,9 +100,11 @@ final class SettingsBotChannelsModel {
                     throw GoatCoreError.rpcFailure(message: "Invalid Telegram URL")
                 }
                 try await openTelegram(url)
+                refreshAfterConnect.insert(platform)
                 let handle = botHandle?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let resolvedHandle = handle.flatMap { $0.isEmpty ? nil : $0 } ?? "trygoat_ai_bot"
                 actionFeedback = "Opened @\(resolvedHandle) in Telegram. Tap Start there, then refresh to see your chat."
+                feedbackByAction[key] = actionFeedback
             } else {
                 guard url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
                     throw GoatCoreError.rpcFailure(message: "Invalid authorization URL")
@@ -97,10 +115,15 @@ final class SettingsBotChannelsModel {
                 guard case let .connection(connection) = result else { throw GoatCoreError.rpcFailure(message: "Missing connection result") }
                 applyConnection(connection)
                 actionFeedback = "Connected \(connection.name)."
+                feedbackByAction[key] = actionFeedback
             }
         } catch SettingsChannelAuthorizationError.cancelled {
             actionFeedback = "Connection was cancelled."
-        } catch { actionError = "The action could not be completed. Try again." }
+            feedbackByAction[key] = actionFeedback
+        } catch {
+            actionError = "The action could not be completed. Try again."
+            errorsByAction[key] = actionError
+        }
     }
     @discardableResult
     func run(_ operation: SettingsBotChannelOperation) async -> Bool {
@@ -109,6 +132,7 @@ final class SettingsBotChannelsModel {
         busyActions.insert(key)
         defer { busyActions.remove(key) }
         actionError = nil; actionFeedback = nil
+        errorsByAction.removeValue(forKey: key); feedbackByAction.removeValue(forKey: key)
         switch operation {
         case let .issueLinkCode(platform, id):
             lastLinkCode = nil; linkCodeConnectionID = nil; linkCodes.removeValue(forKey: linkKey(platform: platform, connectionID: id))
@@ -116,6 +140,7 @@ final class SettingsBotChannelsModel {
             lastLinkCode = nil; linkCodeConnectionID = nil; linkCodes.removeValue(forKey: linkKey(platform: .slack, connectionID: id))
         default: break
         }
+        var completedFeedback: String?
         do {
             let result = try await perform(operation)
             switch result {
@@ -123,7 +148,12 @@ final class SettingsBotChannelsModel {
             case let .connection(updated):
                 applyConnection(updated)
                 actionFeedback = "Channel settings saved."
-            case let .message(message): actionFeedback = SettingsChannelPresentation.redact(message)
+                completedFeedback = actionFeedback
+                feedbackByAction[key] = actionFeedback
+            case let .message(message):
+                actionFeedback = SettingsChannelPresentation.redact(message)
+                completedFeedback = actionFeedback
+                feedbackByAction[key] = actionFeedback
             case let .linkCode(code, expiresAt, deepLinkURL):
                 lastLinkCode = (code, expiresAt, deepLinkURL)
                 switch operation {
@@ -142,9 +172,11 @@ final class SettingsBotChannelsModel {
                 if case .connection = result {} else { await refresh() }
             default: break
             }
+            if let completedFeedback { feedbackByAction[key] = completedFeedback }
             return true
         } catch {
             actionError = "The action could not be completed. Try again."
+            errorsByAction[key] = actionError
             return false
         }
     }
@@ -159,6 +191,7 @@ final class SettingsBotChannelsModel {
     func refresh() async {
         loading = true; error = nil
         linkCodes.removeAll(); lastLinkCode = nil; linkCodeConnectionID = nil
+        feedbackByAction.removeAll(); errorsByAction.removeAll(); refreshAfterConnect.removeAll()
         do { snapshot = try await load() } catch { snapshot = nil; self.error = "The action could not be completed. Try again." }
         loading = false
     }

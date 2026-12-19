@@ -30,10 +30,10 @@ struct SettingsSlackManifestSection: View {
             #endif
             if let feedback { Text(feedback) }
             Text("1. Create Slack App opens Slack with this manifest. Pick a workspace and choose Create.")
-            Text("2. Choose Install to Workspace, then copy the Bot User OAuth Token from OAuth & Permissions.")
-            Text("3. In Basic Information › App-Level Tokens, make a token with connections:write and copy it.")
+            Text("2. Choose Install to Workspace, then copy the Bot User OAuth Token (xoxb-) from OAuth & Permissions.")
+            Text("3. In Basic Information › App-Level Tokens, make a token with connections:write and copy it (xapp-).")
             Text("4. Paste both tokens into the GOAT desktop app (Settings › Channels › Slack) and connect.")
-            Text("5. Make a link code and DM the bot the link command.")
+            Text("5. Make a link code and DM the bot “link CODE”.")
             if bundle.createURL.absoluteString.count > 8_000 {
                 Text("This link is long and may open without the manifest. Use Copy Manifest YAML instead.")
             }
