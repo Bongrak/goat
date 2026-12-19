@@ -74,7 +74,7 @@ final class ThreadsWokeQueuedTests: XCTestCase {
     /// the row out of Priority as RN's visit does.
     func testThePreviewReadCallClearsUnreadAndWoke() async throws {
         let client = PreviewGoatCoreClient()
-        try await client.markThreadRead(threadID: "thr-ci-nightly")
+        try await client.markThreadRead(threadID: "thr-ci-nightly", visitedAt: nil)
         let page = try await client.searchThreads(query: ThreadSearchQuery(limit: 200))
         XCTAssertEqual(page.items.first { $0.id == "thr-ci-nightly" }?.unreadCount, 0)
         let life = try await client.loadThreadListLifecycle(threadIDs: ["thr-ci-nightly"])

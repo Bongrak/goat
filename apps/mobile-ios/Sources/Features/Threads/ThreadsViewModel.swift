@@ -323,7 +323,7 @@ public final class ThreadsViewModel {
         for id in plan.releaseIDs { priorityHolds[id] = nil }
         guard !plan.markReadIDs.isEmpty, let list = ThreadListClientResolver.resolve(client) else { return }
         for id in plan.markReadIDs {
-            _ = await run("Mark thread as read", refresh) { try await list.markThreadRead(threadID: id) }
+            _ = await run("Mark thread as read", refresh) { try await list.markThreadRead(threadID: id, visitedAt: nil) }
         }
     }
 

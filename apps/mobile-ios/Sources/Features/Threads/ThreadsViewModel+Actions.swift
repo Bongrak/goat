@@ -103,9 +103,9 @@ extension ThreadsViewModel {
         case .unsnooze:
             guard let list else { return }
             await run("Could not wake thread", refresh) { try await list.unsnoozeThread(threadID: thread.id) }
-        case .markRead:
+        case .markRead, .dismissWoke:
             guard let list else { return }
-            await run("Mark thread as read", refresh) { try await list.markThreadRead(threadID: thread.id) }
+            await run("Mark thread as read", refresh) { try await list.markThreadRead(threadID: thread.id, visitedAt: nil) }
         case .markUnread:
             guard let list else { return }
             await run("Could not mark thread unread", refresh) { try await list.markThreadUnread(threadID: thread.id) }
