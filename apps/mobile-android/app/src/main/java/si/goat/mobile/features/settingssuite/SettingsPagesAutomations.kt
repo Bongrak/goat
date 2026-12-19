@@ -403,13 +403,43 @@ internal fun connectors(snapshot: SettingsSuiteSnapshot): SettingsPage {
     return page(SettingsRoute.CONNECTORS, sections)
 }
 
-internal fun scheduled(snapshot: SettingsSuiteSnapshot): SettingsPage {
-    val rows = snapshot.scheduledTasks.map { task -> info("task." + task.id, task.title, task.scheduleLabel) }
-    return page(
-        SettingsRoute.SCHEDULED_TASKS,
-        listOf(section(
-            *rows.toTypedArray()
-        )),
-        emptyTitle = if (rows.isEmpty()) "Connect an environment to view and create scheduled tasks." else null,
-    )
+/**
+ * Scheduled tasks page model (RN SettingsScheduledTasksRouteScreen.tsx:243-317, 1138-1140).
+ * Emits empty sections whenever no tasks render so [SettingsPageContent] displays [SettingsPage.emptyTitle].
+ */
+internal fun scheduled(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi = SettingsPageUi()): SettingsPage {
+    val availableTargets = snapshot.environments.filter { it.connected }
+    val selectedIds = ui.scope.selectedEnvironmentIds
+    val visibleEnvironments = availableTargets.filter { selectedIds == null || it.id in selectedIds }
+    if (availableTargets.isEmpty()) {
+        return page(
+            SettingsRoute.SCHEDULED_TASKS,
+            emptyList(),
+            emptyTitle = "Connect an environment to view and create scheduled tasks.",
+        )
+    }
+    if (visibleEnvironments.isEmpty()) {
+        return page(
+            SettingsRoute.SCHEDULED_TASKS,
+            emptyList(),
+            emptyTitle = "No environments match these filters. Change the filter above.",
+        )
+    }
+    val rows = snapshot.scheduledTasks.map { task ->
+        val status = if (task.enabled) task.scheduleLabel else "${task.scheduleLabel} \u00b7 Paused"
+        info("task." + task.id, task.title, status)
+    }
+    if (rows.isEmpty()) {
+        val emptyCopy = if (ui.scope.selectedProjectKey != null) {
+            "No tasks in this project."
+        } else {
+            "No scheduled tasks yet."
+        }
+        return page(
+            SettingsRoute.SCHEDULED_TASKS,
+            emptyList(),
+            emptyTitle = emptyCopy,
+        )
+    }
+    return page(SettingsRoute.SCHEDULED_TASKS, listOf(section(*rows.toTypedArray())))
 }

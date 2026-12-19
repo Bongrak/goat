@@ -213,7 +213,7 @@ object SettingsPages {
         SettingsRoute.CHANNELS -> channels(snapshot, ui)
         SettingsRoute.CONNECTORS -> connectors(snapshot)
         SettingsRoute.DECISION_INBOX -> decisions(snapshot, ui)
-        SettingsRoute.SCHEDULED_TASKS -> scheduled(snapshot)
+        SettingsRoute.SCHEDULED_TASKS -> scheduled(snapshot, ui)
         SettingsRoute.PROJECT_OVERVIEW -> overview(snapshot, ui)
         SettingsRoute.PROJECT_GROUPING -> grouping(snapshot)
         SettingsRoute.THREAD_BEHAVIOR -> threads(snapshot, ui)
