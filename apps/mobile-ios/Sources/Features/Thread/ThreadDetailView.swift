@@ -53,8 +53,12 @@ public struct ThreadDetailView: View {
                 findBar
             }
         } pending: {
-            // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView).
-            ThreadPendingRequestsView(viewModel: viewModel)
+            VStack(spacing: 0) {
+                // Queued messages end the thread (RN renderMessageEntry.tsx:550-585), then the pending cards.
+                ThreadQueuedMessagesView(viewModel: viewModel)
+                // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView).
+                ThreadPendingRequestsView(viewModel: viewModel)
+            }
         } composer: {
             // Composer hooks (P8B1-03, P8B1-11). Media Studio comes from the composer's own navigator read (#6652);
             // Status, Fork and Clear stay nil until their screens and client calls exist, which hides their rows.
