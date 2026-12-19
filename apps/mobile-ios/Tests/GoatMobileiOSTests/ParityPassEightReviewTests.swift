@@ -43,6 +43,17 @@ final class ParityPassEightReviewTests: XCTestCase {
         XCTAssertFalse(model.inFlightItemIDs.contains(item.id), "the request left the queue")
     }
 
+    /// Finding 2: a member bot with no session thread opens GoatBot on its own machine, not the active one.
+    func testAMemberOpensOnItsOwnMachine() {
+        let member = BotRosterItem(id: "bot-review", name: "Review", roleSummary: "", machineID: "env-b",
+                                   activityState: .idle, needsYou: false, unreadCount: 0, activeThreadID: nil)
+        XCTAssertEqual(BotsOpenRouting.goatBotRoute(kind: .member, bot: member),
+                       .goatBot(botId: "bot-review", rosterEnvironmentId: "env-b"))
+        let withSession = BotRosterItem(id: "bot-review", name: "Review", roleSummary: "", machineID: "env-b",
+                                        activityState: .idle, needsYou: false, unreadCount: 0, activeThreadID: "thr-1")
+        XCTAssertEqual(BotsOpenRouting.goatBotRoute(kind: .member, bot: withSession), .goatBot(botId: "bot-review"))
+    }
+
     /// Finding 3: a request opens its thread on its own machine, even when that machine is not in the machine list and
     /// another machine has a thread with the same id (RN opens item.ref).
     func testARequestOpensItsThreadOnItsOwnMachine() async {

@@ -7,6 +7,17 @@ public enum BotsOpenRouting {
         guard kind == .member else { return .goatBot(botId: nil) }
         return .goatBot(botId: botID, rosterEnvironmentId: hasSessionThread ? nil : rosterMachineID)
     }
+
+    /// The route for a roster row: the machine is the bot's own (the roster's environment), never the machine that
+    /// happens to be active, since the strict id match on the GoatBot screen would open another machine's bot.
+    public static func goatBotRoute(kind: BotRosterKind, bot: BotRosterItem) -> GoatRoute {
+        goatBotRoute(
+            kind: kind,
+            botID: bot.id,
+            hasSessionThread: bot.activeThreadID != nil,
+            rosterMachineID: bot.machineID.isEmpty ? nil : bot.machineID
+        )
+    }
 }
 
 /// What the person is looking at, compared before a late create answer opens anything (RN
