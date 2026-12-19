@@ -50,9 +50,9 @@ final class ThreadsProjectLabelTests: XCTestCase {
             thread("d", projectName: "pen-node"),
         ]
         let options = vm.projectOptions(from: threads)
-        XCTAssertEqual(options.map(\.key), ["p-goat", "pen-node"])
+        XCTAssertEqual(options.map(\.key), ["mac-studio:p-goat", "pen-node"])
         XCTAssertEqual(options.map(\.label), ["goat", "pen-node"])
-        vm.selectProject("p-goat")
+        vm.selectProject("mac-studio:p-goat")
         XCTAssertEqual(vm.selectedProjectLabel(in: options), "goat")
         let layout = vm.layout(threads: threads, selectedThreadID: nil)
         XCTAssertEqual(Set(layout.rows.map(\.thread.id)), ["a", "b"])

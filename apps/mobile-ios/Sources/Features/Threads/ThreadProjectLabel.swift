@@ -42,8 +42,9 @@ public struct ThreadProjectOption: Hashable, Sendable {
 }
 
 extension ThreadSummary {
-    /// The filter key: the host project id, or the older project name when a client sends none.
-    public var projectKey: String { projectID.isEmpty ? projectName : projectID }
+    /// The filter key: environment and project id as RN keys a project (`threadListV2.ts:476-500`), or the older
+    /// project name when a client sends no id.
+    public var projectKey: String { projectID.isEmpty ? projectName : "\(machineID):\(projectID)" }
 
     /// RN's row folder label. With the joined project record it reads the record; without one it reads the older
     /// project name, which a live client fills with the project id, so a UUID shows nothing.

@@ -183,8 +183,8 @@ struct ThreadRowView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(status.label)
             } else {
-                // RN ticks the label on a minute clock (`lib/time.ts:32-45`).
-                TimelineView(.everyMinute) { context in
+                // RN redraws the label when it next changes (`lib/time.ts:32-44`).
+                TimelineView(ThreadRelativeTimeSchedule(since: thread.updatedAt)) { context in
                     Text(ThreadRelativeTime.label(since: thread.updatedAt, now: context.date))
                         .font(.footnote)
                         .foregroundStyle(palette.foregroundMuted.color)
@@ -226,8 +226,10 @@ struct ThreadRowView: View {
                     .lineLimit(1)
             }
             .foregroundStyle(badge.tint(palette))
-            .frame(minHeight: 22)
+            // RN grows the touch target into the row padding without moving the badge (`thread-list-v2-items.tsx:1199-1203`).
+            .padding(10)
             .contentShape(Rectangle())
+            .padding(-10)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(badge.actionAccessibilityLabel)
