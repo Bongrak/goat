@@ -15,6 +15,9 @@ public final class SettingsMachinesViewModel {
     @ObservationIgnored private let routingService: (any SettingsPullRequestRoutingServing)?
     @ObservationIgnored private let onOpen: @MainActor (SettingsRouteRequest) -> Void
     @ObservationIgnored private let onOpenFleet: @MainActor () -> Void
+    /// Whether a route's screen exists. Pairing opens Add Environment (another lane's screen); while it is not
+    /// registered the pairing controls are hidden, never replaced by another screen.
+    @ObservationIgnored private let canOpen: @MainActor (SettingsRouteName) -> Bool
 
     private var records: [SettingsMachineRecord] = []
     private var routingMachines: [SettingsPullRequestRoutingMachine] = []
@@ -28,6 +31,7 @@ public final class SettingsMachinesViewModel {
         client: any SettingsMachinesClienting,
         hostExecution: (any SettingsHostExecutionMachineServing)? = nil,
         pullRequestRouting: (any SettingsPullRequestRoutingServing)? = nil,
+        canOpen: @escaping @MainActor (SettingsRouteName) -> Bool = { _ in true },
         onOpen: @escaping @MainActor (SettingsRouteRequest) -> Void,
         onOpenFleet: @escaping @MainActor () -> Void = {}
     ) {
@@ -36,6 +40,7 @@ public final class SettingsMachinesViewModel {
         self.routingService = pullRequestRouting
         self.onOpen = onOpen
         self.onOpenFleet = onOpenFleet
+        self.canOpen = canOpen
     }
 
     public func load() async {
@@ -67,7 +72,10 @@ public final class SettingsMachinesViewModel {
     public var showsFleet: Bool { records.count > 1 }
     public var onlineSummary: String { "\(onlineCount)/\(records.count) online" }
     public var fleetAccessibilityLabel: String { "\(hubLabel), \(onlineCount) of \(records.count) online" }
-    public var showsAdvanced: Bool { !records.isEmpty }
+    /// "Pair a machine" / "Change machine" and the header + (SettingsEnvironmentsRouteScreen.tsx).
+    public var showsPairing: Bool { canOpen(.settingsEnvironmentNew) }
+    /// Advanced holds only "Pair another machine", which also opens Add Environment.
+    public var showsAdvanced: Bool { !records.isEmpty && canOpen(.settingsEnvironmentNew) }
     public var advancedTitle: String { SettingsMachineCopy.advanced }
     public var pairAnotherTitle: String { SettingsMachineCopy.pairAnother }
     public var retryTitle: String { SettingsMachineCopy.tryAgain }

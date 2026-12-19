@@ -15,6 +15,9 @@ public struct SettingsPageContext {
     /// True when the app navigator presents these pages: its modal layers bring their own NavigationStack, and a
     /// second one nested inside crashes SwiftUI, so Legal then draws without its own.
     public let hostedByNavigator: Bool
+    /// Whether another lane's screen is registered (Add Environment). Without a navigator nothing outside this
+    /// lane opens, so controls that lead there stay hidden.
+    public let canOpenExternal: @MainActor (SettingsRouteName) -> Bool
 
     public init(
         client: any GoatCoreClientProtocol,
@@ -22,9 +25,11 @@ public struct SettingsPageContext {
         identity: GoatAppIdentity,
         machines: @escaping @MainActor () -> [SettingsMachineRecord],
         onOpenFleet: @escaping @MainActor () -> Void,
-        hostedByNavigator: Bool = false
+        hostedByNavigator: Bool = false,
+        canOpenExternal: @escaping @MainActor (SettingsRouteName) -> Bool = { _ in false }
     ) {
         self.hostedByNavigator = hostedByNavigator
+        self.canOpenExternal = canOpenExternal
         self.client = client
         self.preferences = preferences
         self.identity = identity
@@ -95,7 +100,8 @@ extension SettingsPageDestinations {
                 service: LibraryClientStorageService(client: context.client, identity: context.identity)
             )) { SettingsClientStoragePage(model: $0) }) },
             .settingsEnvironments: { _, open in AnyView(SettingsStatefulPage(SettingsMachinesViewModel(
-                client: GoatCoreMachinesClient(client: context.client), onOpen: open, onOpenFleet: context.onOpenFleet
+                client: GoatCoreMachinesClient(client: context.client), canOpen: context.canOpenExternal,
+                onOpen: open, onOpenFleet: context.onOpenFleet
             )) { SettingsMachinesPage(model: $0) }) },
             .settingsEnvironmentDetail: { request, _ in AnyView(SettingsStatefulPage(SettingsMachineDetailViewModel(
                 environmentID: request.params["environmentId"] ?? "", client: GoatCoreMachinesClient(client: context.client)

@@ -24,12 +24,14 @@ public struct SettingsMachinesPage: View {
                 }
             }
             Section {
-                Button(action: model.openPairing) {
-                    SettingsHostValueRow(title: model.pairingLabel, value: model.pairingHubLabel, showsChevron: true)
+                if model.showsPairing {
+                    Button(action: model.openPairing) {
+                        SettingsHostValueRow(title: model.pairingLabel, value: model.pairingHubLabel, showsChevron: true)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!model.pairingEnabled)
+                    .listRowBackground(palette.groupedCard.color)
                 }
-                .buttonStyle(.plain)
-                .disabled(!model.pairingEnabled)
-                .listRowBackground(palette.groupedCard.color)
                 if model.retryMachineID != nil {
                     Button(action: { Task { await model.reconnectRetry() } }) {
                         Text(model.retryTitle).font(.body).foregroundStyle(palette.foreground.color)
@@ -109,12 +111,14 @@ public struct SettingsMachinesPage: View {
         .background(palette.screen.color)
         .navigationTitle(SettingsRouteName.settingsEnvironments.title)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: model.openPairing) {
-                    Image(systemName: "plus")
+            if model.showsPairing {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: model.openPairing) {
+                        Image(systemName: "plus")
+                    }
+                    .disabled(!model.pairingEnabled)
+                    .accessibilityLabel(model.pairingLabel)
                 }
-                .disabled(!model.pairingEnabled)
-                .accessibilityLabel(model.pairingLabel)
             }
         }
         .alert(model.routingSaveAlert?.title ?? "", isPresented: routingAlertPresented) {
