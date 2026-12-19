@@ -174,7 +174,7 @@ class Wave11FParity4N5203Test {
             assertNull(vm.uiState.value.control.tabId)
             assertNull(vm.uiState.value.selectedTabId)
             assertTrue("Expected Desktop title", "Desktop" in allTexts())
-            assertTrue("Expected Close desktop label", "Close desktop" in allDescriptions())
+            assertTrue("Expected Close browser label", "Close browser" in allDescriptions())
         }
     }
 

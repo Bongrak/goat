@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -43,6 +44,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.Wave11FText
+import si.goat.mobile.features.wave11f.resolve
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
@@ -53,7 +57,6 @@ const val BOARD_ERROR_REMOTE_OUTDATED = "remote_outdated"
 const val BOARD_ERROR_NOT_AVAILABLE = "not_available"
 const val BOARD_UNAVAILABLE_MESSAGE = "Board is unavailable."
 const val BOARD_CONFLICTING_MACHINE_CODE = "conflicting_machine"
-const val BOARD_CONFLICTING_MACHINE_MESSAGE = "The thread and board must be on the same machine."
 
 data class RemoteMachineThreadId(val nodeId: String, val threadId: String)
 
@@ -132,11 +135,11 @@ sealed interface ThreadBoardLoadState {
 }
 
 /** RN MobileBoardHost.tsx:48-51: remote machine error copy for remote_outdated and not_available. */
-fun boardRemoteFailureMessage(nodeId: String?, code: String?): String? {
+fun boardRemoteFailureMessage(nodeId: String?, code: String?): Wave11FText? {
     if (nodeId.isNullOrEmpty()) return null
     return when (code) {
-        BOARD_ERROR_REMOTE_OUTDATED -> "Update GOAT on $nodeId"
-        BOARD_ERROR_NOT_AVAILABLE -> "$nodeId is unavailable"
+        BOARD_ERROR_REMOTE_OUTDATED -> Wave11FText.Res(R.string.w11f_board_remote_outdated, nodeId)
+        BOARD_ERROR_NOT_AVAILABLE -> Wave11FText.Res(R.string.w11f_board_remote_unavailable, nodeId)
         else -> null
     }
 }
@@ -178,7 +181,7 @@ data class ThreadBoardHandoffUiState(
     val peek: BoardPeekState = BoardPeekState.Loading,
     val threadTitles: Map<String, String> = emptyMap(),
     val joining: Boolean = false,
-    val joinError: String? = null,
+    val joinError: Wave11FText? = null,
     val showsJoinConfirmation: Boolean = false,
 ) {
     /** MobileBoardHandoff.tsx:21. */
@@ -237,8 +240,8 @@ data class ThreadBoardHandoffUiState(
         get() = showsJoinButton && !joining
 
     /** MobileBoardHandoff.tsx:61. */
-    val joinConfirmationTitle: String
-        get() = "Join the board for $boardTitle?"
+    val joinConfirmationTitle: Wave11FText
+        get() = Wave11FText.Res(R.string.w11f_board_join_confirm_title, boardTitle)
 
     /** MobileBoardHandoff.tsx:140. */
     val showsJoinError: Boolean
@@ -248,8 +251,11 @@ data class ThreadBoardHandoffUiState(
         get() = showsJoinError && !joining
 
     /** MobileBoardHandoff.tsx:89-91. */
-    val outcomesHeading: String
-        get() = readyPeek?.plan?.outcomes?.let { "Outcomes ${it.size}" } ?: "Outcomes"
+    val outcomesHeading: Wave11FText
+        get() = Wave11FText.Res(R.string.w11f_board_outcomes)
+
+    val outcomesCount: Int?
+        get() = readyPeek?.plan?.outcomes?.size
 }
 
 class ThreadBoardHandoffViewModel(
@@ -355,7 +361,7 @@ class ThreadBoardHandoffViewModel(
         val snapshot = _uiState.value
         if (joiningInFlight || snapshot.readOnly || !snapshot.canOperate) return
         if (!snapshot.isSameMachine) {
-            _uiState.update { it.copy(showsJoinConfirmation = false, joinError = BOARD_CONFLICTING_MACHINE_MESSAGE) }
+            _uiState.update { it.copy(showsJoinConfirmation = false, joinError = Wave11FText.Res(R.string.w11f_board_conflicting_machine)) }
             return
         }
         joiningInFlight = true
@@ -368,7 +374,7 @@ class ThreadBoardHandoffViewModel(
                 _uiState.update { it.copy(joining = false) }
                 throw cancelled
             } catch (error: Exception) {
-                BoardWriteResult.Refused("unavailable", error.message?.takeIf { it.isNotEmpty() } ?: BOARD_UNAVAILABLE_MESSAGE)
+                BoardWriteResult.Refused("unavailable", error.message?.takeIf { it.isNotEmpty() })
             }
             joiningInFlight = false
             when (result) {
@@ -381,7 +387,8 @@ class ThreadBoardHandoffViewModel(
                     _uiState.update {
                         it.copy(
                             joining = false,
-                            joinError = result.message?.takeIf { m -> m.isNotEmpty() } ?: BOARD_UNAVAILABLE_MESSAGE,
+                            joinError = result.message?.takeIf { m -> m.isNotEmpty() }?.let { Wave11FText.Raw(it) }
+                                ?: Wave11FText.Res(R.string.w11f_board_unavailable),
                         )
                     }
                 }
@@ -418,12 +425,12 @@ fun ThreadBoardHandoff(
             containerColor = colors.card,
             titleContentColor = colors.foreground,
             textContentColor = colors.foregroundMuted,
-            title = { BoardText(state.joinConfirmationTitle, BoardType.SectionTitle) },
+            title = { BoardText(state.joinConfirmationTitle.resolve(), BoardType.SectionTitle) },
             dismissButton = {
-                BoardTextButton("Cancel", muted = true, onClick = viewModel::dismissJoinConfirmation)
+                BoardTextButton(stringResource(R.string.w11f_board_cancel), muted = true, onClick = viewModel::dismissJoinConfirmation)
             },
             confirmButton = {
-                BoardTextButton("Join board", onClick = viewModel::confirmJoin)
+                BoardTextButton(stringResource(R.string.w11f_board_join), onClick = viewModel::confirmJoin)
             },
         )
     }
@@ -436,17 +443,17 @@ fun ThreadBoardHandoff(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         HandoffBackButton(onBack)
-        BoardText("Handoff details", BoardType.HeaderTitle)
+        BoardText(stringResource(R.string.w11f_board_handoff_details), BoardType.HeaderTitle)
 
         if (state.showsPeekRetry) {
-            BoardTextButton("Try again", onClick = viewModel::retryPeek)
+            BoardTextButton(stringResource(R.string.w11f_board_try_again), onClick = viewModel::retryPeek)
         }
 
         val ready = state.readyPeek
         if (ready != null) {
             BoardCard(radius = GoatTokens.PairingCardRadius) {
                 BoardCardSection {
-                    BoardSectionLabel("Goal")
+                    BoardSectionLabel(stringResource(R.string.w11f_board_goal))
                     ready.plan?.goal?.title?.takeIf { it.isNotEmpty() }?.let {
                         BoardText(it, BoardType.SectionTitle)
                     }
@@ -456,7 +463,8 @@ fun ThreadBoardHandoff(
                 }
                 BoardHairline()
                 BoardCardSection(spacing = 6.dp) {
-                    BoardSectionLabel(state.outcomesHeading)
+                    val base = state.outcomesHeading.resolve()
+                    BoardSectionLabel(state.outcomesCount?.let { "$base $it" } ?: base)
                     ready.plan?.outcomes?.forEach { outcome ->
                         BoardText(outcome.text, BoardType.Body)
                     }
@@ -472,12 +480,12 @@ fun ThreadBoardHandoff(
             }
 
             BoardTextButton(
-                label = "Open thread",
+                label = stringResource(R.string.w11f_board_open_thread),
                 onClick = { onOpenThread(state.environmentId, state.threadId) },
             )
 
             if (state.showsReadOnlyNotice) {
-                BoardText(BOARD_READ_ONLY_MESSAGE, BoardType.Caption, muted = true)
+                BoardText(BOARD_READ_ONLY_MESSAGE.resolve(), BoardType.Caption, muted = true)
             } else if (state.showsJoinButton) {
                 HandoffJoinButton(
                     joining = state.joining,
@@ -489,13 +497,13 @@ fun ThreadBoardHandoff(
             if (state.showsJoinError) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     BoardText(
-                        text = state.joinError.orEmpty(),
+                        text = state.joinError?.resolve().orEmpty(),
                         type = BoardType.Caption,
                         color = colors.danger,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     BoardTextButton(
-                        label = "Try again",
+                        label = stringResource(R.string.w11f_board_try_again),
                         enabled = state.joinRetryEnabled,
                         onClick = viewModel::retryJoin,
                     )
@@ -508,12 +516,13 @@ fun ThreadBoardHandoff(
 @Composable
 private fun HandoffBackButton(onBack: () -> Unit) {
     val colors = GoatTheme.colors
+    val backLabel = stringResource(R.string.w11f_board_back)
     Row(
         modifier = Modifier
             .heightIn(min = GoatTokens.MinTouchTarget)
             .widthIn(min = GoatTokens.MinTouchTarget)
             .clickable(role = Role.Button, onClick = onBack)
-            .semantics { contentDescription = "Back" }
+            .semantics { contentDescription = backLabel }
             .padding(end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -524,7 +533,7 @@ private fun HandoffBackButton(onBack: () -> Unit) {
             tint = colors.foregroundMuted,
             modifier = Modifier.size(18.dp),
         )
-        BoardText("Back", BoardType.Body)
+        BoardText(backLabel, BoardType.Body)
     }
 }
 
@@ -535,6 +544,7 @@ private fun HandoffJoinButton(
     onClick: () -> Unit,
 ) {
     val colors = GoatTheme.colors
+    val joinLabel = stringResource(R.string.w11f_board_join)
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = colors.card,
@@ -544,13 +554,13 @@ private fun HandoffJoinButton(
             .widthIn(min = GoatTokens.MinTouchTarget)
             .alpha(if (joining) 0.5f else 1f)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Join board" },
+            .semantics { contentDescription = joinLabel },
     ) {
         Box(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            BoardText("Join board", BoardType.CaptionStrong)
+            BoardText(joinLabel, BoardType.CaptionStrong)
         }
     }
 }

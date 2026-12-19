@@ -1,8 +1,15 @@
 package si.goat.mobile.features.voiceinput
 
+import android.content.res.Resources
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.Wave11FText
+import si.goat.mobile.features.wave11f.resolve
 
 /**
  * Snapshot of the process-wide dictation owner driving [GlobalVoiceInputControl] and
@@ -40,16 +47,52 @@ sealed interface EdgeDictationTrailingAction {
 
 data class EdgeDictationPillPresentation(
     val visible: Boolean,
-    val label: String,
-    val destination: String?,
-    val status: String?,
-    val collapsedAccessibilityLabel: String,
-    val collapsedAccessibilityHint: String,
-    val expandedLabelAccessibilityLabel: String,
-    val expandedLabelAccessibilityHint: String,
-    val cancelAccessibilityLabel: String,
+    val isError: Boolean,
+    val label: Wave11FText,
+    val destination: Wave11FText?,
+    val status: Wave11FText?,
+    @StringRes val collapsedAccessibilityLabelRes: Int,
+    val collapsedAccessibilityHint: Wave11FText,
+    @StringRes val expandedLabelAccessibilityLabelRes: Int?,
+    val expandedLabelAccessibilityHint: Wave11FText,
+    val cancelAccessibilityLabel: Wave11FText,
     val trailingAction: EdgeDictationTrailingAction,
 )
+
+@Composable
+fun EdgeDictationPillPresentation.resolveStatus(): String? {
+    val base = status?.resolve() ?: return null
+    val dest = destination?.resolve() ?: return base
+    return "$base \u00B7 $dest"
+}
+
+fun EdgeDictationPillPresentation.resolveStatus(resources: Resources): String? {
+    val base = status?.resolve(resources) ?: return null
+    val dest = destination?.resolve(resources) ?: return base
+    return "$base \u00B7 $dest"
+}
+
+@Composable
+fun EdgeDictationPillPresentation.resolveCollapsedAccessibilityLabel(): String {
+    return stringResource(
+        collapsedAccessibilityLabelRes,
+        resolveStatus().orEmpty(),
+        label.resolve(),
+    )
+}
+
+@Composable
+fun EdgeDictationPillPresentation.resolveExpandedLabelAccessibilityLabel(): String {
+    val resolvedLabel = label.resolve()
+    if (isError) return resolveStatus() ?: resolvedLabel
+    val resolvedDestination = destination?.resolve()
+    val resId = expandedLabelAccessibilityLabelRes
+    return if (resId != null && resolvedDestination != null) {
+        stringResource(resId, resolvedLabel, resolvedDestination)
+    } else {
+        resolvedLabel
+    }
+}
 
 /**
  * Pure presentation mapping for [EdgeDictationPill], matching RN EdgeDictationPill.tsx:74-224.
@@ -59,9 +102,9 @@ fun edgeDictationPillPresentation(snapshot: GlobalVoiceInputSnapshot): EdgeDicta
     val phase = snapshot.state.phase
     val isError = phase == VoicePhase.ERROR
     val openSettings = isError && snapshot.state.errorAction == VoiceErrorAction.SETTINGS
-    val label = snapshot.label?.takeIf { it.isNotBlank() } ?: "Draft"
-    val destination = if (isError) null else voiceDestinationLabel(snapshot.state.location)
-    val spokenLabel = if (destination != null) "$label, transcribed $destination" else label
+    val label: Wave11FText = snapshot.label?.takeIf { it.isNotBlank() }?.let { Wave11FText.Raw(it) }
+        ?: Wave11FText.Res(R.string.w11f_voice_draft)
+    val destination = if (isError) null else presentation.destination
     val status = presentation.status
     val trailingAction = when (phase) {
         VoicePhase.RECORDING -> EdgeDictationTrailingAction.Finish
@@ -75,14 +118,21 @@ fun edgeDictationPillPresentation(snapshot: GlobalVoiceInputSnapshot): EdgeDicta
     }
     return EdgeDictationPillPresentation(
         visible = snapshot.isEdgePillVisible,
+        isError = isError,
         label = label,
         destination = destination,
         status = status,
-        collapsedAccessibilityLabel = "${status.orEmpty()}, dictating into $label",
-        collapsedAccessibilityHint = "Shows dictation controls",
-        expandedLabelAccessibilityLabel = if (isError) (status ?: label) else spokenLabel,
-        expandedLabelAccessibilityHint = "Hides dictation controls",
-        cancelAccessibilityLabel = if (isError) "Dismiss voice input error" else "Cancel dictation",
+        collapsedAccessibilityLabelRes = R.string.w11f_voice_dictating_into,
+        collapsedAccessibilityHint = Wave11FText.Res(R.string.w11f_voice_shows_controls),
+        expandedLabelAccessibilityLabelRes = if (!isError && destination != null) {
+            R.string.w11f_voice_transcribed_destination
+        } else {
+            null
+        },
+        expandedLabelAccessibilityHint = Wave11FText.Res(R.string.w11f_voice_hides_controls),
+        cancelAccessibilityLabel = Wave11FText.Res(
+            if (isError) R.string.w11f_voice_dismiss_error else R.string.w11f_voice_cancel_dictation,
+        ),
         trailingAction = trailingAction,
     )
 }

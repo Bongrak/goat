@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -56,6 +57,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.resolve
 import si.goat.mobile.ui.components.GoatFeedbackBanner
 import si.goat.mobile.ui.components.GoatFilterPill
 import si.goat.mobile.ui.theme.GoatTheme
@@ -101,16 +104,19 @@ private fun BoardHeader(state: ThreadBoardUiState, onDismiss: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            BoardText("Board", BoardType.HeaderTitle, maxLines = 1)
+            BoardText(stringResource(R.string.w11f_board_title), BoardType.HeaderTitle, maxLines = 1)
             if (state.isReady) {
-                val subtitle = listOfNotNull(state.menuSubtitle, if (state.plan.isReadOnly) "Read-only" else null).joinToString(" · ")
+                val subtitle = buildList {
+                    state.menuSubtitle.forEach { add(it.resolve()) }
+                    if (state.plan.isReadOnly) add(stringResource(R.string.w11f_board_read_only))
+                }.joinToString(" · ")
                 if (subtitle.isNotEmpty()) {
                     BoardText(subtitle, BoardType.Caption, color = if (state.needsYou > 0) colors.attention else colors.foregroundMuted, maxLines = 1)
                 }
             }
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
-            Icon(Icons.Rounded.Close, contentDescription = "Close board", tint = colors.foreground, modifier = Modifier.size(20.dp))
+            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.w11f_board_close), tint = colors.foreground, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -124,6 +130,7 @@ internal fun ThreadBoardBody(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     if (state.isLoading) {
+        val loadingLabel = stringResource(R.string.w11f_board_loading)
         Box(
             modifier = modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
@@ -134,7 +141,7 @@ internal fun ThreadBoardBody(
                 modifier = Modifier
                     .size(28.dp)
                     .semantics {
-                        contentDescription = "Loading board"
+                        contentDescription = loadingLabel
                         liveRegion = LiveRegionMode.Polite
                     },
             )
@@ -151,13 +158,13 @@ internal fun ThreadBoardBody(
         ) {
             state.remoteFailureMessage?.let { failure ->
                 BoardText(
-                    text = failure,
+                    text = failure.resolve(),
                     type = BoardType.Body,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
             BoardTextButton(
-                label = "Try again",
+                label = stringResource(R.string.w11f_board_try_again),
                 onClick = viewModel::retryLoad,
             )
         }
@@ -166,7 +173,7 @@ internal fun ThreadBoardBody(
     val edge = PaddingValues(horizontal = GoatTokens.HeaderEdgePadding, vertical = 12.dp)
     Column(modifier.fillMaxWidth()) {
         state.errorMessage?.let { error ->
-            GoatFeedbackBanner(message = error, isDanger = true, modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp))
+            GoatFeedbackBanner(message = error.resolve(), isDanger = true, modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp))
         }
         if (wide) {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -211,9 +218,10 @@ private fun LazyListScope.activityItems(state: ThreadBoardUiState, viewModel: Th
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val allLabel = stringResource(R.string.w11f_board_channel_all)
                 state.channels.forEach { name ->
                     GoatFilterPill(
-                        label = if (name == BOARD_CHANNEL_ALL) "All" else "#" + name,
+                        label = if (name == BOARD_CHANNEL_ALL) allLabel else "#" + name,
                         selected = state.channel == name,
                         onClick = { viewModel.selectChannel(name) },
                     )
@@ -229,9 +237,9 @@ private fun LazyListScope.activityItems(state: ThreadBoardUiState, viewModel: Th
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            BoardText("Activity", BoardType.SectionTitle)
+            BoardText(stringResource(R.string.w11f_board_activity), BoardType.SectionTitle)
             if (state.timeline.isEmpty() && state.channel != BOARD_CHANNEL_ALL) {
-                BoardText("No updates in #" + state.channel + ". Select All to see other channels.", BoardType.Caption, muted = true)
+                BoardText(stringResource(R.string.w11f_board_no_updates_in_channel, state.channel), BoardType.Caption, muted = true)
             }
         }
     }
@@ -261,22 +269,24 @@ private fun NeedsYouCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BoardText("Needs you", BoardType.SectionTitle)
+            BoardText(stringResource(R.string.w11f_board_needs_you), BoardType.SectionTitle)
             if (state.liveAttention.isNotEmpty()) {
                 BoardText(state.liveAttention.size.toString(), BoardType.Badge, color = colors.attention)
             }
         }
         if (state.liveAttention.isEmpty()) {
             BoardHairline()
-            BoardCardSection { BoardText("Nothing needs your attention.", BoardType.Caption, muted = true) }
+            BoardCardSection { BoardText(stringResource(R.string.w11f_board_nothing_needs_attention), BoardType.Caption, muted = true) }
         }
         state.liveAttention.forEach { item ->
             BoardHairline()
-            AttentionRow(item, null, state.writable, item.rootEventId in state.resolvingRoots, onOpenEvent) { onResolve(item.rootEventId) }
+            val latestAuthor = item.entries.lastOrNull()?.author
+            val authorName = (latestAuthor as? BoardAuthor.Member)?.let { state.memberName(it.memberId) }
+            AttentionRow(item, authorName, null, state.writable, item.rootEventId in state.resolvingRoots, onOpenEvent) { onResolve(item.rootEventId) }
         }
         if (state.staleAttention.isNotEmpty()) {
             BoardHairline()
-            val header = boardStaleHeader(state.staleAttention.size)
+            val header = boardStaleHeader(state.staleAttention.size).resolve()
             Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.weight(1f).heightIn(min = GoatTokens.MinTouchTarget)
@@ -286,15 +296,22 @@ private fun NeedsYouCard(
                     contentAlignment = Alignment.CenterStart,
                 ) { BoardText(header, BoardType.Caption, muted = true) }
                 if (state.writable) {
-                    BoardTextButton(if (clearing) "Resolving…" else "Clear all", enabled = !clearing, onClick = onClearStale)
+                    BoardTextButton(
+                        stringResource(if (clearing) R.string.w11f_board_resolving else R.string.w11f_board_clear_all),
+                        enabled = !clearing,
+                        onClick = onClearStale,
+                    )
                 }
             }
             if (staleOpen) {
                 state.staleAttention.forEach { item ->
                     BoardHairline()
+                    val latestAuthor = item.entries.lastOrNull()?.author
+                    val authorName = (latestAuthor as? BoardAuthor.Member)?.let { state.memberName(it.memberId) }
                     AttentionRow(
                         item,
-                        boardStaleBadge(item, state.events, state.memberships),
+                        authorName,
+                        boardStaleBadge(item, state.events, state.memberships)?.resolve(),
                         state.writable,
                         item.rootEventId in state.resolvingRoots,
                         onOpenEvent,
@@ -305,10 +322,11 @@ private fun NeedsYouCard(
     }
 }
 
-/** ThreadBoardScreenView.swift:343-395 escalation row: kind and seq, body, Go to on the left, Resolve on the right. */
+/** RN MobileBoardAttention.tsx:60-98 escalation row: author + stale badge, body, Go to on the left, Resolve on the right. */
 @Composable
 private fun AttentionRow(
     item: BoardAttentionItem,
+    authorName: String?,
     badge: String?,
     canWrite: Boolean,
     resolving: Boolean,
@@ -317,18 +335,25 @@ private fun AttentionRow(
 ) {
     val latest = item.entries.lastOrNull()
     val seq = latest?.seq ?: item.latestSeq
-    val body = latest?.text?.takeIf { it.isNotEmpty() } ?: "This update is unavailable."
+    val body = latest?.text?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.w11f_board_update_unavailable)
     Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BoardText(attentionKindLabel(item.highest), BoardType.Badge, color = attentionKindColor(item.highest), maxLines = 1)
-            if (badge != null) BoardText(badge, BoardType.Badge, muted = true, maxLines = 1)
+        if (authorName != null || badge != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusDot(attentionKindColor(item.highest), 7.dp)
+                if (authorName != null) BoardText(authorName, BoardType.Badge, maxLines = 1)
+                if (badge != null) BoardText(badge, BoardType.Badge, muted = true, maxLines = 1)
+            }
         }
         BoardText(body, BoardType.Body, muted = badge != null, maxLines = 4, modifier = Modifier.padding(end = 8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            BoardTextButton("Go to #$seq", muted = true, onClick = { onOpenEvent(seq) })
+            BoardTextButton(stringResource(R.string.w11f_board_go_to_seq, seq), muted = true, onClick = { onOpenEvent(seq) })
             Spacer(Modifier.weight(1f))
             if (canWrite) {
-                BoardTextButton(if (resolving) "Resolving…" else "Resolve", enabled = !resolving, onClick = onResolve)
+                BoardTextButton(
+                    stringResource(if (resolving) R.string.w11f_board_resolving else R.string.w11f_board_resolve),
+                    enabled = !resolving,
+                    onClick = onResolve,
+                )
             }
         }
     }
@@ -338,7 +363,8 @@ private fun AttentionRow(
 @Composable
 private fun TimelineRow(event: BoardEvent, onOpenEvent: (Long) -> Unit) {
     val colors = GoatTheme.colors
-    val jump = "Go to #" + event.seq
+    val jump = stringResource(R.string.w11f_board_go_to_seq, event.seq)
+    val unavailable = stringResource(R.string.w11f_board_update_unavailable)
     Column(Modifier.fillMaxWidth().background(colors.card)) {
         BoardHairline()
         Column(
@@ -354,7 +380,7 @@ private fun TimelineRow(event: BoardEvent, onOpenEvent: (Long) -> Unit) {
                 val channel = event.channel
                 if (channel != null && channel != BOARD_CHANNEL_MAIN) BoardText("#$channel", BoardType.Badge, muted = true, maxLines = 1)
             }
-            BoardText(event.text.ifEmpty { "This update is unavailable." }, BoardType.Body, maxLines = 4)
+            BoardText(event.text.ifEmpty { unavailable }, BoardType.Body, maxLines = 4)
         }
     }
 }
@@ -372,7 +398,7 @@ private fun QuickSteer(state: ThreadBoardUiState, viewModel: ThreadBoardViewMode
         Modifier.fillMaxWidth().background(colors.screen).padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        BoardSectionLabel(BOARD_STEER_TITLE)
+        BoardSectionLabel(stringResource(R.string.w11f_board_quick_steer))
         if (state.activeMemberIds.isNotEmpty()) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.activeMemberIds.forEach { memberId ->
@@ -381,7 +407,7 @@ private fun QuickSteer(state: ThreadBoardUiState, viewModel: ThreadBoardViewMode
             }
         }
         state.departedNotice?.let {
-            BoardText(it, BoardType.Caption, muted = true, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            BoardText(it.resolve(), BoardType.Caption, muted = true, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
         Row(
             Modifier.fillMaxWidth()
@@ -397,11 +423,11 @@ private fun QuickSteer(state: ThreadBoardUiState, viewModel: ThreadBoardViewMode
         if (state.steer.held) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Rounded.Pause, contentDescription = null, tint = colors.foregroundMuted, modifier = Modifier.size(14.dp))
-                BoardText(BOARD_STEER_HELD_NOTICE, BoardType.Caption, muted = true)
+                BoardText(BOARD_STEER_HELD_NOTICE.resolve(), BoardType.Caption, muted = true)
             }
         }
         if (state.showsTryAgain) {
-            BoardTextButton("Try again", enabled = state.writable && !state.steer.held, onClick = viewModel::retry)
+            BoardTextButton(stringResource(R.string.w11f_board_try_again), enabled = state.writable && !state.steer.held, onClick = viewModel::retry)
         }
     }
 }
@@ -433,7 +459,7 @@ private fun RecipientCapsule(label: String, selected: Boolean, onClick: () -> Un
 @Composable
 private fun HoldToggle(held: Boolean, enabled: Boolean, onToggle: () -> Unit) {
     val colors = GoatTheme.colors
-    val label = if (held) "Resume" else "Hold"
+    val label = stringResource(if (held) R.string.w11f_board_resume else R.string.w11f_board_hold)
     val tint = when {
         !enabled -> colors.foregroundTertiary
         held -> colors.attention
@@ -461,7 +487,8 @@ private fun HoldToggle(held: Boolean, enabled: Boolean, onToggle: () -> Unit) {
 @Composable
 private fun SteerField(state: ThreadBoardUiState, recipientId: String?, viewModel: ThreadBoardViewModel, modifier: Modifier) {
     val colors = GoatTheme.colors
-    val guidance = "Send guidance to " + (recipientId?.let(state::memberName) ?: "")
+    val guidance = stringResource(R.string.w11f_board_send_guidance_to, recipientId?.let(state::memberName) ?: "")
+    val placeholder = stringResource(R.string.w11f_board_steer_placeholder)
     BasicTextField(
         value = state.draft,
         onValueChange = viewModel::updateDraft,
@@ -474,7 +501,7 @@ private fun SteerField(state: ThreadBoardUiState, recipientId: String?, viewMode
         modifier = modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = guidance },
         decorationBox = { inner ->
             Box(Modifier.heightIn(min = GoatTokens.MinTouchTarget).padding(vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
-                if (state.draft.isEmpty()) BoardText("What should change?", BoardType.Body, color = colors.foregroundTertiary, maxLines = 1)
+                if (state.draft.isEmpty()) BoardText(placeholder, BoardType.Body, color = colors.foregroundTertiary, maxLines = 1)
                 inner()
             }
         },
@@ -485,7 +512,7 @@ private fun SteerField(state: ThreadBoardUiState, recipientId: String?, viewMode
 @Composable
 private fun SendButton(state: ThreadBoardUiState, onSend: () -> Unit) {
     val colors = GoatTheme.colors
-    val label = if (state.sending) "Sending..." else "Send"
+    val label = stringResource(if (state.sending) R.string.w11f_board_sending else R.string.w11f_board_send)
     Box(
         Modifier
             .size(GoatTokens.MinTouchTarget)
@@ -504,13 +531,6 @@ private fun SendButton(state: ThreadBoardUiState, onSend: () -> Unit) {
             }
         }
     }
-}
-
-private fun attentionKindLabel(kind: BoardAttentionKind): String = when (kind) {
-    BoardAttentionKind.EMERGENCY -> "Emergency"
-    BoardAttentionKind.BLOCKED -> "Blocked"
-    BoardAttentionKind.URGENT -> "Urgent"
-    BoardAttentionKind.ASK -> "Question"
 }
 
 @Composable

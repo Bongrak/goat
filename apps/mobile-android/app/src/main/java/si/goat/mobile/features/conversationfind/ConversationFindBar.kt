@@ -41,6 +41,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +60,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.resolve
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
@@ -94,7 +97,7 @@ fun ConversationFindBar(
     onRevealMatch: (ConversationFindMatch) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    placeholder: String = FIND_THREAD_PLACEHOLDER,
+    placeholder: String = FIND_THREAD_PLACEHOLDER.resolve(),
     startEntryId: String? = null,
     initialQuery: String = "",
     openId: Int = 0,
@@ -149,7 +152,7 @@ fun ConversationFindBar(
 
     val displayIndex = resolveFindDisplayIndex(state, matches)
     val counter = findCounterText(state.settledQuery, displayIndex, matches.size)
-    val counterLabel = findAccessibilityLabel(state.settledQuery, displayIndex, matches.size)
+    val counterLabel = findAccessibilityLabel(state.settledQuery, displayIndex, matches.size)?.resolve()
     val active = matches.getOrNull(displayIndex)
     val excerpt = if (state.isSettled && active != null && state.query.trim().isNotEmpty()) {
         findExcerpt(active)
@@ -257,7 +260,7 @@ fun ConversationFindBar(
                     icon = Icons.Rounded.KeyboardArrowUp,
                     iconSize = 18.dp,
                     tint = colors.foreground,
-                    label = "Previous match",
+                    label = stringResource(R.string.w11f_find_previous_match),
                     enabled = canStep,
                     onClick = { step(-1) },
                 )
@@ -265,7 +268,7 @@ fun ConversationFindBar(
                     icon = Icons.Rounded.KeyboardArrowDown,
                     iconSize = 18.dp,
                     tint = colors.foreground,
-                    label = "Next match",
+                    label = stringResource(R.string.w11f_find_next_match),
                     enabled = canStep,
                     onClick = { step(1) },
                 )
@@ -273,7 +276,7 @@ fun ConversationFindBar(
                     icon = Icons.Rounded.Close,
                     iconSize = 18.dp,
                     tint = colors.foreground,
-                    label = "Close find",
+                    label = stringResource(R.string.w11f_find_close),
                     enabled = true,
                     onClick = onClose,
                 )
@@ -322,9 +325,9 @@ fun ConversationFindBar(
                         } else if (showNoResults || showSearching) {
                             Text(
                                 text = if (showNoResults) {
-                                    findNoResultsText(hasOlderHistory)
+                                    findNoResultsText(hasOlderHistory).resolve()
                                 } else {
-                                    "Searching loaded messages"
+                                    stringResource(R.string.w11f_find_searching_loaded)
                                 },
                                 style = FindCaptionStyle,
                                 color = colors.foregroundMuted,
@@ -346,7 +349,9 @@ fun ConversationFindBar(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = if (isLoadingOlder) "Loading…" else "Load older",
+                                text = stringResource(
+                                    if (isLoadingOlder) R.string.w11f_find_loading else R.string.w11f_find_load_older,
+                                ),
                                 style = FindCaptionStyle.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.foreground.copy(alpha = if (isLoadingOlder) 0.45f else 1f),
                                 maxLines = 1,
@@ -355,7 +360,7 @@ fun ConversationFindBar(
                         }
                     }
                     if (onSearchHistory != null) {
-                        val historyLabel = findSearchHistoryLabel()
+                        val historyLabel = findSearchHistoryLabel().resolve()
                         Row(
                             modifier = Modifier
                                 .heightIn(min = GoatTokens.MinTouchTarget)

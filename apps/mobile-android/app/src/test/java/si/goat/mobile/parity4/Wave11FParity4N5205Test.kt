@@ -38,6 +38,7 @@ import si.goat.mobile.features.devicepreview.DevicePreviewClient
 import si.goat.mobile.features.devicepreview.DevicePreviewKey
 import si.goat.mobile.features.devicepreview.DevicePreviewSource
 import si.goat.mobile.features.devicepreview.DevicePreviewViewModel
+import si.goat.mobile.features.wave11f.Wave11FText
 import si.goat.mobile.navigation.GoatDeepLink
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatNavigationState
@@ -144,7 +145,7 @@ class Wave11FParity4N5205Test {
         val targeted = DevicePreviewViewModel(noopClient, "thr-9", initialDeviceKey = emulatorRouteKey)
         targeted.setDevices(listOf(sim, emulator))
         assertEquals(emulator.key, targeted.uiState.value.selected?.key)
-        assertEquals("Pixel 9", targeted.uiState.value.selected?.displayName)
+        assertEquals(Wave11FText.Raw("Pixel 9"), targeted.uiState.value.selected?.displayName)
 
         // Unknown key falls back to the first preview (RN selectedThreadDevicePreview).
         val missing = DevicePreviewViewModel(noopClient, "thr-9", initialDeviceKey = """["mbp","gone"]""")

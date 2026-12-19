@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import si.goat.mobile.R
 import si.goat.mobile.features.voiceinput.EdgeDictationTrailingAction
 import si.goat.mobile.features.voiceinput.GlobalVoiceInputRegistry
 import si.goat.mobile.features.voiceinput.VoiceDraftBinding
@@ -20,6 +21,7 @@ import si.goat.mobile.features.voiceinput.VoicePermission
 import si.goat.mobile.features.voiceinput.VoicePhase
 import si.goat.mobile.features.voiceinput.VoiceTranscriber
 import si.goat.mobile.features.voiceinput.edgeDictationPillPresentation
+import si.goat.mobile.features.wave11f.Wave11FText
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class Wave11FParity4N5208Test {
@@ -111,13 +113,14 @@ class Wave11FParity4N5208Test {
 
             val pill = edgeDictationPillPresentation(registry.snapshot.value)
             assertTrue(pill.visible)
-            assertEquals("Fix auth flow", pill.label)
-            assertEquals("on this device", pill.destination)
-            assertEquals("Recording 0:00 · on this device, dictating into Fix auth flow", pill.collapsedAccessibilityLabel)
-            assertEquals("Shows dictation controls", pill.collapsedAccessibilityHint)
-            assertEquals("Fix auth flow, transcribed on this device", pill.expandedLabelAccessibilityLabel)
-            assertEquals("Hides dictation controls", pill.expandedLabelAccessibilityHint)
-            assertEquals("Cancel dictation", pill.cancelAccessibilityLabel)
+            assertEquals(Wave11FText.Raw("Fix auth flow"), pill.label)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_on_this_device), pill.destination)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_recording_time, "0:00"), pill.status)
+            assertEquals(R.string.w11f_voice_dictating_into, pill.collapsedAccessibilityLabelRes)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_shows_controls), pill.collapsedAccessibilityHint)
+            assertEquals(R.string.w11f_voice_transcribed_destination, pill.expandedLabelAccessibilityLabelRes)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_hides_controls), pill.expandedLabelAccessibilityHint)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_cancel_dictation), pill.cancelAccessibilityLabel)
             assertEquals(EdgeDictationTrailingAction.Finish, pill.trailingAction)
 
             // Navigating back focuses owner -> edge pill hides again
@@ -152,9 +155,10 @@ class Wave11FParity4N5208Test {
             assertEquals(65.0, snap.state.elapsedSeconds, 0.0)
             assertTrue(snap.state.level > 0.0)
             val pill = edgeDictationPillPresentation(snap)
-            assertEquals("Draft", pill.label)
-            assertEquals("on Mac Studio", pill.destination)
-            assertEquals("Recording 1:05 · on Mac Studio, dictating into Draft", pill.collapsedAccessibilityLabel)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_draft), pill.label)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_on_label, "Mac Studio"), pill.destination)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_recording_time, "1:05"), pill.status)
+            assertEquals(R.string.w11f_voice_dictating_into, pill.collapsedAccessibilityLabelRes)
 
             // Finish dictation from the global edge pill commits transcript and hides pill
             registry.stopActive()
@@ -217,7 +221,7 @@ class Wave11FParity4N5208Test {
             first.start()
             val settingsPill = edgeDictationPillPresentation(registry.snapshot.value)
             assertTrue(settingsPill.visible)
-            assertEquals("Dismiss voice input error", settingsPill.cancelAccessibilityLabel)
+            assertEquals(Wave11FText.Res(R.string.w11f_voice_dismiss_error), settingsPill.cancelAccessibilityLabel)
             assertEquals(EdgeDictationTrailingAction.OpenSettings, settingsPill.trailingAction)
             assertNull(settingsPill.destination)
 

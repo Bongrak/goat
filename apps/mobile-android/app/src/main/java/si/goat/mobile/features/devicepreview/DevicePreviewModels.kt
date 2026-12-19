@@ -1,7 +1,9 @@
 package si.goat.mobile.features.devicepreview
 
 import java.util.Locale
+import si.goat.mobile.R
 import si.goat.mobile.features.remotebrowser.containFit
+import si.goat.mobile.features.wave11f.Wave11FText
 
 enum class DevicePreviewKind {
     IOS_PHYSICAL,
@@ -174,16 +176,18 @@ data class DevicePreview(
     val capabilities: DevicePreviewCapabilities
         get() = devicePreviewCapabilities(kind, hasDeviceRecord)
 
-    val displayName: String
+    val displayName: Wave11FText
         get() {
             val trimmed = name?.trim().orEmpty()
-            if (trimmed.isNotEmpty()) return trimmed
-            return when (kind) {
-                DevicePreviewKind.IOS_PHYSICAL -> "iPhone"
-                DevicePreviewKind.IOS_SIMULATOR -> "iOS Simulator"
-                DevicePreviewKind.ANDROID_PHYSICAL -> "Android Device"
-                DevicePreviewKind.ANDROID_EMULATOR -> "Android Emulator"
-            }
+            if (trimmed.isNotEmpty()) return Wave11FText.Raw(trimmed)
+            return Wave11FText.Res(
+                when (kind) {
+                    DevicePreviewKind.IOS_PHYSICAL -> R.string.w11f_device_default_iphone
+                    DevicePreviewKind.IOS_SIMULATOR -> R.string.w11f_device_default_ios_simulator
+                    DevicePreviewKind.ANDROID_PHYSICAL -> R.string.w11f_device_default_android_physical
+                    DevicePreviewKind.ANDROID_EMULATOR -> R.string.w11f_device_default_android_emulator
+                },
+            )
         }
 
     val description: String
@@ -192,13 +196,15 @@ data class DevicePreview(
             hostLabel?.trim()?.ifBlank { null },
         ).joinToString(" · ")
 
-    val screenLabel: String
-        get() = when (kind) {
-            DevicePreviewKind.IOS_PHYSICAL -> "iPhone screen"
-            DevicePreviewKind.IOS_SIMULATOR -> "iOS Simulator screen"
-            DevicePreviewKind.ANDROID_PHYSICAL -> "Android device screen"
-            DevicePreviewKind.ANDROID_EMULATOR -> "Android Emulator screen"
-        }
+    val screenLabel: Wave11FText
+        get() = Wave11FText.Res(
+            when (kind) {
+                DevicePreviewKind.IOS_PHYSICAL -> R.string.w11f_device_screen_iphone
+                DevicePreviewKind.IOS_SIMULATOR -> R.string.w11f_device_screen_ios_simulator
+                DevicePreviewKind.ANDROID_PHYSICAL -> R.string.w11f_device_screen_android_physical
+                DevicePreviewKind.ANDROID_EMULATOR -> R.string.w11f_device_screen_android_emulator
+            },
+        )
 }
 
 fun threadDevicePreviews(all: List<DevicePreview>, threadId: String): List<DevicePreview> =
@@ -362,10 +368,9 @@ enum class DeviceLiveAccess {
     CONTROL,
 }
 
-fun deviceLiveAccessMessage(access: DeviceLiveAccess): String? = when (access) {
-    DeviceLiveAccess.OFF -> "This machine does not share its phones and simulators with other devices."
-    DeviceLiveAccess.VIEW ->
-        "View only. This machine lets other devices watch its phones and simulators but not control them."
+fun deviceLiveAccessMessage(access: DeviceLiveAccess): Wave11FText? = when (access) {
+    DeviceLiveAccess.OFF -> Wave11FText.Res(R.string.w11f_device_live_access_off)
+    DeviceLiveAccess.VIEW -> Wave11FText.Res(R.string.w11f_device_live_access_view_only)
     DeviceLiveAccess.CONTROL -> null
 }
 

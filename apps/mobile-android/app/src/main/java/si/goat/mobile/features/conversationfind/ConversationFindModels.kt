@@ -1,6 +1,8 @@
 package si.goat.mobile.features.conversationfind
 
 import java.util.Locale
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.Wave11FText
 
 data class ConversationFindEntry(
     val id: String,
@@ -127,13 +129,15 @@ fun findCounterText(query: String, index: Int, total: Int): String {
     return "${index + 1}/$total"
 }
 
-fun findAccessibilityLabel(query: String, index: Int, total: Int): String? {
+fun findAccessibilityLabel(query: String, index: Int, total: Int): Wave11FText? {
     if (query.trim().isEmpty() || total <= 0) return null
-    return "Match ${index + 1} of $total"
+    return Wave11FText.Res(R.string.w11f_find_match_of, index + 1, total)
 }
 
-fun findNoResultsText(hasOlderHistory: Boolean): String {
-    return if (hasOlderHistory) "No results in loaded messages" else "No results"
+fun findNoResultsText(hasOlderHistory: Boolean): Wave11FText {
+    return Wave11FText.Res(
+        if (hasOlderHistory) R.string.w11f_find_no_results_loaded else R.string.w11f_find_no_results,
+    )
 }
 
 data class FindExcerpt(
@@ -161,9 +165,9 @@ fun findExcerpt(match: ConversationFindMatch): FindExcerpt {
 
 const val FIND_SETTLE_MS = 120L
 const val FIND_QUERY_MAX_LENGTH = 200
-const val FIND_THREAD_PLACEHOLDER = "Find in thread"
-const val FIND_CHAT_PLACEHOLDER = "Find in chat"
-const val FIND_SEARCH_HISTORY_LABEL = "Search history"
+val FIND_THREAD_PLACEHOLDER: Wave11FText = Wave11FText.Res(R.string.w11f_find_in_thread)
+val FIND_CHAT_PLACEHOLDER: Wave11FText = Wave11FText.Res(R.string.w11f_find_in_chat)
+val FIND_SEARCH_HISTORY_LABEL: Wave11FText = Wave11FText.Res(R.string.w11f_find_search_history)
 
 enum class ConversationFindSurface {
     THREAD,
@@ -171,13 +175,13 @@ enum class ConversationFindSurface {
 }
 
 /** Per-surface placeholder matching RN ConversationFind.tsx:73 ("Find in thread") and :180 ("Find in chat"). */
-fun findPlaceholder(surface: ConversationFindSurface): String = when (surface) {
+fun findPlaceholder(surface: ConversationFindSurface): Wave11FText = when (surface) {
     ConversationFindSurface.THREAD -> FIND_THREAD_PLACEHOLDER
     ConversationFindSurface.CHAT -> FIND_CHAT_PLACEHOLDER
 }
 
 /** History action label matching RN ConversationFindBar.tsx:230,235 ("Search history"). */
-fun findSearchHistoryLabel(): String = FIND_SEARCH_HISTORY_LABEL
+fun findSearchHistoryLabel(): Wave11FText = FIND_SEARCH_HISTORY_LABEL
 
 data class ConversationFindAutoReveal(
     val state: ConversationFindState,

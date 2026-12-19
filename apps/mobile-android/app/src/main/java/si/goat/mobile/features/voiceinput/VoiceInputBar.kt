@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -38,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.resolve
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
@@ -119,12 +122,15 @@ fun VoiceInputBar(
                     onSend = onSend,
                     onStart = viewModel::start,
                 )
-                VoicePhase.PREPARING -> ActiveStatusVoiceRow(
-                    label = presentation.status ?: "Preparing",
-                    confirmLabel = presentation.status ?: "Preparing voice input",
-                    onCancel = viewModel::cancel,
-                    onConfirm = viewModel::stopAndCommit,
-                )
+                VoicePhase.PREPARING -> {
+                    val statusText = presentation.resolveStatus()
+                    ActiveStatusVoiceRow(
+                        label = statusText ?: stringResource(R.string.w11f_voice_preparing),
+                        confirmLabel = statusText ?: stringResource(R.string.w11f_voice_preparing_voice_input),
+                        onCancel = viewModel::cancel,
+                        onConfirm = viewModel::stopAndCommit,
+                    )
+                }
                 VoicePhase.RECORDING -> RecordingVoiceRow(
                     state = state,
                     presentation = presentation,
@@ -136,12 +142,15 @@ fun VoiceInputBar(
                         null
                     },
                 )
-                VoicePhase.TRANSCRIBING -> ActiveStatusVoiceRow(
-                    label = presentation.status ?: "Transcribing",
-                    confirmLabel = presentation.status ?: "Preparing voice input",
-                    onCancel = viewModel::cancel,
-                    onConfirm = viewModel::stopAndCommit,
-                )
+                VoicePhase.TRANSCRIBING -> {
+                    val statusText = presentation.resolveStatus()
+                    ActiveStatusVoiceRow(
+                        label = statusText ?: stringResource(R.string.w11f_voice_transcribing),
+                        confirmLabel = statusText ?: stringResource(R.string.w11f_voice_preparing_voice_input),
+                        onCancel = viewModel::cancel,
+                        onConfirm = viewModel::stopAndCommit,
+                    )
+                }
                 VoicePhase.ERROR -> ErrorVoiceRow(
                     state = state,
                     presentation = presentation,
@@ -167,29 +176,15 @@ private fun IdleVoiceRow(
     onSend: (() -> Unit)?,
     onStart: () -> Unit,
 ) {
-    val colors = GoatTheme.colors
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (showMic) {
-            Text(
-                text = "Dictate into composer",
-                style = VoiceCaptionStyle,
-                color = colors.foregroundMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 4.dp),
-            )
-        } else {
-            Box(modifier = Modifier.weight(1f))
-        }
+        Box(modifier = Modifier.weight(1f))
         if (showSend && onSend != null) {
             FlatTonalActionButton(
-                title = "Send",
+                title = stringResource(R.string.w11f_voice_send),
                 onClick = onSend,
             )
         }
@@ -197,7 +192,7 @@ private fun IdleVoiceRow(
             VoiceIconButton(
                 onClick = onStart,
                 icon = Icons.Rounded.Mic,
-                contentDescription = "Start dictation",
+                contentDescription = stringResource(R.string.w11f_voice_start_dictation),
                 variant = VoiceButtonVariant.PRIMARY,
                 enabled = !disabled,
             )
@@ -214,8 +209,8 @@ private fun RecordingVoiceRow(
     onStopAndSend: (() -> Unit)?,
 ) {
     val colors = GoatTheme.colors
-    val destination = voiceDestinationLabel(state.location)
-    val statusDescription = presentation.status
+    val destination = presentation.destination?.resolve()
+    val statusDescription = presentation.resolveStatus()
     val hasStopAndSend = presentation.showStopAndSend && onStopAndSend != null
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -225,7 +220,7 @@ private fun RecordingVoiceRow(
         VoiceIconButton(
             onClick = onCancel,
             icon = Icons.Rounded.Close,
-            contentDescription = "Cancel dictation",
+            contentDescription = stringResource(R.string.w11f_voice_cancel_dictation),
             variant = VoiceButtonVariant.PLAIN,
         )
         VoiceLevelMeter(
@@ -264,9 +259,9 @@ private fun RecordingVoiceRow(
             onClick = onConfirm,
             icon = Icons.Rounded.Check,
             contentDescription = if (presentation.confirmEnabled) {
-                "Finish dictation"
+                stringResource(R.string.w11f_voice_finish_dictation)
             } else {
-                presentation.status ?: "Preparing voice input"
+                statusDescription ?: stringResource(R.string.w11f_voice_preparing_voice_input)
             },
             variant = if (hasStopAndSend) VoiceButtonVariant.SUBTLE else VoiceButtonVariant.PRIMARY,
             enabled = presentation.confirmEnabled,
@@ -275,7 +270,7 @@ private fun RecordingVoiceRow(
             VoiceIconButton(
                 onClick = onStopAndSend,
                 icon = Icons.Rounded.ArrowUpward,
-                contentDescription = "Stop and send",
+                contentDescription = stringResource(R.string.w11f_voice_stop_and_send),
                 variant = VoiceButtonVariant.PRIMARY,
                 enabled = presentation.confirmEnabled,
             )
@@ -299,7 +294,7 @@ private fun ActiveStatusVoiceRow(
         VoiceIconButton(
             onClick = onCancel,
             icon = Icons.Rounded.Close,
-            contentDescription = "Cancel dictation",
+            contentDescription = stringResource(R.string.w11f_voice_cancel_dictation),
             variant = VoiceButtonVariant.PLAIN,
         )
         Row(
@@ -362,14 +357,14 @@ private fun ErrorVoiceRow(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
-                    text = "Microphone access",
+                    text = stringResource(R.string.w11f_voice_microphone_access),
                     style = VoicePillStyle,
                     color = colors.foreground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = presentation.status ?: VoiceInputMessages.MIC_REQUIRED,
+                    text = (presentation.status ?: VoiceInputMessages.MIC_REQUIRED).resolve(),
                     style = VoiceCaptionStyle,
                     color = colors.foregroundMuted,
                     maxLines = 2,
@@ -378,46 +373,51 @@ private fun ErrorVoiceRow(
                 )
             }
             FlatTonalActionButton(
-                title = "Settings",
-                contentDescription = "Open microphone settings",
+                title = stringResource(R.string.w11f_voice_settings),
+                contentDescription = stringResource(R.string.w11f_voice_open_mic_settings),
                 onClick = onOpenSettings,
             )
         } else {
-            Text(
-                text = presentation.status ?: "Could not complete voice input.",
-                style = VoiceCaptionStyle,
-                color = colors.danger,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
+            val errorText = presentation.status?.resolve()
+            if (errorText != null) {
+                Text(
+                    text = errorText,
+                    style = VoiceCaptionStyle,
+                    color = colors.danger,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            } else {
+                Box(modifier = Modifier.weight(1f))
+            }
             if (state.errorAction == VoiceErrorAction.RETRY && presentation.showMic) {
                 FlatTonalActionButton(
-                    title = "Retry",
-                    contentDescription = "Start dictation",
+                    title = stringResource(R.string.w11f_voice_retry),
+                    contentDescription = stringResource(R.string.w11f_voice_start_dictation),
                     onClick = onRetry,
                 )
             } else if (presentation.showMic) {
                 VoiceIconButton(
                     onClick = onRetry,
                     icon = Icons.Rounded.Mic,
-                    contentDescription = "Start dictation",
+                    contentDescription = stringResource(R.string.w11f_voice_start_dictation),
                     variant = VoiceButtonVariant.SUBTLE,
                 )
             }
         }
         if (showSend && onSend != null) {
             FlatTonalActionButton(
-                title = "Send",
+                title = stringResource(R.string.w11f_voice_send),
                 onClick = onSend,
             )
         }
         VoiceIconButton(
             onClick = onDismiss,
             icon = Icons.Rounded.Close,
-            contentDescription = "Dismiss voice input error",
+            contentDescription = stringResource(R.string.w11f_voice_dismiss_error),
             variant = VoiceButtonVariant.PLAIN,
         )
     }

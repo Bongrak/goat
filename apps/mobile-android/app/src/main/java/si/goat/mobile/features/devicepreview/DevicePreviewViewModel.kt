@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.Wave11FText
 
 /**
  * Device preview state. Frame bytes are compared with contentEquals because a JPEG is not a data-class value.
@@ -25,7 +27,7 @@ class DevicePreviewUiState(
     val inputConnected: Boolean = false,
     val orientation: DeviceOrientation = DeviceOrientation.PORTRAIT,
     val consecutiveErrors: Int = 0,
-    val errorMessage: String? = null,
+    val errorMessage: Wave11FText? = null,
     val loadError: String? = null,
     val shuttingDown: Boolean = false,
     val controlsVisible: Boolean = true,
@@ -35,7 +37,7 @@ class DevicePreviewUiState(
     val selected: DevicePreview?
         get() = selectDevicePreview(previews, selectedKey)
 
-    val blockReason: String?
+    val blockReason: Wave11FText?
         get() = if (liveAccess == DeviceLiveAccess.OFF) deviceLiveAccessMessage(DeviceLiveAccess.OFF) else null
 
     val isStreamMounted: Boolean
@@ -60,7 +62,7 @@ class DevicePreviewUiState(
         inputConnected: Boolean = this.inputConnected,
         orientation: DeviceOrientation = this.orientation,
         consecutiveErrors: Int = this.consecutiveErrors,
-        errorMessage: String? = this.errorMessage,
+        errorMessage: Wave11FText? = this.errorMessage,
         loadError: String? = this.loadError,
         shuttingDown: Boolean = this.shuttingDown,
         controlsVisible: Boolean = this.controlsVisible,
@@ -235,7 +237,7 @@ class DevicePreviewViewModel(
                 inputConnected = false,
                 controlsVisible = true,
                 consecutiveErrors = state.consecutiveErrors + 1,
-                errorMessage = message,
+                errorMessage = Wave11FText.Raw(message),
             )
         }
     }
@@ -316,7 +318,7 @@ class DevicePreviewViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                _uiState.update { it.copy(errorMessage = SHUTDOWN_FAILURE) }
+                _uiState.update { it.copy(errorMessage = Wave11FText.Res(R.string.w11f_device_could_not_shut_down)) }
             } finally {
                 _uiState.update { it.copy(shuttingDown = false) }
             }
@@ -334,13 +336,8 @@ class DevicePreviewViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                _uiState.update { it.copy(errorMessage = SEND_FAILURE) }
+                _uiState.update { it.copy(errorMessage = Wave11FText.Res(R.string.w11f_device_could_not_send_action)) }
             }
         }
-    }
-
-    private companion object {
-        const val SEND_FAILURE = "Could not send device action. Try again."
-        const val SHUTDOWN_FAILURE = "Could not shut down device"
     }
 }

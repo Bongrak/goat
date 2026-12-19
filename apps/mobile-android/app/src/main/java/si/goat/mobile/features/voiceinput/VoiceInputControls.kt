@@ -208,15 +208,6 @@ internal fun VoiceLevelMeter(
     }
 }
 
-internal fun voiceDestinationLabel(location: VoiceLocation?): String? = when (location) {
-    null -> null
-    VoiceLocation.ThisDevice -> "on this device"
-    is VoiceLocation.Remote -> {
-        val trimmed = location.label.trim()
-        if (trimmed.isEmpty()) "on remote host" else "on $trimmed"
-    }
-}
-
 internal fun openApplicationDetailsSettings(context: Context) {
     val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
         data = Uri.fromParts("package", context.packageName, null)

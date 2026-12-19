@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -68,6 +69,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.resolve
 import si.goat.mobile.ui.components.GoatFeedbackBanner
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
@@ -130,7 +133,7 @@ fun DevicePreviewScreen(
                 )
             }
             if (state.isViewOnly) {
-                deviceLiveAccessMessage(DeviceLiveAccess.VIEW)?.let { DeviceViewOnlyBanner(it) }
+                deviceLiveAccessMessage(DeviceLiveAccess.VIEW)?.let { DeviceViewOnlyBanner(it.resolve()) }
             }
         }
         DevicePreviewControlsLayer(state = state, viewModel = viewModel, onClose = onClose)
@@ -149,12 +152,13 @@ private fun DevicePreviewControlsLayer(
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         if (state.controlsVisible) {
             if (state.inputConnected) {
+                val hideControlsLabel = stringResource(R.string.w11f_device_hide_controls)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(colors.terminalCanvas.copy(alpha = ControlsScrimAlpha))
                         .semantics {
-                            contentDescription = "Hide device controls"
+                            contentDescription = hideControlsLabel
                             role = Role.Button
                         }
                         .clickable(
@@ -172,10 +176,10 @@ private fun DevicePreviewControlsLayer(
                 fillWidth = true,
             ) {
                 if (onClose != null) {
-                    DevicePreviewBarButton(Icons.Rounded.Close, "Close device preview", enabled = true, onClick = onClose)
+                    DevicePreviewBarButton(Icons.Rounded.Close, stringResource(R.string.w11f_device_close_preview), enabled = true, onClick = onClose)
                 }
                 Text(
-                    text = state.selected?.displayName ?: "Devices",
+                    text = state.selected?.displayName?.resolve() ?: stringResource(R.string.w11f_device_devices),
                     modifier = Modifier
                         .weight(1f)
                         .padding(start = if (onClose == null) 12.dp else 4.dp, end = 4.dp)
@@ -190,7 +194,7 @@ private fun DevicePreviewControlsLayer(
                 )
                 DevicePreviewBarButton(
                     icon = Icons.Rounded.Home,
-                    contentDescription = "Home",
+                    contentDescription = stringResource(R.string.w11f_device_home),
                     enabled = state.canControl,
                     onClick = { viewModel.pressButton(DeviceHardwareButton.HOME) },
                 )
@@ -202,11 +206,11 @@ private fun DevicePreviewControlsLayer(
                 fillWidth = false,
             ) {
                 if (onClose != null) {
-                    DevicePreviewBarButton(Icons.Rounded.Close, "Close device preview", enabled = true, onClick = onClose)
+                    DevicePreviewBarButton(Icons.Rounded.Close, stringResource(R.string.w11f_device_close_preview), enabled = true, onClick = onClose)
                 }
                 DevicePreviewBarButton(
                     icon = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Show device controls",
+                    contentDescription = stringResource(R.string.w11f_device_show_controls),
                     enabled = true,
                     onClick = viewModel::toggleControls,
                 )
@@ -271,7 +275,11 @@ private fun DeviceOptions(state: DevicePreviewUiState, viewModel: DevicePreviewV
     val capabilities = state.selected?.capabilities
 
     Box {
-        DevicePreviewBarButton(Icons.Rounded.MoreHoriz, "Device options", enabled = true) { expanded = true }
+        DevicePreviewBarButton(
+            Icons.Rounded.MoreHoriz,
+            stringResource(R.string.w11f_device_options),
+            enabled = true,
+        ) { expanded = true }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
@@ -281,7 +289,7 @@ private fun DeviceOptions(state: DevicePreviewUiState, viewModel: DevicePreviewV
         ) {
             if (state.previews.size > 1) {
                 Text(
-                    text = "Devices",
+                    text = stringResource(R.string.w11f_device_devices),
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     fontWeight = FontWeight.Medium,
@@ -301,17 +309,29 @@ private fun DeviceOptions(state: DevicePreviewUiState, viewModel: DevicePreviewV
                 HorizontalDivider(color = colors.divider)
             }
             if (capabilities?.canBack == true) {
-                DeviceMenuItem("Back", Icons.AutoMirrored.Rounded.ArrowBack, state.canControl) {
+                DeviceMenuItem(
+                    stringResource(R.string.w11f_device_back),
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    state.canControl,
+                ) {
                     expanded = false
                     viewModel.pressButton(DeviceHardwareButton.BACK)
                 }
             }
-            DeviceMenuItem("App switcher", Icons.Rounded.FilterNone, state.canControl) {
+            DeviceMenuItem(
+                stringResource(R.string.w11f_device_app_switcher),
+                Icons.Rounded.FilterNone,
+                state.canControl,
+            ) {
                 expanded = false
                 viewModel.pressButton(DeviceHardwareButton.APP_SWITCHER)
             }
             if (capabilities?.canRotate == true) {
-                DeviceMenuItem("Rotate device", Icons.Rounded.RotateRight, state.canControl) {
+                DeviceMenuItem(
+                    stringResource(R.string.w11f_device_rotate),
+                    Icons.Rounded.RotateRight,
+                    state.canControl,
+                ) {
                     expanded = false
                     viewModel.pressButton(DeviceHardwareButton.ROTATE)
                 }
@@ -319,7 +339,9 @@ private fun DeviceOptions(state: DevicePreviewUiState, viewModel: DevicePreviewV
             if (capabilities?.canShutdown == true) {
                 HorizontalDivider(color = colors.divider)
                 DeviceMenuItem(
-                    label = if (state.shuttingDown) "Shutting down…" else "Shut down device",
+                    label = stringResource(
+                        if (state.shuttingDown) R.string.w11f_device_shutting_down else R.string.w11f_device_shut_down,
+                    ),
                     icon = Icons.Rounded.PowerSettingsNew,
                     enabled = !state.shuttingDown && !state.isViewOnly && state.blockReason == null,
                 ) {
@@ -334,11 +356,12 @@ private fun DeviceOptions(state: DevicePreviewUiState, viewModel: DevicePreviewV
 @Composable
 private fun DevicePickerMenuItem(preview: DevicePreview, selected: Boolean, onClick: () -> Unit) {
     val colors = GoatTheme.colors
+    val displayName = preview.displayName.resolve()
     DropdownMenuItem(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = preview.displayName,
+                    text = displayName,
                     fontSize = 15.sp,
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.Medium,
@@ -364,7 +387,7 @@ private fun DevicePickerMenuItem(preview: DevicePreview, selected: Boolean, onCl
             null
         },
         onClick = onClick,
-        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = preview.displayName },
+        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = displayName },
     )
 }
 
@@ -401,7 +424,7 @@ private fun DeviceStreamPane(
     val loadError = state.loadError?.takeIf { it.isNotBlank() }
     Box(modifier = Modifier.fillMaxSize().background(colors.screen), contentAlignment = Alignment.Center) {
         when {
-            blockReason != null -> DevicePrivacyCurtain(message = blockReason)
+            blockReason != null -> DevicePrivacyCurtain(message = blockReason.resolve())
             // RN DevicePreviewRouteScreen.tsx:322-330: device-list load failure with selectable message and Retry.
             state.selected == null && loadError != null -> DeviceLoadErrorState(message = loadError, onRetry = onRetryLoad)
             !state.isFocused || !state.isForeground -> Unit
@@ -420,7 +443,7 @@ private fun DeviceStreamPane(
                         strokeWidth = 2.dp,
                     )
                     Text(
-                        text = "Connecting to device...",
+                        text = stringResource(R.string.w11f_device_connecting),
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
                         color = colors.foregroundMuted,
@@ -432,7 +455,7 @@ private fun DeviceStreamPane(
                 state.selected?.let { selectedPreview ->
                     DeviceFrame(
                         state = state,
-                        label = selectedPreview.screenLabel,
+                        label = selectedPreview.screenLabel.resolve(),
                         physical = selectedPreview.capabilities.isPhysicalIos,
                         viewModel = viewModel,
                     )
@@ -460,6 +483,7 @@ private fun DeviceLoadErrorState(message: String, onRetry: () -> Unit) {
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
+        val retryLabel = stringResource(R.string.w11f_device_retry)
         Surface(
             onClick = onRetry,
             shape = CircleShape,
@@ -469,7 +493,7 @@ private fun DeviceLoadErrorState(message: String, onRetry: () -> Unit) {
                 .defaultMinSize(minWidth = GoatTokens.MinTouchTarget, minHeight = GoatTokens.MinTouchTarget)
                 .semantics {
                     role = Role.Button
-                    contentDescription = "Retry"
+                    contentDescription = retryLabel
                 },
         ) {
             Box(
@@ -477,7 +501,7 @@ private fun DeviceLoadErrorState(message: String, onRetry: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "Retry",
+                    text = retryLabel,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.Medium,
@@ -526,7 +550,7 @@ private fun DeviceStreamBanners(
             .padding(horizontal = FloatingBarEdgePadding, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (errorMessage != null) GoatFeedbackBanner(message = errorMessage, isWarning = true)
+        if (errorMessage != null) GoatFeedbackBanner(message = errorMessage.resolve(), isWarning = true)
         if (showReconnecting) {
             Surface(
                 shape = RoundedCornerShape(BannerCornerRadius),
@@ -535,7 +559,7 @@ private fun DeviceStreamBanners(
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             ) {
                 Text(
-                    text = "Reconnecting device controls...",
+                    text = stringResource(R.string.w11f_device_reconnecting_controls),
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                     color = colors.foregroundMuted,

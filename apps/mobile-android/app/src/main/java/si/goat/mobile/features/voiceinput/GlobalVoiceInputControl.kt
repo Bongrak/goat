@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import si.goat.mobile.R
+import si.goat.mobile.features.wave11f.resolve
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
@@ -208,19 +211,21 @@ private fun CollapsedEdgeDictationContent(
 ) {
     val colors = GoatTheme.colors
     val phase = state.phase
+    val collapsedLabel = pill.resolveCollapsedAccessibilityLabel()
+    val collapsedHint = pill.collapsedAccessibilityHint.resolve()
     Row(
         modifier = Modifier
             .heightIn(min = GoatTokens.MinTouchTarget)
             .widthIn(min = EdgePillCollapsedWidth)
             .semantics {
-                contentDescription = pill.collapsedAccessibilityLabel
+                contentDescription = collapsedLabel
                 if (phase != VoicePhase.RECORDING) {
                     liveRegion = LiveRegionMode.Polite
                 }
             }
             .clickable(
                 role = Role.Button,
-                onClickLabel = pill.collapsedAccessibilityHint,
+                onClickLabel = collapsedHint,
                 onClick = onExpand,
             )
             .padding(horizontal = 10.dp),
@@ -270,6 +275,12 @@ private fun ExpandedEdgeDictationContent(
 ) {
     val colors = GoatTheme.colors
     val isError = state.phase == VoicePhase.ERROR
+    val resolvedLabel = pill.label.resolve()
+    val resolvedStatus = pill.resolveStatus()
+    val resolvedDestination = pill.destination?.resolve()
+    val expandedLabel = pill.resolveExpandedLabelAccessibilityLabel()
+    val expandedHint = pill.expandedLabelAccessibilityHint.resolve()
+    val cancelLabel = pill.cancelAccessibilityLabel.resolve()
     Row(
         modifier = Modifier
             .heightIn(min = GoatTokens.MinTouchTarget)
@@ -280,7 +291,7 @@ private fun ExpandedEdgeDictationContent(
         VoiceIconButton(
             onClick = onCancel,
             icon = Icons.Rounded.Close,
-            contentDescription = pill.cancelAccessibilityLabel,
+            contentDescription = cancelLabel,
             variant = VoiceButtonVariant.PLAIN,
             visualSize = 30.dp,
             iconSizeOverride = 16.dp,
@@ -290,30 +301,30 @@ private fun ExpandedEdgeDictationContent(
                 .weight(1f)
                 .heightIn(min = GoatTokens.MinTouchTarget)
                 .semantics(mergeDescendants = true) {
-                    contentDescription = pill.expandedLabelAccessibilityLabel
+                    contentDescription = expandedLabel
                     if (state.phase != VoicePhase.RECORDING) {
                         liveRegion = LiveRegionMode.Polite
                     }
                 }
                 .clickable(
                     role = Role.Button,
-                    onClickLabel = pill.expandedLabelAccessibilityHint,
+                    onClickLabel = expandedHint,
                     onClick = onCollapse,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = if (isError) (pill.status ?: pill.label) else pill.label,
+                text = if (isError) (resolvedStatus ?: resolvedLabel) else resolvedLabel,
                 style = VoiceBadgeStyle,
                 color = if (isError) colors.danger else colors.foreground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            if (pill.destination != null) {
+            if (resolvedDestination != null) {
                 Text(
-                    text = pill.destination,
+                    text = resolvedDestination,
                     style = VoiceBadgeStyle,
                     color = colors.foregroundMuted,
                     maxLines = 1,
@@ -341,7 +352,7 @@ private fun ExpandedEdgeDictationContent(
                 VoiceIconButton(
                     onClick = onFinish,
                     icon = Icons.Rounded.Check,
-                    contentDescription = "Finish dictation",
+                    contentDescription = stringResource(R.string.w11f_voice_finish_dictation),
                     variant = VoiceButtonVariant.PRIMARY,
                     visualSize = 28.dp,
                     iconSizeOverride = 14.dp,
@@ -350,7 +361,7 @@ private fun ExpandedEdgeDictationContent(
             EdgeDictationTrailingAction.Retry -> VoiceIconButton(
                 onClick = onRetry,
                 icon = Icons.Rounded.Mic,
-                contentDescription = "Retry dictation",
+                contentDescription = stringResource(R.string.w11f_voice_retry_dictation),
                 variant = VoiceButtonVariant.PLAIN,
                 visualSize = 30.dp,
                 iconSizeOverride = 16.dp,
@@ -358,7 +369,7 @@ private fun ExpandedEdgeDictationContent(
             EdgeDictationTrailingAction.OpenSettings -> VoiceIconButton(
                 onClick = onOpenSettings,
                 icon = Icons.Rounded.Mic,
-                contentDescription = "Open microphone settings",
+                contentDescription = stringResource(R.string.w11f_voice_open_mic_settings),
                 variant = VoiceButtonVariant.PLAIN,
                 visualSize = 30.dp,
                 iconSizeOverride = 16.dp,
@@ -367,7 +378,9 @@ private fun ExpandedEdgeDictationContent(
                 modifier = Modifier
                     .size(GoatTokens.MinTouchTarget)
                     .semantics {
-                        contentDescription = pill.status ?: "Preparing voice input"
+                        if (resolvedStatus != null) {
+                            contentDescription = resolvedStatus
+                        }
                         liveRegion = LiveRegionMode.Polite
                     },
                 contentAlignment = Alignment.Center,

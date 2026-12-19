@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import si.goat.mobile.R
 import si.goat.mobile.features.conversationfind.ConversationFindEntry
 import si.goat.mobile.features.conversationfind.ConversationFindState
 import si.goat.mobile.features.conversationfind.ConversationFindSurface
@@ -16,6 +17,7 @@ import si.goat.mobile.features.conversationfind.findConversationMatches
 import si.goat.mobile.features.conversationfind.findPlaceholder
 import si.goat.mobile.features.conversationfind.findSearchHistoryLabel
 import si.goat.mobile.features.conversationfind.resolveFindDisplayIndex
+import si.goat.mobile.features.wave11f.Wave11FText
 import java.io.File
 
 /**
@@ -56,10 +58,10 @@ class Wave11FParity4N5207Test {
             "ConversationFindBar must not hardcode placeholder text = \"Find in thread\"",
             source.contains("text = \"Find in thread\""),
         )
-        assertEquals("Find in thread", FIND_THREAD_PLACEHOLDER)
-        assertEquals("Find in chat", FIND_CHAT_PLACEHOLDER)
-        assertEquals("Find in thread", findPlaceholder(ConversationFindSurface.THREAD))
-        assertEquals("Find in chat", findPlaceholder(ConversationFindSurface.CHAT))
+        assertEquals(Wave11FText.Res(R.string.w11f_find_in_thread), FIND_THREAD_PLACEHOLDER)
+        assertEquals(Wave11FText.Res(R.string.w11f_find_in_chat), FIND_CHAT_PLACEHOLDER)
+        assertEquals(Wave11FText.Res(R.string.w11f_find_in_thread), findPlaceholder(ConversationFindSurface.THREAD))
+        assertEquals(Wave11FText.Res(R.string.w11f_find_in_chat), findPlaceholder(ConversationFindSurface.CHAT))
     }
 
     @Test
@@ -77,8 +79,8 @@ class Wave11FParity4N5207Test {
             "History button must use findSearchHistoryLabel()",
             source.contains("findSearchHistoryLabel()"),
         )
-        assertEquals("Search history", FIND_SEARCH_HISTORY_LABEL)
-        assertEquals("Search history", findSearchHistoryLabel())
+        assertEquals(Wave11FText.Res(R.string.w11f_find_search_history), FIND_SEARCH_HISTORY_LABEL)
+        assertEquals(Wave11FText.Res(R.string.w11f_find_search_history), findSearchHistoryLabel())
     }
 
     @Test

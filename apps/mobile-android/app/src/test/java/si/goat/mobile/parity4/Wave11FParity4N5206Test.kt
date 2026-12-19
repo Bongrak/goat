@@ -13,7 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import si.goat.mobile.features.threadboard.BOARD_CONFLICTING_MACHINE_MESSAGE
+import si.goat.mobile.R
 import si.goat.mobile.features.threadboard.BOARD_ERROR_NOT_AVAILABLE
 import si.goat.mobile.features.threadboard.BOARD_ERROR_REMOTE_OUTDATED
 import si.goat.mobile.features.threadboard.BoardGoal
@@ -35,6 +35,7 @@ import si.goat.mobile.features.threadboard.ThreadBoardViewModel
 import si.goat.mobile.features.threadboard.boardRemoteFailureMessage
 import si.goat.mobile.features.threadboard.decodeRemoteMachineThreadId
 import si.goat.mobile.features.threadboard.encodeRemoteMachineThreadId
+import si.goat.mobile.features.wave11f.Wave11FText
 
 /**
  * Parity tests for N5-206:
@@ -113,8 +114,8 @@ class Wave11FParity4N5206Test {
 
     @Test
     fun n5_206_boardSheetLoadingAndRemoteFailureStates() {
-        assertEquals("Update GOAT on peer", boardRemoteFailureMessage("peer", BOARD_ERROR_REMOTE_OUTDATED))
-        assertEquals("peer is unavailable", boardRemoteFailureMessage("peer", BOARD_ERROR_NOT_AVAILABLE))
+        assertEquals(Wave11FText.Res(R.string.w11f_board_remote_outdated, "peer"), boardRemoteFailureMessage("peer", BOARD_ERROR_REMOTE_OUTDATED))
+        assertEquals(Wave11FText.Res(R.string.w11f_board_remote_unavailable, "peer"), boardRemoteFailureMessage("peer", BOARD_ERROR_NOT_AVAILABLE))
         assertNull(boardRemoteFailureMessage("peer", "unknown"))
         assertNull(boardRemoteFailureMessage(null, BOARD_ERROR_REMOTE_OUTDATED))
 
@@ -135,12 +136,12 @@ class Wave11FParity4N5206Test {
         assertFalse(remoteVm.uiState.value.isLoading)
         assertTrue(remoteVm.uiState.value.showsLoadRetry)
         assertTrue(remoteVm.uiState.value.isBoardAvailable)
-        assertEquals("peer is unavailable", remoteVm.uiState.value.remoteFailureMessage)
+        assertEquals(Wave11FText.Res(R.string.w11f_board_remote_unavailable, "peer"), remoteVm.uiState.value.remoteFailureMessage)
 
         // Remote remote_outdated before first snapshot: available = true with exact RN copy.
         remoteVm.applyError(message = "host refusal", code = BOARD_ERROR_REMOTE_OUTDATED, boardKnown = false)
         assertTrue(remoteVm.uiState.value.isBoardAvailable)
-        assertEquals("Update GOAT on peer", remoteVm.uiState.value.remoteFailureMessage)
+        assertEquals(Wave11FText.Res(R.string.w11f_board_remote_outdated, "peer"), remoteVm.uiState.value.remoteFailureMessage)
 
         // Retry transitions back to loading and reloads the board.
         remoteVm.retryLoad()
@@ -216,7 +217,8 @@ class Wave11FParity4N5206Test {
         assertEquals(listOf("env" to remoteBoardId), client.peekRequests)
         val state = vm.uiState.value
         assertFalse(state.showsPeekRetry)
-        assertEquals("Outcomes 2", state.outcomesHeading)
+        assertEquals(Wave11FText.Res(R.string.w11f_board_outcomes), state.outcomesHeading)
+        assertEquals(2, state.outcomesCount)
         assertEquals(2, state.activeMembers.size)
         assertEquals("Alpha Worker", state.memberDisplayName(state.activeMembers[0]))
         assertEquals("bmb_untitled", state.memberDisplayName(state.activeMembers[1]))
@@ -240,7 +242,7 @@ class Wave11FParity4N5206Test {
         )
         vm.requestJoin()
         assertTrue(vm.uiState.value.showsJoinConfirmation)
-        assertEquals("Join the board for Release?", vm.uiState.value.joinConfirmationTitle)
+        assertEquals(Wave11FText.Res(R.string.w11f_board_join_confirm_title, "Release"), vm.uiState.value.joinConfirmationTitle)
 
         vm.dismissJoinConfirmation()
         assertFalse(vm.uiState.value.showsJoinConfirmation)
@@ -289,7 +291,7 @@ class Wave11FParity4N5206Test {
         vm.requestJoin()
         vm.confirmJoin()
         assertTrue(vm.uiState.value.showsJoinError)
-        assertEquals("Board is unavailable.", vm.uiState.value.joinError)
+        assertEquals(Wave11FText.Raw("Board is unavailable."), vm.uiState.value.joinError)
 
         vm.applyPeek(BoardPeekState.Ready(summary = BoardPeekSummary(readOnly = true), plan = BoardPlanView(), members = emptyList()))
         assertFalse(vm.uiState.value.showsJoinError)
@@ -332,7 +334,7 @@ class Wave11FParity4N5206Test {
         firstGate.complete(BoardWriteResult.Refused("unavailable", "Board is unavailable."))
         assertFalse(vm.uiState.value.joining)
         assertTrue(vm.uiState.value.showsJoinError)
-        assertEquals("Board is unavailable.", vm.uiState.value.joinError)
+        assertEquals(Wave11FText.Raw("Board is unavailable."), vm.uiState.value.joinError)
         assertTrue(client.peekRequests.isEmpty())
 
         vm.retryJoin()
@@ -382,7 +384,7 @@ class Wave11FParity4N5206Test {
         assertFalse(mismatched.uiState.value.isSameMachine)
         assertFalse(mismatched.uiState.value.showsJoinButton)
         mismatched.confirmJoin()
-        assertEquals(BOARD_CONFLICTING_MACHINE_MESSAGE, mismatched.uiState.value.joinError)
+        assertEquals(Wave11FText.Res(si.goat.mobile.R.string.w11f_board_conflicting_machine), mismatched.uiState.value.joinError)
         assertTrue(client.joinRequests.isEmpty())
 
         // Malformed remote prefix on local board -> conflicting machine.

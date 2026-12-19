@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import si.goat.mobile.features.wave11f.Wave11FText
 
 data class ThreadBoardUiState(
     val boardId: String,
@@ -23,7 +24,7 @@ data class ThreadBoardUiState(
     val steer: BoardSteerState = BoardSteerState(),
     /** Thread titles keyed by thread key, for member labels (MobileBoardSteer.tsx:60-65 `titles[threadKey]`). */
     val threadTitles: Map<String, String> = emptyMap(),
-    val errorMessage: String? = null,
+    val errorMessage: Wave11FText? = null,
     val channelRecords: List<BoardChannel> = emptyList(),
     val plan: BoardPlanView = BoardPlanView(),
     val outcomesExpanded: Boolean = false,
@@ -46,7 +47,7 @@ data class ThreadBoardUiState(
     val canAddOutcome: Boolean
         get() = showsAddOutcome && !planSaving && outcomeDraft.isNotBlank()
 
-    val planConflictMessage: String?
+    val planConflictMessage: Wave11FText?
         get() = if (planConflict) BOARD_PLAN_CONFLICT_MESSAGE else null
 
     val showsPlanTryAgain: Boolean
@@ -83,7 +84,7 @@ data class ThreadBoardUiState(
     val showsTryAgain: Boolean
         get() = selectedMemberId?.let { steer.failed.containsKey(it) } == true && !sending
 
-    val departedNotice: String?
+    val departedNotice: Wave11FText?
         get() = (recipient as? BoardSteerRecipient.Departed)?.let { boardSteerDepartedNotice(memberName(it.memberId)) }
 
     /** Writes need the viewer's permission and a board that is not read-only (RN MobileBoardHost.tsx:124,140). */
@@ -111,7 +112,7 @@ data class ThreadBoardUiState(
     val channels: List<String>
         get() = boardChannels(channelRecords)
 
-    val menuSubtitle: String?
+    val menuSubtitle: List<Wave11FText>
         get() = boardMenuSubtitle(needsYou, activeCount)
 
     /** RN MobileBoardHost.tsx:47: remote machine node id decoded from a goat2-remote thread id. */
@@ -128,7 +129,7 @@ data class ThreadBoardUiState(
         get() = loadState is ThreadBoardLoadState.Ready
 
     /** RN MobileBoardHost.tsx:48-51: remote_outdated and not_available copy for remote boards. */
-    val remoteFailureMessage: String?
+    val remoteFailureMessage: Wave11FText?
         get() = (loadState as? ThreadBoardLoadState.Error)?.let { boardRemoteFailureMessage(remoteNodeId, it.code) }
 
     /** RN MobileBoardHost.tsx:52: available while ready, or after an error for a known/remote-failed board. */

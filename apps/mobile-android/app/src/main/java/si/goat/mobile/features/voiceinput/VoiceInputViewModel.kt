@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import si.goat.mobile.features.wave11f.Wave11FText
 
 /**
  * Dictation controller. Production Android has no transcriber
@@ -337,7 +338,7 @@ class VoiceInputViewModel(
         }
     }
 
-    private fun preparationMessage(error: Throwable): String {
+    private fun preparationMessage(error: Throwable): Wave11FText {
         val coded = error as? VoiceTranscriptionException
         if (coded?.code == "voice-operation-busy" || error.message == "voice-operation-busy") {
             return VoiceInputMessages.BUSY
@@ -346,7 +347,7 @@ class VoiceInputViewModel(
         return VoiceInputMessages.PREPARE_FAILED
     }
 
-    private fun transcriptionMessage(error: Throwable): String {
+    private fun transcriptionMessage(error: Throwable): Wave11FText {
         val coded = error as? VoiceTranscriptionException
         if (coded?.code == "voice-operation-busy" || error.message == "voice-operation-busy") {
             return VoiceInputMessages.BUSY
@@ -362,7 +363,7 @@ class VoiceInputViewModel(
         if (pendingOperations == 0) releaseSession()
     }
 
-    private fun enterError(message: String, action: VoiceErrorAction?) {
+    private fun enterError(message: Wave11FText, action: VoiceErrorAction?) {
         capturedDraft = null
         _state.update { it.copy(phase = VoicePhase.ERROR, error = message, errorAction = action) }
         publishState()
