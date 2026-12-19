@@ -31,4 +31,21 @@ final class ThreadsPassTenTests: XCTestCase {
         XCTAssertEqual(ThreadRowOrigin.meta(for: thread, remoteMachineName: "macbookpro2", showsMachine: false).environment,
                        "macbookpro2", "the remote machine replaces the paired label")
     }
+
+    /// P10T2-02: RN's row is one accessible element; "VoiceOver cannot focus buttons inside the accessible row", so the
+    /// pull request badge is the row's `openPullRequests` action named with the badge's action label
+    /// (`thread-list-v2-items.tsx:588-595,1286-1297`). The row is not a Button around the badge's Button.
+    func testThePullRequestBadgeIsARowActionForVoiceOver() throws {
+        let link = ThreadLinkedPullRequestRecord(environmentId: "mac-studio", projectId: "p", repository: "goat-si/goat",
+                                                 number: 12, url: "https://github.com/goat-si/goat/pull/12", state: .open)
+        let badge = try XCTUnwrap(ThreadPullRequestBadge.resolve([link]))
+        XCTAssertEqual(ThreadRowAccessibility.actionNames(pullRequest: badge), ["Open #12 pull request open"])
+        XCTAssertEqual(ThreadRowAccessibility.actionNames(pullRequest: nil), [])
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/Features/Threads/ThreadRowView.swift")
+        let source = try String(contentsOf: root, encoding: .utf8)
+        XCTAssertFalse(source.contains("Button(action: onOpen)"), "the row opens on tap, so the badge's Button is not nested")
+        XCTAssertTrue(source.contains(".accessibilityAction(named:"))
+    }
 }
