@@ -4,6 +4,18 @@ import Foundation
 /// list asks `loadThreadLinkedPullRequests` for each listed thread (missing host field: the thread's pull request
 /// links on the list summary).
 extension ThreadsViewModel {
+    /// Changes whenever the rows' lifecycle and pull request links must be read again: other threads listed, or a
+    /// workspace update (RN re-reads the thread shell on every update).
+    public func rowDataKey(threads: [ThreadSummary]) -> String {
+        threads.map(\.id).joined(separator: ",") + "|\(hostRevision)"
+    }
+
+    /// Reads the listed rows' lifecycle and linked pull requests again (first load, workspace update, refresh).
+    public func refreshRowData(threads: [ThreadSummary], client: any GoatCoreClientProtocol) async {
+        await loadLifecycle(threads: threads, client: client)
+        await loadLinkedPullRequests(threads: threads, client: client)
+    }
+
     public func loadLinkedPullRequests(threads: [ThreadSummary], client: any GoatCoreClientProtocol) async {
         linkedPullRequestGeneration &+= 1
         let generation = linkedPullRequestGeneration

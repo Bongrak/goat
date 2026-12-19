@@ -74,9 +74,8 @@ public struct ThreadsTabView: View {
         // The Machines sheet's shared selection is this tab's machine filter (lane S1b, home-list-options.ts:76-94).
         .onAppear { if viewModel.fleetUI !== workspace.fleetUI { viewModel.fleetUI = workspace.fleetUI } }
         .onChange(of: machines.map(\.id)) { _, ids in viewModel.invalidateForMachineChange(validMachineIDs: Set(ids)) }
-        .task(id: threads.map(\.id)) {
-            await viewModel.loadLifecycle(threads: threads, client: workspace.client)
-            await viewModel.loadLinkedPullRequests(threads: threads, client: workspace.client)
+        .task(id: viewModel.rowDataKey(threads: threads)) {
+            await viewModel.refreshRowData(threads: threads, client: workspace.client)
         }
         .task(id: viewModel.pageRequestKey) { await viewModel.loadPage(fetch: hostFetch) }
         .task(id: viewModel.nextSnoozeWake(threads: threads)) {
@@ -323,7 +322,7 @@ public struct ThreadsTabView: View {
     private func refreshAll() async {
         await workspace.refresh()
         await viewModel.loadPage(fetch: hostFetch)
-        await viewModel.loadLifecycle(threads: threads, client: workspace.client)
+        await viewModel.refreshRowData(threads: threads, client: workspace.client)
         await viewModel.loadTerminals(client: workspace.client)
     }
 

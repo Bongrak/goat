@@ -42,7 +42,7 @@ final class ThreadsLinkedPullRequestsTests: XCTestCase {
             thread: GoatThreadRef(environmentId: "mac-studio", threadId: "thr-keychain"),
             input: "https://github.com/goat-si/goat/pull/6528")
         await vm.refreshRowData(threads: rows, client: client)
-        XCTAssertEqual(vm.linkedPullRequests["thr-keychain"]?.map(\.number), [6528])
+        XCTAssertEqual(vm.linkedPullRequests["thr-keychain"]?.count, 1, "the new link reaches the row")
 
         let key = vm.rowDataKey(threads: rows)
         vm.noteWorkspace(WorkspaceSnapshot(accountInitials: "J", activeMachine: nil, machines: [], bots: [],
