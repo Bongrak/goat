@@ -29,5 +29,16 @@ final class ThreadsPassTwelveTests: XCTestCase {
         XCTAssertEqual(vm.selectedProjectLabel(in: options), "goat")
         XCTAssertEqual(rowIDs(vm.layout(threads: threads, selectedThreadID: nil)), ["a"])
     }
+
+    /// P12O1-07: RN's Priority menu always lists both actions and disables the one that cannot run
+    /// (`thread-list-v2-priority-header.tsx:75-88`).
+    func testThePriorityMenuListsBothActionsAndDisablesTheIdleOne() {
+        typealias Entry = ThreadListPriorityMenu.Entry
+        XCTAssertEqual(ThreadListPriorityMenu.entries(canMarkAllRead: false, canClearRead: false), [
+            Entry(id: "mark-all-read", title: "Mark all as read", systemImage: "envelope.open", disabled: true),
+            Entry(id: "clear-read", title: "Clear read threads", systemImage: "checkmark", disabled: true),
+        ])
+        XCTAssertEqual(ThreadListPriorityMenu.entries(canMarkAllRead: true, canClearRead: true).map(\.disabled), [false, false])
+    }
 }
 
