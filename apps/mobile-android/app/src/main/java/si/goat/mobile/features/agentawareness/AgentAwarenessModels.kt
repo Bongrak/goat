@@ -77,6 +77,7 @@ data class CapsuleStopAction(
     val label: String,
     val accessibilityLabel: String,
     val enabled: Boolean,
+    val runId: String? = null,
 )
 
 data class BackgroundTask(
@@ -138,17 +139,16 @@ data class TriggerCandidate(
 /**
  * One pull request offered for a '#' trigger.
  * The menu shows these rows only for that trigger (use-composer-command-menu.ts:640-658).
- * [insertText] is the context reference the row inserts, with no frecency pick
- * (use-composer-command-menu.ts:1075-1098, packages/shared/src/composerContextReferences.ts:107-114).
+ * apps/mobile/src/lib/composerContext.ts:123-157 keeps the source URL and both branches.
  */
 data class PullRequestCandidate(
     val id: String,
     val number: Int,
     val title: String,
     val description: String,
-    val insertText: String,
-    val headBranch: String = "",
-    val baseBranch: String = "",
+    val url: String,
+    val headBranch: String,
+    val baseBranch: String,
 )
 
 
@@ -169,8 +169,7 @@ data class TriggerMenuRow(
     val insertText: String,
     val action: ComposerTriggerAction? = null,
     val keepsMenuOpen: Boolean = false,
-    /** '#' pull-request row. Selection inserts [insertText] and records no frecency pick. */
-    val pullRequest: Boolean = false,
+    val pullRequest: PullRequestCandidate? = null,
 )
 
 data class TriggerMenuSection(val label: String, val rows: List<TriggerMenuRow>)

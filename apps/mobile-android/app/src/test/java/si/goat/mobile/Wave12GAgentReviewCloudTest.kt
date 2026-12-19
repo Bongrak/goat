@@ -106,6 +106,7 @@ import si.goat.mobile.features.cloudprojects.ProjectCheckout
 import si.goat.mobile.features.cloudprojects.ProjectGroup
 import si.goat.mobile.features.cloudprojects.ProjectRemovalPlanner
 import si.goat.mobile.features.cloudprojects.ProjectRemovalTarget
+import si.goat.mobile.features.cloudprojects.CheckoutKey
 import si.goat.mobile.features.cloudprojects.ProjectThreadRef
 import si.goat.mobile.features.cloudprojects.QrApprovalPhase
 import si.goat.mobile.features.cloudprojects.QrHostOption
@@ -887,9 +888,9 @@ class Wave12GAgentReviewCloudTest {
     fun projectRemovalPlannerEnglishLinesAndDangerRowsMatchRn() {
         val single = ProjectGroup(id = "g1", name = "goat", members = listOf(checkout("p1")))
         val threads = listOf(
-            ProjectThreadRef("t1", "p1"), ProjectThreadRef("t2", "p1"),
-            ProjectThreadRef("t3", "p1", isSubagent = true), ProjectThreadRef("t4", "p1", sideChatOf = "t1"),
-            ProjectThreadRef("t5", "other"),
+            ProjectThreadRef("t1", "p1", "env-mbp"), ProjectThreadRef("t2", "p1", "env-mbp"),
+            ProjectThreadRef("t3", "p1", "env-mbp", isSubagent = true), ProjectThreadRef("t4", "p1", "env-mbp", sideChatOf = "t1"),
+            ProjectThreadRef("t5", "other", "env-mbp"),
         )
         val plan = ProjectRemovalPlanner.plan(single, single.members, threads, unloadedThreadCount = 1)
         assertEquals(ProjectRemovalTarget.PROJECT, plan.target)
@@ -1052,8 +1053,8 @@ class Wave12GAgentReviewCloudTest {
         override suspend fun latestCloudRun(threadId: String) = Result.success<CloudRunCard?>(null)
         override suspend fun retryCloudRun(threadId: String) = Result.success(Unit)
         override suspend fun projects() = Result.success(groups.toList())
-        override suspend fun projectThreads(groupId: String) = Result.success(emptyList<ProjectThreadRef>() to 0)
-        override suspend fun deleteProject(projectId: String, force: Boolean): Result<Unit> {
+        override suspend fun projectThreads(groupId: String, members: Set<CheckoutKey>) = Result.success(emptyList<ProjectThreadRef>() to 0)
+        override suspend fun deleteProject(environmentId: String, projectId: String, force: Boolean): Result<Unit> {
             deleted += projectId to force
             pendingDelete?.let { return it.await() }
             return if (projectId == failDelete) Result.failure(IllegalStateException("disk busy")) else Result.success(Unit)
@@ -1153,7 +1154,7 @@ class Wave12GAgentReviewCloudTest {
 
         repo.failDelete = null
         vm.dismissAlert()
-        vm.requestRemoval("g1", memberProjectIds = listOf("p2"))
+        vm.requestRemoval("g1", CheckoutKey("env-mini", "p2"))
         assertEquals(ProjectRemovalTarget.CHECKOUT, vm.uiState.value.pendingRemoval?.target)
         vm.confirmRemoval()
         assertEquals("p2" to true, repo.deleted.last())
@@ -1234,7 +1235,7 @@ class Wave12GAgentReviewCloudTest {
             override suspend fun interruptThread(threadId: String) = Result.success(Unit)
             override suspend fun forceStop(runId: String) = Result.success(Unit)
             override suspend fun pullRequestCandidates(query: String) = listOf(
-                PullRequestCandidate(id = "pr42", number = 42, title = "Fix capsule", description = "goat2_fix", insertText = "#42", headBranch = "goat2_fix", baseBranch = "goat2"),
+                PullRequestCandidate(id = "pr42", number = 42, title = "Fix capsule", description = "goat2_fix", url = "https://github.com/goat-si/goat/pull/42", headBranch = "goat2_fix", baseBranch = "goat2"),
             )
         }
         val vm = AgentAwarenessViewModel(repository = repo, parentThreadId = "p", nowMs = { 0L })

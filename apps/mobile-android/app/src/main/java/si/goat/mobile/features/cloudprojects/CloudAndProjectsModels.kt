@@ -51,8 +51,9 @@ interface CloudProjectsRepository {
     suspend fun latestCloudRun(threadId: String): Result<CloudRunCard?>
     suspend fun retryCloudRun(threadId: String): Result<Unit>
     suspend fun projects(): Result<List<ProjectGroup>>
-    suspend fun projectThreads(groupId: String): Result<Pair<List<ProjectThreadRef>, Int?>>
-    suspend fun deleteProject(projectId: String, force: Boolean): Result<Unit>
+    /** Selected members scope the unloaded count too. SettingsProjectOverviewRouteScreen.tsx:254-256. */
+    suspend fun projectThreads(groupId: String, members: Set<CheckoutKey>): Result<Pair<List<ProjectThreadRef>, Int?>>
+    suspend fun deleteProject(environmentId: String, projectId: String, force: Boolean): Result<Unit>
     suspend fun inspectMeshJoin(payload: ApproveQrPayload.MeshJoin): Result<MeshInspect>
     suspend fun inspectTempWeb(payload: ApproveQrPayload.TempWeb): Result<WebInspect>
     suspend fun resolvePhoneApprovalContext(nodeId: String): Result<PhoneApprovalContext>
@@ -65,7 +66,22 @@ interface CloudProjectsRepository {
 }
 
 /** In-memory sample used by previews. It does not talk to a live host. */
-class PreviewCloudProjectsRepository : CloudProjectsRepository {
+class PreviewCloudProjectsRepository(
+    initialGroups: List<ProjectGroup> = listOf(
+        ProjectGroup(
+            id = "group-goat",
+            name = "goat",
+            members = listOf(
+                ProjectCheckout("proj-mbp", "goat", "env-mbp", "MacBook Pro", "/src/goat"),
+                ProjectCheckout("proj-mini", "goat", "env-mini", "Mac mini", "/src/goat-mini"),
+            ),
+        ),
+    ),
+    private val threads: List<ProjectThreadRef> = listOf(
+        ProjectThreadRef("thread-1", "proj-mbp", "env-mbp"),
+        ProjectThreadRef("thread-2", "proj-mini", "env-mini"),
+    ),
+) : CloudProjectsRepository {
     private var account = CloudAccountSnapshot(
         status = CloudAccountStatus.SIGNED_IN,
         account = CloudAccount(
@@ -92,20 +108,7 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
         taskUrl = "https://cloud.example/t/1",
         prUrl = null,
     )
-    private val groups = mutableListOf(
-        ProjectGroup(
-            id = "group-goat",
-            name = "goat",
-            members = listOf(
-                ProjectCheckout("proj-mbp", "goat", "env-mbp", "MacBook Pro", "/src/goat"),
-                ProjectCheckout("proj-mini", "goat", "env-mini", "Mac mini", "/src/goat-mini"),
-            ),
-        ),
-    )
-    private val threads = listOf(
-        ProjectThreadRef("thread-1", "proj-mbp"),
-        ProjectThreadRef("thread-2", "proj-mini"),
-    )
+    private val groups = initialGroups.toMutableList()
     private val shares = mutableListOf(
         IncomingShareDraft(
             id = "share-1",
@@ -168,20 +171,20 @@ class PreviewCloudProjectsRepository : CloudProjectsRepository {
 
     override suspend fun projects(): Result<List<ProjectGroup>> = Result.success(groups.toList())
 
-    override suspend fun projectThreads(groupId: String): Result<Pair<List<ProjectThreadRef>, Int?>> {
+    override suspend fun projectThreads(groupId: String, members: Set<CheckoutKey>): Result<Pair<List<ProjectThreadRef>, Int?>> {
         val group = groups.firstOrNull { it.id == groupId }
             ?: return Result.success(emptyList<ProjectThreadRef>() to 0)
-        val ids = group.members.map { it.projectId }.toSet()
-        return Result.success(threads.filter { it.projectId in ids } to 0)
+        val ids = group.members.map { it.key }.intersect(members)
+        return Result.success(threads.filter { it.key in ids } to 0)
     }
 
-    override suspend fun deleteProject(projectId: String, force: Boolean): Result<Unit> {
+    override suspend fun deleteProject(environmentId: String, projectId: String, force: Boolean): Result<Unit> {
         // RN shows the server error, or "An error occurred." (SettingsProjectOverviewRouteScreen.tsx:278).
         if (!force) return Result.failure(IllegalStateException())
         var removed = false
         val next = mutableListOf<ProjectGroup>()
         for (group in groups) {
-            val members = group.members.filterNot { it.projectId == projectId }
+            val members = group.members.filterNot { it.environmentId == environmentId && it.projectId == projectId }
             if (members.size != group.members.size) removed = true
             if (members.isNotEmpty()) next += group.copy(members = members)
         }

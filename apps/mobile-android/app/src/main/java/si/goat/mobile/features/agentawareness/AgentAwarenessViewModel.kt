@@ -2,6 +2,7 @@ package si.goat.mobile.features.agentawareness
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +20,8 @@ private const val PULL_REQUEST_SECTION = "Pull requests"
  * '#' pull requests follow use-composer-command-menu.ts:640-658 and 1075-1098.
  */
 data class AgentAwarenessUiState(
-    val draft: String = "",
+    val composer: ComposerInsertion = ComposerInsertion(),
+    val alert: AgentAlert? = null,
     val cursor: Int = 0,
     val trigger: ComposerTrigger? = null,
     val sections: List<TriggerMenuSection> = emptyList(),
@@ -31,8 +33,13 @@ data class AgentAwarenessUiState(
     val stopAction: CapsuleStopAction? = null,
     val stopping: Boolean = false,
     val stopMessage: String? = null,
-    val confirmForceStop: Boolean = false,
-)
+    val pendingForceStopId: String? = null,
+) {
+    val draft get() = composer.text
+    val contextRecords get() = composer.records
+    val confirmForceStop get() = pendingForceStopId != null
+    val forceStopTarget get() = stopAction?.takeIf { it.enabled && it.kind == CapsuleStopKind.FORCE_STOP }?.runId
+}
 
 class AgentAwarenessViewModel(
     private val repository: AgentAwarenessRepository,
@@ -47,14 +54,27 @@ class AgentAwarenessViewModel(
     private var parentBusy: Boolean = false
     private var canOperate: Boolean = true
     private var runStop: RunStopState? = null
+    private var forceStoppingId: String? = null
     private var working: Boolean = false
     private var draftGeneration = 0L
 
     /** apps/mobile/src/features/threads/use-composer-command-menu.ts:320-394. */
-    fun onDraftChanged(text: String, cursor: Int) {
+    fun onDraftChanged(
+        text: String,
+        cursor: Int,
+        records: List<ComposerContextRecord> = _uiState.value.contextRecords,
+    ) {
         val generation = ++draftGeneration
         val trigger = ComposerTriggerDetector.detect(text, cursor)
-        _uiState.update { it.copy(draft = text, cursor = cursor, trigger = trigger, sections = emptyList(), emptyMessage = null) }
+        _uiState.update {
+            it.copy(
+                composer = referencedComposer(text, records),
+                cursor = cursor,
+                trigger = trigger,
+                sections = emptyList(),
+                emptyMessage = null,
+            )
+        }
         viewModelScope.launch { loadDraftMenu(text, trigger, generation) }
     }
 
@@ -63,7 +83,7 @@ class AgentAwarenessViewModel(
         viewModelScope.launch {
             val state = _uiState.value
             val trigger = state.trigger ?: return@launch
-            if (row.pullRequest) {
+            if (row.pullRequest != null) {
                 insertVisiblePullRequest(state, trigger, row)
                 return@launch
             }
@@ -75,13 +95,13 @@ class AgentAwarenessViewModel(
                         row.insertText,
                         trailingSpace = false,
                     )
-                    applyDraft(next, caret)
+                    onDraftChanged(next, caret)
                 }
                 row.action != null -> {
                     val (next, caret) = deleteTrigger(state.draft, trigger)
                     _uiState.update {
                         it.copy(
-                            draft = next,
+                            composer = referencedComposer(next, state.contextRecords),
                             cursor = caret,
                             trigger = null,
                             sections = emptyList(),
@@ -99,7 +119,7 @@ class AgentAwarenessViewModel(
                     )
                     _uiState.update {
                         it.copy(
-                            draft = next,
+                            composer = referencedComposer(next, state.contextRecords),
                             cursor = caret,
                             trigger = null,
                             sections = emptyList(),
@@ -150,8 +170,7 @@ class AgentAwarenessViewModel(
                     canOperate,
                     working,
                 ),
-                stopMessage = null,
-            )
+            ).withForceStopTarget()
         }
     }
 
@@ -182,33 +201,60 @@ class AgentAwarenessViewModel(
                     stopping = false,
                     stopMessage = CapsuleStopPolicy.stopFailureSummary(outcomes),
                     stopAction = CapsuleStopPolicy.resolve(runStop, background, false, canOperate, working),
+                ).withForceStopTarget()
+            }
+        }
+    }
+
+    private fun AgentAwarenessUiState.withForceStopTarget(): AgentAwarenessUiState {
+        val action = if (stopAction != null && forceStoppingId != null && stopAction.runId == forceStoppingId) {
+            stopAction.copy(enabled = false, label = "Force stopping...")
+        } else stopAction
+        return copy(
+            stopAction = action,
+            pendingForceStopId = pendingForceStopId?.takeIf { it == action?.runId && action.enabled },
+        )
+    }
+
+    /** apps/mobile/src/features/threads/ThreadDetailScreen.tsx:837-848 captures the displayed run. */
+    fun requestForceStop(runId: String? = _uiState.value.forceStopTarget) {
+        if (runId == null || runId != _uiState.value.forceStopTarget) return
+        _uiState.update { it.copy(pendingForceStopId = runId) }
+    }
+
+    fun cancelForceStop() {
+        _uiState.update { it.copy(pendingForceStopId = null) }
+    }
+
+    /** apps/mobile/src/features/threads/ThreadDetailScreen.tsx:608-622. Interruptions are silent. */
+    fun confirmForceStop(runId: String? = _uiState.value.pendingForceStopId) {
+        if (runId == null) return
+        viewModelScope.launch {
+            val state = _uiState.value
+            if (runId != state.pendingForceStopId || runId != state.forceStopTarget) return@launch
+            forceStoppingId = runId
+            _uiState.update { it.copy(pendingForceStopId = null, stopMessage = null).withForceStopTarget() }
+            val error = repository.forceStop(runId).exceptionOrNull()
+            if (forceStoppingId != runId) return@launch
+            forceStoppingId = null
+            val failure = if (error != null && error !is CancellationException) {
+                "Could not force stop the agent"
+            } else null
+            _uiState.update {
+                it.copy(
+                    stopMessage = failure,
+                    stopAction = CapsuleStopPolicy.resolve(runStop, background, it.stopping, canOperate, working),
                 )
             }
         }
     }
 
-    fun requestForceStop() {
-        _uiState.update { it.copy(confirmForceStop = true) }
+    fun dismissAlert() {
+        _uiState.update { it.copy(alert = null) }
     }
 
-    fun cancelForceStop() {
-        _uiState.update { it.copy(confirmForceStop = false) }
-    }
-
-    /** No-op when the stuck run has no id. ThreadDetailScreen.tsx:609-619. */
-    fun confirmForceStop() {
-        val runId = runStop?.runId ?: return
-        viewModelScope.launch {
-            repository.forceStop(runId)
-            _uiState.update { it.copy(confirmForceStop = false) }
-        }
-    }
-
-    private suspend fun applyDraft(text: String, cursor: Int) {
-        val generation = ++draftGeneration
-        val trigger = ComposerTriggerDetector.detect(text, cursor)
-        _uiState.update { it.copy(draft = text, cursor = cursor, trigger = trigger, sections = emptyList(), emptyMessage = null) }
-        loadDraftMenu(text, trigger, generation)
+    fun dismissStopMessage() {
+        _uiState.update { it.copy(stopMessage = null) }
     }
 
     private suspend fun loadDraftMenu(text: String, trigger: ComposerTrigger?, generation: Long) {
@@ -309,8 +355,6 @@ class AgentAwarenessViewModel(
 
     /**
      * '#' rows only, repository order, no frecency re-rank. use-composer-command-menu.ts:640-658.
-     * The menu builds the context reference itself with a fresh context id, as RN does with
-     * pullRequestComposerContext(pullRequest, uuidv4()) (apps/mobile/src/lib/composerContext.ts:123-151).
      */
     private suspend fun pullRequestMenu(query: String): Pair<List<TriggerMenuSection>, String?> {
         val rows = repository.pullRequestCandidates(query).map { candidate ->
@@ -318,32 +362,38 @@ class AgentAwarenessViewModel(
                 id = candidate.id,
                 title = "#" + candidate.number,
                 description = candidate.description.takeIf { it.isNotBlank() },
-                insertText = pullRequestContextReference(candidate.number, java.util.UUID.randomUUID().toString()),
-                pullRequest = true,
+                insertText = "#${candidate.number}",
+                pullRequest = candidate,
             )
         }
         val sections = if (rows.isEmpty()) emptyList() else listOf(TriggerMenuSection(PULL_REQUEST_SECTION, rows))
         return sections to blankMessage(ComposerTriggerKind.PULL_REQUEST, query, sections)
     }
 
-    /** Inserts the context reference only for a current '#' row that is still visible. No frecency pick. use-composer-command-menu.ts:1075-1098. */
+    /** apps/mobile/src/features/threads/use-composer-command-menu.ts:1075-1103. */
     private fun insertVisiblePullRequest(
         state: AgentAwarenessUiState,
         trigger: ComposerTrigger,
         row: TriggerMenuRow,
     ) {
         if (trigger.kind != ComposerTriggerKind.PULL_REQUEST) return
-        val stillVisible = state.sections.any { section -> section.rows.any { it.id == row.id && it.pullRequest } }
-        if (!stillVisible) return
+        val candidate = state.sections.flatMap { it.rows }.firstOrNull { it.id == row.id }?.pullRequest ?: return
+        if (state.contextRecords.size >= COMPOSER_CONTEXT_MAX_RECORDS) {
+            _uiState.update {
+                it.copy(alert = AgentAlert("Too many context items", "Remove some context from the draft and try again."))
+            }
+            return
+        }
+        val record = candidate.contextRecord()
         val (next, caret) = ComposerTriggerMenuLogic.replaceTrigger(
             state.draft,
             trigger,
-            row.insertText,
-            trailingSpace = !row.insertText.endsWith(' '),
+            pullRequestContextReference(candidate.number, record.contextId),
         )
         _uiState.update {
             it.copy(
-                draft = next,
+                composer = referencedComposer(next, state.contextRecords + record),
+                alert = null,
                 cursor = caret,
                 trigger = null,
                 sections = emptyList(),

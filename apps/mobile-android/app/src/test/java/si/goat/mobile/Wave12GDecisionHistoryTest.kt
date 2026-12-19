@@ -28,6 +28,7 @@ import org.robolectric.annotation.Config
 import si.goat.mobile.features.cloudprojects.CloudAndProjectsViewModel
 import si.goat.mobile.features.cloudprojects.CloudProjectsRepository
 import si.goat.mobile.features.cloudprojects.PreviewCloudProjectsRepository
+import si.goat.mobile.features.cloudprojects.CheckoutKey
 import si.goat.mobile.features.cloudprojects.ProjectThreadRef
 import si.goat.mobile.features.reviewdecisions.DecisionEnvironment
 import si.goat.mobile.features.reviewdecisions.DecisionUnavailableHost
@@ -233,15 +234,15 @@ class Wave12GDecisionHistoryTest {
             val first = CompletableDeferred<Result<Pair<List<ProjectThreadRef>, Int?>>>()
             val repository = object : CloudProjectsRepository by PreviewCloudProjectsRepository() {
                 var calls = 0
-                override suspend fun projectThreads(groupId: String): Result<Pair<List<ProjectThreadRef>, Int?>> {
+                override suspend fun projectThreads(groupId: String, members: Set<CheckoutKey>): Result<Pair<List<ProjectThreadRef>, Int?>> {
                     calls++
                     return if (calls == 1) first.await() else Result.success(emptyList<ProjectThreadRef>() to 0)
                 }
             }
             val vm = CloudAndProjectsViewModel(repository)
             vm.loadProjects()
-            vm.requestRemoval("group-goat", listOf("proj-mbp"))
-            vm.requestRemoval("group-goat", listOf("proj-mini"))
+            vm.requestRemoval("group-goat", CheckoutKey("env-mbp", "proj-mbp"))
+            vm.requestRemoval("group-goat", CheckoutKey("env-mini", "proj-mini"))
             idle()
             assertEquals(2, repository.calls)
             assertEquals("proj-mini", vm.uiState.value.pendingRemoval?.members?.single()?.projectId)

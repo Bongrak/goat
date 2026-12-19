@@ -87,20 +87,22 @@ object ReviewCommentFormat {
     fun unescapeAttribute(value: String): String =
         value.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
 
-    fun formatContext(target: ReviewCommentTarget, comment: String): String {
-        val label = rangeLabel(target)
-        val diff = selectedDiff(target)
+    fun formatContext(target: ReviewCommentTarget, comment: String): String =
+        formatContext(target.contextRecord(comment))
+
+    internal fun formatContext(record: ComposerContextRecord): String {
+        val diff = record.diff.orEmpty()
         val fence = "`".repeat(maxOf(3, longestBacktickRun(diff) + 1))
         return buildString {
             append("<review_comment")
-            append(" sectionId=\"${escapeAttribute(target.sectionId)}\"")
-            append(" sectionTitle=\"${escapeAttribute(target.sectionTitle)}\"")
-            append(" filePath=\"${escapeAttribute(target.filePath)}\"")
-            append(" startIndex=\"${target.startIndex}\"")
-            append(" endIndex=\"${target.endIndex}\"")
-            append(" rangeLabel=\"${escapeAttribute(label)}\"")
+            append(" sectionId=\"${escapeAttribute(requireNotNull(record.sectionId))}\"")
+            append(" sectionTitle=\"${escapeAttribute(record.sectionTitle.orEmpty())}\"")
+            append(" filePath=\"${escapeAttribute(requireNotNull(record.filePath))}\"")
+            append(" startIndex=\"${record.startIndex}\"")
+            append(" endIndex=\"${record.endIndex}\"")
+            append(" rangeLabel=\"${escapeAttribute(record.rangeLabel.orEmpty())}\"")
             append(">\n")
-            append(comment.trim())
+            append(record.text.orEmpty())
             append("\n")
             append(fence)
             append("diff\n")

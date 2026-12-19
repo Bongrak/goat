@@ -84,45 +84,25 @@ class CloudAndProjectsViewModel(
         }
     }
 
+    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:298-303,388-411,498-505. */
     fun signIn() {
+        update {
+            copy(account = account.copy(status = CloudAccountStatus.SIGNING_IN, browserFlow = null, error = null))
+        }
+        browserOperation { repository.signIn() }
+    }
+
+    fun cancelSignIn() = browserOperation { repository.cancelSignIn() }
+
+    fun continueSignIn() = browserOperation { repository.continueSignIn() }
+
+    private fun browserOperation(operation: suspend () -> Result<CloudAccountSnapshot>) {
         val generation = ++signInGeneration
         viewModelScope.launch {
-            update {
-                copy(
-                    account = account.copy(
-                        status = CloudAccountStatus.SIGNING_IN,
-                        browserFlow = null,
-                        error = null,
-                    ),
-                )
-            }
-            val result = repository.signIn()
             if (generation != signInGeneration) return@launch
-            result.fold(
-                onSuccess = { snapshot -> update { copy(account = snapshot) } },
-                onFailure = { error -> update { copy(account = account.copy(error = messageOf(error))) } },
-            )
-        }
-    }
-
-    /** apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:298-303 invalidates the sign-in flow. */
-    fun cancelSignIn() {
-        ++signInGeneration
-        viewModelScope.launch {
-            repository.cancelSignIn().fold(
-                onSuccess = { snapshot -> update { copy(account = snapshot) } },
-                onFailure = { error -> update { copy(account = account.copy(error = messageOf(error))) } },
-            )
-        }
-    }
-
-    /** MobileAccountSignInCard.tsx handleContinueSignIn. Reopens the unfinished browser attempt. */
-    fun continueSignIn() {
-        viewModelScope.launch {
-            repository.continueSignIn().fold(
-                onSuccess = { snapshot -> update { copy(account = snapshot) } },
-                onFailure = { error -> update { copy(account = account.copy(error = messageOf(error))) } },
-            )
+            val result = operation()
+            if (generation != signInGeneration) return@launch
+            update { copy(account = result.getOrElse { account.signInFailed(it) }) }
         }
     }
 
@@ -172,21 +152,21 @@ class CloudAndProjectsViewModel(
     /** apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:242-284.
      * Android also suspends to look up threads before presenting the confirmation.
      */
-    fun requestRemoval(groupId: String, memberProjectIds: List<String>? = null) {
+    fun requestRemoval(groupId: String, checkout: CheckoutKey? = null) {
         if (_uiState.value.removing) return
         val generation = ++removalGeneration
         viewModelScope.launch {
             if (generation != removalGeneration || _uiState.value.removing) return@launch
             val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
-            val members = if (memberProjectIds == null) {
+            val members = if (checkout == null) {
                 group.members
             } else {
-                group.members.filter { it.projectId in memberProjectIds }
+                group.members.filter { it.key == checkout }
             }
             if (members.isEmpty()) return@launch
             if (refuseOperate(members)) return@launch
             update { copy(pendingRemoval = null) }
-            val threads = repository.projectThreads(group.id)
+            val threads = repository.projectThreads(group.id, members.map { it.key }.toSet())
             if (generation != removalGeneration || _uiState.value.removing) return@launch
             val loaded = threads.getOrElse { error ->
                 update {
@@ -210,7 +190,7 @@ class CloudAndProjectsViewModel(
             if (refuseOperate(plan.members)) return@launch
             for (member in plan.members) {
                 if (refuseOperate(listOf(member))) return@launch
-                val deleted = repository.deleteProject(member.projectId, force = true)
+                val deleted = repository.deleteProject(member.environmentId, member.projectId, force = true)
                 if (deleted.isFailure) {
                     update {
                         copy(

@@ -100,7 +100,7 @@ fun ProjectsManagerScreen(
                 group = group,
                 removing = state.removing,
                 onRemoveGroup = { viewModel.requestRemoval(group.id) },
-                onRemoveCheckout = { projectId -> viewModel.requestRemoval(group.id, listOf(projectId)) },
+                onRemoveCheckout = { key -> viewModel.requestRemoval(group.id, key) },
             )
         }
     }
@@ -111,7 +111,7 @@ private fun ProjectGroupCard(
     group: ProjectGroup,
     removing: Boolean,
     onRemoveGroup: () -> Unit,
-    onRemoveCheckout: (String) -> Unit,
+    onRemoveCheckout: (CheckoutKey) -> Unit,
 ) {
     val colors = GoatTheme.colors
     val shape = RoundedCornerShape(GoatTokens.CardRadius)
@@ -152,7 +152,7 @@ private fun ProjectGroupCard(
                 if (showCheckout) {
                     val label = "Remove checkout " + member.workspaceRoot
                     TextButton(
-                        onClick = { onRemoveCheckout(member.projectId) },
+                        onClick = { onRemoveCheckout(member.key) },
                         enabled = !removing,
                         modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
                     ) {

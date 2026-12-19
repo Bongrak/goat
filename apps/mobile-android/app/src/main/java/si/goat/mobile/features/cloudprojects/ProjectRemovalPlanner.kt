@@ -1,5 +1,8 @@
 package si.goat.mobile.features.cloudprojects
 
+/** packages/client-runtime/src/state/projectRemoval.ts:53-59. Project ids are local to a machine. */
+data class CheckoutKey(val environmentId: String, val projectId: String)
+
 data class ProjectCheckout(
     val projectId: String,
     val title: String,
@@ -7,7 +10,9 @@ data class ProjectCheckout(
     val environmentLabel: String?,
     val workspaceRoot: String,
     val canOperate: Boolean = true,
-)
+) {
+    val key get() = CheckoutKey(environmentId, projectId)
+}
 
 data class ProjectGroup(
     val id: String,
@@ -19,9 +24,12 @@ data class ProjectGroup(
 data class ProjectThreadRef(
     val id: String,
     val projectId: String,
+    val environmentId: String,
     val isSubagent: Boolean = false,
     val sideChatOf: String? = null,
-)
+) {
+    val key get() = CheckoutKey(environmentId, projectId)
+}
 
 enum class ProjectRemovalTarget { PROJECT, CHECKOUT }
 
@@ -53,9 +61,9 @@ object ProjectRemovalPlanner {
         loadedThreads: List<ProjectThreadRef>,
         unloadedThreadCount: Int?,
     ): ProjectRemovalPlan {
-        val selectedIds = members.map { it.projectId }.toSet()
+        val selectedIds = members.map { it.key }.toSet()
         val loadedCount = loadedThreads.count { thread ->
-            thread.projectId in selectedIds && !thread.isSubagent && thread.sideChatOf == null
+            thread.key in selectedIds && !thread.isSubagent && thread.sideChatOf == null
         }
         val threadCount = if (unloadedThreadCount == null) null else loadedCount + unloadedThreadCount
         val wholeGroup = members.size == group.members.size

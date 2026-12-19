@@ -20,9 +20,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -48,7 +47,7 @@ fun SubagentFloatingCapsule(
     statusLabel: String?,
     stopAction: CapsuleStopAction?,
     onOpenAgents: () -> Unit,
-    onStop: () -> Unit,
+    onStop: (CapsuleStopAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (pill == null && statusLabel == null && stopAction == null) return
@@ -56,7 +55,6 @@ fun SubagentFloatingCapsule(
     val touchRipple = ripple()
     val agentsInteraction = remember { MutableInteractionSource() }
     val stopInteraction = remember { MutableInteractionSource() }
-    var confirmForceStop by remember { mutableStateOf(false) }
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
@@ -123,13 +121,7 @@ fun SubagentFloatingCapsule(
                             indication = touchRipple,
                             enabled = enabled,
                             role = Role.Button,
-                            onClick = {
-                                if (stopAction.kind == CapsuleStopKind.FORCE_STOP) {
-                                    confirmForceStop = true
-                                } else {
-                                    onStop()
-                                }
-                            },
+                            onClick = { onStop(stopAction) },
                         )
                         .semantics {
                             role = Role.Button
@@ -149,9 +141,31 @@ fun SubagentFloatingCapsule(
             }
         }
     }
-    if (confirmForceStop) {
+}
+
+/** apps/mobile/src/features/threads/ThreadDetailScreen.tsx:608-622,837-848. */
+@Composable
+fun SubagentFloatingCapsule(
+    viewModel: AgentAwarenessViewModel,
+    onOpenAgents: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val colors = GoatTheme.colors
+    SubagentFloatingCapsule(
+        state.pill, state.statusLabel, state.stopAction, onOpenAgents,
+        onStop = { action ->
+            when (action.kind) {
+                CapsuleStopKind.FORCE_STOP -> viewModel.requestForceStop(action.runId)
+                CapsuleStopKind.BACKGROUND_STOP -> viewModel.stopBackgroundWork()
+            }
+        },
+        modifier = modifier,
+    )
+    state.stopMessage?.let { AgentAlertDialog(AgentAlert(it), viewModel::dismissStopMessage) }
+    state.pendingForceStopId?.let { runId ->
         AlertDialog(
-            onDismissRequest = { confirmForceStop = false },
+            onDismissRequest = viewModel::cancelForceStop,
             title = {
                 Text(
                     text = CapsuleStopPolicy.FORCE_STOP_CONFIRM_TITLE,
@@ -168,10 +182,7 @@ fun SubagentFloatingCapsule(
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        confirmForceStop = false
-                        onStop()
-                    },
+                    onClick = { viewModel.confirmForceStop(runId) },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(text = "Force stop", color = colors.danger, fontSize = 14.sp)
@@ -179,7 +190,7 @@ fun SubagentFloatingCapsule(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { confirmForceStop = false },
+                    onClick = viewModel::cancelForceStop,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(text = "Cancel", color = colors.foreground, fontSize = 14.sp)

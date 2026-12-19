@@ -86,3 +86,35 @@ object CloudAccountFormat {
 
     fun machineButtonLabel(busy: Boolean): String = if (busy) "Requesting\u2026" else "Connect"
 }
+
+/** apps/mobile/src/features/cloud/mobileCloudSession.ts:943-954 preserves registration retries. */
+internal fun CloudAccountSnapshot.signInFailed(error: Throwable): CloudAccountSnapshot = copy(
+    status = when {
+        status == CloudAccountStatus.AWAITING_APPROVAL && pendingApproval != null -> CloudAccountStatus.AWAITING_APPROVAL
+        account != null -> CloudAccountStatus.SIGNED_IN
+        else -> CloudAccountStatus.SIGNED_OUT
+    },
+    browserFlow = null,
+    error = browserErrorMessage(error),
+)
+
+/** apps/mobile/src/features/cloud/mobileOAuth.ts:125-142,380-385 and
+ * apps/mobile/src/features/connection/MobileAccountSignInCard.tsx:398-406.
+ */
+private fun browserErrorMessage(error: Throwable): String {
+    val message = error.message.orEmpty()
+    if (error is android.content.ActivityNotFoundException || message == "ERR_NO_MATCHING_ACTIVITY" ||
+        message.contains("no matching browser activity found", ignoreCase = true)
+    ) {
+        return "No browser can open sign-in. Turn on or install a browser such as Chrome, then try again."
+    }
+    val names = "device_code|deviceCode|code_verifier|assertion|room_key|roomKey|token|entitlement|proof|noiseKey"
+    val cleaned = message
+        .replace(Regex("""eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"""), "[redacted-jwt]")
+        .replace(Regex("""(?i)Bearer\s+[A-Za-z0-9._~+/-]+=*"""), "Bearer [redacted]")
+        .replace(Regex("""(?i)"(?:$names)"\s*:\s*"[^"]*""""), "\"[redacted]\"")
+        .replace(Regex("""(?i)(?:$names)=[^\s&"']+"""), "[redacted]")
+        .trim()
+        .ifEmpty { "Sign-in could not be completed." }
+    return if (cleaned.length > 220) cleaned.take(217) + "..." else cleaned
+}

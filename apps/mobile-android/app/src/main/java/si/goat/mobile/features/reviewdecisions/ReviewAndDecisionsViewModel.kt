@@ -18,13 +18,20 @@ data class ReviewDecisionsUiState(
     val target: ReviewCommentTarget? = null,
     val composerOpen: Boolean = false,
     val commentDraft: String = "",
-    val composerDraft: String = "",
-    val composerCaret: Int = 0,
-    val contextRecordCount: Int = 0,
+    val composer: ComposerInsertion = ComposerInsertion(),
+    val cursor: Int = 0,
     val alert: ReviewAlert? = null,
     val history: DecisionHistoryUiState = DecisionHistoryUiState(),
     val linkResult: PromptLinkParse? = null,
 ) {
+    val contextRecordCount get() = composer.records.size
+
+    /** Expanded review text and matching caret for legacy consumers. New editors use [composer] and [cursor].
+     * packages/shared/src/composerContextLegacySend.ts:9-26.
+     */
+    val composerDraft get() = composer.expandedReviewText()
+    val composerCaret get() = composer.expandedReviewText(cursor).length
+
     val canSubmitComment: Boolean
         get() = commentDraft.trim().isNotEmpty() && target != null
 }
@@ -122,19 +129,31 @@ class ReviewAndDecisionsViewModel(
         _uiState.value = _uiState.value.copy(commentDraft = text)
     }
 
-    fun setComposerDraft(text: String, caret: Int = text.length) {
+    fun setComposerDraft(
+        text: String,
+        caret: Int = text.length,
+        records: List<ComposerContextRecord> = _uiState.value.composer.records,
+    ) {
         _uiState.value = _uiState.value.copy(
-            composerDraft = text,
-            composerCaret = caret.coerceIn(0, text.length),
-            contextRecordCount = countReviewComments(text),
+            composer = referencedComposer(text, records),
+            cursor = caret.coerceIn(0, text.length),
         )
     }
 
+    /** apps/mobile/src/state/thread-draft-review.ts:23-31 and state/use-composer-drafts.ts:299-318. */
     fun submitComment() {
         val state = _uiState.value
         val target = state.target
         if (target == null || state.commentDraft.trim().isEmpty()) return
-        if (state.contextRecordCount + 1 > COMPOSER_CONTEXT_MAX_RECORDS) {
+        val record = target.contextRecord(state.commentDraft)
+        val reference = "[${record.label}](goat-context://v1/review-comment/${record.contextId})"
+        val before = state.composer.text.take(state.cursor)
+        val after = state.composer.text.drop(state.cursor)
+        val lead = if (before.isNotEmpty() && !before.last().isJsWhitespace()) " " else ""
+        val trail = if (after.isEmpty() || !after.first().isJsWhitespace()) " " else ""
+        val insertion = lead + reference + trail
+        val next = referencedComposer(before + insertion + after, state.composer.records + record)
+        if (next.records.size > COMPOSER_CONTEXT_MAX_RECORDS) {
             _uiState.value = state.copy(
                 alert = ReviewAlert(
                     title = "Too many context items",
@@ -143,19 +162,9 @@ class ReviewAndDecisionsViewModel(
             )
             return
         }
-        val block = ReviewCommentFormat.formatContext(target, state.commentDraft)
-        val draft = state.composerDraft
-        val caret = state.composerCaret.coerceIn(0, draft.length)
-        val before = draft.substring(0, caret)
-        val after = draft.substring(caret)
-        val lead = if (before.isNotEmpty() && !before.last().isJsWhitespace() && block.isNotEmpty() && !block.first().isJsWhitespace()) " " else ""
-        val trail = if (block.isNotEmpty() && !block.last().isJsWhitespace() && (after.isEmpty() || !after.first().isJsWhitespace())) " " else ""
-        val insertion = lead + block + trail
-        val next = before + insertion + after
         _uiState.value = state.copy(
-            composerDraft = next,
-            composerCaret = before.length + insertion.length,
-            contextRecordCount = countReviewComments(next),
+            composer = next,
+            cursor = before.length + insertion.length,
             target = null,
             pendingRange = null,
             commentDraft = "",
@@ -266,13 +275,5 @@ class ReviewAndDecisionsViewModel(
 
     private data class LocatedLine(val lines: List<ReviewLine>, val rowId: String)
 
-    private fun countReviewComments(text: String): Int = reviewCommentTag.findAll(text).count()
-
     private fun Char.isJsWhitespace(): Boolean = isWhitespace() || this == '\u00A0' || this == '\uFEFF'
-
-    private companion object {
-        const val COMPOSER_CONTEXT_MAX_RECORDS = 200
-        val reviewCommentTag = Regex("<review_comment\\b")
-    }
 }
-

@@ -47,7 +47,8 @@ object CapsuleStopPolicy {
                     kind = CapsuleStopKind.FORCE_STOP,
                     label = if (runStop.forceStopping) "Force stopping..." else "Force stop",
                     accessibilityLabel = "Force stop the agent",
-                    enabled = !runStop.forceStopping,
+                    enabled = !runStop.forceStopping && runStop.runId != null,
+                    runId = runStop.runId,
                 )
             }
             return null

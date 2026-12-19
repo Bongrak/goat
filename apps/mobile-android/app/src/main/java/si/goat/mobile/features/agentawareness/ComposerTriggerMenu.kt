@@ -9,7 +9,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -104,4 +108,31 @@ fun ComposerTriggerMenu(
             }
         }
     }
+}
+
+/** apps/mobile/src/features/threads/use-composer-command-menu.ts:1082-1103. */
+@Composable
+fun ComposerTriggerMenu(viewModel: AgentAwarenessViewModel, modifier: Modifier = Modifier) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    ComposerTriggerMenu(state.sections, state.emptyMessage, viewModel::selectRow, modifier)
+    state.alert?.let { AgentAlertDialog(it, viewModel::dismissAlert) }
+}
+
+/** apps/mobile/src/components/ui/Dialog.android.tsx:81-83. */
+@Composable
+internal fun AgentAlertDialog(alert: AgentAlert, dismiss: () -> Unit) {
+    val colors = GoatTheme.colors
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(alert.title, color = colors.foreground, fontSize = 16.sp) },
+        text = alert.message?.let { message ->
+            { Text(message, color = colors.foregroundMuted, fontSize = 14.sp) }
+        },
+        containerColor = colors.card,
+        confirmButton = {
+            TextButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("OK", color = colors.foreground, fontSize = 14.sp)
+            }
+        },
+    )
 }
