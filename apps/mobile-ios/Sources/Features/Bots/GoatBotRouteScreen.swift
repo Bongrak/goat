@@ -63,7 +63,7 @@ public struct GoatBotRouteScreen: View {
     }
 
     static func service(for client: any GoatCoreClientProtocol) -> any GoatBotFullServicing {
-        client is PreviewGoatCoreClient ? PreviewGoatBotFullService() : ClientGoatBotFullService(client: client)
+        client is PreviewGoatCoreClient ? PreviewGoatBotFullService(workspaceClient: client) : ClientGoatBotFullService(client: client)
     }
 
     /// Whether the client can serve GOAT Bot at all: the preview client, or one that provides the bot calls.
