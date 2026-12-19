@@ -87,6 +87,13 @@ navigator every other lane mounts its screens through. Truth is the React Native
   one, the live client has no board transport yet.
 - #6669 known gap closed: the inspector is applied to the `NavigationSplitView`, so a file pushed in
   the detail column keeps the column beside it (checked on GOAT Dev iPad).
-- P10CD-03: not reproduced on iPhone 17e (iOS 27.3) with this branch; Phone Use observe reported the
-  same element count (56) collapsed and expanded and still listed the four dock buttons.
-- Waiting: P10O2-04 needs `FileInspectorControls` from the Files lane's #6666.
+- With the inspector at the split-view level the measured sidebar width (window minus detail width)
+  stopped meaning anything, and the sidebar stayed squeezed beside the column. The rule now uses RN's
+  list column width (32% of the window, 280-380 points, `lib/layout.ts:24-25,193-216`), which the split
+  view also gets as its column width (`createWorkspaceStackNavigator.ios.tsx:314,373-377`).
+- P10O2-04: the shell passes the Files lane's `FileInspectorControls` (#6666) to file screens when it
+  has the column: Return to chat and Show/Hide file navigator.
+- P10CD-03: not reproduced. iPhone 17e and GOAT Dev iPhone (both iOS 27.3; this Mac has no 27.0
+  runtime), Inbox, codesign approval expanded: Phone Use listed the four dock buttons in both states.
+  On iPhone 17e it reported 56 elements both collapsed and expanded, which points at the bridge's
+  element limit seen earlier on Inbox.
