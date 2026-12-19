@@ -85,6 +85,10 @@ public struct ThreadReviewCommentSheet: View {
             Task { await loadPickedPhotos(picked) }
         }
         #endif
+        .reviewCommentImagePreview(
+            attachments: viewModel.attachments,
+            selectedID: $viewModel.previewedAttachmentID
+        )
     }
 
     // MARK: - Header
@@ -243,13 +247,19 @@ public struct ThreadReviewCommentSheet: View {
             HStack(spacing: 10) {
                 ForEach(viewModel.attachments) { attachment in
                     ZStack(alignment: .topTrailing) {
-                        attachmentThumbnail(attachment)
-                            .frame(width: 60, height: 60)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
-                            )
+                        Button {
+                            viewModel.openAttachmentPreview(id: attachment.id)
+                        } label: {
+                            attachmentThumbnail(attachment)
+                                .frame(width: 60, height: 60)
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
+                                )
+                        }
+                        .buttonStyle(GoatPlainChromeButtonStyle())
+                        .accessibilityLabel("Preview \(attachment.filename)")
 
                         Button {
                             viewModel.removeAttachment(id: attachment.id)
