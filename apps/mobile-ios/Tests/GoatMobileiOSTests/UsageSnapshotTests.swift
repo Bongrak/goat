@@ -51,9 +51,14 @@ final class UsageSnapshotTests: XCTestCase {
         for name in ["usage-account", "usage-account-missing"] {
             for scheme in [ColorScheme.light, .dark] {
                 let palette = GoatColorPalette.resolved(for: scheme)
-                let account = snapshot.environments.first?.limits.first
-                let params = ["accountKey": name == "usage-account" ? (account?.id ?? "") : "missing", "environmentIds": "studio"]
-                let model = UsageAccountViewModel(request: .init(.settingsUsageAccount, params: params), initialSnapshot: snapshot)
+                var accountSnapshot = snapshot
+                accountSnapshot.environments[0].limits[0].zeroSpendCap = true
+                accountSnapshot.environments[0].limits[0].windows[0].kind = "rolling"
+                accountSnapshot.environments[0].limits[0].windows[0].restoresPercent = 20
+                let account = accountSnapshot.environments[0].limits[0]
+                let params = ["accountKey": name == "usage-account" ? account.id : "missing", "environmentIds": "studio",
+                              "windowId": account.windows[0].id, "windowKind": "rolling"]
+                let model = UsageAccountViewModel(request: .init(.settingsUsageAccount, params: params), initialSnapshot: accountSnapshot)
                 let view = NavigationStack { UsageAccountPage(model: model) }.environment(\.goatPalette, palette)
                 let suffix = scheme == .dark ? "dark" : "light"
                 try render(view, size: CGSize(width: 402, height: 1500), scheme: scheme,

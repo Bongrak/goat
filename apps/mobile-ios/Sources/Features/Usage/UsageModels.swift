@@ -169,14 +169,16 @@ public struct UsageLimitWindow: Sendable, Equatable, Identifiable {
     public var resetsAt: Date?
     public var windowDurationMins: Double?
     public var kind: String?
+    public var restoresPercent: Double?
 
-    public init(id: String, label: String, usedPercent: Double, resetsAt: Date? = nil, windowDurationMins: Double? = nil, kind: String? = nil) {
+    public init(id: String, label: String, usedPercent: Double, resetsAt: Date? = nil, windowDurationMins: Double? = nil, kind: String? = nil, restoresPercent: Double? = nil) {
         self.id = id
         self.label = label
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
         self.windowDurationMins = windowDurationMins
         self.kind = kind
+        self.restoresPercent = restoresPercent
     }
 
     /// `packages/shared/src/usageLimits.ts:640-655`.
@@ -233,6 +235,7 @@ public struct UsageLimitAccount: Sendable, Equatable, Identifiable {
     public var resetCredits: UsageResetCredits?
     public var signedInLabels: [String]
     public var sourceLabel: String?
+    public var zeroSpendCap: Bool?
 
     public init(
         id: String,
@@ -247,7 +250,8 @@ public struct UsageLimitAccount: Sendable, Equatable, Identifiable {
         windows: [UsageLimitWindow] = [],
         resetCredits: UsageResetCredits? = nil,
         signedInLabels: [String] = [],
-        sourceLabel: String? = nil
+        sourceLabel: String? = nil,
+        zeroSpendCap: Bool? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -262,6 +266,7 @@ public struct UsageLimitAccount: Sendable, Equatable, Identifiable {
         self.resetCredits = resetCredits
         self.signedInLabels = signedInLabels
         self.sourceLabel = sourceLabel
+        self.zeroSpendCap = zeroSpendCap
     }
 }
 

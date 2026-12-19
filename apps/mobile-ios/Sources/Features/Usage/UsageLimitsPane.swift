@@ -196,9 +196,12 @@ struct UsageAccountDetail: View {
     var body: some View {
         List {
             Section {
-                Text(account.name)
-                    .font(.title2.weight(.bold))
-                    .foregroundStyle(palette.foreground.color)
+                HStack {
+                    GoatProviderGlyph(provider: account.provider.rawValue, size: 24)
+                    Text(account.name)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(palette.foreground.color)
+                }
                 if let email = account.email {
                     Button {
                         revealed.toggle()
@@ -212,6 +215,10 @@ struct UsageAccountDetail: View {
                     Text(plan)
                         .foregroundStyle(palette.foregroundMuted.color)
                 }
+                if account.zeroSpendCap == true {
+                    Text("Monthly spend: $0 cap")
+                        .foregroundStyle(palette.foregroundMuted.color)
+                }
             }
             if let window = selectedWindow {
                 Section {
@@ -223,6 +230,9 @@ struct UsageAccountDetail: View {
                     }
                     if let pace = window.evenPaceRemaining(now: now) {
                         Text("Even pace: \(pace)% left by now")
+                    }
+                    if let restored = window.restoresPercent, restored > 0 {
+                        Text("Restores \(String(format: "%g", restored))% of the pool")
                     }
                 }
             }
