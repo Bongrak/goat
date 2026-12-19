@@ -26,7 +26,10 @@ func usageAccountAction(account: UsageLimitAccount, environmentIDs: [String]?, c
 func freshUsageAccount(_ account: UsageLimitAccount, now: Date) -> UsageLimitAccount {
     var result = account
     result.windows = account.windows.filter { window in
-        if let reset = window.resetsAt, reset <= now { return false }
+        // `!(now < reset)` means `reset <= now`. Foundation's concrete `Date <=` and `>=` are back-deployed before
+        // macOS / iOS 27.2, and on a 27.2 build whose Foundation lacks the symbol the thunk calls address 0
+        // (EXC_BAD_ACCESS in this filter on macOS 27.2 26B5091g). `<` is Comparable's own requirement.
+        if let reset = window.resetsAt, !(now < reset) { return false }
         guard let observed = window.observedAt ?? account.checkedAt else { return true }
         let age = now.timeIntervalSince(observed)
         return (age.isFinite && age <= 300) || (window.exhausted ?? (window.usedPercent >= 100))
