@@ -24,6 +24,7 @@ final class ThreadsPassNineTests: XCTestCase {
         _ = fleet.recordPick("mbp", from: .threads)
         XCTAssertEqual(vm.pageLimit, 10)
         XCTAssertFalse(vm.showLessAvailable)
+        vm.syncPageWindow() // the tab does this when it sees the new scope
         _ = fleet.recordPick(nil, from: .threads)
         XCTAssertEqual(vm.pageLimit, 10, "a window grown in one scope is not restored by returning to it")
     }

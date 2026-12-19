@@ -77,6 +77,7 @@ public struct ThreadsTabView: View {
         .task(id: viewModel.rowDataKey(threads: threads)) {
             await viewModel.refreshRowData(threads: threads, client: workspace.client)
         }
+        .onChange(of: viewModel.pageWindowScope) { _, _ in viewModel.syncPageWindow() }
         .onChange(of: [workspace.navigator.presentations.count, workspace.navigator.path.count], initial: true) { _, depth in
             viewModel.noteNavigation(presentations: depth[0], pathDepth: depth[1])
         }
