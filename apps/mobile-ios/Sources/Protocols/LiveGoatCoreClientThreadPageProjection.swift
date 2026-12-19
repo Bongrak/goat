@@ -422,6 +422,9 @@ extension LiveGoatCoreClientProjections {
             let strings = arr.compactMap { $0 as? String }.map(displayLabel).filter { !$0.isEmpty }
             return strings.isEmpty ? nil : strings.joined(separator: ", ")
         }
+        if let obj = raw as? [String: Any], let nested = obj["answers"] {
+            return formatAnswerValue(nested, options: options)
+        }
         return nil
     }
 

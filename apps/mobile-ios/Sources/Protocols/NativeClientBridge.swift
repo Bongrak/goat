@@ -359,6 +359,7 @@ public struct NativeOutboxEntryRecord: Sendable, Equatable {
     public let payloadJSON: String
     public let status: String
     public let lastError: String?
+    public let createdAtMs: UInt64
 
     public init(
         entryID: String,
@@ -368,7 +369,8 @@ public struct NativeOutboxEntryRecord: Sendable, Equatable {
         kind: NativeOutboxKind,
         payloadJSON: String,
         status: String,
-        lastError: String? = nil
+        lastError: String? = nil,
+        createdAtMs: UInt64 = 0
     ) {
         self.entryID = entryID
         self.clientRequestID = clientRequestID
@@ -378,6 +380,7 @@ public struct NativeOutboxEntryRecord: Sendable, Equatable {
         self.payloadJSON = payloadJSON
         self.status = status
         self.lastError = lastError
+        self.createdAtMs = createdAtMs
     }
 }
 

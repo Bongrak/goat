@@ -266,9 +266,34 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
                 try await Task.sleep(nanoseconds: 250_000_000)
             }
             XCTAssertTrue(cleared, "Expected real goat2-host Inbox approval item to clear after resolve_request(\(rawRequestID), accept)")
+
+            // Round-4 P5 approval parity: verify BOTH right after request.resolved AND on fresh reopen (`read_page`)
+            // that no pending approval remains and feed projects a visible resolved `.approvalRequest` activity row.
+            let approvalAfterResolve = try await client.loadThreadDetail(threadID: approvalThread.id, machineID: machine.id)
+            let approvalOnReopen = try await client.loadThreadDetail(threadID: approvalThread.id, machineID: machine.id)
+            for (phase, snap) in [("post-resolve", approvalAfterResolve), ("reopen", approvalOnReopen)] {
+                XCTAssertTrue(
+                    ThreadPendingRequests.approvals(in: snap.messages).isEmpty,
+                    "[\(phase)] Pending approval card must clear after resolve_request(\(rawRequestID))"
+                )
+                let resolvedApproval = snap.feed?.entries.compactMap { entry -> ThreadFeedActivity? in
+                    guard case .activity(let act) = entry, act.kind == .approvalRequest else { return nil }
+                    return act
+                }.first
+                let act = try XCTUnwrap(
+                    resolvedApproval,
+                    "[\(phase)] Expected resolved .approvalRequest activity row in ThreadFeedSource after approval"
+                )
+                XCTAssertEqual(act.lifecycle, .completed, "[\(phase)] Expected .completed lifecycle for approved request")
+                XCTAssertTrue(
+                    act.detail?.contains("Approved") == true,
+                    "[\(phase)] Expected approval detail to include 'Approved', got '\(act.detail ?? "nil")'"
+                )
+            }
         }
 
-        // Path 5b + Round-3 E2E #3 / L9-06: Answer real pending question and verify resolved askRequest carries chosen answer!
+        // Path 5b + Round-4 P5 step 5: Answer real pending question and verify BOTH post-resolve AND fresh reopen
+        // clear the pending card AND render a standalone answered `.userInputRequest` row in ThreadFeedPresenter!
         if cfg.expectPendingQuestion == true {
             let questionThread = try XCTUnwrap(
                 snapshot.threads.first(where: { $0.title.contains("Question Thread") }),
@@ -282,23 +307,62 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
             try await client.answerDecision(decisionID: askCard.decisionID, answers: [qID: .text("Compact")])
 
             let resolveDeadline = Date().addingTimeInterval(15.0)
-            var resolvedAsk: ThreadAskRequestCard?
+            var postResolveDetail: ThreadDetailSnapshot?
             while Date() < resolveDeadline {
                 await client.waitForDrainIdle()
                 let reloaded = try await client.loadThreadDetail(threadID: questionThread.id, machineID: machine.id)
-                if let settled = reloaded.messages.compactMap(\.askRequest).first(where: { $0.decisionID == askCard.decisionID && $0.answeredText != nil }) {
-                    resolvedAsk = settled
-                    XCTAssertTrue(ThreadPendingRequests.questions(in: reloaded.messages).isEmpty)
+                if reloaded.messages.compactMap(\.askRequest).contains(where: { $0.decisionID == askCard.decisionID && $0.answeredText != nil }) {
+                    postResolveDetail = reloaded
                     break
                 }
                 // discipline-allow: test-fixed-sleep polling real host read_page for request.resolved
                 try await Task.sleep(nanoseconds: 250_000_000)
             }
-            let settled = try XCTUnwrap(resolvedAsk, "Round-3 E2E #3 / L9-06: expected resolved askRequest with answeredText after answerDecision")
-            XCTAssertTrue(
-                settled.answeredText?.contains("Compact") == true,
-                "Expected resolved askRequest answeredText to carry chosen answer 'Compact', got '\(settled.answeredText ?? "nil")'"
-            )
+            let liveResolved = try XCTUnwrap(postResolveDetail, "Expected resolved askRequest after answerDecision")
+            let reopenedResolved = try await client.loadThreadDetail(threadID: questionThread.id, machineID: machine.id)
+
+            for (phase, snap) in [("post-resolve", liveResolved), ("reopen", reopenedResolved)] {
+                XCTAssertTrue(
+                    ThreadPendingRequests.questions(in: snap.messages).isEmpty,
+                    "[\(phase)] Pending question card must collapse after answerDecision"
+                )
+                let settled = try XCTUnwrap(
+                    snap.messages.compactMap(\.askRequest).first(where: { $0.decisionID == askCard.decisionID && $0.answeredText != nil })
+                )
+                XCTAssertTrue(
+                    settled.answeredText?.contains("Compact") == true,
+                    "[\(phase)] Expected askRequest.answeredText to contain 'Compact', got '\(settled.answeredText ?? "nil")'"
+                )
+                let qAct = try XCTUnwrap(
+                    snap.feed?.entries.compactMap { entry -> ThreadFeedActivity? in
+                        guard case .activity(let act) = entry, act.kind == .userInputRequest else { return nil }
+                        return act
+                    }.first,
+                    "[\(phase)] Round-4 P5 step 5: expected standalone .userInputRequest activity in feed after answer"
+                )
+                XCTAssertEqual(qAct.lifecycle, .completed, "[\(phase)] Expected .completed lifecycle for answered question")
+                XCTAssertEqual(qAct.questionAnswer, "Compact", "[\(phase)] Expected questionAnswer == 'Compact'")
+                XCTAssertFalse(qAct.label.isEmpty, "[\(phase)] Expected non-empty question prompt label")
+
+                let resolvedSource = ThreadFeedSourceResolver.resolve(
+                    feed: snap.feed,
+                    messages: snap.messages,
+                    isStreamingActive: false
+                )
+                let presented = ThreadFeedPresenter.presentedRows(
+                    for: resolvedSource.source,
+                    disclosure: ThreadFeedDisclosure(),
+                    timingKnown: resolvedSource.timingKnown
+                )
+                let renderedWorkRows = presented.compactMap { row -> [ThreadWorkActivityRow]? in
+                    guard case .workLog(let model) = row else { return nil }
+                    return model.rows
+                }.flatMap { $0 }
+                XCTAssertTrue(
+                    renderedWorkRows.contains { $0.activity.kind == .userInputRequest && $0.activity.questionAnswer == "Compact" },
+                    "[\(phase)] Expected ThreadFeedPresenter to render standalone answered row with 'Compact'"
+                )
+            }
         }
     }
 }

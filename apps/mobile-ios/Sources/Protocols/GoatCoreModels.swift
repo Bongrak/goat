@@ -208,6 +208,9 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     public let previewText: String
     /// When the thread last changed (`FfiThreadSummary.updated_at_ms`); the row formats it. Nil when unknown.
     public let updatedAt: Date?
+    /// The thread's provider driver (RN `runtime.providerInstanceId ?? modelSelection.instanceId` resolved to its driver,
+    /// e.g. "codex"); nil when the client does not send it (e.g. `FfiThreadSummary` cache records do not carry it).
+    public let providerID: String?
     /// The host status (`FfiThreadSummary.status`).
     public let status: ThreadListStatus
     /// The host project id (`FfiThreadSummary.project_id`).
@@ -220,9 +223,6 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     public private(set) var isPinned: Bool
     public private(set) var isArchived: Bool
     public let isOwnedAgent: Bool
-    /// Provider driver id when carried by live host `cards` (`engineRef.driver` / `engine.providerInstanceId`).
-    /// Nil when absent (e.g. `FfiThreadSummary` cache records do not carry it).
-    public let providerID: String?
     /// True when the card is a bot's session thread (`kind == "bot"` / `botId != nil`).
     public let botSession: Bool?
     /// Host `botWorkKind` (`"coding"` / `"general"`), nil when absent.
@@ -292,6 +292,7 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         self.machineName = machineName
         self.previewText = previewText
         self.updatedAt = updatedAt
+        self.providerID = providerID
         self.status = status ?? ThreadListStatus(runState: runState)
         self.projectID = projectID
         self.projectTitle = projectTitle
@@ -300,7 +301,6 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         self.isPinned = isPinned
         self.isArchived = isArchived
         self.isOwnedAgent = isOwnedAgent
-        self.providerID = providerID
         self.botSession = botSession
         self.botWorkKind = botWorkKind
         self.launchedBy = launchedBy

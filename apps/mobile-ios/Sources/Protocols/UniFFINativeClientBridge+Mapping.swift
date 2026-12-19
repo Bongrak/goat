@@ -140,7 +140,8 @@ extension UniFFINativeClientBridge {
             kind: kind,
             payloadJSON: entry.payloadJson,
             status: outboxStatusLabel(entry.status),
-            lastError: entry.lastError
+            lastError: entry.lastError,
+            createdAtMs: entry.createdAtMs
         )
     }
 

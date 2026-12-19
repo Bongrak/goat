@@ -2,7 +2,8 @@ import Foundation
 
 /// Projects `HostFrame::Page` (`lines: Vec<LogLine>`) into a typed `ThreadFeedSource`
 /// so the SwiftUI thread feed renders folded "Worked for …" work-log groups (`L8-05`)
-/// with real host timestamps (`L8-01` / `L9-10`) and structured fields (`L9-08`) without
+/// with real host timestamps (`L8-01` / `L9-10`), structured fields (`L9-08`), and
+/// standalone resolved question / approval rows (Round-4 P5 step 5) without
 /// duplicating user prompts (`L9-05`) or work rows (`L9-04`).
 enum LiveGoatCoreClientFeedProjection {
     static func projectFeedSource(
@@ -20,6 +21,8 @@ enum LiveGoatCoreClientFeedProjection {
 
         let messagesByID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let (coveredInputIDs, suppressedInputIDs) = LiveGoatCoreClientProjections.collectCoveredAndSuppressedInputIDs(from: rawEntries)
+        let requestLookup = buildRequestLookup(from: rawEntries)
+
         var entries: [ThreadFeedSourceEntry] = []
         entries.reserveCapacity(rawEntries.count)
         var seenEntryIDs: Set<String> = []
@@ -35,11 +38,11 @@ enum LiveGoatCoreClientFeedProjection {
             let (entryCreatedAt, entryUpdatedAt) = LiveGoatCoreClientProjections.parseDates(entry)
             if let d = entryCreatedAt { lastKnownDate = d }
             let activityDate = entryCreatedAt ?? lastKnownDate ?? Date(timeIntervalSince1970: 0)
-            let runID = (entry["runId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? activeRunID
+            let runID = (entry["runId"] as? String)?.feedTrimmedNonEmpty ?? activeRunID
 
             switch typeTag {
             case "run.started":
-                if let rid = (entry["runId"] as? String), !rid.isEmpty {
+                if let rid = (entry["runId"] as? String)?.feedTrimmedNonEmpty {
                     activeRunID = rid
                     latestRunID = rid
                     latestRunStart = entryCreatedAt
@@ -48,7 +51,7 @@ enum LiveGoatCoreClientFeedProjection {
                 }
 
             case "run.finished":
-                if let rid = (entry["runId"] as? String), !rid.isEmpty {
+                if let rid = (entry["runId"] as? String)?.feedTrimmedNonEmpty {
                     latestRunID = rid
                 }
                 latestRunEnd = entryCreatedAt
@@ -112,6 +115,17 @@ enum LiveGoatCoreClientFeedProjection {
                     fallbackDate: resolvedCreated ?? lastKnownDate ?? Date(timeIntervalSince1970: 0),
                     runID: runID,
                     messagesByID: messagesByID,
+                    requestLookup: requestLookup,
+                    seenEntryIDs: &seenEntryIDs,
+                    entries: &entries
+                )
+
+            case "request.resolved", "request_resolved":
+                appendResolvedRequestFallback(
+                    entry,
+                    fallbackDate: activityDate,
+                    runID: runID,
+                    requestLookup: requestLookup,
                     seenEntryIDs: &seenEntryIDs,
                     entries: &entries
                 )
@@ -147,6 +161,8 @@ enum LiveGoatCoreClientFeedProjection {
         )
     }
 
+    // MARK: - Completed Turn Items
+
     private static func appendCompletedTurnItem(
         _ item: [String: Any],
         seq: UInt64?,
@@ -156,17 +172,17 @@ enum LiveGoatCoreClientFeedProjection {
         fallbackDate: Date,
         runID: String?,
         messagesByID: [String: ThreadMessageItem],
+        requestLookup: RequestLookup,
         seenEntryIDs: inout Set<String>,
         entries: inout [ThreadFeedSourceEntry]
     ) {
         let id = (item["id"] as? String) ?? seq.map { "seq-\($0)" } ?? "item-\(index)"
         let bodyType = ((item["type"] as? String) ?? "").lowercased()
-        let hostTitle = ((item["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
-            .flatMap { $0.isEmpty ? nil : $0 } ?? ""
+        let hostTitle = (item["title"] as? String)?.feedTrimmedNonEmpty ?? ""
 
         switch bodyType {
         case "user_message":
-            let userMsgID = ((item["messageId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? id
+            let userMsgID = (item["messageId"] as? String)?.feedTrimmedNonEmpty ?? id
             guard seenEntryIDs.insert(userMsgID).inserted else { return }
             let itemMsg = messagesByID[userMsgID] ?? ThreadMessageItem(
                 id: userMsgID, role: .user, authorLabel: "You",
@@ -219,7 +235,7 @@ enum LiveGoatCoreClientFeedProjection {
 
         case "file_change":
             var files: [String] = []
-            if let fileName = (item["fileName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !fileName.isEmpty {
+            if let fileName = (item["fileName"] as? String)?.feedTrimmedNonEmpty {
                 files.append(fileName)
             }
             if let list = item["files"] as? [String] {
@@ -243,16 +259,11 @@ enum LiveGoatCoreClientFeedProjection {
         case "file_search", "web_search":
             let isWeb = bodyType == "web_search"
             let patterns = (item["patterns"] as? [String])?.filter { !$0.isEmpty } ?? []
-            let query = ((item["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
-                .flatMap { $0.isEmpty ? nil : $0 }
-                ?? ((item["pattern"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
-                    .flatMap { $0.isEmpty ? nil : $0 }
+            let query = (item["query"] as? String)?.feedTrimmedNonEmpty
+                ?? (item["pattern"] as? String)?.feedTrimmedNonEmpty
                 ?? (patterns.isEmpty ? nil : patterns.joined(separator: ", "))
-            let glob = ((item["glob"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines))
-                .flatMap { $0.isEmpty ? nil : $0 }
-            let target = ((item["target"] as? String) ?? (item["path"] as? String))?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedTarget = target.flatMap { $0.isEmpty ? nil : $0 }
+            let glob = (item["glob"] as? String)?.feedTrimmedNonEmpty
+            let resolvedTarget = ((item["target"] as? String) ?? (item["path"] as? String))?.feedTrimmedNonEmpty
             guard seenEntryIDs.insert(id).inserted else { return }
             entries.append(.activity(ThreadFeedActivity(
                 id: id, createdAt: fallbackDate, runID: runID,
@@ -265,16 +276,36 @@ enum LiveGoatCoreClientFeedProjection {
                 searchTarget: resolvedTarget
             )))
 
+        case "user_input_request":
+            let reqID = requestLookup.requestID(for: item, itemID: id, runID: runID)
+            let actID = "activity-question-\(reqID)"
+            let opened = requestLookup.openedByID[reqID]
+            let resolved = requestLookup.resolvedByID[reqID]
+            guard let activity = buildResolvedQuestionActivity(
+                activityID: actID,
+                createdAt: resolved?.resolvedAt ?? fallbackDate,
+                runID: runID ?? opened?.runID,
+                item: item,
+                opened: opened,
+                resolved: resolved
+            ), seenEntryIDs.insert(actID).inserted else { return }
+            entries.append(.activity(activity))
+
         case "approval_request":
-            let reqID = (item["requestId"] as? String) ?? id
+            let reqID = requestLookup.requestID(for: item, itemID: id, runID: runID)
             let actID = "activity-approval-\(reqID)"
-            guard seenEntryIDs.insert(actID).inserted else { return }
-            let prompt = (item["prompt"] as? String) ?? (item["reason"] as? String)
-            entries.append(.activity(ThreadFeedActivity(
-                id: actID, createdAt: fallbackDate, runID: runID,
-                kind: .approvalRequest, lifecycle: .completed, action: .other,
-                label: hostTitle, detail: prompt
-            )))
+            let opened = requestLookup.openedByID[reqID]
+            let resolved = requestLookup.resolvedByID[reqID]
+            guard let activity = buildResolvedApprovalActivity(
+                activityID: actID,
+                createdAt: resolved?.resolvedAt ?? fallbackDate,
+                runID: runID ?? opened?.runID,
+                hostTitle: hostTitle,
+                item: item,
+                opened: opened,
+                resolved: resolved
+            ), seenEntryIDs.insert(actID).inserted else { return }
+            entries.append(.activity(activity))
 
         case "dynamic_tool", "tool_call":
             let name = (item["toolName"] as? String) ?? (item["name"] as? String) ?? ""
@@ -291,5 +322,12 @@ enum LiveGoatCoreClientFeedProjection {
         default:
             break
         }
+    }
+}
+
+extension String {
+    var feedTrimmedNonEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }

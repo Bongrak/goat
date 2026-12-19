@@ -209,12 +209,15 @@ enum LiveGoatCoreClientProjections {
             default:
                 status = .queued
             }
+            let createdAt = rec.createdAtMs > 0
+                ? Date(timeIntervalSince1970: Double(rec.createdAtMs) / 1000.0)
+                : Date()
             return OutboxMessageEntry(
                 id: rec.entryID,
                 threadID: HostScopedThreadID.format(environmentID: rec.environmentID, threadID: rec.scopeID),
                 text: text,
                 attachments: [],
-                createdLabel: status == .sending ? "Sending" : "Queued",
+                createdAt: createdAt,
                 status: status
             )
         }

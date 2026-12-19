@@ -466,7 +466,7 @@ extension LiveGoatCoreClient {
             threadID: HostScopedThreadID.format(environmentID: envID, threadID: rawThreadID),
             text: text,
             attachments: attachments,
-            createdLabel: "Queued",
+            createdAt: Date(),
             status: .queued
         )
     }
