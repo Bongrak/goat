@@ -92,6 +92,10 @@ public struct WorkspaceShellView: View {
                 recentIds: fleetUI.recentIds,
                 allowAllOption: allowAll,
                 onSelectMachine: { environmentID in
+                    if !allowAll, let environmentID, let pick = viewModel.libraryMachinePick {
+                        pick(environmentID)
+                        return
+                    }
                     fleetUI.select(environmentID)
                     if let environmentID {
                         Task { await viewModel.selectMachine(id: environmentID) }

@@ -58,6 +58,9 @@ public final class WorkspaceViewModel {
     public private(set) var hasPendingThreadsComposeRequest: Bool = false
     public private(set) var activePairingViewModel: PairingViewModel?
     public var isMachinePickerPresented: Bool = false
+    /// Set by the Library tab: a pick in the Machines sheet opened from Library stays Library's own
+    /// (`LibraryTabScreen.tsx:154-185`) and does not change the shared machine.
+    @ObservationIgnored public var libraryMachinePick: ((String) -> Void)?
     /// Top-left account avatar menu (RN `AccountMenuPopover`), opened from every tab header.
     public var isAccountMenuPresented: Bool = false
     /// The popover shows its inline machine list for Media Studio (`AccountMenuPopover.tsx:194-204`).

@@ -92,6 +92,13 @@ public struct LibraryTabView: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(palette.screen.color)
         .overlay(alignment: .bottom) { noticeToast }
+        .onAppear {
+            let model = model
+            let owner = workspace
+            owner.libraryMachinePick = { [weak owner] id in
+                model.chooseMachine(id, sharedID: owner?.snapshot?.activeMachine?.id)
+            }
+        }
         .onChange(of: isArtifactOpen) { wasOpen, isOpen in
             // RN reloads the list when Library regains focus (`LibraryTabScreen.tsx:136-137`).
             if wasOpen, !isOpen { artifactRefreshKey += 1 }
