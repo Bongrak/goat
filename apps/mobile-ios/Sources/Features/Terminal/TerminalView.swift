@@ -66,6 +66,14 @@ public struct TerminalView: View {
             .task(id: ObjectIdentifier(viewModel)) {
                 if case .idle = viewModel.loadState { await viewModel.loadRoute() }
             }
+            #if canImport(UIKit)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardVisible = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardVisible = false
+            }
+            #endif
             .onAppear { terminalVisible = true }
             .onDisappear { terminalVisible = false }
             .alert(closeCopy.title, isPresented: $showClose) {
@@ -79,6 +87,12 @@ public struct TerminalView: View {
             .onChange(of: viewModel.browseMode) { _, browsing in
                 if browsing { keyboardVisible = false }
             }
+    }
+
+    private func dismissKeyboard() {
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
 
     private var closeCopy: (title: String, message: String) {
@@ -182,7 +196,12 @@ public struct TerminalView: View {
             }
             if viewModel.browseMode {
                 HStack {
-                    Text("Browse mode"); Spacer()
+                    Image(systemName: "eye")
+                    VStack(alignment: .leading) {
+                        Text("Browse mode").font(.subheadline.weight(.semibold))
+                        Text("Scroll and inspect without typing").font(.caption).foregroundStyle(theme.mutedForegroundColor.color)
+                    }
+                    Spacer()
                     if let attachOutput { Button("Attach output", action: attachOutput) }
                     Button("Type") { viewModel.browseMode = false; focusRequest += 1 }
                 }.padding().terminalGlass(palette: palette)
@@ -190,9 +209,11 @@ public struct TerminalView: View {
                 if !keyboardVisible && viewModel.access.canOperate && session.status.isInteractive {
                     Button("Compose", systemImage: "square.and.pencil") { showCompose = true }
                 }
-                TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose)
-                Button("Show keyboard") { focusRequest += 1 }
-                    .disabled(!viewModel.access.canOperate)
+                if keyboardVisible {
+                    TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose, dismissKeyboard: dismissKeyboard)
+                } else if viewModel.access.canOperate && !showCompose {
+                    Button("Show keyboard", systemImage: "keyboard") { focusRequest += 1 }
+                }
             }
         }
         .task(id: session.sessionID) {

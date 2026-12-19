@@ -9,11 +9,13 @@ struct TerminalKeyBar: View {
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var viewModel: TerminalViewModel
     @Binding var showCompose: Bool
+    let dismissKeyboard: () -> Void
     /// RN colors the key bar from the terminal theme (`TerminalOverlayControls.tsx:221-240`), so it follows Light and Dark.
     private var theme: TerminalThemeSpec { .make(dark: colorScheme == .dark) }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 0) {
+          ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ForEach(terminalToolbarKeys(isMac: viewModel.access.isMac), id: \.self) { key in
                     Button(key) { activate(key) }
@@ -24,6 +26,11 @@ struct TerminalKeyBar: View {
                         .accessibilityAddTraits(isActive(key) ? .isSelected : [])
                 }
             }.padding(.horizontal, 8)
+          }
+          Button(action: dismissKeyboard) {
+              Image(systemName: "keyboard.chevron.compact.down")
+                  .frame(minWidth: GoatTokens.Layout.minTouchTarget, minHeight: GoatTokens.Layout.minTouchTarget)
+          }.accessibilityLabel("Dismiss keyboard")
         }
         .disabled(!viewModel.access.canOperate)
         .terminalGlass(palette: palette)
