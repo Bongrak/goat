@@ -187,8 +187,14 @@ public struct InboxTabView: View {
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        // RN accessibilityRole "tab" with accessibilityState selected and the mode's label, testID
+                        // inbox-mode-<mode> (InboxTabScreen.tsx:860-895).
+                        .accessibilityLabel(mode.rawValue)
+                        .accessibilityIdentifier("inbox-mode-\(mode.rawValue.lowercased())")
+                        .accessibilityAddTraits(active ? [.isSelected] : [])
                     }
                 }
+                .accessibilityElement(children: .contain)
                 .padding(2)
                 .background(palette.groupedCard.color)
                 .clipShape(Capsule())
