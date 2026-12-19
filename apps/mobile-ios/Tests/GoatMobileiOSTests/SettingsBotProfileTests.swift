@@ -217,4 +217,25 @@ struct SettingsBotProfileTests {
         #expect(model.snapshot == nil)
         #expect(model.error != nil)
     }
+
+    @Test func offlineReloadKeepsProfileButBlocksChanges() async {
+        final class Reader { var offline = false }
+        let reader = Reader()
+        var writes = 0
+        let model = SettingsBotProfileModel(
+            load: {
+                if reader.offline { throw GoatCoreError.environmentOffline(environmentID: "home") }
+                return .init(environmentID: "home", connected: true, writable: true, bots: [
+                    .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+                ])
+            }, rename: { _, _, _ in writes += 1 }
+        )
+        await model.refresh()
+        reader.offline = true
+        await model.refresh()
+        #expect(model.snapshot?.bots.first?.name == "GOAT Bot")
+        #expect(model.snapshot?.connected == false)
+        await model.saveName(botID: "main", name: "Helper")
+        #expect(writes == 0)
+    }
 }

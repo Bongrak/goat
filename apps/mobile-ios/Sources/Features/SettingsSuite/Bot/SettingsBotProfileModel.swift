@@ -56,7 +56,15 @@ final class SettingsBotProfileModel {
             savedIsolation = savedIsolation.filter { $0.value.readSerial >= started }
             error = nil
         }
-        catch { self.error = "Couldn't load bot profile. Try again." }
+        catch {
+            if let coreError = error as? GoatCoreError, case .environmentOffline = coreError, let previous = snapshot {
+                snapshot = .init(environmentID: previous.environmentID, connected: false, writable: previous.writable,
+                                 canManage: previous.canManage, supportsMemoryIsolation: previous.supportsMemoryIsolation,
+                                 supportsAvatarUpload: previous.supportsAvatarUpload, supportsColor: previous.supportsColor,
+                                 imageModels: previous.imageModels, bots: previous.bots)
+            } else { snapshot = nil; savedIsolation = [:] }
+            self.error = "Couldn't load bot profile. Try again."
+        }
     }
     func saveName(botID: String, name: String, avatarImageURL: String? = nil) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
