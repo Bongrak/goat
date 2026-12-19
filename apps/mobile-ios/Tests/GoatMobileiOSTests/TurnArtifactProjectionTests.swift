@@ -90,6 +90,7 @@ final class TurnArtifactProjectionTests: XCTestCase {
         XCTAssertTrue(remoteGrouped.isEmpty)
     }
 
+    @MainActor
     func testGoatCallAliasesNameArgumentsToolInputResourceVerbAndConflictRejection() {
         let activities = [
             // {name, arguments} alias
