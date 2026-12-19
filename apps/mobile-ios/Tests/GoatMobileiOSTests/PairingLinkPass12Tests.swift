@@ -55,7 +55,12 @@ final class PairingLinkPass12Tests: XCTestCase {
     }
 
     func testBlankOrMalformedPenIsInvalidAndNeverPairs() async throws {
-        for link in ["goat2://pair?pen=", "goat2://pair?pen=%20%20", "goat2://pair?pen=not%20a%20payload"] {
+        let wrongChannel = "goat2-dev%3A%2F%2Fpair%3Fpen%3D\(token)"
+        let prose = "see%20goat2%3A%2F%2Fpair%3Fpen%3D\(token)%20now"
+        for link in [
+            "goat2://pair?pen=", "goat2://pair?pen=%20%20", "goat2://pair?pen=not%20a%20payload",
+            "goat2://pair?pen=\(wrongChannel)", "goat2://pair?pen=\(prose)", "goat2://pair?pen=goat2-approve%3Aabc",
+        ] {
             let pen = SpyPenPairingService()
             let model = try await formModel(for: link, identity: .preview, pen: pen)
             XCTAssertEqual(model.incomingLink, .invalid, link)
@@ -101,4 +106,3 @@ final class PairingLinkPass12Tests: XCTestCase {
         XCTAssertNil(AddEnvironmentView.leaveControl(presentation: .formSheet, penPairingActive: false))
     }
 }
-
