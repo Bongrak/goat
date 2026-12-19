@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicInteger
+import si.goat.mobile.features.pullrequests.data.PreviewPullRequestCalls
+import si.goat.mobile.features.pullrequests.data.PullRequestCoreCalls
 
 /**
  * Deterministic, purely in-memory [GoatCoreClient] strictly for automated tests and explicit
@@ -14,7 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class PreviewGoatCoreClient(
     override val penChannel: PenChannel = PenChannel.RELEASE,
-) : GoatCoreClient {
+) : GoatCoreClient, PullRequestCoreCalls by PreviewPullRequestCalls() {
 
     private val sequence = AtomicInteger(100)
     private var loadedExtraPage = false
