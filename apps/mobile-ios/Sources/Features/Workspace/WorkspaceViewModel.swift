@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// Thin presentation load state following UX-STATE-01 (explicit loading, loaded, and recoverable error states).
 public enum WorkspaceLoadState: Sendable, Equatable {
@@ -71,8 +72,10 @@ public final class WorkspaceViewModel {
     /// while it is Terminals the Threads dock pill reads New terminal (`WorkspaceMuseDock.tsx:149-168`).
     @ObservationIgnored public var threadsTabFilter: ThreadsTabFilterStore = .shared
     /// Opens RN's `NewTerminalSheet` (`WorkspaceRootScreen.tsx:273-274,561`), shared by the dock pill and the
-    /// Terminals roster; set by the lane that owns the terminal launcher. Nil hides both.
+    /// Terminals roster. The shell sets it to present `NewTerminalSheetView`; nil hides both entry points.
     public var newTerminalAction: (@MainActor () -> Void)?
+    /// RN `terminalLauncherOpen` (`WorkspaceRootScreen.tsx:273`): the shell presents `NewTerminalSheetView` while true.
+    public var isNewTerminalLauncherPresented: Bool = false
     /// RN `newTaskDestination` (`AdaptiveWorkspaceLayout.tsx:504-566`) picks a Thread draft or Choose project;
     /// set by the lane that owns the draft. Without it New thread opens Choose project.
     @ObservationIgnored public var newTaskDestination: (@MainActor () -> GoatRoute)?
@@ -80,7 +83,16 @@ public final class WorkspaceViewModel {
     public var librarySegment: LibrarySegment = .memory
     public private(set) var loadState: WorkspaceLoadState = .idle
     public private(set) var cutoverState: KeychainCutoverMigrationState = .idle
-    public private(set) var connectionBannerMessage: String?
+    /// Receives failures RN shows nowhere (see each call site); the default writes them to the system log. A
+    /// failure with nothing loaded yet shows as `loadState = .failed` instead.
+    @ObservationIgnored public var reportFailure: @MainActor (_ operation: String, _ error: any Error) -> Void =
+        WorkspaceViewModel.logFailure
+
+    private static let logger = Logger(subsystem: "app.goat.mobile", category: "workspace")
+
+    static func logFailure(_ operation: String, _ error: any Error) {
+        logger.error("\(operation, privacy: .public) failed: \(error.localizedDescription)")
+    }
 
     private var detailViewModels: [ThreadDetailKey: ThreadDetailViewModel] = [:]
     private var workspaceGeneration: UInt64 = 0
@@ -112,6 +124,7 @@ public final class WorkspaceViewModel {
         self.biometricAuthorizer = biometricAuthorizer ?? FailClosedBiometricAuthorizer()
         #endif
         registerWorkspaceRoutes()
+        newTerminalAction = { [weak self] in self?.isNewTerminalLauncherPresented = true }
     }
 
     /// True only when a configured startup Keychain cutover gate cannot finish (U1-16).
@@ -202,7 +215,9 @@ public final class WorkspaceViewModel {
         } catch {
             guard requestGen == workspaceGeneration else { return }
             if snapshot != nil {
-                connectionBannerMessage = error.localizedDescription
+                // RN keeps the loaded lists and shows nothing for a failed refresh (use-environment-pull-refresh.ts:
+                // 125-134 drops the outcome); a lost connection shows through machine state in the status pill.
+                reportFailure("refresh", error)
             } else {
                 loadState = .failed(error.localizedDescription)
             }
@@ -230,62 +245,12 @@ public final class WorkspaceViewModel {
             guard requestGen == workspaceGeneration else { return }
             applySnapshot(next, previousMachineID: previousMachineID)
             isMachinePickerPresented = false
-        } catch let error as GoatCoreError {
-            guard requestGen == workspaceGeneration else { return }
-            if snapshot != nil {
-                connectionBannerMessage = error.localizedDescription
-            } else if case .authExpired = error {
-                connectionBannerMessage = error.localizedDescription
-            } else {
-                loadState = .failed(error.localizedDescription)
-            }
         } catch {
             guard requestGen == workspaceGeneration else { return }
             if snapshot != nil {
-                connectionBannerMessage = error.localizedDescription
-            } else {
-                loadState = .failed(error.localizedDescription)
-            }
-        }
-    }
-
-    public func reconnectMachine(id: String) async {
-        do {
-            _ = try await client.reconnectMachine(id: id)
-            await refresh()
-        } catch {
-            connectionBannerMessage = error.localizedDescription
-        }
-    }
-
-    public func removeMachine(id: String) async {
-        workspaceGeneration &+= 1
-        let requestGen = workspaceGeneration
-        let previousMachineID = snapshot?.activeMachine?.id
-        do {
-            let next = try await client.removeMachine(id: id)
-            guard requestGen == workspaceGeneration else { return }
-            detailViewModels = detailViewModels.filter { $0.key.machineID != id }
-            applySnapshot(next, previousMachineID: previousMachineID)
-        } catch {
-            guard requestGen == workspaceGeneration else { return }
-            connectionBannerMessage = error.localizedDescription
-        }
-    }
-
-    public func resolveDecision(id: String, action: InboxDecisionAction) async {
-        guard snapshot?.inboxItems.contains(where: { $0.id == id }) == true else {
-            connectionBannerMessage = "Cannot resolve unknown decision \(id)."
-            return
-        }
-        // Inbox approvals have no biometric prompt: the shipping RN app asks for Face ID only in the QR approval
-        // sheet, never for runtime approvals (audit U2-26, coordinator ruling 2026-12-19).
-        do {
-            try await client.resolveDecision(decisionID: id, action: action)
-            await refresh()
-        } catch {
-            if snapshot != nil {
-                connectionBannerMessage = error.localizedDescription
+                // RN's pick is local state and cannot fail (fleetModel.ts:739-769): the pick stands, the core's
+                // failure is logged.
+                reportFailure("selectMachine", error)
             } else {
                 loadState = .failed(error.localizedDescription)
             }
@@ -401,10 +366,6 @@ public final class WorkspaceViewModel {
         activePairingViewModel = nil
     }
 
-    public func dismissConnectionBanner() {
-        connectionBannerMessage = nil
-    }
-
     private func canonicalMachineID(for candidate: String) -> String {
         guard let machines = snapshot?.machines else { return candidate }
         if machines.contains(where: { $0.id == candidate }) {
@@ -418,7 +379,6 @@ public final class WorkspaceViewModel {
 
     private func applySnapshot(_ next: WorkspaceSnapshot, previousMachineID: String?) {
         loadState = .loaded(next)
-        connectionBannerMessage = nil
         let validMachineIDs = Set(next.machines.map(\.id))
         let nextMachineID = next.activeMachine?.id
         if previousMachineID != nextMachineID {

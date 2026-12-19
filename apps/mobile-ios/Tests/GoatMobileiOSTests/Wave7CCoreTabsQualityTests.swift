@@ -220,27 +220,20 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     // MARK: - P0-6: Preserve loaded snapshot on single-action errors
 
     @MainActor
-    func testP0_6_SelectMachineAndResolveDecisionFailuresPreserveLoadedSnapshot() async {
+    func testP0_6_SelectMachineFailurePreservesLoadedSnapshot() async {
         let client = PreviewGoatCoreClient()
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
+        let failures = WorkspaceFailureRecorder()
+        failures.attach(to: workspace)
         await workspace.refresh()
         XCTAssertNotNil(workspace.snapshot)
         let loadedBefore = workspace.snapshot
 
-        // 1. selectMachine failure while loaded must preserve snapshot and show connectionBannerMessage
+        // selectMachine failure while loaded must preserve snapshot and report the failure
         client.forcedError = .rpcFailure(message: "Temporary host switch failure")
         await workspace.selectMachine(id: "macbookpro2")
         XCTAssertEqual(workspace.snapshot, loadedBefore, "selectMachine error must not wipe loaded workspace")
-        XCTAssertEqual(workspace.connectionBannerMessage, "Temporary host switch failure")
-
-        workspace.dismissConnectionBanner()
-        XCTAssertNil(workspace.connectionBannerMessage)
-
-        // 2. resolveDecision failure while loaded must preserve snapshot and show connectionBannerMessage
-        client.forcedError = .rpcFailure(message: "Temporary decision RPC failure")
-        await workspace.resolveDecision(id: "dec-ask-2", action: .approve)
-        XCTAssertEqual(workspace.snapshot, loadedBefore, "resolveDecision error must not wipe loaded workspace")
-        XCTAssertEqual(workspace.connectionBannerMessage, "Temporary decision RPC failure")
+        XCTAssertEqual(failures.entries, ["selectMachine: Temporary host switch failure"])
     }
 
     // MARK: - P1-1..P1-5: Design philosophy & presentation model contracts
@@ -384,20 +377,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     }
 
     // MARK: - C-Gate Review R1 Regression Proofs
-
-    @MainActor
-    func testCGateR1_PostDecisionRefreshFailurePreservesLoadedSnapshotAndBanner() async {
-        let client = FailingPostResolveRefreshClient()
-        let workspace = WorkspaceViewModel(client: client, identity: .preview)
-        await workspace.refresh()
-        let before = workspace.snapshot
-        XCTAssertNotNil(before)
-
-        // Decision RPC succeeds, then follow-up refresh() fails -> snapshot MUST stay loaded with banner.
-        await workspace.resolveDecision(id: "dec-ask-2", action: .approve)
-        XCTAssertEqual(workspace.snapshot, before, "Post-decision refresh failure must preserve loaded snapshot")
-        XCTAssertEqual(workspace.connectionBannerMessage, "Transient refresh error after resolve")
-    }
 
     @MainActor
     func testCGateR2_ReviewerBotCrossHostUniqueThreadResolvesThreadOwnerAndLoadsCleanly() async {
@@ -709,77 +688,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
 }
 
 // MARK: - Test Doubles for C-Gate R1 Regressions
-
-private final class FailingPostResolveRefreshClient: GoatCoreClientProtocol, @unchecked Sendable {
-    private let inner = PreviewGoatCoreClient()
-    private let lock = NSLock()
-    private var failNextLoad: Bool = false
-
-    func loadWorkspaceSnapshot() async throws -> WorkspaceSnapshot {
-        let shouldFail = lock.withLock { () -> Bool in
-            if failNextLoad {
-                failNextLoad = false
-                return true
-            }
-            return false
-        }
-        if shouldFail {
-            throw GoatCoreError.rpcFailure(message: "Transient refresh error after resolve")
-        }
-        return try await inner.loadWorkspaceSnapshot()
-    }
-
-    func resolveDecision(decisionID: String, action: InboxDecisionAction) async throws {
-        try await inner.resolveDecision(decisionID: decisionID, action: action)
-        lock.withLock { failNextLoad = true }
-    }
-
-    func selectMachine(id: String) async throws -> WorkspaceSnapshot { try await inner.selectMachine(id: id) }
-    func reconnectMachine(id: String) async throws -> MachineSummary { try await inner.reconnectMachine(id: id) }
-    func removeMachine(id: String) async throws -> WorkspaceSnapshot { try await inner.removeMachine(id: id) }
-    func pairMachine(input: PairingMethodInput) async throws -> MachineSummary { try await inner.pairMachine(input: input) }
-    func launchBotPrompt(botID: String, prompt: String, modelID: String?) async throws -> ThreadSummary { try await inner.launchBotPrompt(botID: botID, prompt: prompt, modelID: modelID) }
-    func searchThreads(query: ThreadSearchQuery) async throws -> ThreadPageResult { try await inner.searchThreads(query: query) }
-    func setThreadPinned(threadID: String, isPinned: Bool) async throws -> ThreadSummary { try await inner.setThreadPinned(threadID: threadID, isPinned: isPinned) }
-    func setThreadArchived(threadID: String, isArchived: Bool) async throws -> ThreadSummary { try await inner.setThreadArchived(threadID: threadID, isArchived: isArchived) }
-    func answerDecision(decisionID: String, answer: String) async throws { try await inner.answerDecision(decisionID: decisionID, answer: answer) }
-    func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot { try await inner.loadThreadDetail(threadID: threadID, machineID: machineID) }
-    func sendMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?) async throws -> ThreadMessageItem { try await inner.sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration) }
-    func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.stopThreadRun(threadID: threadID) }
-    func dispatchMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem], configuration: ComposerConfiguration?, dispatchMode: ComposerDispatchMode) async throws -> ComposerDispatchResult {
-        ComposerDispatchResult(message: try await sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration), runState: .idle)
-    }
-    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot { try await inner.resumeThread(threadID: threadID) }
-    func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary { try await inner.startSideChat(threadID: threadID, prompt: prompt) }
-    func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration { try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration) }
-    func queueOutboxMessage(threadID: String, text: String, attachments: [ComposerAttachmentItem]) async throws -> OutboxMessageEntry { try await inner.queueOutboxMessage(threadID: threadID, text: text, attachments: attachments) }
-    func retryOutboxMessage(entryID: String) async throws -> ThreadMessageItem { try await inner.retryOutboxMessage(entryID: entryID) }
-    func cancelOutboxMessage(entryID: String) async throws { try await inner.cancelOutboxMessage(entryID: entryID) }
-    func loadLibrarySettings(identity: GoatAppIdentity) async throws -> LibrarySettingsSnapshot { try await inner.loadLibrarySettings(identity: identity) }
-    func updateNotificationPrivacy(_ mode: NotificationPrivacyMode) async throws -> NotificationPrivacyMode { try await inner.updateNotificationPrivacy(mode) }
-    func updateAppearancePreference(_ preference: AppearancePreference) async throws -> AppearancePreference { try await inner.updateAppearancePreference(preference) }
-    func clearVolatileCache() async throws -> StorageCacheBreakdown { try await inner.clearVolatileCache() }
-    func loadDiffSnapshot(threadID: String?, scope: DiffScope) async throws -> DiffSnapshot { try await inner.loadDiffSnapshot(threadID: threadID, scope: scope) }
-    func loadDiffFile(threadID: String?, scope: DiffScope, path: String) async throws -> DiffFileDetail { try await inner.loadDiffFile(threadID: threadID, scope: scope, path: path) }
-    func toggleDiffFileReviewed(threadID: String?, scope: DiffScope, path: String) async throws -> Bool { try await inner.toggleDiffFileReviewed(threadID: threadID, scope: scope, path: path) }
-    func loadDiffReviewComments(threadID: String?, path: String) async throws -> [PrReviewCommentItem] { try await inner.loadDiffReviewComments(threadID: threadID, path: path) }
-    func loadFilesSnapshot(threadID: String?, dirPath: String) async throws -> FilesSnapshot { try await inner.loadFilesSnapshot(threadID: threadID, dirPath: dirPath) }
-    func setDirectoryExpanded(threadID: String?, dirPath: String, expanded: Bool) async throws -> FilesSnapshot { try await inner.setDirectoryExpanded(threadID: threadID, dirPath: dirPath, expanded: expanded) }
-    func loadFilePreview(threadID: String?, path: String, startLine: Int, endLine: Int) async throws -> FilePreviewResult { try await inner.loadFilePreview(threadID: threadID, path: path, startLine: startLine, endLine: endLine) }
-    func searchFiles(threadID: String?, query: String, limit: Int) async throws -> [FileSearchMatchItem] { try await inner.searchFiles(threadID: threadID, query: query, limit: limit) }
-    func invalidateFilePath(threadID: String?, path: String) async throws -> FilesSnapshot { try await inner.invalidateFilePath(threadID: threadID, path: path) }
-    func loadTerminalSnapshot(threadID: String?) async throws -> TerminalSnapshot { try await inner.loadTerminalSnapshot(threadID: threadID) }
-    func selectTerminalSession(sessionID: String) async throws -> TerminalSnapshot { try await inner.selectTerminalSession(sessionID: sessionID) }
-    func createTerminalSession(threadID: String?, cwd: String?, title: String?) async throws -> TerminalSessionItem { try await inner.createTerminalSession(threadID: threadID, cwd: cwd, title: title) }
-    func sendTerminalInput(sessionID: String, input: String) async throws -> TerminalSessionItem { try await inner.sendTerminalInput(sessionID: sessionID, input: input) }
-    func clearTerminalScrollback(sessionID: String) async throws -> TerminalSessionItem { try await inner.clearTerminalScrollback(sessionID: sessionID) }
-    func reconnectTerminalSession(sessionID: String) async throws -> TerminalSessionItem { try await inner.reconnectTerminalSession(sessionID: sessionID) }
-    func closeTerminalSession(sessionID: String) async throws -> TerminalSnapshot { try await inner.closeTerminalSession(sessionID: sessionID) }
-    func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot { try await inner.loadPullRequests(filter: filter) }
-    func loadPullRequestDetail(prID: String) async throws -> PrDetailItem { try await inner.loadPullRequestDetail(prID: prID) }
-    func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem { try await inner.setPullRequestWatched(prID: prID, watched: watched) }
-    func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem { try await inner.performPullRequestAction(prID: prID, action: action) }
-}
 
 private final class PausableLaunchClient: GoatCoreClientProtocol, @unchecked Sendable {
     private let inner = PreviewGoatCoreClient()
