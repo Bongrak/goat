@@ -38,7 +38,6 @@ struct SettingsBotProfileSection: View {
     @State private var clearAvatarImage = false
     #if os(iOS)
     @State private var photo: PhotosPickerItem?
-    @State private var selectedPhotoData: Data?
     #endif
     var body: some View {
         Section("Profile") {
@@ -51,7 +50,7 @@ struct SettingsBotProfileSection: View {
                         avatar = main.avatar ?? "goat"; originalAvatar = main.avatar ?? "goat"
                         crop = main.avatarCrop ?? "circle"; clearAvatarImage = false
                         #if os(iOS)
-                        photo = nil; selectedPhotoData = nil
+                        photo = nil
                         #endif
                         editing = true
                     } label: {
@@ -82,6 +81,9 @@ struct SettingsBotProfileSection: View {
                                 })) {
                                     ForEach(SettingsBotAvatarOptions.faces, id: \.self) { face in Text(face.capitalized).tag(face) }
                                 }
+                                if let path = avatarPath ?? (clearAvatarImage ? nil : main.avatarImageURL) {
+                                    SettingsBotAvatarPreview(model: model, path: path, size: 80)
+                                }
                                 if (main.avatarImageURL != nil && !clearAvatarImage) || avatarPath != nil {
                                     Picker("Image crop", selection: $crop) {
                                         Text("Circle").tag("circle"); Text("Rounded").tag("rounded"); Text("Square").tag("square")
@@ -89,9 +91,6 @@ struct SettingsBotProfileSection: View {
                                     Button("Use animated face") { clearAvatarImage = true; avatarPath = nil }
                                 }
                                 #if os(iOS)
-                                if let selectedPhotoData, let image = UIImage(data: selectedPhotoData), !clearAvatarImage {
-                                    Image(uiImage: image).resizable().scaledToFit().frame(width: 80, height: 80)
-                                }
                                 if snapshot.supportsAvatarUpload {
                                     PhotosPicker(selection: $photo, matching: .images) {
                                         Label(avatarPath == nil ? "Choose photo" : "Photo selected", systemImage: "photo")
@@ -104,7 +103,7 @@ struct SettingsBotProfileSection: View {
                                                     model.photoReadFailed(); return
                                                 }
                                                 let supplied = picked.supportedContentTypes.first?.preferredMIMEType ?? ""
-                                                selectedPhotoData = data; clearAvatarImage = false
+                                                clearAvatarImage = false
                                                 let accepted = ["image/png", "image/jpeg", "image/webp", "image/gif"]
                                                 let normalized = supplied == "image/jpg" ? "image/jpeg" : supplied
                                                 if accepted.contains(normalized) {

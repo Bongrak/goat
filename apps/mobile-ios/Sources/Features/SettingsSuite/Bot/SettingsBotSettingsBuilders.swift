@@ -23,7 +23,8 @@ extension SettingsPageDestinations {
                     updateProfile: { try await client.updateSettingsBotProfile(environmentID: $0, botID: $1, name: $2, avatarImageURL: $3) },
                     generateAvatar: { try await client.generateSettingsBotAvatar(environmentID: $0, prompt: $1, model: $2) },
                     adoptAvatar: { try await client.adoptSettingsBotAvatar(environmentID: $0, mediaID: $1) },
-                    saveProfile: { try await client.saveSettingsBotProfile(environmentID: $0, botID: $1, update: $2) }
+                    saveProfile: { try await client.saveSettingsBotProfile(environmentID: $0, botID: $1, update: $2) },
+                    loadAvatar: { try await client.loadSettingsBotAvatar(environmentID: $0, path: $1) }
                 ) },
                 models: { id in SettingsBotModelsModel(
                     load: { try await client.loadSettingsBotModels(environmentID: id) },
@@ -64,7 +65,8 @@ enum SettingsBotPreviewFixtures {
                 setMemoryIsolation: { try await client.setSettingsBotMemoryIsolation(environmentID: $0, botID: $1, excluded: $2) },
                 uploadAvatar: { try await client.uploadSettingsBotAvatar(environmentID: $0, data: $1, mimeType: $2) },
                 updateProfile: { try await client.updateSettingsBotProfile(environmentID: $0, botID: $1, name: $2, avatarImageURL: $3) },
-                saveProfile: { try await client.saveSettingsBotProfile(environmentID: $0, botID: $1, update: $2) }
+                saveProfile: { try await client.saveSettingsBotProfile(environmentID: $0, botID: $1, update: $2) },
+                loadAvatar: { try await client.loadSettingsBotAvatar(environmentID: $0, path: $1) }
             ) },
             models: { id in SettingsBotModelsModel(
                 load: { try await client.loadSettingsBotModels(environmentID: id) },

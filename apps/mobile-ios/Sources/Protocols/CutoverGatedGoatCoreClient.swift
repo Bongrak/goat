@@ -368,6 +368,10 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "changing bot routing")
         try await underlying.setSettingsBotRouting(environmentID: environmentID, update: update)
     }
+    public func loadSettingsBotAvatar(environmentID: String, path: String) async throws -> Data {
+        try await ensureCutoverAllowed(operation: "loading bot avatar")
+        return try await underlying.loadSettingsBotAvatar(environmentID: environmentID, path: path)
+    }
     public func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
         try await ensureCutoverAllowed(operation: "loading bot alert settings")
         return try await underlying.loadBotAlertSettings()

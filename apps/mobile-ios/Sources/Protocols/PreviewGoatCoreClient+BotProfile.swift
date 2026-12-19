@@ -69,4 +69,13 @@ extension PreviewGoatCoreClient {
                 avatar: update.avatar ?? bot.avatar, avatarCrop: update.avatarCrop ?? bot.avatarCrop)
         }
     }
+    public func loadSettingsBotAvatar(environmentID: String, path: String) async throws -> Data {
+        try checkForcedError()
+        return try lock.withLock {
+            guard path == "/preview/avatar", let data = previewBotAvatarData else {
+                throw GoatCoreError.coreBindingNotAttached(operation: "preview avatar not found")
+            }
+            return data
+        }
+    }
 }

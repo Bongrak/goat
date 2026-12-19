@@ -43,14 +43,7 @@ struct SettingsBotAvatarGeneration: View {
                         Task { candidate = await model.generateAvatar(prompt: "\(description), \(style.suffix)", model: selectedModel) }
                     }.disabled(model.busy)
                     if let candidate {
-                        AsyncImage(url: URL(string: candidate.previewURL)) { phase in
-                            switch phase {
-                            case .empty: ProgressView()
-                            case .success(let image): image.resizable().scaledToFit()
-                            case .failure: Text("Generated image preview is unavailable.")
-                            @unknown default: Text("Generated image preview is unavailable.")
-                            }
-                        }.frame(width: 96, height: 96)
+                        SettingsBotAvatarPreview(model: model, path: candidate.previewURL, size: 96)
                         Button("Apply as bot face") {
                             Task {
                                 if let path = await model.adoptAvatar(mediaID: candidate.mediaID) {

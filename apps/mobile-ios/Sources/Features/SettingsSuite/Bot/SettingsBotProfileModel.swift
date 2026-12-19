@@ -15,6 +15,7 @@ final class SettingsBotProfileModel {
     private let generate: @MainActor (String, String, String?) async throws -> SettingsBotAvatarCandidate
     private let adopt: @MainActor (String, String) async throws -> String
     private let saveProfileUpdate: @MainActor (String, String, SettingsBotProfileUpdate) async throws -> Void
+    private let readAvatar: @MainActor (String, String) async throws -> Data
     private var savedIsolation: [String: (value: Bool, readSerial: UInt)] = [:]
     private var readSerial: UInt = 0
     private(set) var snapshot: SettingsBotProfileSnapshot?
@@ -42,12 +43,15 @@ final class SettingsBotProfileModel {
              throw GoatCoreError.coreBindingNotAttached(operation: "adoptSettingsBotAvatar")
          }, saveProfile: @escaping @MainActor (String, String, SettingsBotProfileUpdate) async throws -> Void = { _, _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "saveSettingsBotProfile")
+         }, loadAvatar: @escaping @MainActor (String, String) async throws -> Data = { _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "loadSettingsBotAvatar")
          }) {
         self.load = load; self.rename = rename; self.archive = setArchived
         self.reset = resetMemory; self.clearSession = resetSession; self.changeIsolation = setMemoryIsolation
         self.upload = uploadAvatar; self.updateProfile = updateProfile
         self.generate = generateAvatar; self.adopt = adoptAvatar
         self.saveProfileUpdate = saveProfile
+        self.readAvatar = loadAvatar
     }
     func refresh() async {
         readSerial += 1
@@ -129,6 +133,12 @@ final class SettingsBotProfileModel {
         catch { self.error = "Couldn't upload image. Try again."; return nil }
     }
     func photoReadFailed() { error = "Could not read the selected photo." }
+    func loadAvatar(path: String) async throws -> Data {
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected else {
+            throw GoatCoreError.coreBindingNotAttached(operation: "loadSettingsBotAvatar")
+        }
+        return try await readAvatar(snapshot.environmentID, path)
+    }
     func saveProfile(botID: String, update: SettingsBotProfileUpdate) async {
         let name = update.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,

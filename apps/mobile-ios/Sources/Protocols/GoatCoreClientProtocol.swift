@@ -104,6 +104,7 @@ public protocol GoatCoreClientProtocol: Sendable {
     func setSettingsBotProactiveDiscordToken(environmentID: String, token: String?) async throws
     func unmuteSettingsBotProactiveSource(environmentID: String, kind: String, sourceID: String) async throws
     func setSettingsBotRouting(environmentID: String, update: SettingsBotRoutingUpdate) async throws
+    func loadSettingsBotAvatar(environmentID: String, path: String) async throws -> Data
 }
 
 public extension GoatCoreClientProtocol {
