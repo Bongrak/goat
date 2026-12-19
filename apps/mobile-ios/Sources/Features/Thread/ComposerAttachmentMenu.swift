@@ -52,14 +52,24 @@ struct ComposerAttachmentPickers: ViewModifier {
     @Binding var isCameraPresented: Bool
     @Binding var isFileImporterPresented: Bool
     @Binding var cameraRefusal: ComposerCameraRefusal?
+    @Binding var attachmentLimitAlert: ComposerAlert?
     @State private var photoSelection: [PhotosPickerItem] = []
+
+    static func photosPickerSelectionLimit(staged: Int) -> Int {
+        switch ComposerAttachmentMenuModel.photoLibraryPresentation(staged: staged) {
+        case .present(let count):
+            return count
+        case .atLimit:
+            return 1
+        }
+    }
 
     func body(content: Content) -> some View {
         content
             .photosPicker(
                 isPresented: $isPhotoPickerPresented,
                 selection: $photoSelection,
-                maxSelectionCount: ComposerAttachmentMenuModel.remainingSlots(staged: viewModel.stagedAttachments.count),
+                maxSelectionCount: Self.photosPickerSelectionLimit(staged: viewModel.stagedAttachments.count),
                 matching: ComposerAttachmentMenuModel.includesVideos(viewModel.attachmentCapabilities)
                     ? .any(of: [.images, .videos])
                     : .images
@@ -94,6 +104,15 @@ struct ComposerAttachmentPickers: ViewModifier {
                 }
             } message: { refusal in
                 Text(refusal.message)
+            }
+            .alert(
+                attachmentLimitAlert?.title ?? "",
+                isPresented: Binding(get: { attachmentLimitAlert != nil }, set: { if !$0 { attachmentLimitAlert = nil } }),
+                presenting: attachmentLimitAlert
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { alert in
+                Text(alert.message)
             }
             #if os(iOS)
             .fullScreenCover(isPresented: $isCameraPresented) {

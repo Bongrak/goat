@@ -86,6 +86,17 @@ public enum ComposerAttachmentMenuModel {
         max(0, maxAttachments - staged)
     }
 
+    public static let photoLibraryLimitAlertTitle = "Could not attach photo or video"
+
+    public static func attachmentLimitMessage(max: Int = maxAttachments) -> String {
+        "You can attach up to \(max) attachments per message."
+    }
+
+    /// Decision when opening Photo Library (`use-composer-attachment-actions.ts:65-89`, `composerImages.ts:1039-1046`).
+    public static func photoLibraryPresentation(staged: Int) -> ComposerPhotoLibraryPresentation {
+        .present(maxSelectionCount: remainingSlots(staged: staged))
+    }
+
     /// Flips the model's `persistenceMode` selection (`threadPersistence.ts:8-39`).
     public static func togglingPersistence(
         _ config: ComposerConfiguration,
@@ -126,4 +137,10 @@ public enum ComposerCameraRefusal: Sendable, Equatable {
     }
 
     public var offersSettings: Bool { self == .permissionDenied }
+}
+
+/// Result of opening Photo Library in the composer `+` menu.
+public enum ComposerPhotoLibraryPresentation: Sendable, Equatable {
+    case present(maxSelectionCount: Int)
+    case atLimit(ComposerAlert)
 }

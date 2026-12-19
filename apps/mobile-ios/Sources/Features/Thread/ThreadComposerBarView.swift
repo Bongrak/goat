@@ -23,6 +23,7 @@ public struct ThreadComposerBarView: View {
     @State private var isPhotoPickerPresented: Bool = false
     @State private var isCameraPresented: Bool = false
     @State private var cameraRefusal: ComposerCameraRefusal?
+    @State private var attachmentLimitAlert: ComposerAlert?
     @State private var measuredEditorHeight: CGFloat = 0
     @State private var cursorUTF16: Int = 0
     @State private var cursorRequest: Int?
@@ -127,7 +128,8 @@ public struct ThreadComposerBarView: View {
                 isPhotoPickerPresented: $isPhotoPickerPresented,
                 isCameraPresented: $isCameraPresented,
                 isFileImporterPresented: $isFileImporterPresented,
-                cameraRefusal: $cameraRefusal
+                cameraRefusal: $cameraRefusal,
+                attachmentLimitAlert: $attachmentLimitAlert
             )
         )
     }
@@ -185,7 +187,12 @@ public struct ThreadComposerBarView: View {
     private func handleAttachmentAction(_ action: ComposerAttachmentAction) {
         switch action {
         case .photoLibrary:
-            isPhotoPickerPresented = true
+            switch ComposerAttachmentMenuModel.photoLibraryPresentation(staged: viewModel.stagedAttachments.count) {
+            case .present:
+                isPhotoPickerPresented = true
+            case .atLimit(let alert):
+                attachmentLimitAlert = alert
+            }
         case .takePhoto:
             Task {
                 if let refusal = await ComposerAttachmentPickers.cameraRefusalBeforePresenting() {
