@@ -260,6 +260,91 @@ final class S8cPass11ParityMoreTests: XCTestCase {
             "P11N-08: active Threads project filter must resolve into filteredScope"
         )
     }
+
+    /// P11N-07: Fleet rows show `"via <host>"` and disable unselectable offline/switched-off/update-needed machines;
+    /// paired offline rows offer reconnect; switching to a machine without a matching project redirects to
+    /// `.newTaskProject` instead of clearing `projectId` to `nil`.
+    func testP11N07EnvironmentPickerFleetRowsReconnectAndNoMatchRedirect() async {
+        let client = PreviewGoatCoreClient()
+        var ctx = client.newTaskContext
+        ctx.projects.append(
+            NewTaskProjectOption(
+                id: "proj-goat-fleet",
+                environmentId: "cc-linux-01",
+                title: "goat",
+                workspaceRoot: "/srv/goat",
+                repositoryIdentity: "goat-si/goat"
+            )
+        )
+        client.newTaskContext = ctx
+
+        let flow = NewTaskFlowStore(client: client, store: makeStore("p11n07.json"))
+        var openedRoutes: [GoatRoute] = []
+        flow.openRoute = { openedRoutes.append($0) }
+        await flow.loadContext()
+
+        let draftId = flow.activate(
+            GoatThreadDraft(requestId: "p11n07", environmentId: "mac-studio", projectId: "proj-goat")
+        )
+
+        // Fleet machine `cc-linux-01` is offline and relayed via `mac-studio`.
+        let rows = NewTaskEnvironmentPickerModel.buildRows(
+            context: flow.context,
+            activeRecord: flow.activeRecord,
+            switchingToEnvironmentId: nil,
+            fleetClient: client
+        )
+        guard let fleetRow = rows.first(where: { $0.id == "cc-linux-01" }) else {
+            return XCTFail("Expected fleet row cc-linux-01")
+        }
+        XCTAssertTrue(fleetRow.isFleet)
+        XCTAssertEqual(fleetRow.statusLabel, "Offline · via mac-studio")
+        XCTAssertTrue(fleetRow.isDisabled, "P11N-07: offline fleet row must be disabled")
+        XCTAssertFalse(fleetRow.canReconnect, "P11N-07: fleet row does not offer paired Reconnect now")
+
+        // When the fleet machine comes online, it becomes selectable and keeps "via mac-studio".
+        var onlineCtx = client.newTaskContext
+        for i in onlineCtx.environments.indices where onlineCtx.environments[i].id == "cc-linux-01" {
+            onlineCtx.environments[i].phase = .connected
+            onlineCtx.environments[i].canOperate = true
+        }
+        // Also make paired `macbookpro2` offline to verify paired `canReconnect == true`.
+        for i in onlineCtx.environments.indices where onlineCtx.environments[i].id == "macbookpro2" {
+            onlineCtx.environments[i].phase = .offline
+        }
+        client.newTaskContext = onlineCtx
+        await flow.refreshContext()
+
+        let updatedRows = NewTaskEnvironmentPickerModel.buildRows(
+            context: flow.context,
+            activeRecord: flow.activeRecord,
+            switchingToEnvironmentId: nil,
+            fleetClient: client
+        )
+        let onlineFleet = updatedRows.first(where: { $0.id == "cc-linux-01" })
+        XCTAssertEqual(onlineFleet?.statusLabel, "Online · via mac-studio")
+        XCTAssertEqual(onlineFleet?.isDisabled, false)
+
+        let offlinePaired = updatedRows.first(where: { $0.id == "macbookpro2" })
+        XCTAssertEqual(offlinePaired?.isFleet, false)
+        XCTAssertEqual(offlinePaired?.canReconnect, true)
+
+        // Switching to a target machine with no matching project must NOT set `projectId = nil`,
+        // and must redirect to `.newTaskProject(defaultMachine: false)`.
+        var noProjectCtx = client.newTaskContext
+        noProjectCtx.projects.removeAll { $0.environmentId == "macbookpro2" }
+        client.newTaskContext = noProjectCtx
+        await flow.refreshContext()
+
+        let switched = await flow.selectEnvironment(environmentId: "macbookpro2", draftId: draftId)
+        XCTAssertFalse(switched, "P11N-07: switching to a machine without a matching project must not return switched")
+        XCTAssertEqual(
+            flow.store.record(draftId)?.projectId,
+            "proj-goat",
+            "P11N-07: draft projectId must not be cleared to nil when target machine has no match"
+        )
+        XCTAssertEqual(openedRoutes.last, .newTaskProject(defaultMachine: false))
+    }
 }
 
 private final class AsyncLoadGate: @unchecked Sendable {
