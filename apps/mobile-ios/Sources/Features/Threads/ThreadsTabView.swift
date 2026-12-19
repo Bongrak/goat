@@ -134,6 +134,13 @@ public struct ThreadsTabView: View {
     private func list(_ layout: ThreadListLayout) -> some View {
         if case .loaded(let snapshot) = workspace.loadState, layout.hasAnyThreads || snapshot.hasMoreThreads {
                 List {
+                    // RN DecisionInboxRow heads the split-view thread sidebar (ThreadNavigationSidebar.tsx:775).
+                    if workspace.navigator.usesColumns {
+                        DecisionInboxRow(workspace: workspace)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    }
                     ForEach(layout.items) { item in
                         itemView(item, layout: layout)
                             .threadsScrollOffset(scrollOffset)
