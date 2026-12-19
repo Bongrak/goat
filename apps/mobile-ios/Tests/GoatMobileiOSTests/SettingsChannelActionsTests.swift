@@ -208,3 +208,12 @@ extension SettingsChannelActionsTests {
         }
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func unconfiguredClientRejectsChannelMutations() async {
+        let client: any GoatCoreClientProtocol = UnconfiguredGoatCoreClient()
+        await #expect(throws: GoatCoreError.self) {
+            _ = try await client.performBotChannelOperation(.reconnect(platform: .slack, connectionID: "team"))
+        }
+    }
+}
