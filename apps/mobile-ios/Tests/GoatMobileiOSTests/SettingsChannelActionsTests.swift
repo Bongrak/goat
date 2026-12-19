@@ -355,3 +355,15 @@ extension SettingsChannelActionsTests {
         #expect(model.actionFailure(platform: .discord, connectionID: "two") == nil)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func telegramOnboardingOffersRefreshAfterOpening() async {
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { _ in
+            .oauthStart(url: URL(string: "https://t.me/trygoat_ai_bot")!, state: "fixture", botHandle: "trygoat_ai_bot")
+        })
+        model.setAuthorizationHandlers(authorize: { _ in throw GoatCoreError.rpcFailure(message: "Unexpected") }, openTelegram: { _ in })
+        await model.connect(.telegram)
+        #expect(model.shouldRefreshAfterConnect(.telegram))
+        #expect(!model.shouldRefreshAfterConnect(.slack))
+    }
+}
