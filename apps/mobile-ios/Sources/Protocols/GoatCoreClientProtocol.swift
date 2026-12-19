@@ -126,6 +126,23 @@ public protocol GoatCoreClientProtocol: Sendable {
     /// RN ThreadRouteScreen.tsx:883-950 stages and launches the selected project script.
     func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot
 
+    // MARK: Terminal Launcher host operations (s6t, RN NewTerminalSheet.tsx)
+    /// RN `NewTerminalSheet.tsx:83-88,133,153-154` reads fleet machines, thread shells/folders, terminal access
+    /// scope, execution-machine settings, direct-host model options, and existing terminal IDs.
+    func loadTerminalLauncherSnapshot() async throws -> TerminalLauncherSnapshot
+    /// RN `NewTerminalSheet.tsx:218-235` (`threadEnvironment.create`) creates a backing chat on a paired machine
+    /// that has no thread with an absolute folder yet.
+    func createTerminalBackingThread(_ request: CreateTerminalBackingThreadRequest) async throws -> String
+    /// RN `openThreadTerminal.ts:31-40` + `ThreadTerminalRouteScreen.tsx:238-362` opens a terminal with a staged
+    /// working directory and optional one-shot `initialInput` (`cd ~/...`).
+    func openTerminal(
+        environmentID: String,
+        threadID: String?,
+        terminalID: String,
+        cwd: String?,
+        initialInput: String?
+    ) async throws -> TerminalSnapshot
+
     func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
@@ -134,6 +151,11 @@ public protocol GoatCoreClientProtocol: Sendable {
     // Thread Review & Git (RN `ReviewSheet`, `ReviewCommentComposerSheet`, `GitOverviewSheet`, `GitCommitSheet`, `GitBranchesSheet`, `GitConfirmSheet`)
     func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot
     func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws
+    func appendReviewCommentDraft(
+        thread: GoatThreadRef,
+        formattedComment: String,
+        attachments: [ThreadReviewCommentImageAttachment]
+    ) async throws
     func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot
     func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage
     func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome
@@ -141,9 +163,47 @@ public protocol GoatCoreClientProtocol: Sendable {
     func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
     func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
     func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot
+    func linkThreadPullRequest(thread: GoatThreadRef, reference: String) async throws -> ThreadGitStatusSnapshot
+    func unlinkThreadPullRequest(thread: GoatThreadRef, url: String) async throws -> ThreadGitStatusSnapshot
+    func setThreadPullRequestWatch(thread: GoatThreadRef, url: String, watching: Bool) async throws -> ThreadGitStatusSnapshot
 
     /// The thread screen's header data (git status, workspace, terminals, board, side chat).
     func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot
+
+    // Pull Requests V2 (RN parity: apps/mobile/src/features/pull-requests & thread PR links)
+    func loadPullRequestList(request: PullRequestListRequest) async throws -> PullRequestListPage
+    func loadPullRequestListStats(environmentID: String, refs: [PullRequestReference]) async throws -> [String: PullRequestDiffCounts]
+    func invalidatePullRequests(environmentID: String, reference: PullRequestReference?) async throws
+    func searchPullRequestFilterOptions(request: PullRequestFilterOptionsRequest) async throws -> PullRequestFilterOptionsResult
+    func loadPullRequestDetailV2(target: GoatPullRequestTarget) async throws -> PullRequestDetailRecord
+    func loadPullRequestChecks(target: GoatPullRequestTarget) async throws -> [PrCheckRunItem]
+    func loadPullRequestActivity(target: GoatPullRequestTarget) async throws -> PullRequestActivityRecord
+    func loadPullRequestDiff(target: GoatPullRequestTarget, commit: String?, cursor: String?) async throws -> PullRequestDiffPage
+    func loadPullRequestWithheldDiff(target: GoatPullRequestTarget, path: String, revision: String?) async throws -> DiffFileDetail
+    func loadPullRequestChangeBreakdown(target: GoatPullRequestTarget) async throws -> [PullRequestChangeBreakdownItem]
+    func loadPullRequestFilesViewed(target: GoatPullRequestTarget) async throws -> Set<String>
+    func setPullRequestFilesViewed(target: GoatPullRequestTarget, updates: [String: Bool]) async throws -> Set<String>
+    func loadPullRequestStack(target: GoatPullRequestTarget) async throws -> PullRequestStackRecord?
+    func loadPullRequestLinkedThreads(target: GoatPullRequestTarget) async throws -> [PullRequestLinkedThread]
+    func loadPullRequestReviewGuide(target: GoatPullRequestTarget) async throws -> PullRequestReviewGuideEnvelope
+    func generatePullRequestReviewGuide(target: GoatPullRequestTarget) async throws -> PullRequestReviewGuideEnvelope
+    func runPullRequestAction(target: GoatPullRequestTarget, action: PullRequestMutationAction) async throws -> PullRequestDetailRecord
+    func updatePullRequest(target: GoatPullRequestTarget, update: PullRequestFieldUpdate) async throws -> PullRequestDetailRecord
+    func submitPullRequestReview(target: GoatPullRequestTarget, submission: PRReviewSubmission) async throws
+    func postPullRequestComment(target: GoatPullRequestTarget, body: String) async throws
+    func updatePullRequestComment(target: GoatPullRequestTarget, commentID: String, kind: PullRequestCommentKind, body: String) async throws
+    func replyToPullRequestThread(target: GoatPullRequestTarget, threadID: String, body: String) async throws -> ReviewThreadComment
+    func setPullRequestThreadResolution(target: GoatPullRequestTarget, threadID: String, resolved: Bool) async throws -> ReviewThread
+    func loadPullRequestThreadComments(target: GoatPullRequestTarget, threadID: String, cursor: String) async throws -> PullRequestThreadCommentsPage
+    func setPullRequestReaction(target: GoatPullRequestTarget, subjectID: String?, content: PullRequestReactionKind, reacted: Bool) async throws
+    func loadPullRequestLabelCandidates(target: GoatPullRequestTarget) async throws -> PullRequestLabelCandidatesResult
+    func setPullRequestLabels(target: GoatPullRequestTarget, labels: [String], applied: Bool) async throws -> [PullRequestLabelItem]
+    func loadPullRequestReviewerCandidates(target: GoatPullRequestTarget, query: String?) async throws -> PullRequestReviewerCandidatesResult
+    func requestPullRequestReviewers(target: GoatPullRequestTarget, reviewers: [PullRequestReviewerInput], requested: Bool) async throws
+    func loadThreadLinkedPullRequests(thread: GoatThreadRef) async throws -> [ThreadLinkedPullRequestRecord]
+    func linkThreadPullRequest(thread: GoatThreadRef, input: String) async throws -> [ThreadLinkedPullRequestRecord]
+    func unlinkThreadPullRequest(thread: GoatThreadRef, pullRequestURL: String) async throws -> [ThreadLinkedPullRequestRecord]
+    func setThreadPullRequestWatch(thread: GoatThreadRef, pullRequestURL: String, watching: Bool) async throws -> [ThreadLinkedPullRequestRecord]
 
     // Media Studio (`apps/mobile/src/features/media-gen/api.ts`)
     func fetchMediaCapabilities(environmentId: String) async throws -> MediaCapabilitiesResponse
@@ -286,6 +346,18 @@ public extension GoatCoreClientProtocol {
         throw GoatCoreError.coreBindingNotAttached(operation: "appendReviewCommentDraft(\(thread.threadId))")
     }
 
+    func appendReviewCommentDraft(
+        thread: GoatThreadRef,
+        formattedComment: String,
+        attachments: [ThreadReviewCommentImageAttachment]
+    ) async throws {
+        if attachments.isEmpty {
+            try await appendReviewCommentDraft(thread: thread, formattedComment: formattedComment)
+            return
+        }
+        throw GoatCoreError.coreBindingNotAttached(operation: "appendReviewCommentDraft(\(thread.threadId))")
+    }
+
     func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadGitStatus(\(thread.threadId))")
     }
@@ -314,6 +386,18 @@ public extension GoatCoreClientProtocol {
         throw GoatCoreError.coreBindingNotAttached(operation: "createThreadGitWorktree(\(input.newBranch))")
     }
 
+    func linkThreadPullRequest(thread: GoatThreadRef, reference: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "linkThreadPullRequest(\(reference))")
+    }
+
+    func unlinkThreadPullRequest(thread: GoatThreadRef, url: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "unlinkThreadPullRequest(\(url))")
+    }
+
+    func setThreadPullRequestWatch(thread: GoatThreadRef, url: String, watching: Bool) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "setThreadPullRequestWatch(\(url))")
+    }
+
     /// Default for clients that only bind the single-answer call. It forwards one typed answer or one single choice
     /// to `answerDecision(decisionID:answer:)`, the one shape that call can carry. Several answers, a multi-select or
     /// an empty set throw instead: joining them into one string would send the host an answer the user never gave.
@@ -338,6 +422,24 @@ public extension GoatCoreClientProtocol {
     }
     func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "runTerminalProjectScript")
+    }
+
+    func loadTerminalLauncherSnapshot() async throws -> TerminalLauncherSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadTerminalLauncherSnapshot")
+    }
+
+    func createTerminalBackingThread(_ request: CreateTerminalBackingThreadRequest) async throws -> String {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createTerminalBackingThread(\(request.environmentId))")
+    }
+
+    func openTerminal(
+        environmentID: String,
+        threadID: String?,
+        terminalID: String,
+        cwd: String?,
+        initialInput: String?
+    ) async throws -> TerminalSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "openTerminal(\(environmentID), \(terminalID))")
     }
 
     func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {

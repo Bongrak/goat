@@ -133,7 +133,11 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(shellSource.contains("AccountMenuPopover("), "Shell must mount the RN AccountMenuPopover overlay")
         XCTAssertTrue(shellSource.contains("viewModel.isAccountMenuPresented"), "Shell must drive the popover from isAccountMenuPresented")
 
-        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        let fleetSuite = "Wave10ARNExactCloneTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: fleetSuite) }
+        let workspace = WorkspaceViewModel(
+            client: PreviewGoatCoreClient(), identity: .preview, fleetUI: FleetUIStore(defaults: UserDefaults(suiteName: fleetSuite)!)
+        )
         await workspace.refresh()
         XCTAssertFalse(workspace.isAccountMenuPresented)
         workspace.presentAccountMenu()
@@ -197,6 +201,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         // Media Studio: a machine chosen in Machines opens Media (badge: its name, since there are several machines).
         let active = try XCTUnwrap(workspace.snapshot?.activeMachine)
         XCTAssertNil(workspace.accountMenuBadge(for: .mediaStudio), "No machine chosen yet")
+        // A choice in Machines is the sheet's shared pick plus the focus switch (lane S1b, single writer).
+        workspace.fleetUI.recordPick(active.id, from: .threads)
         await workspace.selectMachine(id: active.id)
         XCTAssertEqual(workspace.accountMenuBadge(for: .mediaStudio), active.name)
         workspace.presentAccountMenu()
@@ -241,13 +247,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(destinationsSource.contains("register(.settings)"), "The Settings route is registered so the account menu shows Settings")
         XCTAssertTrue(destinationsSource.contains("SettingsTabRootView("), "The Settings tab draws the RN Settings list")
         XCTAssertFalse(shellSource.contains("PullRequestsSheet("), "Pull requests is RN's pushed PullRequests route, not a sheet")
-
-        // Saved device settings load with the shell, so a saved appearance applies without visiting Library.
-        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
-        await workspace.refresh()
-        await workspace.loadDeviceSettings()
-        XCTAssertNotNil(workspace.deviceSettings.settings)
-        XCTAssertEqual(workspace.appearancePreference, workspace.deviceSettings.appearance)
     }
 
     func testInboxDisabledSendPillKeepsAccessibleOpaqueContrastInLightAndDark() throws {

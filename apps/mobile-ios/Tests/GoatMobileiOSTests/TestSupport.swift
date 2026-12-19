@@ -175,8 +175,13 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.loadWorkspaceSnapshot()
     }
 
+    /// Runs before selectMachine answers, so a test can hold the response in flight.
+    var beforeSelectMachineResponse: (@Sendable () async -> Void)?
+
     func selectMachine(id: String) async throws -> WorkspaceSnapshot {
-        try await inner.selectMachine(id: id)
+        let next = try await inner.selectMachine(id: id)
+        await beforeSelectMachineResponse?()
+        return next
     }
 
     func reconnectMachine(id: String) async throws -> MachineSummary {
@@ -498,5 +503,17 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
 
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem {
         try await inner.performPullRequestAction(prID: prID, action: action)
+    }
+}
+
+/// Collects what `WorkspaceViewModel.reportFailure` receives, as "operation: message".
+@MainActor
+final class WorkspaceFailureRecorder {
+    private(set) var entries: [String] = []
+
+    func attach(to workspace: WorkspaceViewModel) {
+        workspace.reportFailure = { [weak self] operation, error in
+            self?.entries.append("\(operation): \(error.localizedDescription)")
+        }
     }
 }
