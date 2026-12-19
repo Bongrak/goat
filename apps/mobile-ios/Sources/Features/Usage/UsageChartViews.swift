@@ -215,7 +215,7 @@ struct UsageColumnChart: View {
 
 }
 
-private func usageProviderInk(_ provider: UsageProviderKind, palette: GoatColorPalette) -> Color {
+func usageProviderInk(_ provider: UsageProviderKind, palette: GoatColorPalette) -> Color {
         let index = UsageProviderKind.displayOrder.firstIndex(of: provider) ?? 0
         let inks = [
             palette.foreground.color,

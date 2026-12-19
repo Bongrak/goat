@@ -21,7 +21,6 @@ struct UsageTokensPane: View {
                 if let notice = viewModel.fleetLedgerNotice {
                     Section { Text(notice) }
                 }
-
             }
             switch viewModel.tokensPhase {
             case .loading(let message), .message(let message):
@@ -173,6 +172,7 @@ struct UsageTokensPane: View {
 }
 
 struct UsageCostSection: View {
+    @Environment(\.goatPalette) private var palette
     var viewModel: UsageViewModel
 
     var body: some View {
@@ -194,14 +194,30 @@ struct UsageCostSection: View {
     }
 
     private func costRows(_ title: String, _ rows: [(String, Double)], aside: String? = nil) -> some View {
-        VStack(alignment: .leading) {
+        let visible = rows.enumerated().filter { $0.element.1 > 0 }
+        let total = visible.reduce(0.0) { $0 + $1.element.1 }
+        let colors = [palette.foreground.color, palette.attention.color, palette.foregroundMuted.color,
+                      palette.focus.color, palette.iconMuted.color]
+        return VStack(alignment: .leading) {
             HStack {
                 Text(title).font(GoatTokens.Typography.caption)
                 Spacer()
                 if let aside { Text(aside).font(GoatTokens.Typography.caption) }
             }
-            ForEach(rows.filter { $0.1 > 0 }, id: \.0) { name, amount in
-                HStack { Text(name); Spacer(); Text(UsageFormatting.formatUsd(amount)).monospacedDigit() }
+            GeometryReader { geometry in
+                HStack(spacing: 1) {
+                    ForEach(visible, id: \.offset) { item in
+                        colors[item.offset % colors.count].frame(width: max(0, geometry.size.width * CGFloat(item.element.1 / total) - 1))
+                    }
+                }
+            }.frame(height: 8)
+            ForEach(visible, id: \.offset) { item in
+                HStack {
+                    Rectangle().fill(colors[item.offset % colors.count]).frame(width: 8, height: 8)
+                    Text(item.element.0)
+                    Spacer()
+                    Text(UsageFormatting.formatUsd(item.element.1)).monospacedDigit()
+                }
             }
         }
     }
@@ -221,6 +237,7 @@ struct UsageProvidersSection: View {
                     let share = providerShare(row, providers: rows, metric: viewModel.metric)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
+                            Circle().fill(usageProviderInk(row.provider, palette: palette)).frame(width: 10, height: 10)
                             Text(row.provider.label)
                                 .foregroundStyle(palette.foreground.color)
                             Spacer()
@@ -230,6 +247,13 @@ struct UsageProvidersSection: View {
                                 .foregroundStyle(palette.foreground.color)
                                 .monospacedDigit()
                         }
+                        GeometryReader { geometry in
+                            Capsule().fill(palette.foregroundMuted.color.opacity(0.15))
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(usageProviderInk(row.provider, palette: palette))
+                                        .frame(width: geometry.size.width * CGFloat(min(1, max(0, share))))
+                                }
+                        }.frame(height: 4)
                         Text(viewModel.metric == .cost
                             ? "\(UsageFormatting.formatPercent(share)) of cost · \(UsageFormatting.formatTokens(row.totalTokens)) tokens"
                             : "\(UsageFormatting.formatPercent(share)) of tokens · \(UsageFormatting.formatUsd(row.costUsd))")
@@ -250,12 +274,11 @@ struct UsageTotalsSection: View {
     var body: some View {
         let totals = viewModel.merged.totals
         let active = viewModel.range == .oneDay ? viewModel.merged.activeHourCount : viewModel.merged.activeDayCount
-        let average = active == 0 ? 0 : Double(totals.totalTokens) / Double(active)
         let observed = totals.uncachedInputTokens + totals.cachedInputTokens
         let cachedShare = observed == 0 ? 0 : Double(totals.cachedInputTokens) / Double(observed)
-        let perPeriod = viewModel.range == .oneDay
-            ? "\(UsageFormatting.formatTokens(average)) per active hour"
-            : "\(UsageFormatting.formatTokens(average)) per active day"
+        let perPeriod = usageProcessedTokensDetail(tokens: totals.totalTokens, sessions: totals.sessions, activeCount: active,
+            isSnapshot: viewModel.showsLiveThreadSnapshots, periodOnly: viewModel.periodOnlyModel != nil,
+            isPast24Hours: viewModel.range == .oneDay) ?? ""
         let savingsDetail = totals.costUsd > 0
             ? "\(String(format: "%.1f", totals.cacheSavingsUsd / totals.costUsd))x the raw cost"
             : "vs full input rates"
@@ -281,9 +304,11 @@ struct UsageTotalsSection: View {
                     Text(row.1)
                         .foregroundStyle(palette.foreground.color)
                         .monospacedDigit()
-                    Text(row.2)
-                        .font(GoatTokens.Typography.caption)
-                        .foregroundStyle(palette.foregroundMuted.color)
+                    if !row.2.isEmpty {
+                        Text(row.2)
+                            .font(GoatTokens.Typography.caption)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                    }
                 }
             }
         }
