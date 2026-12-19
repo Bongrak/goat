@@ -79,7 +79,7 @@ final class S8DictationTests: XCTestCase {
     func testComposerSourcePlacesMicBeforeTheTrailingControlAndStopAndSend() throws {
         let source = try ComposerSourceScan.composerSources()
         let mic = try XCTUnwrap(source.range(of: "ComposerDictationControl(\n                        voice: voice,"))
-        let trailing = try XCTUnwrap(source.range(of: "trailingActionButton\n                    } else if voice.state.phase == .recording"))
+        let trailing = try XCTUnwrap(source.range(of: "case .trailing:\n                        trailingActionButton"))
         XCTAssertLessThan(mic.lowerBound, trailing.lowerBound)
         XCTAssertTrue(source.contains(#".accessibilityLabel("Stop and send")"#))
     }

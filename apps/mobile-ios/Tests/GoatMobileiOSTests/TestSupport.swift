@@ -14,6 +14,19 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
     var pauseNextQueueOutbox: Bool = false
     var pauseNextRetryOutbox: Bool = false
     private var composerConfigurationRecords: [ComposerConfiguration] = []
+    private var configurationGate: CheckedContinuation<Void, Never>?
+    /// Holds the next updateComposerConfiguration call until releaseConfigurationUpdate() (out-of-order tests).
+    var pauseNextConfigurationUpdate: Bool = false
+    var isConfigurationUpdatePaused: Bool { lock.withLock { configurationGate != nil } }
+
+    func releaseConfigurationUpdate() {
+        let gate = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            let current = configurationGate
+            configurationGate = nil
+            return current
+        }
+        gate?.resume()
+    }
     var recordedComposerConfigurations: [ComposerConfiguration] {
         lock.withLock { composerConfigurationRecords }
     }
@@ -293,6 +306,16 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         threadID: String,
         configuration: ComposerConfiguration
     ) async throws -> ComposerConfiguration {
+        let shouldPause = lock.withLock { () -> Bool in
+            let pause = pauseNextConfigurationUpdate
+            pauseNextConfigurationUpdate = false
+            return pause
+        }
+        if shouldPause {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.withLock { configurationGate = continuation }
+            }
+        }
         lock.withLock { composerConfigurationRecords.append(configuration) }
         return try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration)
     }

@@ -38,6 +38,20 @@ public struct ComposerConnectionNotice: Sendable, Equatable {
         )
     }
 
+    /// When a live connection starts reconnecting the age waits out the grace (RN ThreadDetailScreen.tsx:284-304):
+    /// the start is the moment the phase left connected, kept while it stays connecting or reconnecting.
+    public static func liveReconnectStart(
+        previous: ComposerConnectionPhase,
+        next: ComposerConnectionPhase,
+        previousStart: Date?,
+        now: Date
+    ) -> Date? {
+        let reconnecting = next == .connecting || next == .reconnecting
+        guard reconnecting else { return nil }
+        if previous == .connected { return now }
+        return (previous == .connecting || previous == .reconnecting) ? previousStart : nil
+    }
+
     /// RN `useOfflineSnapshotAge.ts:9-22`.
     static func ageText(from capturedAt: Date, now: Date) -> String {
         let minutes = Int(max(0, now.timeIntervalSince(capturedAt)) / 60)
@@ -56,31 +70,42 @@ struct ComposerConnectionNoticeView: View {
     let liveReconnectStartedAt: Date?
 
     var body: some View {
-        TimelineView(.everyMinute) { context in
-            if let notice = ComposerConnectionNotice.resolve(
-                phase: connection.phase,
-                machineLabel: connection.machineLabel,
-                snapshotCapturedAt: connection.snapshotCapturedAt,
-                now: context.date,
-                liveReconnectStartedAt: liveReconnectStartedAt
-            ) {
-                HStack(spacing: 6) {
-                    if notice.showsSpinner {
-                        ProgressView().controlSize(.mini)
-                    } else if let symbol = notice.symbolName {
-                        Image(systemName: symbol)
-                            .font(.system(size: 12, weight: .semibold))
-                    }
-                    Text(notice.rowText)
-                        .font(GoatTokens.Typography.caption)
-                        .lineLimit(2)
-                }
-                .foregroundStyle(palette.foregroundMuted.color)
-                .padding(.horizontal, 6)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(notice.accessibilityLabel)
+        if let start = liveReconnectStartedAt, Date().timeIntervalSince(start) < ComposerConnectionNotice.reconnectGraceSeconds {
+            // Inside the grace, tick each second so the notice appears when the 5 s run out.
+            TimelineView(.periodic(from: start, by: 1)) { context in
+                row(now: context.date)
+            }
+        } else {
+            TimelineView(.everyMinute) { context in
+                row(now: context.date)
             }
         }
     }
-}
 
+    @ViewBuilder
+    private func row(now: Date) -> some View {
+        if let notice = ComposerConnectionNotice.resolve(
+            phase: connection.phase,
+            machineLabel: connection.machineLabel,
+            snapshotCapturedAt: connection.snapshotCapturedAt,
+            now: now,
+            liveReconnectStartedAt: liveReconnectStartedAt
+        ) {
+            HStack(spacing: 6) {
+                if notice.showsSpinner {
+                    ProgressView().controlSize(.mini)
+                } else if let symbol = notice.symbolName {
+                    Image(systemName: symbol)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                Text(notice.rowText)
+                    .font(GoatTokens.Typography.caption)
+                    .lineLimit(2)
+            }
+            .foregroundStyle(palette.foregroundMuted.color)
+            .padding(.horizontal, 6)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(notice.accessibilityLabel)
+        }
+    }
+}

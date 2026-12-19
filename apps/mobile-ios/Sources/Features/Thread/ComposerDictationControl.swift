@@ -147,3 +147,26 @@ public struct ComposerDictationButtons: Sendable, Equatable {
         )
     }
 }
+
+extension ComposerDictationButtons {
+    /// Stop and send sends only when the recording became a committed, non-empty transcript, dictation is idle
+    /// again and the draft can be sent (RN useVoiceInputController.ts:97-108).
+    public static func shouldSendAfterStop(transcript: String?, phaseAfter: VoiceInputPhase, canSend: Bool) -> Bool {
+        guard let transcript, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return phaseAfter == .idle && canSend
+    }
+}
+
+/// What fills the trailing slot next to the mic. An active run's Stop wins over dictation
+/// (RN ThreadComposer.tsx:1162-1177); recording otherwise swaps Send for Stop and send.
+public enum ComposerActionSlot: Sendable, Equatable {
+    case trailing
+    case stopAndSend
+    case hidden
+
+    public static func resolve(trailing: ComposerTrailingControl, dictation: ComposerDictationButtons) -> ComposerActionSlot {
+        if case .stop = trailing { return .trailing }
+        if dictation.showsSend { return .trailing }
+        return dictation.showsStopAndSend ? .stopAndSend : .hidden
+    }
+}

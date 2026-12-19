@@ -41,7 +41,7 @@ final class S8SlashCommandCatalogTests: XCTestCase {
         context.atMessageStart = false
         let names = ComposerSlashCommandCatalog.commands(context).map(\.name)
         XCTAssertFalse(names.contains("side") || names.contains("btw") || names.contains("fork"))
-        XCTAssertTrue(names.contains("clear"), "Provider /clear returns when the GOAT /clear is not offered")
+        XCTAssertEqual(names, ["model", "status", "board"], "Mid-message only GOAT commands remain; providers expand at message start")
 
         var bare = ComposerSlashContext()
         bare.providerCommands = [ComposerProviderSlashCommand(name: "compact", description: "Summarize")]

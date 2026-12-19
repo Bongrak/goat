@@ -187,7 +187,10 @@ public struct ThreadComposerBarView: View {
                     .padding(.horizontal, 6)
             }
 
-            ComposerConnectionNoticeView(connection: viewModel.connection, liveReconnectStartedAt: nil)
+            ComposerConnectionNoticeView(
+                connection: viewModel.connection,
+                liveReconnectStartedAt: viewModel.liveReconnectStartedAt
+            )
             ComposerDictationStatusRow(voice: voice)
 
             composerCapsule
@@ -230,10 +233,16 @@ public struct ThreadComposerBarView: View {
                         onConfirm: finishDictation,
                         onCancel: { Task { await voice.cancel() } }
                     )
-                    if voice.presentation.showsSend {
+                    switch ComposerActionSlot.resolve(
+                        trailing: viewModel.trailingControl,
+                        dictation: ComposerDictationButtons.resolve(state: voice.state, isAvailable: voice.isAvailable)
+                    ) {
+                    case .trailing:
                         trailingActionButton
-                    } else if voice.state.phase == .recording {
+                    case .stopAndSend:
                         stopAndSendButton
+                    case .hidden:
+                        EmptyView()
                     }
                 }
             }
@@ -326,7 +335,12 @@ public struct ThreadComposerBarView: View {
         let style = capsuleStyle
         return Button {
             Task {
-                _ = await voice.stopAndTranscribe(readCurrentDraft: { draftSnapshot }, onCommit: commitTranscript)
+                let transcript = await voice.stopAndTranscribe(readCurrentDraft: { draftSnapshot }, onCommit: commitTranscript)
+                guard ComposerDictationButtons.shouldSendAfterStop(
+                    transcript: transcript,
+                    phaseAfter: voice.state.phase,
+                    canSend: viewModel.canSendDraft
+                ) else { return }
                 await viewModel.sendDraft(action: .primary)
                 onMessageSent()
             }

@@ -84,15 +84,18 @@ public enum ComposerSlashCommandCatalog {
         }
         let offersClear = context.atMessageStart && context.canClear
         let builtInNames = Set(result.map(\.name))
-        for command in context.providerCommands {
-            if command.name == "compact" && !context.hasCompactableConversation { continue }
-            if command.name == "fork" && context.reservesFork { continue }
-            if command.name == "clear" && offersClear { continue }
-            if command.name == "board" && offersBoard { continue }
-            if builtInNames.contains(command.name) { continue }
-            result.append(
-                ComposerSlashCommand(name: command.name, description: command.description, action: .insert("/\(command.name) "))
-            )
+        // Providers expand commands only at the start of a message (RN use-composer-command-menu.ts:228-230).
+        if context.atMessageStart {
+            for command in context.providerCommands {
+                if command.name == "compact" && !context.hasCompactableConversation { continue }
+                if command.name == "fork" && context.reservesFork { continue }
+                if command.name == "clear" && offersClear { continue }
+                if command.name == "board" && offersBoard { continue }
+                if builtInNames.contains(command.name) { continue }
+                result.append(
+                    ComposerSlashCommand(name: command.name, description: command.description, action: .insert("/\(command.name) "))
+                )
+            }
         }
         return result
     }

@@ -40,6 +40,9 @@ public final class ThreadDetailViewModel {
     public internal(set) var connection: ComposerConnectionState = .connected
     public internal(set) var resumeFailureTitle: String?
     public internal(set) var isResuming: Bool = false
+    public internal(set) var liveReconnectStartedAt: Date?
+    private var configWriteChain: Task<Void, Never>?
+    private var configWriteGeneration: UInt64 = 0
 
     private var loadGeneration: UInt64 = 0
 
@@ -293,13 +296,26 @@ public final class ThreadDetailViewModel {
         }
     }
 
+    /// Applies on tap (U3-33): the choice shows at once, writes reach the host one at a time in tap order, and only
+    /// the newest write's answer (or its failure) changes the shown configuration.
     public func updateComposerConfiguration(_ next: ComposerConfiguration) async {
-        do {
-            let saved = try await client.updateComposerConfiguration(threadID: threadID, configuration: next)
-            composerConfig = saved
-        } catch {
-            sendErrorMessage = error.localizedDescription
+        configWriteGeneration &+= 1
+        let generation = configWriteGeneration
+        let fallback = composerConfig
+        composerConfig = next
+        let previous = configWriteChain
+        let write = Task { @MainActor [client, threadID] in
+            await previous?.value
+            do {
+                let saved = try await client.updateComposerConfiguration(threadID: threadID, configuration: next)
+                if generation == self.configWriteGeneration { self.composerConfig = saved }
+            } catch {
+                if generation == self.configWriteGeneration { self.composerConfig = fallback }
+                self.sendErrorMessage = error.localizedDescription
+            }
         }
+        configWriteChain = write
+        await write.value
     }
 
     public func addStagedAttachment(_ attachment: ComposerAttachmentItem) {
@@ -509,6 +525,12 @@ public final class ThreadDetailViewModel {
         composerConfig = detail.composerConfig
         outboxEntries = detail.outboxEntries
         runState = detail.runState
+        liveReconnectStartedAt = ComposerConnectionNotice.liveReconnectStart(
+            previous: connection.phase,
+            next: detail.connection.phase,
+            previousStart: liveReconnectStartedAt,
+            now: Date()
+        )
         connection = detail.connection
         if let streaming = detail.messages.last(where: \.isStreaming) {
             streamingTail.messageID = streaming.id
