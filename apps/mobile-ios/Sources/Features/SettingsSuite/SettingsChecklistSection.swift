@@ -15,10 +15,10 @@ struct SettingsChecklistSection: View {
                     Group {
                         // A step whose destination is not registered stays readable but is not a button.
                         if model.canOpen(item.request) {
-                            Button { model.open(item.request) } label: { stepRow(item) }
+                            Button { model.open(item.request) } label: { stepRow(item, opens: true) }
                                 .buttonStyle(.plain)
                         } else {
-                            stepRow(item)
+                            stepRow(item, opens: false)
                         }
                     }
                         .listRowBackground(palette.groupedCard.color)
@@ -66,7 +66,7 @@ struct SettingsChecklistSection: View {
         .accessibilityValue(model.isChecklistCollapsed ? "Collapsed" : "Expanded")
     }
 
-    private func stepRow(_ item: SettingsChecklistItem) -> some View {
+    private func stepRow(_ item: SettingsChecklistItem, opens: Bool) -> some View {
         HStack(spacing: 12) {
             Image(systemName: item.symbol)
                 .font(.body)
@@ -87,9 +87,11 @@ struct SettingsChecklistSection: View {
                 .foregroundStyle(item.status == .attention ? palette.danger.color : palette.foregroundMuted.color)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(palette.iconMuted.color)
+            if opens {
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(palette.iconMuted.color)
+            }
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
