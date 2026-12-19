@@ -90,3 +90,12 @@ extension SettingsConnectorActionsTests {
         #expect(threadOrigin.displayText == "Requested from thread thread")
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func successfulMutationIsNotReportedAsFailedWhenRefreshFails() async {
+        let model = SettingsBotConnectorsModel(load: { throw GoatCoreError.rpcFailure(message: "offline") }, canOpen: { _ in false }, onOpen: { _ in }, perform: { _ in nil })
+        let succeeded = await model.perform(.saveSecret(connectorID: "mail", slotName: "slot", value: "fixture"))
+        #expect(succeeded)
+        #expect(model.error != nil)
+    }
+}
