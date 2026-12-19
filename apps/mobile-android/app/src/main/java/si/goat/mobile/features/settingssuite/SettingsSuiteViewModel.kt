@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import si.goat.mobile.features.settings.M4CResult
@@ -177,6 +178,7 @@ class SettingsSuiteViewModel(
 
     fun submitDeletion() {
         val current = state.value
+        if (current.isMutating) return
         val snapshot = (current.loadState as? SettingsSuiteLoadState.Loaded)?.snapshot
         if (snapshot == null) {
             state.update {
@@ -197,9 +199,22 @@ class SettingsSuiteViewModel(
         state.update { it.copy(deletionForm = form.copy(submitting = true), actionErrorMessage = null) }
         state.update { it.copy(activeMutations = it.activeMutations + 1) }
         viewModelScope.launch {
+            var needsError = false
             try {
+                var polling = false
                 writeMutex.withLock {
-                    when (val result = service.deleteAccount(form.email, form.phrase)) {
+                    val latest = state.value
+                    val latestSnapshot = (latest.loadState as? SettingsSuiteLoadState.Loaded)?.snapshot
+                    val latestPrimary = latestSnapshot?.let { SettingsAccountDeletion.primaryEnvironment(it.environments) }
+                    val valid = latestSnapshot != null && SettingsAccountDeletion.canSubmit(
+                        latestSnapshot.account, latest.deletionForm.copy(submitting = false),
+                        hasPrimaryEnvironment = latestPrimary != null,
+                        hasTarget = latestPrimary?.penTarget != null,
+                        inFlight = latest.activeMutations > 1,
+                    )
+                    if (!valid) return@withLock
+                    needsError = true
+                    when (val result = service.deleteAccount(latest.deletionForm.email, latest.deletionForm.phrase)) {
                         is M4CResult.Failure -> {
                             val message = if (result.error is M4CServiceError.Offline) {
                                 "Could not reach your paired computer."
@@ -207,28 +222,33 @@ class SettingsSuiteViewModel(
                                 "Could not finish deleting your account. Please try again."
                             }
                             state.update { it.copy(actionErrorMessage = message, statusBannerMessage = null) }
+                            needsError = false
                         }
                         is M4CResult.Success -> {
                             ++loadGeneration
-                            var snapshot = result.value
-                            updateDeletionSnapshot(snapshot)
-                            if (snapshot.account.deletionInFlight) {
-                                for (attempt in 1..15) {
-                                    delay(2_000)
-                                    when (val polled = service.loadSnapshot()) {
-                                        is M4CResult.Success -> {
-                                            snapshot = polled.value
-                                            ++loadGeneration
-                                            updateDeletionSnapshot(snapshot)
-                                            if (!snapshot.account.deletionInFlight || snapshot.account.deleted) break
-                                        }
-                                        is M4CResult.Failure -> Unit
+                            updateDeletionSnapshot(result.value)
+                            polling = result.value.account.deletionInFlight && !result.value.account.deleted
+                            needsError = polling
+                        }
+                    }
+                }
+                if (polling) {
+                    for (attempt in 1..15) {
+                        delay(2_000)
+                        val generation = loadGeneration
+                        val polled = withTimeoutOrNull(10_000) { service.loadSnapshot() }
+                        if (polled is M4CResult.Success) {
+                            writeMutex.withLock {
+                                if (generation == loadGeneration) {
+                                    ++loadGeneration
+                                    updateDeletionSnapshot(polled.value)
+                                    if (!polled.value.account.deletionInFlight || polled.value.account.deleted) {
+                                        polling = false
+                                        needsError = false
                                     }
                                 }
-                                if (snapshot.account.deletionInFlight && !snapshot.account.deleted) {
-                                    state.update { it.copy(actionErrorMessage = "Could not finish deleting your account. Please try again.") }
-                                }
                             }
+                            if (!polling) break
                         }
                     }
                 }
@@ -236,6 +256,7 @@ class SettingsSuiteViewModel(
                 state.update { latest -> latest.copy(
                     activeMutations = latest.activeMutations - 1,
                     deletionForm = latest.deletionForm.copy(submitting = false),
+                    actionErrorMessage = if (needsError) "Could not finish deleting your account. Please try again." else latest.actionErrorMessage,
                 ) }
             }
         }

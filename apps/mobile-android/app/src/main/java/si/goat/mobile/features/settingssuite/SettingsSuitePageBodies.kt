@@ -165,21 +165,31 @@ title = "App"
 
 internal fun storage(snapshot: SettingsSuiteSnapshot): SettingsPage {
     val rows = snapshot.caches.map { cache ->
+        val label = cache.label.ifBlank { "Saved machine" }
         SettingsControl.Action(
             id = "storage.clear." + cache.id,
-            label = "Clear cache for " + cache.label + "?",
-            subtitle = formatBytes(cache.bytes),
+            label = label,
+            subtitle = "Clear ${formatBytes(cache.bytes)} of cached data",
             destructive = true,
+            enabled = cache.bytes > 0,
             effect = SettingsActionEffect.Confirm(SettingsConfirmation.ClearEnvironmentCache(cache.id, cache.label)),
         )
     }
+    val total = snapshot.caches.sumOf { it.bytes }
     return page(
         SettingsRoute.CLIENT_STORAGE,
         listOf(
+            section(*rows.toTypedArray(), title = "Environment caches"),
             section(
-*rows.toTypedArray(),
-SettingsControl.Action(SettingsControlIds.STORAGE_CLEAR_ALL, "Clear all client caches?", destructive = true, effect = SettingsActionEffect.Confirm(SettingsConfirmation.ClearAllCaches))
-),
+                SettingsControl.Action(
+                    SettingsControlIds.STORAGE_CLEAR_ALL,
+                    if (total > 0) "Clear ${formatBytes(total)}" else "Clear caches",
+                    destructive = true,
+                    enabled = total > 0,
+                    effect = SettingsActionEffect.Confirm(SettingsConfirmation.ClearAllCaches),
+                ),
+                title = "Actions",
+            ),
         ),
     )
 }
