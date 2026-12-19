@@ -5,6 +5,21 @@ import Foundation
 /// Production app launch (`GoatMobileiOSApp` / `GoatAppRootView`) ALWAYS defaults to `UnconfiguredGoatCoreClient`
 /// until `M3-INT` attaches live UniFFI + `GoatMobileKit` handles.
 public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
+    var previewBotProfiles: [SettingsBotProfile] = [
+        .init(id: "main", name: "GOAT Bot", isMain: true, archived: false, sessionThreadID: "thr-ios-scaffold"),
+        .init(id: "member", name: "Research", isMain: false, archived: false),
+    ]
+    var previewBotAvatarData: Data?
+    var previewBotAvatarCandidate: Data?
+    var previewBotMemory: [String: [String]] = ["main": ["Preview memory"]]
+    var previewBotSessionContexts: [String: [String]] = ["thr-ios-scaffold": ["Preview context"]]
+    var previewBotSelectedModel = SettingsBotModelChoice(instanceID: "preview", model: "default", label: "Default", providerLabel: "Preview")
+    var previewBotFallbacks: [SettingsBotFallback] = []
+    var previewBotSessionRouting = "session"
+    var previewBotAutoPlacement = false
+    var previewProactiveSettings: SettingsBotProactiveSettings?
+    var previewProactiveDiscordConfigured = false
+    var previewProactiveAudit: [SettingsBotProactiveAudit] = []
     let lock = NSLock()
     var snapshot: WorkspaceSnapshot
     var page2Threads: [ThreadSummary]
@@ -148,7 +163,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             let remainingThreads = snapshot.threads.filter { $0.machineID != id && $0.machineName != removedName }
             page2Threads = page2Threads.filter { $0.machineID != id && $0.machineName != removedName }
             let remainingThreadIDs = Set((remainingThreads + page2Threads).map(\.id))
-            let remainingBots = snapshot.bots.filter { $0.machineName != removedName && $0.machineName != id }
+            let remainingBots = snapshot.bots.filter { $0.machineID != id }
             let remainingInbox = snapshot.inboxItems.filter { remainingThreadIDs.contains($0.threadID) }
             let active = snapshot.activeMachine?.id == id ? remaining.first : snapshot.activeMachine
             snapshot = copySnapshot(
@@ -205,7 +220,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             let threadID = "thr-\(bot.id)-\(snapshot.threads.count + 1)"
             let title = String(trimmed.prefix(48))
             let thread = PreviewThreadRecord(
-                environmentID: bot.machineName, threadID: threadID, projectID: PreviewGoatCoreFixtures.goatProjectID,
+                environmentID: bot.machineID, threadID: threadID, projectID: PreviewGoatCoreFixtures.goatProjectID,
                 title: title, status: .working, isOwnedAgent: bot.isOwnedAgent, updatedAtMs: PreviewGoatCoreFixtures.agoMs(0)
             ).summary(projects: PreviewGoatCoreFixtures.sampleProjects, machines: snapshot.machines)
             snapshot = copySnapshot(threads: [thread] + snapshot.threads)

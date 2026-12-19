@@ -53,6 +53,7 @@ extension ThreadDetailViewModel {
     public func markJumpedToBottom() {
         scrollState.isPinnedToBottom = true
         scrollState.unreadWhileDetachedCount = 0
+        scrollState.latestJumps += 1
         detachedCountedMessageIDs.removeAll()
     }
 

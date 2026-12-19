@@ -20,6 +20,7 @@ public enum SettingsBotChannelOperation: Equatable, Sendable {
 
 public enum SettingsBotChannelOperationResult: Equatable, Sendable {
     case oauthStart(url: URL, state: String, botHandle: String?)
+    case oauthStartWithReference(url: URL, state: String, stateRef: String, botHandle: String?)
     case connection(SettingsBotChannelConnection)
     case message(String)
     case linkCode(code: String, expiresAt: String, deepLinkURL: URL?)
