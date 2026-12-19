@@ -114,6 +114,12 @@ public enum NewTaskDestinations {
         }
         flow.openRoute = open
         flow.canOpenAddProject = { [weak navigator] in navigator?.canOpen(.addProject) ?? false }
+        flow.onRememberLastProject = { [weak preferences] ref in
+            guard let preferences else { return }
+            let next = SettingsThreadProjectRef(environmentId: ref.environmentId, projectId: ref.projectId)
+            guard preferences.document.lastThreadProject != next else { return }
+            preferences.update { $0.lastThreadProject = next }
+        }
 
         // Thread: drafts draw the New thread screen; existing threads draw exactly what the workspace registers
         // (`WorkspaceRouteRegistrations.swift`), and opening one remembers its project for the next New thread

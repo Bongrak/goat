@@ -140,9 +140,11 @@ extension NewTaskDraftViewModel {
             attachmentUploadStates.removeAll()
             flow.store.remove(draftId)
             flow.store.flush()
-            flow.store.setLastThreadProject(
-                NewTaskProjectRef(environmentId: project.environmentId, projectId: project.id)
-            )
+            if !project.isScratch, project.id != newTaskNoProjectStartLocationID {
+                let projectRef = NewTaskProjectRef(environmentId: project.environmentId, projectId: project.id)
+                flow.store.setLastThreadProject(projectRef)
+                flow.onRememberLastProject?(projectRef)
+            }
             flow.store.setStickyConfiguration(NewTaskStoredConfiguration(config))
             syncFromStore()
             onOpenThread(ref)

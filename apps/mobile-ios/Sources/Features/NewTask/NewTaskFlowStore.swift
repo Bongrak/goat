@@ -47,6 +47,8 @@ public final class NewTaskFlowStore {
     @ObservationIgnored public var openRoute: @MainActor (GoatRoute) -> Void = { _ in }
     /// Whether Add project's destination screen is registered (enables Clone for a missing repository).
     @ObservationIgnored public var canOpenAddProject: @MainActor () -> Bool = { false }
+    /// Called when a non-scratch new thread starts so `SettingsPreferences.lastThreadProject` stays current (P11N-11).
+    @ObservationIgnored public var onRememberLastProject: (@MainActor (NewTaskProjectRef) -> Void)?
 
     public private(set) var context: NewTaskContextSnapshot?
     public private(set) var contextLoadError: String?
