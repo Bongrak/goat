@@ -566,37 +566,6 @@ public struct ComposerAutocompleteItem: Identifiable, Sendable, Equatable, Hasha
     }
 }
 
-public enum OutboxEntryStatus: Sendable, Equatable, Hashable {
-    case queued
-    case sending
-    case failed(String)
-}
-
-public struct OutboxMessageEntry: Identifiable, Sendable, Equatable, Hashable {
-    public let id: String
-    public let threadID: String
-    public let text: String
-    public let attachments: [ComposerAttachmentItem]
-    public let createdLabel: String
-    public let status: OutboxEntryStatus
-
-    public init(
-        id: String,
-        threadID: String,
-        text: String,
-        attachments: [ComposerAttachmentItem] = [],
-        createdLabel: String = "Queued",
-        status: OutboxEntryStatus = .queued
-    ) {
-        self.id = id
-        self.threadID = threadID
-        self.text = text
-        self.attachments = attachments
-        self.createdLabel = createdLabel
-        self.status = status
-    }
-}
-
 public struct ThreadSearchQuery: Sendable, Equatable {
     public let query: String
     public let machineID: String?

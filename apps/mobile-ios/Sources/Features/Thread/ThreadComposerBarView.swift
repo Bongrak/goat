@@ -25,11 +25,15 @@ public struct ThreadComposerBarView: View {
     @State private var isPhotoPickerPresented: Bool = false
     @State private var isCameraPresented: Bool = false
     @State private var cameraRefusal: ComposerCameraRefusal?
+    @State private var attachmentLimitAlert: ComposerAlert?
     @State private var measuredEditorHeight: CGFloat = 0
     @State private var cursorUTF16: Int = 0
     @State private var cursorRequest: Int?
     @State private var voice: VoiceInputViewModel
     @State private var wrappedCompactLatchLength: Int?
+    #if !os(iOS)
+    @FocusState private var isMacEditorFocused: Bool
+    #endif
 
     public init(
         viewModel: ThreadDetailViewModel,
@@ -128,8 +132,13 @@ public struct ThreadComposerBarView: View {
             viewModel.consumeOpenedSideChat()
         }
         .onAppear { viewModel.canOpenSideChat = onOpenSideChat != nil }
+        .onDisappear {
+            ComposerDraftLifecycle.handleComposerDisappear(store: viewModel.draftStore)
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { viewModel.flushDraft() }
+            if let store = viewModel.draftStore {
+                ComposerDraftLifecycle.handleScenePhaseChange(phase, store: store)
+            }
         }
         .onChange(of: viewModel.draftText) { _, newDraft in
             updateWrapLatch(draftLength: newDraft.count, editorHeight: measuredEditorHeight)
@@ -140,7 +149,8 @@ public struct ThreadComposerBarView: View {
                 isPhotoPickerPresented: $isPhotoPickerPresented,
                 isCameraPresented: $isCameraPresented,
                 isFileImporterPresented: $isFileImporterPresented,
-                cameraRefusal: $cameraRefusal
+                cameraRefusal: $cameraRefusal,
+                attachmentLimitAlert: $attachmentLimitAlert
             )
         )
     }
@@ -174,7 +184,12 @@ public struct ThreadComposerBarView: View {
     private func handleAttachmentAction(_ action: ComposerAttachmentAction) {
         switch action {
         case .photoLibrary:
-            isPhotoPickerPresented = true
+            switch ComposerAttachmentMenuModel.photoLibraryPresentation(staged: viewModel.stagedAttachments.count) {
+            case .present:
+                isPhotoPickerPresented = true
+            case .atLimit(let alert):
+                attachmentLimitAlert = alert
+            }
         case .takePhoto:
             Task {
                 if let refusal = await ComposerAttachmentPickers.cameraRefusalBeforePresenting() {
@@ -306,6 +321,8 @@ public struct ThreadComposerBarView: View {
             onSelectionChange: { cursorUTF16 = $0 },
             cursorRequest: cursorRequest,
             onCursorApplied: { cursorRequest = nil },
+            focusRequest: viewModel.composerFocusRequest,
+            onFocusApplied: { viewModel.consumeComposerFocusRequest(id: $0) },
             onSubmit: { alternate in
                 guard viewModel.canSendDraft else { return }
                 send(alternate ? .alternate : .primary)
@@ -332,6 +349,12 @@ public struct ThreadComposerBarView: View {
         .tint(palette.focus.color)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .focused($isMacEditorFocused)
+        .onChange(of: viewModel.composerFocusRequest) { _, request in
+            guard let request else { return }
+            isMacEditorFocused = true
+            viewModel.consumeComposerFocusRequest(id: request.id)
+        }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { _, newHeight in

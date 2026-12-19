@@ -60,9 +60,14 @@ public final class ThreadDetailViewModel {
     }
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
+    let draftNotificationCenter: NotificationCenter
+    @ObservationIgnored nonisolated(unsafe) var draftStoreErrorObserver: (any NSObjectProtocol)?
     var isRestoringDraft = false
     public internal(set) var sideChatAlert: ComposerAlert?
     public internal(set) var openedSideChat: ThreadSummary?
+    /// One-shot focus + caret request observed by the composer editor (Hook 1, RN `ThreadDetailScreen.tsx:1372-1381`).
+    public internal(set) var composerFocusRequest: ComposerFocusRequest?
+    var composerFocusSequence: UInt64 = 0
     var isStartingSideChat = false
     /// Set by the composer bar when it can open a started side chat; /side and /btw stay dormant without it.
     public var canOpenSideChat = false
@@ -98,11 +103,13 @@ public final class ThreadDetailViewModel {
         biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
         preferences: ComposerPreferences? = nil,
         settingsPreferences: SettingsPreferences = .app,
-        draftStore: ComposerDraftStore? = nil
+        draftStore: ComposerDraftStore? = nil,
+        draftNotificationCenter: NotificationCenter = .default
     ) {
         self.fixedPreferences = preferences
         self.settingsPreferences = settingsPreferences
         self.draftStore = draftStore
+        self.draftNotificationCenter = draftNotificationCenter
         self.threadID = threadID
         self.machineID = machineID
         self.client = client
@@ -110,6 +117,12 @@ public final class ThreadDetailViewModel {
         self.biometricAuthorizer = biometricAuthorizer
         restoreDraft()
         observeDraftStoreErrors()
+    }
+
+    deinit {
+        if let observer = draftStoreErrorObserver {
+            draftNotificationCenter.removeObserver(observer)
+        }
     }
 
     /// Composite machine + thread identity used by SwiftUI `.task(id:)` so switching to an identical
