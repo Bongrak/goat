@@ -187,3 +187,15 @@ extension SettingsChannelActionsTests {
         #expect(model.error != nil)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func successfulOperationAppliesReturnedConnection() async {
+        let original = SettingsBotChannelConnection(id: "team", platform: .slack, name: "Team", status: "error")
+        let updated = SettingsBotChannelConnection(id: "team", platform: .slack, name: "Team", status: "connected")
+        let model = SettingsBotChannelsModel(load: { .available(computer: "Studio", connections: [original]) }, run: { _ in .connection(updated) })
+        await model.refresh()
+        await model.run(.reconnect(platform: .slack, connectionID: "team"))
+        guard case let .available(_, connections) = model.snapshot else { Issue.record("Expected available channels"); return }
+        #expect(connections.first?.status == "connected")
+    }
+}
