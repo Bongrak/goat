@@ -7,6 +7,7 @@ import SwiftUI
 struct ThreadPendingQuestionCard: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.threadFeedStaticRendering) private var staticRendering
+    @Environment(\.pendingSlotScroller) private var slotScroller
     let request: ThreadAskRequestCard
     @Binding var isCollapsed: Bool
     let isResponding: Bool
@@ -72,15 +73,28 @@ struct ThreadPendingQuestionCard: View {
 
             // The questions scroll inside a capped box so Submit stays in reach (RN `PendingUserInputCard.tsx:198-235`).
             ThreadFeedScrollBox(maxHeight: 320) {
-                VStack(alignment: .leading, spacing: 10) {
-                    if !request.canRespond {
-                        Text("The provider process for this request is no longer available. Interrupt or restart the run to continue.")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.foregroundMuted.color)
+                ScrollViewReader { reader in
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !request.canRespond {
+                            Text("The provider process for this request is no longer available. Interrupt or restart the run to continue.")
+                                .font(.subheadline)
+                                .foregroundStyle(palette.foregroundMuted.color)
+                        }
+                        ForEach(request.questions) { question in
+                            questionBlock(question, disabled: disabled)
+                        }
                     }
-                    ForEach(request.questions) { question in
-                        questionBlock(question, disabled: disabled)
+                    // RN keeps the focused answer in view: its questions scroll with Submit pinned under them
+                    // (PendingUserInputCard.tsx:198-235) and UIKit scrolls the focused input into view. Here the card's
+                    // box scrolls to the field and the card slot to Submit, on focus and again once the keyboard is up.
+                    .onChange(of: focusedQuestionID) { _, focused in
+                        revealFocusedAnswer(focused, in: reader)
                     }
+                    #if canImport(UIKit)
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                        revealFocusedAnswer(focusedQuestionID, in: reader)
+                    }
+                    #endif
                 }
             }
 
@@ -96,6 +110,7 @@ struct ThreadPendingQuestionCard: View {
             }
             .buttonStyle(.plain)
             .disabled(answers == nil || disabled)
+            .id(Self.submitID(request.decisionID))
 
             if request.dismissible {
                 Button("Dismiss without answering", action: onDismiss)
@@ -132,6 +147,7 @@ struct ThreadPendingQuestionCard: View {
                     } else {
                         TextField("Or type a custom answer", text: customAnswerBinding(question), axis: .vertical)
                             .focused($focusedQuestionID, equals: question.id)
+                            .id(Self.customAnswerID(question.id))
                     }
                 }
                 .font(.subheadline)
@@ -143,6 +159,15 @@ struct ThreadPendingQuestionCard: View {
         }
         .padding(.top, 4)
         .onChange(of: dismissRequests) { _, _ in focusedQuestionID = nil }
+    }
+
+    static func customAnswerID(_ questionID: String) -> String { "custom-answer-\(questionID)" }
+    static func submitID(_ decisionID: String) -> String { "submit-answers-\(decisionID)" }
+
+    private func revealFocusedAnswer(_ focused: String?, in reader: ScrollViewProxy) {
+        guard let focused else { return }
+        reader.scrollTo(Self.customAnswerID(focused), anchor: .bottom)
+        slotScroller?.scrollTo(Self.submitID(request.decisionID), .bottom)
     }
 
     private func customAnswerBinding(_ question: ThreadUserInputQuestion) -> Binding<String> {

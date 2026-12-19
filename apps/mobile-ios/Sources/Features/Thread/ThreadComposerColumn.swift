@@ -67,9 +67,13 @@ struct ThreadComposerColumn<Feed: View, Pending: View, Composer: View>: View {
                 feed()
                     .frame(maxHeight: .infinity)
                 ScrollView(.vertical) {
-                    VStack(spacing: 0) { pending() }
-                        .frame(maxWidth: .infinity)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pendingContentHeight = $0 }
+                    ScrollViewReader { reader in
+                        VStack(spacing: 0) { pending() }
+                            .frame(maxWidth: .infinity)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pendingContentHeight = $0 }
+                            // A card's focused field asks the slot to bring it (and its Submit) into view.
+                            .environment(\.pendingSlotScroller, PendingSlotScroller { id, anchor in reader.scrollTo(id, anchor: anchor) })
+                    }
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: min(
@@ -84,5 +88,21 @@ struct ThreadComposerColumn<Feed: View, Pending: View, Composer: View>: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
         }
+    }
+}
+
+/// Scrolls the pending card slot to a view id (a focused card field's Submit button).
+struct PendingSlotScroller {
+    let scrollTo: @MainActor (_ id: AnyHashable, _ anchor: UnitPoint) -> Void
+}
+
+private struct PendingSlotScrollerKey: EnvironmentKey {
+    static let defaultValue: PendingSlotScroller? = nil
+}
+
+extension EnvironmentValues {
+    var pendingSlotScroller: PendingSlotScroller? {
+        get { self[PendingSlotScrollerKey.self] }
+        set { self[PendingSlotScrollerKey.self] = newValue }
     }
 }
