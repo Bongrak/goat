@@ -29,4 +29,25 @@ final class ThreadsLinkedPullRequestsTests: XCTestCase {
         await vm.loadLinkedPullRequests(threads: [thread("thr-ios-scaffold")], client: client)
         XCTAssertNil(vm.linkedPullRequests["thr-ios-scaffold"])
     }
+
+    /// Review round 2 P1: a link made after the list loaded shows once the list refreshes or the workspace changes,
+    /// with the thread ids unchanged (RN re-reads the thread shell on every update).
+    func testARefreshPicksUpALinkOnAnUnchangedThread() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = ThreadListFixtures.viewModel()
+        let rows = [thread("thr-keychain")]
+        await vm.refreshRowData(threads: rows, client: client)
+        XCTAssertEqual(vm.linkedPullRequests["thr-keychain"], [])
+        _ = try await client.linkThreadPullRequest(
+            thread: GoatThreadRef(environmentId: "mac-studio", threadId: "thr-keychain"),
+            input: "https://github.com/goat-si/goat/pull/6528")
+        await vm.refreshRowData(threads: rows, client: client)
+        XCTAssertEqual(vm.linkedPullRequests["thr-keychain"]?.map(\.number), [6528])
+
+        let key = vm.rowDataKey(threads: rows)
+        vm.noteWorkspace(WorkspaceSnapshot(accountInitials: "J", activeMachine: nil, machines: [], bots: [],
+                                           threads: [thread("thr-keychain").renamed("Renamed")], inboxItems: [],
+                                           librarySections: []))
+        XCTAssertNotEqual(vm.rowDataKey(threads: rows), key, "a workspace update reloads the row data")
+    }
 }
