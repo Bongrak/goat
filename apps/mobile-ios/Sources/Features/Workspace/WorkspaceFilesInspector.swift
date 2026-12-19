@@ -23,6 +23,15 @@ public struct WorkspaceInspectorLayout: Equatable, Sendable {
         let ideal = min(max((width * 0.4).rounded(), minWidth), maxWidth)
         return WorkspaceInspectorLayout(supported: true, idealWidth: ideal, maxWidth: maxWidth)
     }
+
+    /// RN's iPad list column: 32% of the window between 280 and 380 points (`lib/layout.ts:24-25,193-216`), which
+    /// RN gives the split view as its preferred primary column width (`createWorkspaceStackNavigator.ios.tsx:314,377`).
+    static let listPaneMinWidth: CGFloat = 280
+    static let listPaneMaxWidth: CGFloat = 380
+
+    static func listPaneWidth(viewportWidth: CGFloat) -> CGFloat {
+        min(max((max(0, viewportWidth) * 0.32).rounded(), listPaneMinWidth), listPaneMaxWidth)
+    }
 }
 
 /// What the files inspector shows: the files tree, and the file open beside it (RN `ThreadFileNavigatorPane`).
@@ -77,11 +86,12 @@ extension WorkspaceViewModel {
         set { filesInspectorPreferredVisible = newValue }
     }
 
-    /// RN hides the sidebar while the inspector would leave the page under 320 points (UIKit
-    /// `minimumSecondaryColumnWidth: 320`, `createWorkspaceStackNavigator.ios.tsx:378`; `lib/layout.ts:308-320`).
+    /// RN hides the sidebar while the inspector would leave the page under 320 points next to RN's list column (UIKit
+    /// `minimumSecondaryColumnWidth: 320`, `createWorkspaceStackNavigator.ios.tsx:378`; `lib/layout.ts:305-319`).
     public var inspectorSuppressesSidebar: Bool {
         guard isFilesInspectorPresented else { return false }
-        return inspectorViewportWidth - padSidebarWidth - inspectorLayout.idealWidth < WorkspaceInspectorLayout.minMainWidth
+        let sidebar = WorkspaceInspectorLayout.listPaneWidth(viewportWidth: inspectorViewportWidth)
+        return inspectorViewportWidth - sidebar - inspectorLayout.idealWidth < WorkspaceInspectorLayout.minMainWidth
     }
 
     /// The detail bar's Toggle sidebar: the person's sidebar choice after the tap. While the inspector suppresses the

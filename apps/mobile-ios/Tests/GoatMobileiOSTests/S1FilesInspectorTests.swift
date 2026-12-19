@@ -84,21 +84,29 @@ final class S1FilesInspectorTests: XCTestCase {
         XCTAssertFalse(workspace.isFilesInspectorPresented)
     }
 
-    /// RN `minimumSecondaryColumnWidth: 320` (`createWorkspaceStackNavigator.ios.tsx:378`, `lib/layout.ts:308-320`):
-    /// the sidebar steps aside while the inspector would leave the page under 320 points.
+    /// RN `minimumSecondaryColumnWidth: 320` (`createWorkspaceStackNavigator.ios.tsx:378`, `lib/layout.ts:305-319`):
+    /// the sidebar steps aside while the inspector would leave the page under 320 points. RN's sidebar is its list
+    /// column, 32% of the window between 280 and 380 points (`lib/layout.ts:24-25,193-216`), not a measured width.
     func testTheSidebarStepsAsideWhenThePageWouldBeTooNarrow() async throws {
+        XCTAssertEqual(WorkspaceInspectorLayout.listPaneWidth(viewportWidth: 820), 280)
+        XCTAssertEqual(WorkspaceInspectorLayout.listPaneWidth(viewportWidth: 1032), 330)
+        XCTAssertEqual(WorkspaceInspectorLayout.listPaneWidth(viewportWidth: 1100), 352)
+        XCTAssertEqual(WorkspaceInspectorLayout.listPaneWidth(viewportWidth: 1376), 380)
+
         let portrait = await padWorkspace(width: 1032)
-        portrait.padSidebarWidth = 320
         XCTAssertFalse(portrait.inspectorSuppressesSidebar, "No inspector, no change")
         try XCTUnwrap(portrait.threadChromeDestinations(for: ref).openFiles)()
-        XCTAssertTrue(portrait.inspectorSuppressesSidebar, "1032 - 320 - 413 leaves 299")
+        XCTAssertTrue(portrait.inspectorSuppressesSidebar, "1032 - 330 - 413 leaves 289")
         portrait.isFilesInspectorPresented = false
         XCTAssertFalse(portrait.inspectorSuppressesSidebar, "Closing the inspector brings the sidebar back")
 
+        let between = await padWorkspace(width: 1100)
+        try XCTUnwrap(between.threadChromeDestinations(for: ref).openFiles)()
+        XCTAssertTrue(between.inspectorSuppressesSidebar, "1100 - 352 - 440 leaves 308")
+
         let landscape = await padWorkspace(width: 1376)
-        landscape.padSidebarWidth = 320
         try XCTUnwrap(landscape.threadChromeDestinations(for: ref).openFiles)()
-        XCTAssertFalse(landscape.inspectorSuppressesSidebar, "1376 - 320 - 550 leaves 506")
+        XCTAssertFalse(landscape.inspectorSuppressesSidebar, "1376 - 380 - 550 leaves 446")
     }
 
     /// The split view writes back the suppressed `.detailOnly`; that must not become the person's choice, or the
@@ -115,7 +123,6 @@ final class S1FilesInspectorTests: XCTestCase {
     /// sidebar, Toggle sidebar closes the inspector and shows the sidebar.
     func testToggleSidebarWhileTheInspectorSuppressesItClosesTheInspectorAndShowsTheSidebar() async throws {
         let workspace = await padWorkspace(width: 1032)
-        workspace.padSidebarWidth = 320
         try XCTUnwrap(workspace.threadChromeDestinations(for: ref).openFiles)()
         XCTAssertTrue(workspace.inspectorSuppressesSidebar)
 
