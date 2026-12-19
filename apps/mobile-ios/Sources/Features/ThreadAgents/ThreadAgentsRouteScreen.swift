@@ -27,7 +27,7 @@ public struct ThreadAgentsRouteScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
+            ToolbarItem(placement: closePlacement) {
                 // RN tints the header with the foreground ink (tintColorClassName "accent-foreground").
                 Button { navigator.goBack() } label: { Image(systemName: "xmark") }
                     .tint(palette.foreground.color)
@@ -38,6 +38,14 @@ public struct ThreadAgentsRouteScreen: View {
         .alert(model.stopFailureTitle, isPresented: Binding(get: { model.stopFailure != nil }, set: { if !$0 { model.stopFailure = nil } })) {
             Button("OK") { model.stopFailure = nil }
         } message: { Text(model.stopFailure ?? "") }
+    }
+
+    private var closePlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarTrailing
+        #else
+        .confirmationAction
+        #endif
     }
 
     @ViewBuilder private var content: some View {
