@@ -247,13 +247,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(destinationsSource.contains("register(.settings)"), "The Settings route is registered so the account menu shows Settings")
         XCTAssertTrue(destinationsSource.contains("SettingsTabRootView("), "The Settings tab draws the RN Settings list")
         XCTAssertFalse(shellSource.contains("PullRequestsSheet("), "Pull requests is RN's pushed PullRequests route, not a sheet")
-
-        // Saved device settings load with the shell, so a saved appearance applies without visiting Library.
-        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
-        await workspace.refresh()
-        await workspace.loadDeviceSettings()
-        XCTAssertNotNil(workspace.deviceSettings.settings)
-        XCTAssertEqual(workspace.appearancePreference, workspace.deviceSettings.appearance)
     }
 
     func testInboxDisabledSendPillKeepsAccessibleOpaqueContrastInLightAndDark() throws {

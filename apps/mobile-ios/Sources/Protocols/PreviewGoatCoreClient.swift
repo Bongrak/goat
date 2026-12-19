@@ -19,6 +19,12 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var resumableThreadIDs: Set<String> = []
     /// Every dispatch mode the composer sent, in order (test spy).
     var recordedDispatchModes: [ComposerDispatchMode] = []
+    /// Threads that may not start a side chat (side chats and subagents themselves).
+    var sideChatDisallowedThreadIDs: Set<String> = []
+    /// Side chat child per parent thread, reused like RN's newest live side child.
+    var sideChatChildByParentID: [String: ThreadSummary] = [:]
+    /// Prompts sent through startSideChat, in order (test spy).
+    var recordedSideChatPrompts: [String] = []
     /// Capture time of the last live snapshot, shown by the offline connection notice.
     var previewSnapshotCapturedAt: Date = Date().addingTimeInterval(-4 * 60)
     var notificationPrivacy: NotificationPrivacyMode = .safeGeneric

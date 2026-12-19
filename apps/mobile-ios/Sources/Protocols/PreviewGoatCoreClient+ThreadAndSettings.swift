@@ -50,6 +50,8 @@ extension PreviewGoatCoreClient {
                     maxUploadBytes: 50 * 1024 * 1024
                 ),
                 providerSlashCommands: PreviewGoatCoreFixtures.sampleProviderSlashCommands,
+                sideChatAllowed: !sideChatDisallowedThreadIDs.contains(threadID)
+                    && !sideChatChildByParentID.values.contains { $0.id == threadID },
                 feed: PreviewGoatCoreFixtures.sampleThreadFeed(threadID: threadID, messages: messagesByThreadID[threadID] ?? [])
             )
         }
@@ -168,6 +170,35 @@ extension PreviewGoatCoreClient {
             streamingActiveByThreadID[threadID] = true
         }
         return try await loadThreadDetail(threadID: threadID)
+    }
+
+    public func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary {
+        try checkForcedError()
+        return try lock.withLock {
+            let allThreads = snapshot.threads + page2Threads
+            guard let parent = allThreads.first(where: { $0.id == threadID }) else {
+                throw GoatCoreError.rpcFailure(message: "Thread \(threadID) not found")
+            }
+            recordedSideChatPrompts.append(prompt)
+            let child = sideChatChildByParentID[threadID] ?? PreviewThreadRecord(
+                environmentID: parent.machineID, threadID: "\(threadID)-side", projectID: parent.projectID,
+                title: "Side chat: \(parent.title)", status: .working, updatedAtMs: PreviewGoatCoreFixtures.agoMs(0)
+            ).summary(projects: PreviewGoatCoreFixtures.sampleProjects, machines: snapshot.machines)
+            sideChatChildByParentID[threadID] = child
+            if !prompt.isEmpty {
+                messagesByThreadID[child.id, default: []].append(
+                    ThreadMessageItem(
+                        id: "msg-\(UUID().uuidString.prefix(8))",
+                        role: .user,
+                        authorLabel: "You",
+                        body: prompt,
+                        timestampLabel: "Now",
+                        isStreaming: false
+                    )
+                )
+            }
+            return child
+        }
     }
 
     /// Caller holds `lock`.

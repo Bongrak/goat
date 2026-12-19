@@ -16,10 +16,14 @@ public final class ThreadDetailViewModel {
     /// Folds, groups and rows the reader opened; lives as long as this thread screen (RN `ThreadFeed.tsx:226-232`).
     public let feedState = ThreadFeedState()
 
-    public var draftText: String = ""
+    public var draftText: String = "" {
+        didSet { persistDraft() }
+    }
     public var sendErrorMessage: String?
     public var isModelPickerPresented: Bool = false
-    public var stagedAttachments: [ComposerAttachmentItem] = []
+    public var stagedAttachments: [ComposerAttachmentItem] = [] {
+        didSet { persistDraft() }
+    }
     public var inlineAskDrafts: [String: String] = [:]
     /// Drafts of the pending question cards: request id, then question id (RN parent drafts, kept while paging).
     public var pendingQuestionDrafts: [String: [String: ThreadUserInputDraftAnswer]] = [:]
@@ -34,8 +38,28 @@ public final class ThreadDetailViewModel {
     public internal(set) var inFlightDecisionIDs: Set<String> = []
     public internal(set) var loadState: ThreadDetailLoadState = .idle
     public internal(set) var composerConfig: ComposerConfiguration = ComposerConfiguration()
-    public internal(set) var outboxEntries: [OutboxMessageEntry] = []
+    public internal(set) var outboxEntries: [OutboxMessageEntry] = [] {
+        didSet { syncOutboxAttachmentPins() }
+    }
+    /// Attachment ids the outbox entries read, pinned in the draft store so a draft save never prunes them.
+    var outboxPinnedAttachmentIDs: Set<String> = []
+    /// Entries this process queued, each with the last snapshot request that started before it was queued. Only a
+    /// snapshot requested later is authoritative for it; older ones in flight merge it back instead of dropping it.
+    var locallyQueuedOutboxEntries: [LocallyQueuedOutboxEntry] = []
+    /// Counts detail requests (load, refresh, stop, resume) in the order they start.
+    var snapshotRequestCounter: UInt64 = 0
+    /// The request number of the newest snapshot whose outbox was applied; older snapshots do not replace it.
+    var lastAppliedOutboxRequest: UInt64 = 0
     public let preferences: ComposerPreferences
+    /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
+    public let draftStore: ComposerDraftStore?
+    var isRestoringDraft = false
+    public internal(set) var sideChatAlert: ComposerAlert?
+    public internal(set) var openedSideChat: ThreadSummary?
+    var isStartingSideChat = false
+    /// Set by the composer bar when it can open a started side chat; /side and /btw stay dormant without it.
+    public var canOpenSideChat = false
+    public internal(set) var draftPersistenceError: String?
     public internal(set) var runState: ComposerRunState = .idle
     public internal(set) var connection: ComposerConnectionState = .connected
     public internal(set) var resumeFailureTitle: String?
@@ -65,14 +89,18 @@ public final class ThreadDetailViewModel {
         client: any GoatCoreClientProtocol,
         renderContract: ThreadFeedRenderContract = .nativeDefault,
         biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
-        preferences: ComposerPreferences = .load()
+        preferences: ComposerPreferences = .load(),
+        draftStore: ComposerDraftStore? = nil
     ) {
         self.preferences = preferences
+        self.draftStore = draftStore
         self.threadID = threadID
         self.machineID = machineID
         self.client = client
         self.renderContract = renderContract
         self.biometricAuthorizer = biometricAuthorizer
+        restoreDraft()
+        observeDraftStoreErrors()
     }
 
     /// Composite machine + thread identity used by SwiftUI `.task(id:)` so switching to an identical
@@ -81,14 +109,6 @@ public final class ThreadDetailViewModel {
         "\(machineID ?? "default")::\(threadID)"
     }
 
-    /// Switches composer pill corner radius (`27pt` compact / `31pt` multiline) as draft text wraps.
-    public var isMultilineDraft: Bool {
-        draftText.contains("\n") || draftText.count > 44
-    }
-
-    public var composerCornerRadius: CGFloat {
-        isMultilineDraft ? GoatTokens.Radius.composerMultiline : GoatTokens.Radius.composerCompact
-    }
 
     public var streamingTailMessageID: String? {
         streamingTail.messageID
@@ -138,37 +158,16 @@ public final class ThreadDetailViewModel {
             && !isStagingAttachments
     }
 
-    /// Active `@mention` or `/slash` token at the end of the composer draft. A `/` word triggers anywhere (RN
-    /// `/model` and `/status` work mid-message), but a query holding another `/` is a file path and never does
-    /// (Audit-N2 P2-3).
-    public var activeAutocompleteToken: (trigger: ComposerAutocompleteTrigger, query: String)? {
-        guard let last = draftText.last, !last.isWhitespace else { return nil }
-        var start = draftText.endIndex
-        while start > draftText.startIndex {
-            let previous = draftText.index(before: start)
-            if draftText[previous].isWhitespace { break }
-            start = previous
-        }
-        let lastWord = draftText[start...]
-        if lastWord.hasPrefix("@") {
-            return (.mention, String(lastWord.dropFirst()))
-        }
-        if lastWord.hasPrefix("/") {
-            let query = String(lastWord.dropFirst())
-            if !query.contains("/") { return (.slash, query) }
-        }
-        return nil
-    }
-
     public func load() async {
         explicitLoadGeneration &+= 1
         silentRefreshGeneration &+= 1
         let gen = explicitLoadGeneration
         loadState = .loading
+        let requested = beginSnapshotRequest()
         do {
             let detail = try await client.loadThreadDetail(threadID: threadID, machineID: machineID)
             guard gen == explicitLoadGeneration else { return }
-            applyLoadedDetail(detail)
+            applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             guard gen == explicitLoadGeneration else { return }
             loadState = .failed(error.localizedDescription)
@@ -181,10 +180,11 @@ public final class ThreadDetailViewModel {
         silentRefreshGeneration &+= 1
         let explicitGen = explicitLoadGeneration
         let silentGen = silentRefreshGeneration
+        let requested = beginSnapshotRequest()
         do {
             let detail = try await client.loadThreadDetail(threadID: threadID, machineID: machineID)
             guard explicitGen == explicitLoadGeneration, silentGen == silentRefreshGeneration else { return }
-            applyLoadedDetail(detail)
+            applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             guard explicitGen == explicitLoadGeneration, silentGen == silentRefreshGeneration else { return }
             if case .loaded = loadState {
@@ -211,6 +211,7 @@ public final class ThreadDetailViewModel {
         let trimmed = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsSnapshot = stagedAttachments
         guard !trimmed.isEmpty || !attachmentsSnapshot.isEmpty else { return }
+        if let side = ComposerSideChatCommand.parse(rawDraft) { return await startSideChat(side) }
 
         if isMachineOffline {
             await enqueueSnapshotToOutbox(rawDraft: rawDraft, trimmed: trimmed, attachments: attachmentsSnapshot)
@@ -218,6 +219,9 @@ public final class ThreadDetailViewModel {
         }
 
         let dispatchMode = ComposerSendPresentation.dispatchMode(trailingControlInput, action: action)
+        // The saved copies stay while this send reads them, whatever is typed meanwhile.
+        pinDraftAttachments(attachmentsSnapshot)
+        defer { unpinDraftAttachments(attachmentsSnapshot) }
         isSending = true
         sendErrorMessage = nil
         draftText = ""
@@ -265,6 +269,7 @@ public final class ThreadDetailViewModel {
                     text: trimmed,
                     attachments: attachmentsSnapshot
                 )
+                locallyQueuedOutboxEntries.append(LocallyQueuedOutboxEntry(entry: queued, queuedAfter: snapshotRequestCounter))
                 outboxEntries.append(queued)
                 sendErrorMessage = "Host offline. Queued in outbox for retry."
             } catch {
@@ -301,6 +306,8 @@ public final class ThreadDetailViewModel {
     ) async {
         isSending = true
         sendErrorMessage = nil
+        pinDraftAttachments(attachments)
+        defer { unpinDraftAttachments(attachments) }
         // Clear draft & attachments BEFORE suspending so newer edits typed mid-flight are never wiped.
         draftText = ""
         stagedAttachments = []
@@ -312,6 +319,8 @@ public final class ThreadDetailViewModel {
                 text: trimmed,
                 attachments: attachments
             )
+            // The outbox entry keeps the files pinned from here (outboxEntries didSet).
+            locallyQueuedOutboxEntries.append(LocallyQueuedOutboxEntry(entry: entry, queuedAfter: snapshotRequestCounter))
             outboxEntries.append(entry)
         } catch {
             restoreFailedDraft(rawDraft: rawDraft, attachments: attachments, error: error)
@@ -330,6 +339,7 @@ public final class ThreadDetailViewModel {
             let sent = try await client.retryOutboxMessage(entryID: id)
             silentRefreshGeneration &+= 1
             recordRecentlyConfirmed(sent)
+            locallyQueuedOutboxEntries.removeAll { $0.entry.id == id }
             outboxEntries.removeAll { $0.id == id }
             upsertMessage(sent, countAsUnread: false)
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
@@ -348,6 +358,7 @@ public final class ThreadDetailViewModel {
 
         do {
             try await client.cancelOutboxMessage(entryID: id)
+            locallyQueuedOutboxEntries.removeAll { $0.entry.id == id }
             outboxEntries.removeAll { $0.id == id }
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
         } catch {
@@ -362,10 +373,11 @@ public final class ThreadDetailViewModel {
         silentRefreshGeneration &+= 1
         let gen = explicitLoadGeneration
         defer { isStoppingRun = false }
+        let requested = beginSnapshotRequest()
         do {
             let detail = try await client.stopThreadRun(threadID: threadID)
             guard gen == explicitLoadGeneration else { return }
-            applyLoadedDetail(detail)
+            applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             sendErrorMessage = error.localizedDescription
         }
