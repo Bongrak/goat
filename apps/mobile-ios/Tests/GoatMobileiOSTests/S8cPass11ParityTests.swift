@@ -257,4 +257,69 @@ final class S8cPass11ParityTests: XCTestCase {
             }
         }
     }
+
+    /// P11N-04: Draft header Files button opens `.newTaskFiles` when the draft has a non-empty `cwd`,
+    /// and tapping an attachment chip's body opens `.newTaskAttachment(attachmentId:)`.
+    func testP11N04DraftFilesButtonAndAttachmentChipOpenRoutes() async {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("s8c-p11n04-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = NewTaskDraftStore(fileURL: dir.appendingPathComponent("drafts.json"), scheduler: { _, work in work() })
+        let client = PreviewGoatCoreClient()
+        let flow = NewTaskFlowStore(client: client, store: store)
+        await flow.loadContext()
+
+        let draftId = flow.activate(
+            GoatThreadDraft(requestId: "p11n04", environmentId: "mac-studio", projectId: "proj-goat")
+        )
+        let vm = NewTaskDraftViewModel(draftId: draftId, flow: flow, onOpenThread: { _ in })
+        XCTAssertEqual(vm.workspaceCwd, "/Users/jun/Developer/goat")
+        XCTAssertTrue(vm.canOpenFiles, "P11N-04: draft with non-empty cwd must offer Files")
+
+        var navigated: [GoatRoute] = []
+        let screen = NewTaskDraftScreen(viewModel: vm) { navigated.append($0) }
+        screen.openFiles()
+        XCTAssertEqual(navigated, [.newTaskFiles], "P11N-04: Files button must open .newTaskFiles")
+
+        // Attachment chip body tap opens `.newTaskAttachment(attachmentId:)`.
+        let item = ComposerAttachmentItem(
+            id: "att-p11n04",
+            fileName: "spec.md",
+            mimeType: "text/markdown",
+            sizeLabel: "2 KB",
+            localURI: "/tmp/spec.md"
+        )
+        vm.addAttachment(item)
+        let chipPresentation = NewTaskDraftPresentation.attachmentChip(
+            NewTaskDraftAttachment(item: item, uploadState: .idle)
+        )
+        XCTAssertEqual(chipPresentation.openAccessibilityLabel, "Open spec.md")
+
+        var openedAttachments: [String] = []
+        _ = NewTaskDraftAttachmentChips(
+            attachments: vm.draftAttachments,
+            isLocked: false,
+            onOpen: { openedAttachments.append($0) },
+            onRetry: { _ in },
+            onRemove: { _ in }
+        )
+        let composer = NewTaskDraftComposer(viewModel: vm) { navigated.append($0) }
+        composer.openAttachment(id: item.id)
+        XCTAssertEqual(
+            navigated.last,
+            .newTaskAttachment(attachmentId: "att-p11n04"),
+            "P11N-04: attachment chip tap must open .newTaskAttachment(attachmentId:)"
+        )
+        XCTAssertTrue(openedAttachments.isEmpty)
+
+        // Empty cwd hides Files and refuses openFiles().
+        var emptyCwdContext = client.newTaskContext
+        emptyCwdContext.projects[0].workspaceRoot = "   "
+        client.newTaskContext = emptyCwdContext
+        await flow.refreshContext()
+        XCTAssertNil(vm.workspaceCwd)
+        XCTAssertFalse(vm.canOpenFiles)
+        let beforeCount = navigated.count
+        screen.openFiles()
+        XCTAssertEqual(navigated.count, beforeCount)
+    }
 }
