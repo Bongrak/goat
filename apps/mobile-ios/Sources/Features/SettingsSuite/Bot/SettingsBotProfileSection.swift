@@ -20,6 +20,8 @@ struct SettingsBotProfileSection: View {
     @State private var editing = false
     @State private var name = ""
     @State private var avatarPath: String?
+    @State private var color: String?
+    @State private var originalColor: String?
     #if os(iOS)
     @State private var photo: PhotosPickerItem?
     #endif
@@ -28,7 +30,7 @@ struct SettingsBotProfileSection: View {
             if let snapshot = model.snapshot {
                 if let main = snapshot.bots.first(where: { $0.isMain }) {
                     Button {
-                        name = main.name; avatarPath = nil
+                        name = main.name; avatarPath = nil; color = main.color; originalColor = main.color
                         #if os(iOS)
                         photo = nil
                         #endif
@@ -70,6 +72,17 @@ struct SettingsBotProfileSection: View {
                                 }
                                 #endif
                                 SettingsBotAvatarGeneration(model: model, name: name, avatarPath: $avatarPath)
+                                if snapshot.supportsColor {
+                                    Picker("Color", selection: $color) {
+                                        Text("Neutral").tag(Optional<String>.none)
+                                        if let color, !SettingsBotColorOption.all.contains(where: { $0.value == color }) {
+                                            Text("Custom").tag(Optional(color))
+                                        }
+                                        ForEach(SettingsBotColorOption.all, id: \.value) { option in
+                                            Text(option.name).tag(Optional(option.value))
+                                        }
+                                    }.disabled(model.busy)
+                                }
                                 if let error = model.error { Text(error) }
                             }
                                 .navigationTitle("Edit profile")
@@ -77,7 +90,12 @@ struct SettingsBotProfileSection: View {
                                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
                                     ToolbarItem(placement: .confirmationAction) {
                                         Button("Save") {
-                                            Task { await model.saveName(botID: main.id, name: name, avatarImageURL: avatarPath); if model.error == nil { editing = false } }
+                                            Task {
+                                                if color != originalColor {
+                                                    await model.saveProfile(botID: main.id, update: .init(name: name, avatarImageURL: avatarPath, colorChanged: true, color: color))
+                                                } else { await model.saveName(botID: main.id, name: name, avatarImageURL: avatarPath) }
+                                                if model.error == nil { editing = false }
+                                            }
                                         }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
                                     }
                                 }

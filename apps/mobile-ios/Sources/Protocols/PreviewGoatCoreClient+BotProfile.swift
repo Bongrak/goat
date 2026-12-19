@@ -5,7 +5,7 @@ extension PreviewGoatCoreClient {
         try checkForcedError()
         return lock.withLock {
             .init(environmentID: environmentID, connected: true, writable: true, canManage: true,
-                  supportsMemoryIsolation: true, supportsAvatarUpload: true, bots: previewBotProfiles)
+                  supportsMemoryIsolation: true, supportsAvatarUpload: true, supportsColor: true, bots: previewBotProfiles)
         }
     }
     public func renameBotProfile(environmentID: String, botID: String, name: String) async throws {
@@ -15,7 +15,7 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: bot.avatarImageURL)
+            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: bot.avatarImageURL, color: bot.color)
         }
     }
     public func setBotProfileArchived(environmentID: String, botID: String, archived: Bool) async throws {
@@ -25,7 +25,7 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview member bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: bot.avatarImageURL)
+            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: bot.avatarImageURL, color: bot.color)
         }
     }
     public func setSettingsBotMemoryIsolation(environmentID: String, botID: String, excluded: Bool) async throws {
@@ -36,7 +36,7 @@ extension PreviewGoatCoreClient {
             }
             let bot = previewBotProfiles[index]
             previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: bot.isMain,
-                archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: excluded, avatarImageURL: bot.avatarImageURL)
+                archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: excluded, avatarImageURL: bot.avatarImageURL, color: bot.color)
         }
     }
     public func uploadSettingsBotAvatar(environmentID: String, data: Data, mimeType: String) async throws -> String {
@@ -51,7 +51,19 @@ extension PreviewGoatCoreClient {
             }
             let bot = previewBotProfiles[index]
             previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived,
-                sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: avatarImageURL)
+                sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: avatarImageURL, color: bot.color)
+        }
+    }
+    public func saveSettingsBotProfile(environmentID: String, botID: String, update: SettingsBotProfileUpdate) async throws {
+        try checkForcedError()
+        try lock.withLock {
+            guard let index = previewBotProfiles.firstIndex(where: { $0.id == botID }) else {
+                throw GoatCoreError.coreBindingNotAttached(operation: "preview bot not found")
+            }
+            let bot = previewBotProfiles[index]
+            previewBotProfiles[index] = .init(id: bot.id, name: update.name, isMain: bot.isMain, archived: bot.archived,
+                sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory,
+                avatarImageURL: update.avatarImageURL ?? bot.avatarImageURL, color: update.colorChanged ? update.color : bot.color)
         }
     }
 }

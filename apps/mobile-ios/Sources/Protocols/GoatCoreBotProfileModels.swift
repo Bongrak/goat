@@ -6,6 +6,16 @@ public struct SettingsBotAvatarCandidate: Equatable, Sendable {
     public init(mediaID: String, previewURL: String) { self.mediaID = mediaID; self.previewURL = previewURL }
 }
 
+public struct SettingsBotProfileUpdate: Equatable, Sendable {
+    public let name: String
+    public let avatarImageURL: String?
+    public let colorChanged: Bool
+    public let color: String?
+    public init(name: String, avatarImageURL: String?, colorChanged: Bool, color: String?) {
+        self.name = name; self.avatarImageURL = avatarImageURL; self.colorChanged = colorChanged; self.color = color
+    }
+}
+
 // RN: SettingsGoatBotRouteScreen.tsx:285-322, 369-408.
 public struct SettingsBotProfile: Identifiable, Equatable, Sendable {
     public let id: String
@@ -15,10 +25,11 @@ public struct SettingsBotProfile: Identifiable, Equatable, Sendable {
     public let sessionThreadID: String?
     public let excludeSharedMemory: Bool
     public let avatarImageURL: String?
+    public let color: String?
     public init(id: String, name: String, isMain: Bool, archived: Bool, sessionThreadID: String? = nil,
-                excludeSharedMemory: Bool = false, avatarImageURL: String? = nil) {
+                excludeSharedMemory: Bool = false, avatarImageURL: String? = nil, color: String? = nil) {
         self.id = id; self.name = name; self.isMain = isMain; self.archived = archived
-        self.sessionThreadID = sessionThreadID; self.excludeSharedMemory = excludeSharedMemory; self.avatarImageURL = avatarImageURL
+        self.sessionThreadID = sessionThreadID; self.excludeSharedMemory = excludeSharedMemory; self.avatarImageURL = avatarImageURL; self.color = color
     }
 }
 
@@ -29,13 +40,14 @@ public struct SettingsBotProfileSnapshot: Equatable, Sendable {
     public let canManage: Bool
     public let supportsMemoryIsolation: Bool
     public let supportsAvatarUpload: Bool
+    public let supportsColor: Bool
     public let imageModels: [String]
     public let bots: [SettingsBotProfile]
     public init(environmentID: String, connected: Bool, writable: Bool, canManage: Bool = false,
                 supportsMemoryIsolation: Bool = false, supportsAvatarUpload: Bool = false,
-                imageModels: [String] = [], bots: [SettingsBotProfile]) {
+                supportsColor: Bool = false, imageModels: [String] = [], bots: [SettingsBotProfile]) {
         self.environmentID = environmentID; self.connected = connected; self.writable = writable
         self.canManage = canManage; self.supportsMemoryIsolation = supportsMemoryIsolation
-        self.supportsAvatarUpload = supportsAvatarUpload; self.imageModels = imageModels; self.bots = bots
+        self.supportsAvatarUpload = supportsAvatarUpload; self.supportsColor = supportsColor; self.imageModels = imageModels; self.bots = bots
     }
 }

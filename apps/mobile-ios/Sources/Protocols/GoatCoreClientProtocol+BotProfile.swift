@@ -31,4 +31,7 @@ public extension GoatCoreClientProtocol {
     func adoptSettingsBotAvatar(environmentID: String, mediaID: String) async throws -> String {
         throw GoatCoreError.coreBindingNotAttached(operation: "adoptSettingsBotAvatar")
     }
+    func saveSettingsBotProfile(environmentID: String, botID: String, update: SettingsBotProfileUpdate) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "saveSettingsBotProfile")
+    }
 }

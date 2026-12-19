@@ -14,6 +14,7 @@ final class SettingsBotProfileModel {
     private let updateProfile: @MainActor (String, String, String, String) async throws -> Void
     private let generate: @MainActor (String, String, String?) async throws -> SettingsBotAvatarCandidate
     private let adopt: @MainActor (String, String) async throws -> String
+    private let saveProfileUpdate: @MainActor (String, String, SettingsBotProfileUpdate) async throws -> Void
     private var savedIsolation: [String: (value: Bool, readSerial: UInt)] = [:]
     private var readSerial: UInt = 0
     private(set) var snapshot: SettingsBotProfileSnapshot?
@@ -38,11 +39,14 @@ final class SettingsBotProfileModel {
              throw GoatCoreError.coreBindingNotAttached(operation: "generateSettingsBotAvatar")
          }, adoptAvatar: @escaping @MainActor (String, String) async throws -> String = { _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "adoptSettingsBotAvatar")
+         }, saveProfile: @escaping @MainActor (String, String, SettingsBotProfileUpdate) async throws -> Void = { _, _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "saveSettingsBotProfile")
          }) {
         self.load = load; self.rename = rename; self.archive = setArchived
         self.reset = resetMemory; self.clearSession = resetSession; self.changeIsolation = setMemoryIsolation
         self.upload = uploadAvatar; self.updateProfile = updateProfile
         self.generate = generateAvatar; self.adopt = adoptAvatar
+        self.saveProfileUpdate = saveProfile
     }
     func refresh() async {
         readSerial += 1
@@ -115,6 +119,18 @@ final class SettingsBotProfileModel {
         catch { self.error = "Couldn't upload image. Try again."; return nil }
     }
     func photoReadFailed() { error = "Could not read the selected photo." }
+    func saveProfile(botID: String, update: SettingsBotProfileUpdate) async {
+        let name = update.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let snapshot, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,
+              (!update.colorChanged || snapshot.supportsColor),
+              snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
+        busy = true
+        let clean = SettingsBotProfileUpdate(name: name, avatarImageURL: update.avatarImageURL,
+                                             colorChanged: update.colorChanged, color: update.color)
+        do { try await saveProfileUpdate(snapshot.environmentID, botID, clean); await refresh() }
+        catch { self.error = "Couldn't save bot profile. Try again." }
+        busy = false
+    }
     func generateAvatar(prompt: String, model: String?) async -> SettingsBotAvatarCandidate? {
         guard let snapshot, snapshot.connected, snapshot.writable, !busy, !snapshot.imageModels.isEmpty,
               model.map({ snapshot.imageModels.contains($0) }) ?? true else { return nil }

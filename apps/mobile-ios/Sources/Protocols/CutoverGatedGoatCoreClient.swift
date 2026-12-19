@@ -340,6 +340,10 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "changing bot backup models")
         try await underlying.setSettingsBotFallbacks(environmentID: environmentID, botID: botID, fallbacks: fallbacks)
     }
+    public func saveSettingsBotProfile(environmentID: String, botID: String, update: SettingsBotProfileUpdate) async throws {
+        try await ensureCutoverAllowed(operation: "saving bot profile")
+        try await underlying.saveSettingsBotProfile(environmentID: environmentID, botID: botID, update: update)
+    }
     public func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
         try await ensureCutoverAllowed(operation: "loading bot alert settings")
         return try await underlying.loadBotAlertSettings()
