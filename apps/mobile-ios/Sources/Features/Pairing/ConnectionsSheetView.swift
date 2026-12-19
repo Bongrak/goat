@@ -175,4 +175,3 @@ struct ConnectionsSheetRow: View {
         .animation(.easeInOut(duration: 0.25), value: expanded)
     }
 }
-

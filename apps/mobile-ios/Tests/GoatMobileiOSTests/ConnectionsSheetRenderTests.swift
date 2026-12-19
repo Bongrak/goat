@@ -64,4 +64,3 @@ final class ConnectionsSheetRenderTests: XCTestCase {
         try write("environments-sheet-empty") { ConnectionsEmptyCard() }
     }
 }
-

@@ -188,4 +188,3 @@ final class ConnectionsSheetTests: XCTestCase {
         XCTAssertEqual(navigator.presentations.map(\.root.name), [.connections, .connectionsNew])
     }
 }
-

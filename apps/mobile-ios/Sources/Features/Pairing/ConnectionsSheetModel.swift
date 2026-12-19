@@ -111,4 +111,3 @@ public final class ConnectionsSheetModel {
         if let expandedID, !records.contains(where: { $0.id == expandedID }) { self.expandedID = nil }
     }
 }
-
