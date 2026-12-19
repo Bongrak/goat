@@ -36,10 +36,8 @@ public struct GoatBotRouteScreen: View {
             navigation: Self.navigation(workspace: workspace, state: state, openURL: Self.openExternal)
         )
         model.requestedBotID = botID
-        // P7T1a-13: the roster named the machine the member lives on (RN rosterEnvironmentId).
-        model.requestedMachineName = rosterMachineID.flatMap { id in
-            workspace.snapshot?.machines.first { $0.id == id }?.name ?? id
-        }
+        // P7T1a-13, P8A2-04: the roster named the machine the member lives on (RN rosterEnvironmentId), by id.
+        model.requestedMachineID = rosterMachineID
         model.triggerSources = Self.triggerSources(workspace.snapshot)
         _viewModel = State(initialValue: model)
     }
