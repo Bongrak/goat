@@ -177,3 +177,13 @@ extension SettingsConnectorActionsTests {
         #expect(connectors.first?.healthDetail == nil)
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func previewCannotEnablePendingApproval() async {
+        let client = PreviewGoatCoreClient()
+        client.previewConnectors = [.init(id: "mail", displayName: "Mail", enabled: false, onboardingState: "pending_approval", health: "ok")]
+        await #expect(throws: GoatCoreError.self) {
+            try await client.setBotSettingsConnectorEnabled(id: "mail", enabled: true)
+        }
+    }
+}
