@@ -13,6 +13,7 @@ public struct ThreadDetailView: View {
     @Bindable public var viewModel: ThreadDetailViewModel
     @State private var chrome: ThreadChromeViewModel
     @State private var floating = ThreadFloatingControlModel()
+    @State private var floatingWidth: CGFloat = 0
     @State private var scrolledMessageID: String?
     @State private var windowMetrics: ThreadWindowMetrics?
     private let destinations: ThreadChromeDestinations
@@ -46,12 +47,35 @@ public struct ThreadDetailView: View {
                 // RN floats the working control over the feed above the composer and insets the list by its
                 // coverage (`ThreadDetailScreen.tsx:1603-1665`); the feed scrolls under the band.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    ThreadFloatingControlBand(state: floatingState, actions: floatingActions)
+                    let background = backgroundStatus
+                    ThreadFloatingControlBand(
+                        state: ThreadFloatingControlLogic.withBackgroundStop(floatingState, status: background),
+                        actions: floatingActions,
+                        status: background?.placement == .capsule ? background : nil,
+                        statusMaxWidth: ThreadFloatingControlLogic.backgroundLabelMaxWidth(
+                            availableWidth: Double(floatingWidth), control: floatingState, stopping: backgroundStopping
+                        ),
+                        onOpenStatus: openBackgroundWork,
+                        onWidth: { floatingWidth = $0 }
+                    )
                 }
                 .overlay(alignment: .top) {
                     findBar
                 }
         } pending: {
+            // RN shows the background card first in the composer cards when the capsule has no room
+            // (ComposerStatusBanners.tsx:374-392).
+            if let background = backgroundStatus, background.placement == .composerCard {
+                ThreadBackgroundWorkCard(
+                    title: background.label,
+                    items: background.cardBackgroundItems,
+                    waiting: floating.backgroundWork?.items.contains(where: \.waiting) ?? false,
+                    stopping: backgroundStopping,
+                    canOperateThread: floating.backgroundWork?.canOperateThread ?? false,
+                    onOpen: openBackgroundWork,
+                    onStop: stopBackgroundWork
+                )
+            }
             // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView). Queued messages are in the
             // feed (ThreadQueuedMessages), so many long ones never take this capped slot from the feed.
             ThreadPendingRequestsView(viewModel: viewModel)
@@ -87,6 +111,17 @@ public struct ThreadDetailView: View {
         .navigationBarBackButtonHidden(headerLayout.usesSplitView)
         .background { ThreadWindowMetricsReader(metrics: $windowMetrics) }
         #endif
+        .alert(
+            "Could not stop background work",
+            isPresented: Binding(
+                get: { floating.backgroundStopFailure != nil },
+                set: { if !$0 { floating.backgroundStopFailure = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(floating.backgroundStopFailure ?? "")
+        }
         .alert(
             chrome.alert?.title ?? "",
             isPresented: Binding(get: { chrome.alert != nil }, set: { if !$0 { chrome.alert = nil } }),
@@ -187,12 +222,41 @@ public struct ThreadDetailView: View {
             openBrowserPreview: open(entries.openBrowserPreview),
             openAgents: open(entries.openAgents),
             openQueue: open(entries.openQueue),
-            stop: {},
+            stop: stopBackgroundWork,
             scrollToEnd: {
                 scrolledMessageID = viewModel.messages.last?.id
                 viewModel.markJumpedToBottom()
             }
         )
+    }
+
+    /// The background status (RN `ThreadDetailScreen.tsx:885-912`), shown only while its sheet can open.
+    private var backgroundStatus: FloatingWorkingStatus? {
+        var isReady = false
+        if case .loaded = viewModel.loadState { isReady = !viewModel.messages.isEmpty }
+        let pending = !ThreadPendingRequests.approvals(in: viewModel.messages).isEmpty
+            || !ThreadPendingRequests.questions(in: viewModel.messages).isEmpty
+        return ThreadFloatingControlLogic.backgroundStatus(
+            work: floating.backgroundWork,
+            isDraft: chrome.snapshot.isDraft,
+            isReady: isReady,
+            hasPendingRequest: pending,
+            stopping: backgroundStopping,
+            availableWidth: Double(floatingWidth),
+            control: floatingState,
+            canOpenSheet: resolvedDestinations.floating.openBackgroundWork != nil
+        )
+    }
+
+    private var backgroundStopping: Bool { floating.isBackgroundStopPending(threadID: viewModel.threadID) }
+
+    private var openBackgroundWork: () -> Void {
+        let open = resolvedDestinations.floating.openBackgroundWork
+        return { viewModel.requestKeyboardDismissal(); open?() }
+    }
+
+    private var stopBackgroundWork: () -> Void {
+        { Task { await floating.stopBackgroundWork(threadID: viewModel.threadID, client: viewModel.client) } }
     }
 
     private var localModelPickerPresented: Binding<Bool> {

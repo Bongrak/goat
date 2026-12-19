@@ -1,14 +1,21 @@
 import Foundation
 
 extension PreviewGoatCoreClient {
+    /// One demo thread has background work (a subagent whose child thread exists, a command and a PR watch); every
+    /// other thread has none, so the demo shows the background status in one place.
     public func subscribeThreadBackgroundWork(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadBackgroundWork, any Error> {
         AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             if let forcedError { continuation.finish(throwing: forcedError); return }
-            continuation.yield(.init(items: [
-                .init(taskID: "agent", kind: .subagent, label: "Inspect sources", description: "Inspect sources", childThreadID: "preview-child", waiting: true),
+            let items: [ThreadBackgroundWork.Item] = threadID == Self.backgroundWorkDemoThreadID ? [
+                .init(taskID: "agent", kind: .subagent, label: "Inspect sources", description: "Inspect sources",
+                      childThreadID: "thr-ios-scaffold", waiting: true),
                 .init(taskID: "command", kind: .command, label: "git status", description: "git status", childThreadID: nil, waiting: false),
-                .init(taskID: "pull-request-watch:preview/repo#1", kind: .monitor, label: "PR #1 checks", description: "PR #1 checks", childThreadID: nil, waiting: true)
-            ], parentBusy: false))
+                .init(taskID: "pull-request-watch:github.com/goat-si/goat#6528", kind: .monitor, label: "PR #6528 checks",
+                      description: "PR #6528 checks", childThreadID: nil, waiting: true),
+            ] : []
+            continuation.yield(.init(items: items, parentBusy: false, canOperateThread: true))
         }
     }
+
+    static let backgroundWorkDemoThreadID = "thr-keychain"
 }

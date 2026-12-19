@@ -19,7 +19,11 @@ public struct ThreadBackgroundWork: Sendable, Equatable {
     }
     public var items: [Item]
     public var parentBusy: Bool
-    public init(items: [Item], parentBusy: Bool) { self.items = items; self.parentBusy = parentBusy }
+    /// RN `canOperateThread`: this connection may stop the thread's work (ThreadDetailScreen.tsx:676-680).
+    public var canOperateThread: Bool
+    public init(items: [Item], parentBusy: Bool, canOperateThread: Bool) {
+        self.items = items; self.parentBusy = parentBusy; self.canOperateThread = canOperateThread
+    }
 }
 
 public extension GoatCoreClientProtocol {
