@@ -50,7 +50,7 @@ final class ThreadsTabSnapshotTests: XCTestCase {
         #if canImport(UIKit)
         let size = CGSize(width: 390, height: 844)
         let destinations = ThreadsTabDestinations(newThread: {}, newTerminal: {}, openTerminal: { _ in },
-                                                  openMachines: {}, addConnection: {})
+                                                  openMachines: {}, addConnection: {}, canOpenRoute: { _ in true })
         var shots: [(String, AnyView)] = []
 
         let listVM = viewModel(expanded: true)

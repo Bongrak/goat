@@ -1,0 +1,45 @@
+# Native iOS Threads tab: pass 8 rows from the first live host run (s3c)
+
+Branch `goat2_nt_ios_s3c_threads_rows`, cut from `origin/goat2_native_ios_trunk` 49640fb07a and merged with
+8822a81b55 (which carries #6632). RN reference `origin/goat2`. Coordinator ruling: the client hands over values and
+the screen makes the text, as RN does.
+
+## Rows (red commit, then fix commit)
+
+| row | red | fix | RN source |
+|---|---|---|---|
+| L8-03 8-case row status, words and icons | 930db58a04 | a0ad48bacb | `thread-list-v2-row-meta.tsx:23-66`, `threadListPriority.ts:36-64,164-185` |
+| L8-02 project folder label, never an id | 26cc72adab | 0ffd576ecf | `folderPlacement.ts:55-71`, `thread-list-v2-row-meta.tsx:113-126` |
+| L8-06 row time from a date on a minute clock | 154865a65b | 3c5df2f919 | `lib/time.ts:13-45` |
+| P6G4-12 pull request badge and its routes | a30986d1a6 | 4259dde8e3 | `thread-pr-presentation.ts:64-136`, `threadPullRequests.ts:145-308`, `use-open-thread-pull-requests.ts:13-38` |
+| Preview threads in the live client's shape | abb404f4cd | 86c9b1827c | pass 8 slice L item 4 |
+
+## Fields the client must send (`ThreadSummary`)
+
+- `status`: `FfiThreadSummary.status` (8 cases). Test the `needsYou` value, not key presence (client half of L8-03).
+- `projectID`: `FfiThreadSummary.project_id`; `projectTitle` and `projectWorkspaceRoot`: `FfiProjectRecord.title`
+  and `workspace_root`, joined by environment and project id. Leave them nil when the record is missing.
+- `updatedAt`: `FfiThreadSummary.updated_at_ms` as a `Date`.
+- `pullRequests`: the thread's linked pull requests (RN thread shell `pullRequests`); `FfiThreadSummary` has none.
+- `machineName` is the joined machine record name; `previewText` has no FFI source and stays empty.
+
+## Decisions
+
+- `runState` is derived from `status` so other features keep compiling; callers that know only a run state map onto
+  the status. `updatedRelativeLabel` is removed (only Threads read it).
+- `projectName` stays for other features. Preview fills it with the joined project title, or the project id when
+  the record is missing, as the live client does; Threads no longer prints it.
+- The filter keys on the project id and shows the folder label; a project with only an id is not offered.
+- SF Symbols has no draft or closed pull request glyph, so the badge uses `arrow.triangle.pull` and shows state by
+  tint (native look deviation). The badge shows only when the navigator can open its route.
+- Not ported: RN's Working and Waiting durations and the Goal label (no run start or goal data on the summary),
+  the settled-row timestamp (no settled time), and chain order by link time for several open chains (native links
+  carry no link time; the newest update wins).
+
+## Verification
+
+- `swift test` (package, macOS host, merged head): 1610 tests, 33 skipped, 0 failures.
+- `swift build -Xswiftc -warnings-as-errors`: exit 0.
+- `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
+- Headless `UIHostingController` renders on the iPhone simulator, Light and Dark.
+- NOT RUN: interactive simulator capture through Phone Use (`device_access_disabled`); a run against a live host.

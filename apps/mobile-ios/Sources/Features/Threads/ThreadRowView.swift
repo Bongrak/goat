@@ -163,9 +163,17 @@ struct ThreadRowView: View {
                     Text(status.label)
                         .font(.footnote.weight(.bold))
                     if status.showsSpinner {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .tint(status.color(palette))
+                        // RN scales the 20 pt indicator to the 13 pt status icons (`thread-list-v2-row-meta.tsx:68-70`).
+                        // The hidden icon keeps the row's baseline; the spinner draws over it.
+                        Image(systemName: status.systemImage)
+                            .font(.caption.weight(.semibold))
+                            .hidden()
+                            .overlay {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .scaleEffect(13.0 / 20.0)
+                                    .tint(status.color(palette))
+                            }
                     } else {
                         Image(systemName: status.systemImage)
                             .font(.caption.weight(.semibold))
