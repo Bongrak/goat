@@ -230,7 +230,7 @@ private fun NeedsYouCard(
         }
         state.liveAttention.forEach { item ->
             BoardHairline()
-            AttentionRow(item, null, state.canWrite, item.rootEventId in state.resolvingRoots, onOpenEvent) { onResolve(item.rootEventId) }
+            AttentionRow(item, null, state.writable, item.rootEventId in state.resolvingRoots, onOpenEvent) { onResolve(item.rootEventId) }
         }
         if (state.staleAttention.isNotEmpty()) {
             BoardHairline()
@@ -243,7 +243,7 @@ private fun NeedsYouCard(
                         .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) { BoardText(header, BoardType.Caption, muted = true) }
-                if (state.canWrite) {
+                if (state.writable) {
                     BoardTextButton(if (clearing) "Resolving…" else "Clear all", enabled = !clearing, onClick = onClearStale)
                 }
             }
@@ -253,7 +253,7 @@ private fun NeedsYouCard(
                     AttentionRow(
                         item,
                         boardStaleBadge(item, state.events, state.memberships),
-                        state.canWrite,
+                        state.writable,
                         item.rootEventId in state.resolvingRoots,
                         onOpenEvent,
                     ) { onResolve(item.rootEventId) }
@@ -359,7 +359,7 @@ private fun QuickSteer(state: ThreadBoardUiState, viewModel: ThreadBoardViewMode
             }
         }
         if (state.showsTryAgain) {
-            BoardTextButton("Try again", enabled = state.canWrite && !state.steer.held, onClick = viewModel::retry)
+            BoardTextButton("Try again", enabled = state.writable && !state.steer.held, onClick = viewModel::retry)
         }
     }
 }
@@ -418,7 +418,7 @@ private fun SteerField(state: ThreadBoardUiState, recipientId: String?, viewMode
     BasicTextField(
         value = state.draft,
         onValueChange = viewModel::updateDraft,
-        enabled = state.canWrite && recipientId != null,
+        enabled = state.writable && recipientId != null,
         maxLines = 4,
         textStyle = boardTextStyle(BoardType.Body).copy(color = colors.foreground),
         cursorBrush = SolidColor(colors.foreground),

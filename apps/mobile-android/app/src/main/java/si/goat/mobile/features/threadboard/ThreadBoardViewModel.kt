@@ -19,8 +19,8 @@ data class ThreadBoardUiState(
     val channel: String = BOARD_CHANNEL_ALL,
     val resolvingRoots: Set<String> = emptySet(),
     val steer: BoardSteerState = BoardSteerState(),
-    /** Member thread titles keyed by member id, for chip labels (MobileBoardSteer.tsx:60-65). */
-    val memberTitles: Map<String, String> = emptyMap(),
+    /** Thread titles keyed by thread key, for member labels (MobileBoardSteer.tsx:60-65 `titles[threadKey]`). */
+    val threadTitles: Map<String, String> = emptyMap(),
     val errorMessage: String? = null,
     val channelRecords: List<BoardChannel> = emptyList(),
     val plan: BoardPlanView = BoardPlanView(),
@@ -39,7 +39,7 @@ data class ThreadBoardUiState(
 
     /** MobileBoardOverview.tsx:104: the add-outcome row shows only on a writable board the viewer can operate. */
     val showsAddOutcome: Boolean
-        get() = canWrite && !plan.isReadOnly
+        get() = writable
 
     val canAddOutcome: Boolean
         get() = showsAddOutcome && !planSaving && outcomeDraft.isNotBlank()
@@ -71,7 +71,7 @@ data class ThreadBoardUiState(
         get() = steer.pending != null
 
     val canSend: Boolean
-        get() = canWrite && !steer.held && !sending && selectedMemberId != null && draft.isNotBlank()
+        get() = writable && !steer.held && !sending && selectedMemberId != null && draft.isNotBlank()
 
     /** RN shows Try again for the selected member's failed attempt while nothing is in flight (MobileBoardSteer.tsx:176-183). */
     val showsTryAgain: Boolean
@@ -80,7 +80,12 @@ data class ThreadBoardUiState(
     val departedNotice: String?
         get() = (recipient as? BoardSteerRecipient.Departed)?.let { boardSteerDepartedNotice(memberName(it.memberId)) }
 
-    fun memberName(memberId: String): String = boardMemberDisplay(memberId, memberTitles[memberId])
+    /** Writes need the viewer's permission and a board that is not read-only (RN MobileBoardHost.tsx:124,140). */
+    val writable: Boolean
+        get() = canWrite && !plan.isReadOnly
+
+    fun memberName(memberId: String): String =
+        boardMemberDisplay(memberId, threadTitles[memberships.firstOrNull { it.memberId == memberId }?.threadKey ?: memberId])
 
     val attention: List<BoardAttentionItem>
         get() = projectBoardAttention(events, receipts)
@@ -119,7 +124,7 @@ class ThreadBoardViewModel(
         memberships: List<BoardMembership>,
         activeCount: Int,
         channels: List<BoardChannel> = emptyList(),
-        memberTitles: Map<String, String> = emptyMap(),
+        threadTitles: Map<String, String> = emptyMap(),
         plan: BoardPlanView = BoardPlanView(),
     ) {
         _uiState.update {
@@ -129,7 +134,7 @@ class ThreadBoardViewModel(
                 memberships = memberships,
                 activeCount = activeCount,
                 channelRecords = channels,
-                memberTitles = memberTitles,
+                threadTitles = threadTitles,
                 plan = plan,
             )
         }
@@ -171,7 +176,7 @@ class ThreadBoardViewModel(
 
     fun resolve(rootEventId: String) {
         val snapshot = _uiState.value
-        if (!snapshot.canWrite) {
+        if (!snapshot.writable) {
             _uiState.update { it.copy(errorMessage = boardResolveErrorMessage("unavailable")) }
             return
         }
@@ -201,7 +206,7 @@ class ThreadBoardViewModel(
 
     fun clearAllStale() {
         val snapshot = _uiState.value
-        if (!snapshot.canWrite) {
+        if (!snapshot.writable) {
             _uiState.update { it.copy(errorMessage = boardResolveErrorMessage("unavailable")) }
             return
         }
@@ -238,7 +243,7 @@ class ThreadBoardViewModel(
     /** Quick steer send (MobileBoardSteer.tsx:66-92): an instruction to the selected member only. */
     fun post() {
         val snapshot = _uiState.value
-        if (!snapshot.canWrite || snapshot.steer.held) return
+        if (!snapshot.writable || snapshot.steer.held) return
         val memberId = snapshot.selectedMemberId ?: return
         val attempt = nextSteerAttempt(snapshot.steer, memberId, snapshot.draft, newRequestId) ?: return
         _uiState.update { it.copy(steer = it.steer.copy(pending = attempt)) }

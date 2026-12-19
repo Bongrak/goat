@@ -72,7 +72,7 @@ internal fun BoardOverviewCard(
             BoardHairline()
             BoardCardSection(spacing = 6.dp) {
                 BoardSectionLabel("Members")
-                members.forEach { MemberRow(it, state.memberTitles[it.memberId]) }
+                members.forEach { MemberRow(it, state.threadTitles[it.threadKey]) }
             }
         }
         if (state.showsPlanTryAgain) {
