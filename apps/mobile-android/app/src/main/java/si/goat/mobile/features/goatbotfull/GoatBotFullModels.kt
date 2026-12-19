@@ -6,6 +6,8 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import si.goat.mobile.core.ComposerModelOption
+import si.goat.mobile.core.ComposerSelection
 
 enum class GoatBotDelivery {
     QUEUED,
@@ -229,6 +231,9 @@ object GoatBotComposerRules {
     fun canSubmit(text: String, canSend: Boolean): Boolean =
         canSend && text.trim().isNotEmpty() && !isOversize(text)
 
+    fun canSubmit(text: String, attachmentCount: Int, canSend: Boolean): Boolean =
+        canSend && (text.trim().isNotEmpty() || attachmentCount > 0) && !isOversize(text)
+
     fun isClearCommand(text: String): Boolean = text.trim().lowercase(Locale.ROOT) == "/clear"
 
     fun placeholder(botName: String): String = "Message $botName"
@@ -309,6 +314,13 @@ data class GoatBotFullSnapshot(
     val memoryNotes: List<GoatBotMemoryNote> = emptyList(),
     val librarySupported: Boolean = true,
     val notesSupported: Boolean = true,
+    val attachmentsSupported: Boolean = true,
+    val maxUploadBytes: Long? = 25L * 1024L * 1024L,
+    val canResetSession: Boolean = true,
+    val canResetBotMemory: Boolean = true,
+    val activeRunId: String? = null,
+    val availableModels: List<ComposerModelOption> = emptyList(),
+    val selectedModel: ComposerSelection? = null,
 )
 
 /** Active tab inside the bot Home sheet (`MobileBotWork.tsx:286-288`). */
@@ -402,4 +414,86 @@ internal fun formatByteSize(bytes: Long): String = when {
     bytes < 1024L -> "$bytes B"
     bytes < 1024L * 1024L -> "${(bytes + 512L) / 1024L} KB"
     else -> String.format(Locale.US, "%.1f MB", bytes.toDouble() / (1024.0 * 1024.0))
+}
+
+/** Staged attachment in the GOAT Bot composer (`GoatBotComposerAttachments.tsx`). */
+data class GoatBotDraftAttachment(
+    val id: String,
+    val name: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val uriString: String? = null,
+    val isImage: Boolean = mimeType.startsWith("image/", ignoreCase = true),
+) {
+    val sizeLabel: String
+        get() = formatByteSize(sizeBytes)
+}
+
+/**
+ * Composer `+` menu actions in exact RN order (`GoatBotComposerMenu.tsx:37-61`).
+ */
+enum class GoatBotComposerMenuAction(
+    val label: String,
+    val destructive: Boolean = false,
+) {
+    PHOTO_LIBRARY("Photo Library"),
+    TAKE_PHOTO("Take Photo"),
+    CHOOSE_FILES("Choose Files"),
+    NEW_ROUTINE("New routine"),
+    RESET_SESSION("Reset session"),
+    RESET_BOT_MEMORY("Reset bot memory", destructive = true),
+}
+
+/** Resolves available `+` menu actions per RN availability rules (`GoatBotComposerMenu.tsx:37-82`). */
+object GoatBotComposerMenuResolver {
+    fun actions(snapshot: GoatBotFullSnapshot?): List<GoatBotComposerMenuAction> {
+        if (snapshot == null || !snapshot.isOnline) return emptyList()
+        return buildList {
+            if (snapshot.attachmentsSupported) {
+                add(GoatBotComposerMenuAction.PHOTO_LIBRARY)
+                add(GoatBotComposerMenuAction.TAKE_PHOTO)
+                if (snapshot.maxUploadBytes != null) {
+                    add(GoatBotComposerMenuAction.CHOOSE_FILES)
+                }
+            }
+            add(GoatBotComposerMenuAction.NEW_ROUTINE)
+            if (snapshot.canResetSession) {
+                add(GoatBotComposerMenuAction.RESET_SESSION)
+            }
+            if (snapshot.canResetBotMemory) {
+                add(GoatBotComposerMenuAction.RESET_BOT_MEMORY)
+            }
+        }
+    }
+}
+
+/**
+ * Android dictation availability matching RN `apps/mobile/src/native/voiceTranscription.ts:3-12`:
+ * `getVoiceTranscriber` returns `null` on Android, so the dictation mic button stays hidden.
+ */
+object GoatBotVoiceSupport {
+    const val TRANSCRIBER_AVAILABLE_ANDROID: Boolean = false
+}
+
+/** Exact RN copy for New routine and occupied-draft guard (`goatBotDraftRequests.ts:2`, `GoatBotComposerPane.tsx:345-348`). */
+object GoatBotDraftGuardCopy {
+    const val NEW_ROUTINE_DRAFT = "Set up a routine: "
+    const val DRAFT_OCCUPIED_TITLE = "Your message is still in the box"
+    const val DRAFT_OCCUPIED_MESSAGE = "Send or clear it, then try again to start this request."
+    const val OK = "OK"
+}
+
+/** Exact RN copy for destructive Reset bot memory confirm and results (`goat2SessionActions.ts:79-93`, `GoatBotScreen.tsx:1342,1359-1363`). */
+object GoatBotResetMemoryCopy {
+    const val CANCEL = "Cancel"
+    const val CONFIRM = "Reset bot memory"
+    const val RESULT_TITLE = "Reset bot memory"
+    const val RESET_SUCCESS = "Bot memory reset. Active sessions will start fresh without prior memory."
+    const val RESET_SESSION_FAILED = "Could not reset the bot session"
+
+    fun title(botName: String) = "Reset $botName's memory?"
+
+    fun message(botName: String) =
+        "Wipes $botName's MEMORY.md, bot-scoped episodic and semantic memory records, search index entries, and live injected memory.\n\n" +
+            "Keeps bot configuration, instructions, routines, shared global memory, other bots' memory, and your chat transcript."
 }

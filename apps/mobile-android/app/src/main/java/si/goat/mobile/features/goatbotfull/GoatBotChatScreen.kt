@@ -105,9 +105,11 @@ fun GoatBotChatScreen(
             } else {
                 null
             },
+            onNewRoutine = viewModel::requestNewRoutineDraft,
         )
     }
     GoatBotRunConfirmationDialog(state = state, viewModel = viewModel)
+    GoatBotComposerDialogs(state = state, botName = botName, viewModel = viewModel)
 
     Column(
         modifier = modifier
@@ -172,12 +174,10 @@ fun GoatBotChatScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        GoatBotComposer(
-            text = state.composerText,
+        GoatBotComposerBar(
+            state = state,
             botName = botName,
-            canSubmit = state.canSubmit,
-            onTextChange = viewModel::updateComposer,
-            onSend = viewModel::send,
+            viewModel = viewModel,
         )
     }
 }
