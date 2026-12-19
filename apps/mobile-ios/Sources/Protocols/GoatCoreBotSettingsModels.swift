@@ -18,8 +18,9 @@ public struct SettingsBotHomeSnapshot: Equatable, Sendable {
     public let supported: Bool
     public let homeID: String?
     public let targets: [SettingsBotHomeTarget]
-    public init(supported: Bool, homeID: String?, targets: [SettingsBotHomeTarget]) {
-        self.supported = supported; self.homeID = homeID; self.targets = targets
+    public let resolutionKnown: Bool
+    public init(supported: Bool, homeID: String?, targets: [SettingsBotHomeTarget], resolutionKnown: Bool) {
+        self.supported = supported; self.homeID = homeID; self.targets = targets; self.resolutionKnown = resolutionKnown
     }
 }
 

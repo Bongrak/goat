@@ -46,11 +46,17 @@ final class SettingsBotHomeModel {
     var targets: [SettingsBotHomeTarget] { snapshot?.targets.filter { $0.supportsHome && $0.supportsBot } ?? [] }
     var homeStatus: String {
         guard let snapshot else { return "Loading…" }
+        guard snapshot.resolutionKnown else { return "Loading…" }
         guard let id = snapshot.homeID else { return "Not chosen yet" }
         guard let target = snapshot.targets.first(where: { $0.id == id }) else {
             return "Not connected (\(id.prefix(8)))"
         }
         return target.connected ? target.label : "Waiting for \(target.label)"
+    }
+    func canSelectHome(_ id: String) -> Bool {
+        guard snapshot?.supported == true, snapshot?.resolutionKnown == true, !busy,
+              let target = targets.first(where: { $0.id == id }) else { return false }
+        return target.connected && target.writable
     }
     func refresh() async {
         do {
@@ -59,7 +65,7 @@ final class SettingsBotHomeModel {
         } catch { self.error = "The action could not be completed. Try again." }
     }
     func selectHome(_ id: String) async {
-        guard snapshot?.supported == true, !busy, let target = targets.first(where: { $0.id == id }), target.connected, target.writable else { return }
+        guard canSelectHome(id) else { return }
         busy = true
         do { try await changeHome(id); await refresh() } catch { self.error = "The action could not be completed. Try again." }
         busy = false

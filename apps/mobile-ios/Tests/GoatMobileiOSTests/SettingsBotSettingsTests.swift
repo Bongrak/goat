@@ -74,7 +74,7 @@ struct SettingsBotHomeTests {
                 .init(id: "a", label: "Studio", connected: true, supportsHome: true, supportsBot: true, writable: true),
                 .init(id: "b", label: "Offline", connected: false, supportsHome: true, supportsBot: true, writable: true),
                 .init(id: "c", label: "Unsupported", connected: true, supportsHome: true, supportsBot: false, writable: true),
-            ]) },
+            ], resolutionKnown: true) },
             changeHome: { changes.append($0) }
         )
         await model.refresh()
@@ -92,7 +92,7 @@ struct SettingsBotActionsTests {
         let model = SettingsBotHomeModel(
             load: { .init(supported: true, homeID: nil, targets: [
                 .init(id: "studio", label: "Studio", connected: true, supportsHome: true, supportsBot: true, writable: true),
-            ]) },
+            ], resolutionKnown: true) },
             changeHome: { selected.append($0) }
         )
         await model.refresh()

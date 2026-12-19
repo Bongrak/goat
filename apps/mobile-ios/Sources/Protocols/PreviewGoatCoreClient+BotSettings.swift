@@ -20,7 +20,7 @@ extension PreviewGoatCoreClient {
         try checkForcedError()
         return .init(supported: true, homeID: "studio", targets: [
             .init(id: "studio", label: "Studio", connected: true, supportsHome: true, supportsBot: true, writable: true),
-        ])
+        ], resolutionKnown: true)
     }
     public func loadBotSettingsChannels() async throws -> SettingsBotChannelsSnapshot {
         try checkForcedError()

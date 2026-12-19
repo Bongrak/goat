@@ -25,7 +25,7 @@ struct SettingsBotHomePage: View {
                                     else if !target.connected { Text("Offline") }
                                     else if !target.writable { Text("Permission required") }
                                 }
-                            }.disabled(model.busy || !target.connected || !target.writable)
+                            }.disabled(!model.canSelectHome(target.id))
                         }
                     }
                 } else {
