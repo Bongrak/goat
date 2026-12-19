@@ -9,6 +9,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+data class BoardFailedAttempt(val input: BoardPostInput, val clientRequestId: String) {
+    val label: String get() = "Try again"
+}
+
 data class ThreadBoardUiState(
     val boardId: String,
     val canWrite: Boolean = true,
@@ -20,6 +24,7 @@ data class ThreadBoardUiState(
     val resolvingRoots: Set<String> = emptySet(),
     val draft: String = "",
     val sending: Boolean = false,
+    val failedAttempt: BoardFailedAttempt? = null,
     val errorMessage: String? = null,
     val channelRecords: List<BoardChannel> = emptyList(),
 ) {
@@ -89,7 +94,7 @@ class ThreadBoardViewModel(
     }
 
     fun updateDraft(text: String) {
-        _uiState.update { it.copy(draft = text) }
+        _uiState.update { if (it.draft == text) it else it.copy(draft = text, failedAttempt = null) }
     }
 
     fun resolve(rootEventId: String) {
@@ -181,20 +186,36 @@ class ThreadBoardViewModel(
             channel = channel,
         )
         val clientRequestId = attempts.idFor(input)
-        _uiState.update { it.copy(sending = true) }
+        send(input, clientRequestId)
+    }
+
+    fun retry() {
+        val state = _uiState.value
+        if (state.sending || !state.canWrite) return
+        val attempt = state.failedAttempt ?: return
+        send(attempt.input, attempt.clientRequestId)
+    }
+
+    private fun send(input: BoardPostInput, clientRequestId: String) {
+        val snapshot = _uiState.value
+        _uiState.update { it.copy(sending = true, failedAttempt = null) }
         viewModelScope.launch {
             try {
-                when (val result = client.post(snapshot.boardId, input, clientRequestId)) {
+                when (client.post(snapshot.boardId, input, clientRequestId)) {
                     is BoardWriteResult.Ok -> {
                         attempts.onAcked(input, clientRequestId)
-                        _uiState.update { it.copy(draft = "") }
+                        _uiState.update { if (it.draft == snapshot.draft) it.copy(draft = "") else it }
                     }
-                    is BoardWriteResult.Refused -> Unit
+                    is BoardWriteResult.Refused -> _uiState.update {
+                        if (it.draft == snapshot.draft) it.copy(failedAttempt = BoardFailedAttempt(input, clientRequestId)) else it
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Draft stays so the same attempt id can be retried.
+                _uiState.update {
+                    if (it.draft == snapshot.draft) it.copy(failedAttempt = BoardFailedAttempt(input, clientRequestId)) else it
+                }
             } finally {
                 _uiState.update { current -> if (current.sending) current.copy(sending = false) else current }
             }

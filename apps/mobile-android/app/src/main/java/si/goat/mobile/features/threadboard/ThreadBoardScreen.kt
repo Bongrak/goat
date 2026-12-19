@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -147,9 +148,18 @@ private fun BoardTimeline(state: ThreadBoardUiState, onOpenEvent: (Long) -> Unit
 
 @Composable
 private fun BoardComposer(state: ThreadBoardUiState, viewModel: ThreadBoardViewModel) {
-    ComposerBar(draft = state.draft, enabled = state.canWrite && !state.sending,
-        canSend = state.canWrite && !state.sending && state.draft.trim().isNotEmpty(),
-        onDraft = viewModel::updateDraft, onPost = { viewModel.post() })
+    Column {
+        ComposerBar(draft = state.draft, enabled = state.canWrite && !state.sending,
+            canSend = state.canWrite && !state.sending && state.draft.trim().isNotEmpty(),
+            onDraft = viewModel::updateDraft, onPost = { viewModel.post() })
+        state.failedAttempt?.takeIf { !state.sending }?.let { attempt ->
+            TextButton(onClick = viewModel::retry, enabled = state.canWrite,
+                modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget)
+                    .semantics { contentDescription = attempt.label }) {
+                Text(attempt.label, color = GoatTheme.colors.foreground)
+            }
+        }
+    }
 }
 
 @Composable

@@ -2672,3 +2672,46 @@ class Wave11FDeviceStreamReviewTest {
     }
 
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class Wave11FBoardPostFailureTest {
+    @Before fun setup() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun teardown() { Dispatchers.resetMain() }
+
+    @Test fun t_TB_8_postRefusedShowsTryAgain() {
+        val client = object : ThreadBoardClient {
+            override suspend fun ack(boardId: String, eventId: String, state: BoardReceiptState) = BoardWriteResult.Ok
+            override suspend fun post(boardId: String, input: BoardPostInput, clientRequestId: String) = BoardWriteResult.Refused("no", "nope")
+        }
+        val vm = ThreadBoardViewModel(client, "board")
+        vm.updateDraft("  hello  ")
+        vm.post()
+        assertEquals("  hello  ", vm.uiState.value.draft)
+        assertEquals("Try again", vm.uiState.value.failedAttempt?.label)
+        vm.updateDraft("changed")
+        assertNull(vm.uiState.value.failedAttempt)
+    }
+
+    @Test fun t_TB_9_postThrownThenRetryReusesRequestId() {
+        val calls = mutableListOf<Pair<BoardPostInput, String>>()
+        val client = object : ThreadBoardClient {
+            override suspend fun ack(boardId: String, eventId: String, state: BoardReceiptState) = BoardWriteResult.Ok
+            override suspend fun post(boardId: String, input: BoardPostInput, clientRequestId: String): BoardWriteResult {
+                calls.add(input to clientRequestId)
+                if (calls.size == 1) throw IllegalStateException("offline")
+                return BoardWriteResult.Ok
+            }
+        }
+        val vm = ThreadBoardViewModel(client, "board", newRequestId = { "request" })
+        vm.updateDraft("  hello  ")
+        vm.post(to = listOf("member"))
+        assertEquals("Try again", vm.uiState.value.failedAttempt?.label)
+        assertEquals("  hello  ", vm.uiState.value.draft)
+        vm.retry()
+        assertEquals(2, calls.size)
+        assertEquals(calls[0], calls[1])
+        assertEquals("hello", calls[1].first.text)
+        assertNull(vm.uiState.value.failedAttempt)
+        assertEquals("", vm.uiState.value.draft)
+    }
+}
