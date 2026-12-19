@@ -169,7 +169,7 @@ extension SettingsChannelActionsTests {
         let client = PreviewGoatCoreClient()
         let old = SettingsSlackToolOptIns(members: false, history: false, search: false, historyChannelIDs: [])
         let updated = SettingsSlackToolOptIns(members: true, history: false, search: true, historyChannelIDs: [])
-        client.previewChannelSnapshot = .legacySlack(.ready(computer: "Studio", config: .init(connectionID: "slack", hasAppToken: true, hasBotToken: true, status: "connected", teamID: nil, botUserID: nil, access: "Linked accounts only", linkedUsers: [], toolOptIns: old)))
+        client.previewChannelSnapshot = .legacySlack(.ready(computer: "Studio", config: .init(connectionID: "slack", hasAppToken: true, hasBotToken: true, status: "connected", teamID: nil, botUserID: nil, authMode: "linked", runtimeMode: "full-access", linkedUsers: [], toolOptIns: old)))
         _ = try await client.performBotChannelOperation(.legacySetToolOptIns(connectionID: "slack", toolOptIns: updated))
         guard case let .legacySlack(.ready(_, config?)) = try await client.loadBotSettingsChannels() else {
             Issue.record("Expected legacy Slack preview")
@@ -257,5 +257,17 @@ extension SettingsChannelActionsTests {
         let model = SettingsBotChannelsModel(load: { .noComputer }, run: { _ in .message("bot_token=fixture-value") })
         await model.run(.testPing(platform: .slack, connectionID: "team"))
         #expect(model.actionFeedback?.contains("fixture-value") == false)
+    }
+}
+
+extension SettingsChannelActionsTests {
+    @Test func cancellingAuthenticationIsNotShownAsAnError() async {
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { _ in
+            .oauthStart(url: URL(string: "https://example.invalid/authorize")!, state: "fixture-state", botHandle: nil)
+        })
+        model.setAuthorizationHandlers(authorize: { _ in throw SettingsChannelAuthorizationError.cancelled }, openTelegram: { _ in })
+        await model.connect(.slack)
+        #expect(model.actionError == nil)
+        #expect(model.actionFeedback == "Connection was cancelled.")
     }
 }
