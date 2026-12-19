@@ -178,3 +178,12 @@ extension SettingsChannelActionsTests {
         #expect(config.toolOptIns == updated)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func successfulCustomBotSaveSurvivesRefreshError() async {
+        let model = SettingsBotChannelsModel(load: { throw GoatCoreError.rpcFailure(message: "offline") }, run: { _ in .message("Saved") })
+        let saved = await model.run(.configureByob(platform: .discord, connectionID: nil, botToken: "fixture", appToken: nil, signingSecret: nil))
+        #expect(saved)
+        #expect(model.error != nil)
+    }
+}
