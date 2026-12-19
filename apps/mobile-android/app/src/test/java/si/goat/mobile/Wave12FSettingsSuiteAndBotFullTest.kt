@@ -161,8 +161,8 @@ class Wave12FHeadlessEvidenceRenderTest {
         }
         controller.start().resume().visible()
         repeat(3) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            Thread.sleep(30)
+            // Advance Robolectric's virtual clock; a real sleep does not move it.
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(30))
         }
         val view = activity.window.decorView
         assertTrue("render $name has a size", view.width > 0 && view.height > 0)
