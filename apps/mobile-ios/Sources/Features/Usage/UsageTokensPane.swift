@@ -73,7 +73,12 @@ struct UsageTokensPane: View {
                     }
                 }
             case .content:
-                if !viewModel.allMachinesSelected || viewModel.snapshot.fleetTotals != nil {
+                if viewModel.selectedPeer != nil {
+                    Section("Totals") {
+                        LabeledContent("Processed tokens", value: UsageFormatting.formatTokens(viewModel.merged.totals.totalTokens))
+                        LabeledContent("Cost", value: UsageFormatting.formatUsd(viewModel.merged.totals.costUsd))
+                    }
+                } else if !viewModel.allMachinesSelected || viewModel.snapshot.fleetTotals != nil {
                     content
                 }
             }

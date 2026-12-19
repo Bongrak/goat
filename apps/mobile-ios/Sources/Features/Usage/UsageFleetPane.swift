@@ -15,7 +15,7 @@ struct UsageFleetPane: View {
                 if !viewModel.snapshot.peers.isEmpty {
                     ForEach(viewModel.snapshot.peers) { peer in
                         Button {
-                            viewModel.selectTab(.usage)
+                            viewModel.selectFleetPeer(peer)
                         } label: {
                             HStack {
                                 Text(peer.name.isEmpty ? peer.id : peer.name)

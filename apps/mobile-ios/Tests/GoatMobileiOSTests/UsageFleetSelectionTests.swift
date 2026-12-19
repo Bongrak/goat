@@ -7,10 +7,25 @@ struct UsageFleetSelectionTests {
         let environment = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true)
         let peer = UsagePeer(id: "peer", name: "Peer", viaEnvironmentID: "a", online: true)
         let model = UsageViewModel(initialSnapshot: .init(environments: [environment], peers: [peer]))
+        #expect(model.fleetVisible)
         model.toggleEnvironment("a")
         model.selectFleetPeer(peer)
         #expect(model.selectedEnvironmentIDs == nil)
         #expect(model.selectedPeer == peer)
         #expect(model.tab == .usage)
+        #expect(model.tokensPhase == .message("This machine's usage is unavailable."))
+        model.selectAllEnvironments()
+        #expect(model.selectedPeer == nil)
+    }
+
+    @Test func peerTotalsComeFromThatMachinesReport() {
+        let environment = UsageEnvironmentRecord(id: "a", label: "A", enabled: true, connected: true,
+                                                 totals: .init(totalTokens: 999))
+        let peer = UsagePeer(id: "peer", name: "Peer", viaEnvironmentID: "a", online: true)
+        let report = UsageMachineLedgerRow(id: "peer", name: "Peer", status: .reporting, totals: .init(totalTokens: 42))
+        let model = UsageViewModel(initialSnapshot: .init(environments: [environment], peers: [peer], fleetLedgerMachines: [report]))
+        model.selectFleetPeer(peer)
+        #expect(model.tokensPhase == .content)
+        #expect(model.mergedTokens == 42)
     }
 }

@@ -12,6 +12,7 @@ public final class UsageViewModel {
     public private(set) var longRangeView: UsageLongRangeView = .heatmap
     public private(set) var selectedDayKey: String?
     public private(set) var selectedEnvironmentIDs: Set<String>?
+    public private(set) var selectedPeer: UsagePeer?
     public private(set) var snapshot: UsageSnapshot
     public private(set) var isRefreshing = false
     public private(set) var isLoading = false
@@ -52,7 +53,7 @@ public final class UsageViewModel {
     }
 
     public var fleetVisible: Bool {
-        showsFleetTab(snapshot.environments.map(\.fleetEnvironment))
+        !snapshot.peers.isEmpty || showsFleetTab(snapshot.environments.map(\.fleetEnvironment))
     }
 
     public var tabOptions: [UsageTabOption] {
@@ -85,6 +86,10 @@ public final class UsageViewModel {
     }
 
     public var merged: UsageMergedSeries {
+        if let selectedPeer {
+            let totals = snapshot.fleetLedgerMachines.first { $0.id == selectedPeer.id }?.totals ?? UsageTotals()
+            return UsageMergedSeries(totals: totals, providers: [], models: [], daily: [], hourly: [], activeDayCount: 0, activeHourCount: 0)
+        }
         if scopeIsFleet, let totals = snapshot.fleetTotals {
             return UsageMergedSeries(
                 totals: totals,
@@ -124,7 +129,15 @@ public final class UsageViewModel {
     public var showsCostBreakdown: Bool { mergedCostUsd > 0 }
 
     public var tokensPhase: UsageTokensPhase {
-        makeTokensPhase(snapshot: snapshot, selected: selectedEnvironments, isLoading: isLoading, loadError: loadError)
+        if let selectedPeer {
+            guard let machine = snapshot.fleetLedgerMachines.first(where: { $0.id == selectedPeer.id }) else {
+                return .message(selectedPeer.online ? "This machine's usage is unavailable." : "Offline")
+            }
+            if let notice = machine.status.notice(name: machine.name) { return .message(notice) }
+            guard machine.totals != nil else { return .message("This machine's usage is unavailable.") }
+            return .content
+        }
+        return makeTokensPhase(snapshot: snapshot, selected: selectedEnvironments, isLoading: isLoading, loadError: loadError)
     }
 
     public var limitsMessage: String? {
@@ -142,7 +155,7 @@ public final class UsageViewModel {
     }
 
     public var allEnvironmentsSelected: Bool {
-        selectedEnvironmentIDs == nil && !scopeIsFleet
+        selectedEnvironmentIDs == nil && !scopeIsFleet && selectedPeer == nil
     }
 
     public var allMachinesSelected: Bool { scopeIsFleet }
@@ -159,11 +172,19 @@ public final class UsageViewModel {
     }
 
     public var showsLiveThreadSnapshots: Bool {
-        !scopeIsFleet && !selectedEnvironments.isEmpty && selectedEnvironments.allSatisfy(\.isSnapshot)
+        !scopeIsFleet && selectedPeer == nil && !selectedEnvironments.isEmpty && selectedEnvironments.allSatisfy(\.isSnapshot)
     }
 
     public func selectTab(_ tab: UsageTab) {
         choice = tab
+    }
+
+    /// RN UsageRouteScreen.tsx:534-543 selects the peer and clears the environment filter.
+    public func selectFleetPeer(_ peer: UsagePeer) {
+        selectedEnvironmentIDs = nil
+        scopeIsFleet = false
+        selectedPeer = peer
+        choice = .usage
     }
 
     /// Selecting a range loads that window, like RN's windowSelection feeding useUsage. The returned task lets a
@@ -199,6 +220,7 @@ public final class UsageViewModel {
     }
 
     public func toggleEnvironment(_ id: String) {
+        selectedPeer = nil
         scopeIsFleet = false
         selectedEnvironmentIDs = toggleUsageEnvironment(
             selected: selectedEnvironmentIDs,
@@ -208,11 +230,13 @@ public final class UsageViewModel {
     }
 
     public func selectAllEnvironments() {
+        selectedPeer = nil
         scopeIsFleet = false
         selectedEnvironmentIDs = nil
     }
 
     public func selectAllMachines() {
+        selectedPeer = nil
         scopeIsFleet = true
         selectedEnvironmentIDs = nil
     }
