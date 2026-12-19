@@ -116,3 +116,26 @@ extension SettingsChannelActionsTests {
         #expect(captured == .updateRouting(platform: .slack, connectionID: "team", bindings: bindings))
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func customBotCredentialsAreForwardedOnlyToClient() async {
+        var captured: SettingsBotChannelOperation?
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { action in
+            captured = action
+            return .message("Saved")
+        })
+        await model.run(.configureByob(platform: .slack, connectionID: nil, botToken: "fixture-bot", appToken: "fixture-app", signingSecret: nil))
+        #expect(captured == .configureByob(platform: .slack, connectionID: nil, botToken: "fixture-bot", appToken: "fixture-app", signingSecret: nil))
+    }
+    @Test func unsupportedNativeSchemeCannotBeginChannelOAuth() async {
+        var invoked = false
+        let model = SettingsBotChannelsModel(load: { .noComputer }, callbackScheme: "goat2-native-dev", run: { _ in
+            invoked = true
+            return .message("unexpected")
+        })
+        #expect(!model.canConnect(.slack))
+        #expect(model.canConnect(.telegram))
+        await model.connect(.slack)
+        #expect(!invoked)
+    }
+}
