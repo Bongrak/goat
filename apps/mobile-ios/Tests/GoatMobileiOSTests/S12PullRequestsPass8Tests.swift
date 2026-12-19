@@ -325,8 +325,10 @@ final class S12PullRequestsPass8Tests: XCTestCase {
         let reviewers = try String(contentsOf: dir.appendingPathComponent("PullRequestReviewersView.swift"), encoding: .utf8)
         let vm = try String(contentsOf: dir.appendingPathComponent("PullRequestDetailViewModel.swift"), encoding: .utf8)
 
-        // P8B2-02: auto-merge disables primary merge button, offline shows "Reconnect to merge", error offers "Retry stack lookup"
+        // P8B2-02 & P9O2-02: auto-merge pending copy + disabled primary button, offline guard before state branches, Retry stack lookup
         XCTAssertTrue(overview.contains("detail.autoMergeMethod == nil"))
+        XCTAssertTrue(overview.contains("Auto-merge pending (\\($0.rawValue))"))
+        XCTAssertTrue(overview.contains("if !viewModel.isConnected {"))
         XCTAssertTrue(overview.contains("\"Reconnect to merge\""))
         XCTAssertTrue(overview.contains("\"Retry stack lookup\""))
 

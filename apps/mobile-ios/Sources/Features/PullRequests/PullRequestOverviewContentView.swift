@@ -234,10 +234,9 @@ public struct PullRequestOverviewContentView: View {
         let stackCount = stackEval.layers.count
         let blockedReason = detail.mergeBlockedReason ?? stackEval.blockedReason
         let canMerge = viewModel.canWrite && entry.state == .open && !isDraft && detail.autoMergeMethod == nil && entry.mergeability != .conflicting && blockedReason == nil && !viewModel.isPerformingAction
-        let mergeTitle = !viewModel.isConnected
-            ? "Reconnect to merge"
-            : (detail.autoMergeMethod.map { "Auto-merge (\($0.rawValue))" }
-                ?? (stackCount > 1 ? "\(method.rawValue) stack (\(stackCount))" : "Merge (\(method.rawValue))"))
+        let mergeTitle = detail.autoMergeMethod.map { "Auto-merge pending (\($0.rawValue))" }
+            ?? (stackCount > 1 ? "\(method.rawValue) stack (\(stackCount))" : "Merge (\(method.rawValue))")
+        let mergeIcon = detail.autoMergeMethod != nil ? "clock" : "arrow.triangle.merge"
         let mergeAction: PullRequestMutationAction = if let stack = viewModel.stack, !stackEval.heads.isEmpty {
             .mergeStack(stackNumber: stack.number, method: method, expectedHeads: stackEval.heads)
         } else {
@@ -245,7 +244,9 @@ public struct PullRequestOverviewContentView: View {
         }
 
         return VStack(alignment: .leading, spacing: 8) {
-            if entry.state == .merged {
+            if !viewModel.isConnected {
+                GoatPrimaryButton("Reconnect to merge", systemImage: "arrow.triangle.merge", isFullWidth: true, isDisabled: true) {}
+            } else if entry.state == .merged {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.merge").font(.system(size: 14, weight: .semibold)).foregroundStyle(palette.prMerged.color)
                     Text("Merged into \(entry.baseBranch)").font(GoatTokens.Typography.rowTitle).foregroundStyle(palette.foreground.color)
@@ -262,7 +263,7 @@ public struct PullRequestOverviewContentView: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    GoatPrimaryButton(mergeTitle, systemImage: "arrow.triangle.merge", isFullWidth: true, isDisabled: !canMerge) {
+                    GoatPrimaryButton(mergeTitle, systemImage: mergeIcon, isFullWidth: true, isDisabled: !canMerge) {
                         viewModel.requestConfirmation(for: mergeAction)
                     }
                     Menu {
