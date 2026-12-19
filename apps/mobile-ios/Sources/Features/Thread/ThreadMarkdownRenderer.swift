@@ -9,7 +9,15 @@ private struct GoatOpenThreadReferenceKey: EnvironmentKey {
     static let defaultValue: (@Sendable (String) -> Void)? = nil
 }
 
+private struct GoatOpenFeedFileKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (String, Int?) -> Void)? = nil
+}
+
 public extension EnvironmentValues {
+    var goatOpenFeedFile: (@MainActor @Sendable (String, Int?) -> Void)? {
+        get { self[GoatOpenFeedFileKey.self] }
+        set { self[GoatOpenFeedFileKey.self] = newValue }
+    }
     /// Internal router hook for `goat-thread://` inline thread reference chips (`INLINE-THREAD-REF-01`).
     var goatOpenThreadReference: (@Sendable (String) -> Void)? {
         get { self[GoatOpenThreadReferenceKey.self] }
@@ -99,14 +107,22 @@ public struct ThreadMarkdownRendererView: View {
                     .accessibilityAddTraits(.isHeader)
 
                 case .paragraph(_, let text):
-                    ThreadInlineProseView(
-                        source: text,
-                        baseFont: ThreadRNFeedStyle.bodyFont,
-                        baseColor: proseColor,
-                        lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
-                        insideBorderedSurface: insideBorderedSurface,
-                        onOpenThreadReference: onOpenThreadReference
-                    )
+                    if let images = ThreadMarkdownImage.imagesOnly(in: text) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+                                ThreadMarkdownImageView(image: image)
+                            }
+                        }
+                    } else {
+                        ThreadInlineProseView(
+                            source: text,
+                            baseFont: ThreadRNFeedStyle.bodyFont,
+                            baseColor: proseColor,
+                            lineSpacing: ThreadRNFeedStyle.bodyLineSpacing,
+                            insideBorderedSurface: insideBorderedSurface,
+                            onOpenThreadReference: onOpenThreadReference
+                        )
+                    }
 
                 case .bulletList(_, let items):
                     VStack(alignment: .leading, spacing: 4) {
