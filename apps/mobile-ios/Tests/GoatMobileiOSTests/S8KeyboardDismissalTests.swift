@@ -13,7 +13,7 @@ final class S8KeyboardDismissalTests: XCTestCase {
     }
 
     func testSubmittingAPendingQuestionClosesTheKeyboard() async {
-        let viewModel = ThreadDetailViewModel(threadID: "thr-keychain", client: TestGoatCoreClient())
+        let viewModel = ThreadDetailViewModel(threadID: "thr-keychain", client: PreviewGoatCoreClient())
         await viewModel.load()
         guard let question = ThreadPendingRequests.questions(in: viewModel.messages).first else {
             return XCTFail("the keychain thread has a pending question")
@@ -24,7 +24,7 @@ final class S8KeyboardDismissalTests: XCTestCase {
     }
 
     func testAnsweringAnApprovalClosesTheKeyboard() async {
-        let viewModel = ThreadDetailViewModel(threadID: "thr-keychain", client: TestGoatCoreClient())
+        let viewModel = ThreadDetailViewModel(threadID: "thr-keychain", client: PreviewGoatCoreClient())
         await viewModel.load()
         guard let approval = ThreadPendingRequests.approvals(in: viewModel.messages).first else {
             return XCTFail("the keychain thread has a pending approval")
