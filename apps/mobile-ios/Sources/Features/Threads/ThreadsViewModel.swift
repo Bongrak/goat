@@ -46,6 +46,8 @@ public struct ThreadsPlatformEffects: Sendable {
 public final class ThreadsViewModel {
     public let preferences: ThreadListPreferencesStore
     public let tabFilter: ThreadsTabFilterStore
+    /// The device's preferences document (`goat.preferences`); Threads reads Show GOAT Bot threads from it.
+    @ObservationIgnored public let appPreferences: SettingsPreferences
     @ObservationIgnored let effects: ThreadsPlatformEffects
     @ObservationIgnored let now: @MainActor () -> Date
 
@@ -117,11 +119,13 @@ public final class ThreadsViewModel {
     public init(
         preferences: ThreadListPreferencesStore? = nil,
         tabFilter: ThreadsTabFilterStore? = nil,
+        appPreferences: SettingsPreferences? = nil,
         effects: ThreadsPlatformEffects = .system,
         now: @escaping @MainActor () -> Date = { Date() }
     ) {
         self.preferences = preferences ?? ThreadListPreferencesStore()
         self.tabFilter = tabFilter ?? .shared
+        self.appPreferences = appPreferences ?? .app
         self.effects = effects
         self.now = now
     }
@@ -234,6 +238,7 @@ public final class ThreadsViewModel {
         input.preferences = preferences.shelves
         input.selectedThreadID = selectedThreadID
         input.priorityHolds = priorityHolds
+        input.hidesGoatBotThreads = !appPreferences.document.resolvedShowGoatBotThreads
         input.pageLimit = pageLimit
         input.now = now()
         return ThreadListPartition.build(input)
