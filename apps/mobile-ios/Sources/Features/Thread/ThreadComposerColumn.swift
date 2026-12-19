@@ -15,8 +15,15 @@ enum ThreadPendingRequestsLayout {
 
     /// RN's cap, never taller than the room above the composer. RN floats its composer over the cards; here they
     /// share one column, so the 160 pt floor must not push the composer under the keyboard on a short screen.
-    static func cap(available: CGFloat, composerHeight: CGFloat) -> CGFloat {
+    static func cap(available: CGFloat, composerHeight: CGFloat, topReserve: CGFloat = 0) -> CGFloat {
         min(rnMaxHeight(available: available, composerHeight: composerHeight), max(0, available - max(0, composerHeight)))
+    }
+}
+
+/// RN `composerSlotHidden` (`ThreadDetailScreen.tsx:944-947`): whether the thread screen draws its composer.
+enum ThreadComposerSlot {
+    static func isHidden(messages: [ThreadMessageItem]) -> Bool {
+        false
     }
 }
 
