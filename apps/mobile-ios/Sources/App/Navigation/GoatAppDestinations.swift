@@ -101,6 +101,11 @@ public enum GoatAppDestinations {
         registry.register(.decisions) { [weak workspace] _ in
             if let workspace { DecisionsRouteScreen(workspace: workspace) }
         }
+        registry.register(.threadBackgroundWork) { [weak workspace] route in
+            if let workspace, case .threadBackgroundWork(let ref) = route {
+                ThreadBackgroundWorkRouteScreen(ref: ref, client: workspace.client, navigator: workspace.navigator)
+            }
+        }
         registry.register(.threadAgents) { [weak workspace] route in
             if let workspace, case .threadAgents(let ref) = route {
                 ThreadAgentsRouteScreen(ref: ref, client: workspace.client, navigator: workspace.navigator)
