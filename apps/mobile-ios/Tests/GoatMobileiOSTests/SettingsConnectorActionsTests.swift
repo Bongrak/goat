@@ -187,3 +187,16 @@ extension SettingsConnectorActionsTests {
         }
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func previewSignOutChangesConnectorToNeedsAuthentication() async throws {
+        let client = PreviewGoatCoreClient()
+        _ = try await client.performSettingsConnectorAction(.revokeOAuth(server: "mail"))
+        guard case let .detailed(connectors, _, _, _, _) = try await client.loadBotSettingsConnectors() else {
+            Issue.record("Expected preview connectors")
+            return
+        }
+        #expect(connectors.first?.onboardingState == "needs_auth")
+        #expect(connectors.first?.health == "needs_auth")
+    }
+}
