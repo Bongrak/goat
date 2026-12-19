@@ -20,7 +20,21 @@ public enum NewTaskPendingDrafts {
     /// Drafts with a project and something typed or attached, newest first. A draft whose first message is already
     /// being sent is the outbox's, not an unsent draft.
     public static func rows(from records: [NewTaskDraftRecord]) -> [NewTaskPendingDraft] {
-        []
+        records.compactMap { record -> NewTaskPendingDraft? in
+            guard record.pendingSubmission == nil,
+                  let environmentId = record.environmentId, !environmentId.isEmpty,
+                  let projectId = record.projectId, !projectId.isEmpty,
+                  hasUserContent(record) else { return nil }
+            return NewTaskPendingDraft(
+                draftId: record.draftId,
+                environmentId: environmentId,
+                projectId: projectId,
+                title: PreviewGoatCoreClient.unsentThreadTitle(text: record.text, attachmentCount: record.attachments.count),
+                branch: record.workspace.branch?.name,
+                updatedAt: record.updatedAt
+            )
+        }
+        .sorted { ($0.updatedAt, $1.id) > ($1.updatedAt, $0.id) }
     }
 
     /// RN `composerDraftHasUserContent`.
