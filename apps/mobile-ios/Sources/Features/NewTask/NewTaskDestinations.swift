@@ -237,6 +237,7 @@ public enum NewTaskDestinations {
             scopes[key, default: []].append(project)
         }
         let current = currentThreadProject(workspace: workspace, projects: projects)
+        let filtered = filteredScope(for: listPreferences.projectKey, projects: projects, scopes: scopes)
         // An opened thread remembers its project in the preferences (RN useRememberThreadProject); a start this
         // device made remembers it in the draft store until that thread is opened.
         let last = preferences.document.lastThreadProject
@@ -248,10 +249,29 @@ public enum NewTaskDestinations {
             requestId: UUID().uuidString.lowercased(),
             useLastProject: preferences.document.useLastProjectForNewThreads,
             currentProject: current.map { NewTaskDestinationProjectRef(environmentId: $0.environmentId, projectId: $0.id) },
-            filteredScope: nil,
+            filteredScope: filtered,
             listEnvironmentId: listPreferences.environmentId,
             lastProject: last.map { NewTaskDestinationProjectRef(environmentId: $0.environmentId, projectId: $0.projectId) }
         ))
+    }
+
+    static func filteredScope(
+        for projectKey: String?,
+        projects: [NewTaskProjectOption],
+        scopes: [String: [NewTaskProjectOption]]
+    ) -> [NewTaskProjectOption]? {
+        guard let key = projectKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else {
+            return nil
+        }
+        guard let matched = projects.first(where: {
+            "\($0.environmentId):\($0.id)" == key
+                || $0.repositoryIdentity == key
+                || $0.title == key
+        }) else {
+            return nil
+        }
+        let scopeKey = matched.repositoryIdentity ?? "\(matched.environmentId)\u{1F}\(matched.id)"
+        return scopes[scopeKey]
     }
 
     /// The project of the thread on screen, matched by machine and project title (see `destination`).

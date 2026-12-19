@@ -190,9 +190,13 @@ extension WorkspaceViewModel {
         }
     }
 
-    /// Whether New thread can open its screen (RN `handleStartNewTask`).
+    /// Whether New thread can open its screen (RN `handleStartNewTask`, P11N-08).
     public var canStartNewTask: Bool {
-        newTaskDestination != nil ? navigator.canOpen(.thread) : navigator.canOpen(.newTaskProject)
+        if newTaskDestination != nil {
+            return navigator.registry.canDraw(.thread(.draft(GoatThreadDraft())))
+                && navigator.canOpen(.newTaskProject)
+        }
+        return navigator.canOpen(.newTaskProject)
     }
 
     /// RN `terminalComposer` (`WorkspaceMuseDock.tsx:149-150`): the Threads tab, its Terminals filter on, and a
