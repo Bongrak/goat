@@ -62,6 +62,7 @@ actor LookupProjectsClient: ProjectsManagerClient {
         throw Boom(message: "unused")
     }
     func publishRepository(environmentID: String, cwd: String, providerID: String, repository: String) async throws {}
+    func startProjectClone(environmentID: String, projectID: String, title: String, remoteURL: String, destinationPath: String) async throws -> String { projectID }
     func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup? { nil }
     func cloneRepository(environmentID: String, remoteURL: String, destinationPath: String) async throws -> ManagedProjectGroup {
         throw Boom(message: "unused")

@@ -73,6 +73,8 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
     /// The connection's filesystem:read and filesystem:write scopes (folder browsing, New folder).
     public var canReadFilesystem: Bool
     public var canWriteFilesystem: Bool
+    /// RN EnvironmentOption.supportsCloneTracking: the host runs a tracked clone the draft can follow.
+    public var supportsCloneTracking: Bool
 
     public init(
         id: String,
@@ -89,7 +91,8 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
         newProjectPublishTargets: [NewProjectPublishTarget] = [],
         baseDirectory: String? = nil,
         canReadFilesystem: Bool = false,
-        canWriteFilesystem: Bool = false
+        canWriteFilesystem: Bool = false,
+        supportsCloneTracking: Bool = false
     ) {
         self.id = id
         self.label = label
@@ -106,6 +109,7 @@ public struct AddProjectEnvironment: Identifiable, Sendable, Equatable {
         self.baseDirectory = baseDirectory
         self.canReadFilesystem = canReadFilesystem
         self.canWriteFilesystem = canWriteFilesystem
+        self.supportsCloneTracking = supportsCloneTracking
     }
 }
 

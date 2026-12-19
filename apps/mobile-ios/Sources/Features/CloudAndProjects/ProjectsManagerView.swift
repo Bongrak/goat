@@ -13,17 +13,17 @@ enum AddProjectRoute: Hashable {
 public struct AddProjectSourceView: View {
     @Bindable public var viewModel: ProjectsManagerViewModel
     public var onConnectHub: () -> Void
-    public var onProjectCreated: (_ projectID: String, _ title: String) -> Void
+    public var onOpenNewTaskDraft: (NewTaskDraftHandoff) -> Void
     @State private var path: [AddProjectRoute] = []
 
     public init(
         viewModel: ProjectsManagerViewModel,
         onConnectHub: @escaping () -> Void = {},
-        onProjectCreated: @escaping (_ projectID: String, _ title: String) -> Void = { _, _ in }
+        onOpenNewTaskDraft: @escaping (NewTaskDraftHandoff) -> Void = { _ in }
     ) {
         self.viewModel = viewModel
         self.onConnectHub = onConnectHub
-        self.onProjectCreated = onProjectCreated
+        self.onOpenNewTaskDraft = onOpenNewTaskDraft
     }
 
     public var body: some View {
@@ -34,47 +34,55 @@ public struct AddProjectSourceView: View {
                         route,
                         viewModel: viewModel,
                         path: $path,
-                        onConnectHub: onConnectHub,
-                        onProjectCreated: onProjectCreated
+                        onConnectHub: onConnectHub
                     )
                 }
         }
+        .addProjectDraftHandoff(viewModel, onOpenNewTaskDraft)
     }
 }
 
 public struct AddProjectNewView: View {
     @Bindable public var viewModel: ProjectsManagerViewModel
     public var onConnectHub: () -> Void
-    public var onProjectCreated: (_ projectID: String, _ title: String) -> Void
+    public var onOpenNewTaskDraft: (NewTaskDraftHandoff) -> Void
 
     public init(
         viewModel: ProjectsManagerViewModel,
         onConnectHub: @escaping () -> Void = {},
-        onProjectCreated: @escaping (_ projectID: String, _ title: String) -> Void = { _, _ in }
+        onOpenNewTaskDraft: @escaping (NewTaskDraftHandoff) -> Void = { _ in }
     ) {
         self.viewModel = viewModel
         self.onConnectHub = onConnectHub
-        self.onProjectCreated = onProjectCreated
+        self.onOpenNewTaskDraft = onOpenNewTaskDraft
     }
 
     public var body: some View {
         NavigationStack {
-            AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub, onProjectCreated: onProjectCreated)
+            AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub)
         }
+        .addProjectDraftHandoff(viewModel, onOpenNewTaskDraft)
     }
 }
 
 public struct AddProjectLocalView: View {
     @Bindable public var viewModel: ProjectsManagerViewModel
     public var onConnectHub: () -> Void
+    public var onOpenNewTaskDraft: (NewTaskDraftHandoff) -> Void
 
-    public init(viewModel: ProjectsManagerViewModel, onConnectHub: @escaping () -> Void = {}) {
+    public init(
+        viewModel: ProjectsManagerViewModel,
+        onConnectHub: @escaping () -> Void = {},
+        onOpenNewTaskDraft: @escaping (NewTaskDraftHandoff) -> Void = { _ in }
+    ) {
         self.viewModel = viewModel
         self.onConnectHub = onConnectHub
+        self.onOpenNewTaskDraft = onOpenNewTaskDraft
     }
 
     public var body: some View {
         NavigationStack { AddProjectLocalPage(viewModel: viewModel, onConnectHub: onConnectHub) }
+            .addProjectDraftHandoff(viewModel, onOpenNewTaskDraft)
     }
 }
 
@@ -82,16 +90,19 @@ public struct AddProjectRepositoryView: View {
     @Bindable public var viewModel: ProjectsManagerViewModel
     public var providerID: String?
     public var onConnectHub: () -> Void
+    public var onOpenNewTaskDraft: (NewTaskDraftHandoff) -> Void
     @State private var path: [AddProjectRoute] = []
 
     public init(
         viewModel: ProjectsManagerViewModel,
         providerID: String? = nil,
-        onConnectHub: @escaping () -> Void = {}
+        onConnectHub: @escaping () -> Void = {},
+        onOpenNewTaskDraft: @escaping (NewTaskDraftHandoff) -> Void = { _ in }
     ) {
         self.viewModel = viewModel
         self.providerID = providerID
         self.onConnectHub = onConnectHub
+        self.onOpenNewTaskDraft = onOpenNewTaskDraft
     }
 
     public var body: some View {
@@ -111,6 +122,7 @@ public struct AddProjectRepositoryView: View {
                 )
             }
         }
+        .addProjectDraftHandoff(viewModel, onOpenNewTaskDraft)
     }
 }
 
@@ -299,17 +311,20 @@ public struct AddProjectDestinationView: View {
     public var remoteURL: String
     public var repositoryTitle: String
     public var onConnectHub: () -> Void
+    public var onOpenNewTaskDraft: (NewTaskDraftHandoff) -> Void
 
     public init(
         viewModel: ProjectsManagerViewModel,
         remoteURL: String,
         repositoryTitle: String,
-        onConnectHub: @escaping () -> Void = {}
+        onConnectHub: @escaping () -> Void = {},
+        onOpenNewTaskDraft: @escaping (NewTaskDraftHandoff) -> Void = { _ in }
     ) {
         self.viewModel = viewModel
         self.remoteURL = remoteURL
         self.repositoryTitle = repositoryTitle
         self.onConnectHub = onConnectHub
+        self.onOpenNewTaskDraft = onOpenNewTaskDraft
     }
 
     public var body: some View {
@@ -321,6 +336,7 @@ public struct AddProjectDestinationView: View {
                 onConnectHub: onConnectHub
             )
         }
+        .addProjectDraftHandoff(viewModel, onOpenNewTaskDraft)
     }
 }
 
@@ -331,12 +347,11 @@ func addProjectDestination(
     _ route: AddProjectRoute,
     viewModel: ProjectsManagerViewModel,
     path: Binding<[AddProjectRoute]>,
-    onConnectHub: @escaping () -> Void,
-    onProjectCreated: @escaping (_ projectID: String, _ title: String) -> Void = { _, _ in }
+    onConnectHub: @escaping () -> Void
 ) -> some View {
     switch route {
     case .newProject:
-        AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub, onProjectCreated: onProjectCreated)
+        AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub)
     case .localFolder:
         AddProjectLocalPage(viewModel: viewModel, onConnectHub: onConnectHub)
     case .repository(let providerID):
@@ -443,5 +458,25 @@ struct AddProjectSourcePage: View {
                 .disabled(!row.isEnabled)
             }
         }
+    }
+}
+
+/// Hands a pending new task draft to the host once (RN openNewTaskDraft), then clears it.
+private struct AddProjectDraftHandoff: ViewModifier {
+    @Bindable var viewModel: ProjectsManagerViewModel
+    let open: (NewTaskDraftHandoff) -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: viewModel.draftHandoff) { _, handoff in
+            guard let handoff else { return }
+            viewModel.consumeDraftHandoff()
+            open(handoff)
+        }
+    }
+}
+
+extension View {
+    func addProjectDraftHandoff(_ viewModel: ProjectsManagerViewModel, _ open: @escaping (NewTaskDraftHandoff) -> Void) -> some View {
+        modifier(AddProjectDraftHandoff(viewModel: viewModel, open: open))
     }
 }

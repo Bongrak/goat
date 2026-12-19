@@ -47,6 +47,7 @@ actor NewProjectClient: ProjectsManagerClient {
         publishes.append((environmentID, cwd, providerID, repository))
         if let publishFailure { throw Boom(message: publishFailure) }
     }
+    func startProjectClone(environmentID: String, projectID: String, title: String, remoteURL: String, destinationPath: String) async throws -> String { projectID }
     func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup? {
         waits.append((environmentID, projectID, timeoutMs))
         guard arrives else { return nil }

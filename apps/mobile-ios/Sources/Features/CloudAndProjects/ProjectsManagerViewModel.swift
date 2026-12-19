@@ -15,6 +15,9 @@ public final class ProjectsManagerViewModel {
     public private(set) var removalConfirmation: ProjectRemovalConfirmation?
     public private(set) var removalPending = false
     public private(set) var removalPresentationCount = 0
+    /// Set when Add project should open the new task draft (RN openNewTaskDraft); the screen hands it to the host
+    /// and calls consumeDraftHandoff().
+    public internal(set) var draftHandoff: NewTaskDraftHandoff?
     /// One provider lookup at a time (RN AddProjectScreen.tsx:452-458, `pendingLookup`).
     public internal(set) var isLookingUpRepository = false
 
@@ -278,7 +281,7 @@ public final class ProjectsManagerViewModel {
             if await openExisting(environmentID: environmentID, path: existingPath, cloneCanonicalKey: nil) { return }
             do {
                 let created = try await client.addLocalProject(environmentID: environmentID, path: path)
-                projects.insert(created, at: 0)
+                await openDraftOnArrival(created, environmentID: environmentID, fallbackTitle: inferProjectTitle(fromPath: path))
             } catch {
                 alert = UserVisibleAlert(title: ProjectCopy.projectNotAdded, message: visible(error))
             }
@@ -296,10 +299,14 @@ public final class ProjectsManagerViewModel {
         case .valid(let path):
             pathError = nil
             if await openExisting(environmentID: environmentID, path: path, cloneCanonicalKey: repositoryCanonicalKey) { return }
+            if environment.supportsCloneTracking {
+                await startTrackedClone(environmentID: environmentID, remoteURL: remoteURL, destinationPath: path)
+                return
+            }
             do {
                 // RN: apps/mobile/src/features/projects/AddProjectScreen.tsx:1148-1153
                 let created = try await client.cloneRepository(environmentID: environmentID, remoteURL: remoteURL, destinationPath: path)
-                projects.insert(created, at: 0)
+                await openDraftOnArrival(created, environmentID: environmentID, fallbackTitle: inferProjectTitle(fromPath: path))
             } catch {
                 alert = UserVisibleAlert(title: ProjectCopy.projectNotAdded, message: visible(error))
             }
@@ -331,7 +338,59 @@ public final class ProjectsManagerViewModel {
         }
         let body = unarchived ? match.1.title : ProjectCopy.stillArchived(match.1.title)
         alert = UserVisibleAlert(title: ProjectCopy.projectAlreadyExists, message: body)
+        // RN use-create-project.ts:168-185: the alert, then the existing project's draft.
+        draftHandoff = NewTaskDraftHandoff(environmentID: environmentID, projectID: match.1.projectId, title: match.1.title)
         return true
+    }
+
+    /// RN use-create-project.ts:229-251: wait for the project to reach this device, then open its draft.
+    private func openDraftOnArrival(_ created: ManagedProjectGroup, environmentID: String, fallbackTitle: String) async {
+        let member = created.members.first { $0.environmentId == environmentID }
+        let projectID = member?.projectId ?? created.id
+        guard let project = await client.waitForProject(
+            environmentID: environmentID,
+            projectID: projectID,
+            timeoutMs: NewProjectCopy.waitForProjectTimeoutMs
+        ) else {
+            alert = UserVisibleAlert(title: ProjectCopy.projectAdded, message: NewProjectCopy.notReachedYet)
+            return
+        }
+        if !projects.contains(where: { $0.id == project.id }) {
+            projects.insert(project, at: 0)
+        }
+        let arrivedTitle = project.members.first { $0.projectId == projectID }?.title ?? project.displayName
+        let title = [arrivedTitle, member?.title ?? "", fallbackTitle].first { !$0.isEmpty } ?? fallbackTitle
+        draftHandoff = NewTaskDraftHandoff(environmentID: environmentID, projectID: projectID, title: title)
+    }
+
+    /// RN AddProjectScreen.tsx:1100-1143: a tracked clone on hosts that support it, followed by its cloning draft.
+    private func startTrackedClone(environmentID: String, remoteURL: String, destinationPath: String) async {
+        let title = inferProjectTitle(fromPath: destinationPath)
+        let projectID: String
+        do {
+            projectID = try await client.startProjectClone(
+                environmentID: environmentID,
+                projectID: UUID().uuidString.lowercased(),
+                title: title,
+                remoteURL: remoteURL,
+                destinationPath: destinationPath
+            )
+        } catch {
+            pathError = visible(error)
+            return
+        }
+        guard let project = await client.waitForProject(
+            environmentID: environmentID,
+            projectID: projectID,
+            timeoutMs: NewProjectCopy.waitForProjectTimeoutMs
+        ) else {
+            pathError = NewProjectCopy.notReachedYet
+            return
+        }
+        if !projects.contains(where: { $0.id == project.id }) {
+            projects.insert(project, at: 0)
+        }
+        draftHandoff = NewTaskDraftHandoff(environmentID: environmentID, projectID: projectID, title: title, cloning: true)
     }
 
     private func finishRemoval() {

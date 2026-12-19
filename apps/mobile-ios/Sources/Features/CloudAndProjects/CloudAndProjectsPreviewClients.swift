@@ -312,6 +312,11 @@ public actor PreviewProjectsManagerClient: ProjectsManagerClient {
 
     public func publishRepository(environmentID: String, cwd: String, providerID: String, repository: String) async throws {}
 
+    public func startProjectClone(environmentID: String, projectID: String, title: String, remoteURL: String, destinationPath: String) async throws -> String {
+        let group = try await cloneRepository(environmentID: environmentID, remoteURL: remoteURL, destinationPath: destinationPath)
+        return group.id
+    }
+
     public func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup? {
         projects.first { $0.id == projectID }
     }

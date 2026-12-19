@@ -116,6 +116,11 @@ actor RecProjects: ProjectsManagerClient {
     var cloned: [String] = []
     var cloneDestinations: [String] = []
     var failUnarchive = false
+    var arrives = true
+    func setArrives(_ value: Bool) { arrives = value }
+    func trackedCloneLog() -> [(String, String, String, String)] { trackedClones }
+    func cloneLog() -> [String] { cloned }
+    func addedLog() -> [String] { added }
 
     init(projects: [ManagedProjectGroup], environments: [AddProjectEnvironment] = []) {
         self.projects = projects
@@ -146,8 +151,14 @@ actor RecProjects: ProjectsManagerClient {
         return NewProjectCreation(projectID: "created", workspaceRoot: "/tmp/" + name)
     }
     func publishRepository(environmentID: String, cwd: String, providerID: String, repository: String) async throws {}
+    var trackedClones: [(String, String, String, String)] = []
+    func startProjectClone(environmentID: String, projectID: String, title: String, remoteURL: String, destinationPath: String) async throws -> String {
+        trackedClones.append((projectID, title, remoteURL, destinationPath))
+        return "tracked-1"
+    }
     func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup? {
-        sampleGroup(id: projectID, title: projectID, root: "/tmp/" + projectID, environmentID: environmentID)
+        guard arrives else { return nil }
+        return sampleGroup(id: projectID, title: projectID, root: "/tmp/" + projectID, environmentID: environmentID)
     }
     func lookupRepository(environmentID: String, providerID: String, query: String) async throws -> AddProjectRepositoryRef {
         AddProjectRepositoryRef(title: query, remoteURL: "https://example.dev/" + query)

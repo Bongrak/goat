@@ -105,6 +105,7 @@ extension ProjectsManagerViewModel {
         if !projects.contains(where: { $0.id == project.id }) {
             projects.insert(project, at: 0)
         }
+        draftHandoff = NewTaskDraftHandoff(environmentID: environmentID, projectID: created.projectID, title: trimmed)
         return .opened(projectID: created.projectID, title: trimmed)
     }
 
@@ -117,3 +118,35 @@ extension ProjectsManagerViewModel {
     }
 }
 
+
+/// What RN passes to openNewTaskDraft (use-create-project.ts:168-185, :239-249; AddProjectScreen.tsx:819-825, :1117-1131).
+public struct NewTaskDraftHandoff: Sendable, Equatable {
+    public var environmentID: String
+    public var projectID: String
+    public var title: String
+    /// RN `cloning: "1"`: the draft follows a tracked clone.
+    public var cloning: Bool
+
+    public init(environmentID: String, projectID: String, title: String, cloning: Bool = false) {
+        self.environmentID = environmentID
+        self.projectID = projectID
+        self.title = title
+        self.cloning = cloning
+    }
+}
+
+extension ProjectsManagerViewModel {
+    public func consumeDraftHandoff() {
+        draftHandoff = nil
+    }
+}
+
+
+/// RN inferProjectTitleFromPath (goat2-client shared/projectPaths.ts:152-160): the path's last folder name.
+func inferProjectTitle(fromPath value: String) -> String {
+    let normalized = normalizeProjectPathForDispatch(value)
+    if let absolute = splitAbsolutePath(normalized) {
+        return absolute.segments.last { !$0.isEmpty } ?? normalized
+    }
+    return normalized.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? normalized
+}

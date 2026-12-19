@@ -193,6 +193,8 @@ public protocol ProjectsManagerClient: Sendable {
     /// RN waitForProject: the project once its create event reached this device, or nil after the timeout
     /// (AddProjectScreen.tsx:800-805).
     func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup?
+    /// RN startProjectClone (projectClone.ts:49-58): starts a tracked clone; returns the host's project id.
+    func startProjectClone(environmentID: String, projectID: String, title: String, remoteURL: String, destinationPath: String) async throws -> String
     func lookupRepository(environmentID: String, providerID: String, query: String) async throws -> AddProjectRepositoryRef
     func cloneRepository(environmentID: String, remoteURL: String, destinationPath: String) async throws -> ManagedProjectGroup
 }
@@ -203,6 +205,8 @@ public enum ProjectCopy {
     public static let cannotChangeIt = "This connection can no longer change it."
     public static let projectAlreadyExists = "Project already exists"
     public static let projectNotAdded = "Project not added"
+    // RN: use-create-project.ts:241-244
+    public static let projectAdded = "Project added"
     public static let enterPath = "Enter a project path."
     public static let windowsPath = "Windows-style paths are only supported on Windows environments."
     public static let relativePath = "Relative paths require an active project in this environment."

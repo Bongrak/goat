@@ -6,8 +6,6 @@ struct AddProjectNewPage: View {
     @Environment(\.dismiss) private var dismiss
     @Bindable var viewModel: ProjectsManagerViewModel
     var onConnectHub: () -> Void = {}
-    /// RN openNewTaskDraft({environmentId, projectId, title}) after the project arrived (:819-826). Host wires it.
-    var onProjectCreated: (_ projectID: String, _ title: String) -> Void = { _, _ in }
     @State private var name = ""
     @State private var publishes = false
     @State private var publishKind: String?
@@ -199,8 +197,9 @@ struct AddProjectNewPage: View {
         let target = publishes ? publishTarget : nil
         Task {
             switch await viewModel.submitNewProject(environmentID: environmentID, name: projectName, publishTarget: target) {
-            case .opened(let projectID, let title):
-                onProjectCreated(projectID, title)
+            case .opened:
+                // The draft hand-off goes through viewModel.draftHandoff (RN openNewTaskDraft, :819-826).
+                break
             case .notReached:
                 name = ""
                 errorText = NewProjectCopy.notReachedYet
