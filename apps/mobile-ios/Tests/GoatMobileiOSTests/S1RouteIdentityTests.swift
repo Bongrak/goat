@@ -136,6 +136,64 @@ final class S1RouteIdentityTests: XCTestCase {
                        "The open screen takes the new line and keeps its state")
     }
 
+    /// A screen under a pushed page keeps its state when the page is popped, as RN keeps the thread screen mounted
+    /// under Files (keeper walk of #6685: a thread's scroll position came back at the newest turn after Files, Back).
+    func testAScreenUnderAPushedPageKeepsItsStateAfterBack() throws {
+        let navigator = GoatNavigator(
+            registry: GoatDestinationRegistry(),
+            effects: .none,
+            onUnregisteredRoute: { route in XCTFail("Unregistered route \(route.name.rawValue)") }
+        )
+        let recorder = LineRecorder()
+        navigator.registry.register(.threadFile) { route in
+            if case .threadFile(_, _, let line) = route { LineProbe(line: line, recorder: recorder) }
+        }
+        navigator.registry.register(.threadFiles) { _ in Text("Files") }
+        let ref = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-1")
+        let context = GoatFilesContext(ref)
+        navigator.path = [.threadFile(context, path: "Sources/App.swift", line: 7)]
+        let window = host(navigator)
+        defer { close(window) }
+        pump()
+        let first = try XCTUnwrap(recorder.seen.last)
+
+        navigator.path.append(.threadFiles(context))
+        pump()
+        navigator.path.removeLast()
+        pump()
+        XCTAssertEqual(Set(recorder.seen.map(\.token)), [first.token], "Back shows the same screen, not a new one")
+    }
+
+    /// Keeper walk of #6685 (iPhone 17e): on a thread, scroll up, open Files, go Back, and the feed was at the newest
+    /// turn again. Back re-ran the screen's load task, which reset the feed to loading and rebuilt it at the end. RN keeps
+    /// the thread screen mounted under Files and loads it once.
+    func testBackFromAPageOverAThreadDoesNotReloadIt() throws {
+        let navigator = GoatNavigator(
+            registry: GoatDestinationRegistry(),
+            effects: .none,
+            onUnregisteredRoute: { route in XCTFail("Unregistered route \(route.name.rawValue)") }
+        )
+        let thread = ThreadDetailViewModel(threadID: "thr-ios-scaffold", client: PreviewGoatCoreClient())
+        navigator.registry.register(.thread) { _ in ThreadDetailView(viewModel: thread) }
+        navigator.registry.register(.threadFiles) { _ in Text("Files") }
+        let ref = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-ios-scaffold")
+        navigator.path = [.thread(.existing(ref))]
+        let window = host(navigator)
+        defer { close(window) }
+        pump()
+        pump()
+        XCTAssertTrue(thread.isDetailLoaded)
+        XCTAssertEqual(thread.explicitLoadGeneration, 1)
+
+        navigator.path.append(.threadFiles(GoatFilesContext(ref)))
+        pump()
+        navigator.path.removeLast()
+        pump()
+        pump()
+        XCTAssertEqual(thread.explicitLoadGeneration, 1, "Back does not run the thread's full load again")
+        XCTAssertTrue(thread.isDetailLoaded)
+    }
+
     #if canImport(UIKit)
     private func host(_ navigator: GoatNavigator) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 820, height: 1180))
