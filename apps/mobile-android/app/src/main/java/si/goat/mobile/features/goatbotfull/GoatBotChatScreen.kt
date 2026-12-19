@@ -233,4 +233,3 @@ private fun GoatBotEntryBody(
         is GoatBotEntry.Event -> GoatBotEventRow(entry.text)
     }
 }
-

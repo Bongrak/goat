@@ -283,4 +283,3 @@ private fun GoatBotRoutineList(state: GoatBotFullUiState, viewModel: GoatBotFull
         }
     }
 }
-
