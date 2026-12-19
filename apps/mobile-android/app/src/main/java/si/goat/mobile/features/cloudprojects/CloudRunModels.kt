@@ -20,6 +20,12 @@ data class CloudRunStage(
     val detail: String? = null,
 )
 
+/**
+ * apps/mobile/src/features/threads/ThreadRouteScreen.tsx:1066-1095.
+ * The repository keeps the original run's retry payload (cloudTask.ts:346-359) and reports
+ * its presence, thread operation scope, and cloudRetryAllowed for that run's provider
+ * (packages/client-runtime/src/state/cloudTask.ts:440-453), including its follow-up rules.
+ */
 data class CloudRunCard(
     val provider: String,
     val phase: CloudRunPhase,
@@ -30,7 +36,14 @@ data class CloudRunCard(
     val endedAtMs: Long?,
     val taskUrl: String?,
     val prUrl: String?,
-)
+    val hasRetryMetadata: Boolean = false,
+    val canOperate: Boolean = false,
+    val retryAllowed: Boolean = false,
+) {
+    val canRetry: Boolean
+        get() = hasRetryMetadata && canOperate && retryAllowed &&
+            (phase == CloudRunPhase.FAILED || phase == CloudRunPhase.CANCELLED)
+}
 
 enum class CloudRunActionKind { RETRY, OPEN_PULL_REQUEST, OPEN_TASK }
 

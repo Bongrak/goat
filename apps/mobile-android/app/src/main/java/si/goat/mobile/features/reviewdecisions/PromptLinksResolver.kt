@@ -344,4 +344,3 @@ object PromptLinksResolver {
         else -> false
     }
 }
-

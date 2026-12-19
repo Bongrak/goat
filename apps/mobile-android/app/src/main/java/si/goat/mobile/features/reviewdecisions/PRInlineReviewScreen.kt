@@ -382,4 +382,3 @@ private fun wordRanges(file: ReviewFile, line: ReviewLine): List<IntRange> {
         ReviewChange.CONTEXT -> emptyList()
     }
 }
-

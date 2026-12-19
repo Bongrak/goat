@@ -38,12 +38,8 @@ object IncomingShareModel {
 
     private fun filePath(uri: String): String? {
         val trimmed = uri.trim()
-        val colon = trimmed.indexOf(':')
-        if (colon <= 0) return null
-        if (!trimmed.regionMatches(0, "file", 0, colon, ignoreCase = true)) return null
-        var rest = trimmed.substring(colon + 1)
-        if (!rest.startsWith("//")) return null
-        rest = rest.substring(2)
+        if (!trimmed.startsWith("file://", ignoreCase = true)) return null
+        val rest = trimmed.substring("file://".length)
         val slash = rest.indexOf('/')
         if (slash < 0) return null
         var rawPath = rest.substring(slash)

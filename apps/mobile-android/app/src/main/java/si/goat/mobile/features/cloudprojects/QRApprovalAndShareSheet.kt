@@ -53,7 +53,7 @@ fun QrApprovalSheet(
     onApprove: () -> Unit,
     onClose: () -> Unit,
     onRequestKeyBind: () -> Unit,
-    onSelectHost: (String) -> Unit = {},
+    onSelectHost: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
@@ -133,11 +133,11 @@ private fun ReviewBlock(
     }
     val meshInspect = state.mesh
     if (state.phase != QrApprovalPhase.LOADING && mesh && meshInspect != null) {
-        MeshDetails(meshInspect, state.nowSec)
+        MeshDetails(meshInspect, state.expiresLabel)
     }
     val web = state.web
     if (state.phase != QrApprovalPhase.LOADING && !mesh && web != null) {
-        WebDetails(web, state.selectedHostId, state.nowSec, onSelectHost)
+        WebDetails(web, state.selectedHostId, state.expiresLabel, onSelectHost)
     }
     val detailsReady = (mesh && meshInspect != null) || (!mesh && web != null)
     if (state.phase != QrApprovalPhase.LOADING && detailsReady) {
@@ -158,11 +158,6 @@ private fun ReviewBlock(
     if (!error.isNullOrBlank()) {
         Text(error, color = colors.danger, style = MaterialTheme.typography.bodyMedium)
     }
-    val expiresAt = meshInspect?.expiresAtMs ?: web?.expiresAtMs
-    val expired = expiresAt != null && state.nowSec * 1000L >= expiresAt
-    val codeReady = if (mesh) QrVerification.normalizeMeshCode(state.code) != null else QrVerification.isValidWebMatch(state.code)
-    val hostReady = mesh || (web != null && state.selectedHostId != null && web.computers.any { it.environmentId == state.selectedHostId })
-    val approveEnabled = state.phase == QrApprovalPhase.REVIEW && detailsReady && !expired && codeReady && hostReady
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         // QrApprovalSheet.tsx:751-777
         TextButton(
@@ -174,7 +169,7 @@ private fun ReviewBlock(
         }
         Button(
             onClick = onApprove,
-            enabled = approveEnabled,
+            enabled = state.approveEnabled,
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
                 contentDescription = if (mesh) "Approve with Biometrics" else "Approve Temporary Web Access"
             },
@@ -219,7 +214,7 @@ private fun WarningBlock(mesh: Boolean) {
 }
 
 @Composable
-private fun MeshDetails(mesh: MeshInspect, nowSec: Long) {
+private fun MeshDetails(mesh: MeshInspect, expiresLabel: String) {
     val colors = GoatTheme.colors
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("New computer details", color = colors.foreground, style = MaterialTheme.typography.bodyMedium)
@@ -231,7 +226,7 @@ private fun MeshDetails(mesh: MeshInspect, nowSec: Long) {
         val account = mesh.account
         if (!account.isNullOrBlank()) MetaRow("Account", account)
         MetaRow("Fingerprint", mesh.hostFingerprint, mono = true)
-        MetaRow("Expires", expiresLabel(mesh.expiresAtMs, nowSec), mono = true)
+        MetaRow("Expires", expiresLabel, mono = true)
     }
 }
 
@@ -239,7 +234,7 @@ private fun MeshDetails(mesh: MeshInspect, nowSec: Long) {
 private fun WebDetails(
     web: WebInspect,
     selectedHostId: String?,
-    nowSec: Long,
+    expiresLabel: String,
     onSelectHost: (String) -> Unit,
 ) {
     val colors = GoatTheme.colors
@@ -257,7 +252,7 @@ private fun WebDetails(
         val network = web.network
         if (!network.isNullOrBlank()) MetaRow("Network", network, mono = true)
         if (selected != null) MetaRow("Computer", selected.label)
-        MetaRow("Expires", expiresLabel(web.expiresAtMs, nowSec), mono = true)
+        MetaRow("Expires", expiresLabel, mono = true)
         if (web.computers.size > 1) {
             Text("Grant access to computer", color = colors.foregroundMuted, style = MaterialTheme.typography.bodySmall)
             web.computers.forEach { option ->
@@ -344,96 +339,6 @@ private fun CodeField(mesh: Boolean, code: String, onCodeChange: (String) -> Uni
             color = colors.foregroundMuted,
             style = MaterialTheme.typography.bodySmall,
         )
-    }
-}
-
-private fun expiresLabel(expiresAtMs: Long, nowSec: Long): String {
-    val nowMs = nowSec * 1000L
-    if (nowMs >= expiresAtMs) return "Expired"
-    val seconds = (expiresAtMs - nowMs + 999L) / 1000L
-    return seconds.coerceAtLeast(0L).toString() + "s"
-}
-
-/** Pending incoming shares. The inbox does not create an outgoing link or a redacted export. */
-@Composable
-fun IncomingShareSheet(
-    shares: List<IncomingShareDraft>,
-    onAddToDraft: (IncomingShareDraft) -> Unit,
-    onDismiss: (String) -> Unit,
-    onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = GoatTheme.colors
-    GoatModalSheet(onClose = onClose) {
-        Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-        if (shares.isEmpty()) {
-            Text("Shared content unavailable", color = colors.foreground, style = MaterialTheme.typography.titleMedium)
-            Text(
-                "The shared content is no longer in the inbox. You can continue editing this task draft.",
-                color = colors.foregroundMuted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        } else {
-            shares.forEach { share ->
-                ShareRow(share, onAddToDraft, onDismiss)
-            }
-        }
-        }
-    }
-}
-
-@Composable
-private fun ShareRow(
-    share: IncomingShareDraft,
-    onAddToDraft: (IncomingShareDraft) -> Unit,
-    onDismiss: (String) -> Unit,
-) {
-    val colors = GoatTheme.colors
-    val shape = RoundedCornerShape(GoatTokens.CardRadius)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.groupedCard, shape)
-            .border(GoatTokens.BorderWidth, colors.border, shape)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (share.text.isNotBlank()) {
-            Text(share.text, color = colors.foreground, style = MaterialTheme.typography.bodyMedium)
-        }
-        share.attachments.forEach { attachment ->
-            Text(attachment.name, color = colors.foregroundMuted, style = MaterialTheme.typography.bodySmall)
-        }
-        if (share.warnings.isNotEmpty()) {
-            // NewTaskDraftScreen.tsx:612
-            Text("Some shared content was skipped", color = colors.foreground, style = MaterialTheme.typography.bodySmall)
-            share.warnings.forEach { warning ->
-                Text(warning, color = colors.foregroundMuted, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(
-                onClick = { onAddToDraft(share) },
-                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "New thread" },
-            ) {
-                // NewTaskDraftScreen.tsx:1173
-                Text("New thread", color = colors.foreground, style = MaterialTheme.typography.labelMedium)
-            }
-            TextButton(
-                onClick = { onDismiss(share.id) },
-                modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Dismiss" },
-            ) {
-                // IncomingShareProvider.tsx:110
-                Text("Dismiss", color = colors.foregroundMuted, style = MaterialTheme.typography.labelMedium)
-            }
-        }
     }
 }
 

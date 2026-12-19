@@ -51,6 +51,9 @@ fun CloudWorkspacesScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) { viewModel.refreshAccount() }
+    LaunchedEffect(viewModel, threadId) {
+        if (threadId.isNotBlank()) viewModel.loadCloudRun(threadId)
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -69,11 +72,11 @@ fun CloudWorkspacesScreen(
                 onCancelSignIn = viewModel::cancelSignIn,
             ),
         )
-        val card = state.cloudRun
+        val card = state.cloudRun?.takeIf { state.cloudThreadId == threadId }
         if (card != null) {
             CloudRunStatusCard(
-                card = card,
-                canRetry = card.phase == CloudRunPhase.FAILED || card.phase == CloudRunPhase.CANCELLED,
+                card = state.cloudRetryError?.let { card.copy(message = it) } ?: card,
+                canRetry = state.canRetryCloudRun(threadId),
                 onRetry = { viewModel.retryCloudRun(threadId) },
                 onOpenUrl = onOpenUrl,
             )

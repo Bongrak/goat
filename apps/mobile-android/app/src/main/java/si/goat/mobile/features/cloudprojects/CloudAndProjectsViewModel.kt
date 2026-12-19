@@ -3,56 +3,39 @@ package si.goat.mobile.features.cloudprojects
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-
-/** Paired computer that must confirm this phone's approval key. QrApprovalSheet.tsx selectedHost. */
-fun qrBindHost(state: QrApprovalUiState): QrHostOption? {
-    val web = state.web
-    if (web != null) {
-        return web.computers.firstOrNull { it.environmentId == state.selectedHostId }
-            ?: web.computers.singleOrNull()
-    }
-    val mesh = state.payload as? ApproveQrPayload.MeshJoin ?: return null
-    if (state.mesh == null) return null
-    return QrHostOption(environmentId = mesh.approverNodeId, label = mesh.approverNodeId, nodeId = mesh.approverNodeId)
-}
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class ProjectAlert(
     val title: String,
     val message: String,
 )
 
-enum class QrApprovalPhase { IDLE, LOADING, REVIEW, SIGNING, SUCCESS, FAILED }
-
-data class QrApprovalUiState(
-    val phase: QrApprovalPhase = QrApprovalPhase.IDLE,
-    val payload: ApproveQrPayload? = null,
-    val mesh: MeshInspect? = null,
-    val web: WebInspect? = null,
-    val code: String = "",
-    val error: String? = null,
-    val nowSec: Long = 0,
-    val selectedHostId: String? = null,
-    val needsSignKeyBind: Boolean = false,
-    val bindingKey: Boolean = false,
-    val bindPendingOnDesktop: Boolean = false,
-)
-
 data class CloudProjectsUiState(
     val account: CloudAccountSnapshot = CloudAccountSnapshot(),
     val cloudRun: CloudRunCard? = null,
+    val cloudThreadId: String? = null,
+    val retryingCloudRun: Boolean = false,
+    val cloudRetryError: String? = null,
     val projects: List<ProjectGroup> = emptyList(),
     val pendingRemoval: ProjectRemovalPlan? = null,
     val removing: Boolean = false,
     val alert: ProjectAlert? = null,
     val qr: QrApprovalUiState = QrApprovalUiState(),
     val shares: List<IncomingShareDraft> = emptyList(),
-)
+    val shareImportError: String? = null,
+) {
+    val pendingShare: IncomingShareDraft? get() = shares.lastOrNull()
+    fun canRetryCloudRun(threadId: String): Boolean =
+        threadId.isNotBlank() && threadId == cloudThreadId && !retryingCloudRun && cloudRun?.canRetry == true
+}
 
 /**
  * Account, cloud-run status, project removal, QR approval and the incoming share inbox.
@@ -70,7 +53,7 @@ class CloudAndProjectsViewModel(
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(CloudProjectsUiState())
     val uiState: StateFlow<CloudProjectsUiState> = _uiState.asStateFlow()
-    private fun nowSec() = nowMs() / 1000L
+    private var qrClock: Job? = null
     private fun isCurrent(qr: QrApprovalUiState) = _uiState.value.qr.payload === qr.payload
     private val signing = QrApprovalSigning(repository, signer, nowMs, generateGrantId, ::isCurrent)
     private var signInGeneration = 0L
@@ -127,16 +110,46 @@ class CloudAndProjectsViewModel(
         }
     }
 
+    private var cloudGeneration = 0L
+
     fun loadCloudRun(threadId: String) {
         viewModelScope.launch {
-            repository.latestCloudRun(threadId).onSuccess { card -> update { copy(cloudRun = card) } }
+            if (uiState.value.retryingCloudRun && threadId == uiState.value.cloudThreadId) return@launch
+            val generation = ++cloudGeneration
+            if (threadId != uiState.value.cloudThreadId) {
+                update { copy(cloudThreadId = threadId, cloudRun = null, cloudRetryError = null) }
+            }
+            val result = repository.latestCloudRun(threadId)
+            if (generation == cloudGeneration) {
+                result.onSuccess { card -> update { copy(cloudRun = card, cloudRetryError = null) } }
+            }
         }
     }
 
+    /**
+     * apps/mobile/src/features/threads/ThreadRouteScreen.tsx:1066-1095, state/threads.ts:275-285.
+     * Preserve the command error, using apps/mobile/src/state/redirectSettings.ts:60-61 for a missing message.
+     */
     fun retryCloudRun(threadId: String) {
         viewModelScope.launch {
-            if (repository.retryCloudRun(threadId).isSuccess) {
-                repository.latestCloudRun(threadId).onSuccess { card -> update { copy(cloudRun = card) } }
+            if (!uiState.value.canRetryCloudRun(threadId)) return@launch
+            val generation = ++cloudGeneration
+            update { copy(retryingCloudRun = true, cloudRetryError = null) }
+            try {
+                repository.retryCloudRun(threadId).getOrThrow()
+                if (generation != cloudGeneration) return@launch
+                // A successful send consumes this retry even if the subsequent status refresh fails.
+                update { copy(cloudRun = cloudRun?.copy(hasRetryMetadata = false)) }
+                val card = repository.latestCloudRun(threadId).getOrThrow()
+                if (generation == cloudGeneration) update { copy(cloudRun = card) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == cloudGeneration) {
+                    update { copy(cloudRetryError = error.message?.takeIf { it.isNotBlank() } ?: "Failed to send message.") }
+                }
+            } finally {
+                update { copy(retryingCloudRun = false) }
             }
         }
     }
@@ -222,9 +235,10 @@ class CloudAndProjectsViewModel(
 
     fun scanQr(raw: String) {
         viewModelScope.launch {
-            val now = nowSec()
-            when (val classified = ApproveQrParser.classify(raw, now)) {
-                null -> Unit
+            val now = nowMs()
+            val classified = ApproveQrParser.classify(raw, now / 1000L) ?: return@launch
+            qrClock?.cancel()
+            when (classified) {
                 is ApproveQrClassification.Invalid -> failQr(classified.reason, now, null)
                 is ApproveQrClassification.Expired -> failQr(classified.reason, now, null)
                 is ApproveQrClassification.Valid -> when (val payload = classified.payload) {
@@ -261,28 +275,99 @@ class CloudAndProjectsViewModel(
     }
 
     fun closeQr() {
-        viewModelScope.launch { update { copy(qr = QrApprovalUiState()) } }
+        viewModelScope.launch {
+            qrClock?.cancel()
+            update { copy(qr = QrApprovalUiState()) }
+        }
     }
 
+    /** apps/mobile/src/features/qr-approval/QrApprovalSheet.tsx:331-334. One clock per open request. */
+    private fun startQrClock(payload: ApproveQrPayload) {
+        qrClock = viewModelScope.launch {
+            while (true) {
+                val qr = uiState.value.qr
+                if (qr.payload !== payload || qr.remainingMs == 0L) break
+                delay(minOf(1000L, qr.remainingMs))
+                updateQr { if (this.payload === payload) copy(nowMs = nowMs()) else this }
+            }
+        }
+    }
+
+    /** apps/mobile/src/features/sharing/incoming-share-inbox.ts:47-55. Publish inside the same lock. */
+    private val shareOperations = Mutex()
+    private var presentedShareId: String? = null
+    private var failedConsumption: String? = null
+
+    private suspend fun <T> shareResult(operation: suspend () -> Result<T>): Result<T> = try {
+        Result.success(operation().getOrThrow())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
+    /** apps/mobile/src/features/sharing/IncomingShareProvider.tsx:55-74,105-126. */
     fun loadShares() {
         viewModelScope.launch {
-            repository.pendingShares().onSuccess { incoming ->
-                update { copy(shares = IncomingShareModel.sortAndDedupe(incoming)) }
+            shareOperations.withLock {
+                val imported = shareResult { repository.pendingShares(ingestNative = true) }
+                val drafts = imported.getOrNull()
+                    ?: shareResult { repository.pendingShares(ingestNative = false) }.getOrNull()
+                val error = imported.exceptionOrNull()
+                failedConsumption = null
+                update {
+                    copy(
+                        shares = drafts?.let(IncomingShareModel::sortAndDedupe) ?: shares,
+                        shareImportError = error?.let { it.message ?: "Could not import shared content." },
+                    )
+                }
+                if (presentedShareId != uiState.value.pendingShare?.id) presentedShareId = null
             }
         }
     }
 
-    fun dismissShare(id: String) {
+    /** apps/mobile/src/Stack.tsx:548-562 and features/sharing/incoming-share-presentation.ts:16-60.
+     * The draft acknowledges with consumeShare only after saving, never on navigation.
+     */
+    fun handOffShare(draftOpen: Boolean, onNewTaskDraft: (IncomingShareDraft) -> Unit) {
+        val pending = uiState.value.pendingShare ?: return
+        if (draftOpen || presentedShareId == pending.id) return
+        presentedShareId = pending.id
+        onNewTaskDraft(pending)
+    }
+
+    fun consumeShare(id: String) {
         viewModelScope.launch {
-            if (repository.dismissShare(id).isSuccess) {
-                update { copy(shares = shares.filterNot { it.id == id }) }
+            shareOperations.withLock {
+                if (uiState.value.shares.none { it.id == id }) return@withLock
+                shareResult { repository.consumeShare(id) }.fold(
+                    onSuccess = {
+                        if (presentedShareId == id) presentedShareId = null
+                        update { copy(shares = shares.filterNot { it.id == id }) }
+                    },
+                    onFailure = { error ->
+                        failedConsumption = id
+                        update { copy(shareImportError = error.message ?: "The shared content could not be saved.") }
+                    },
+                )
             }
         }
+    }
+
+    fun dismissShareError() {
+        failedConsumption = null
+        update { copy(shareImportError = null) }
+    }
+
+    fun retryShareImport() {
+        val id = failedConsumption
+        dismissShareError()
+        if (id == null) loadShares() else consumeShare(id)
     }
 
     private suspend fun openMesh(payload: ApproveQrPayload.MeshJoin, now: Long) {
         updateQr {
-            QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowSec = now)
+            QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowMs = now)
         }
         val inspection = repository.inspectMeshJoin(payload)
         if (_uiState.value.qr.payload !== payload) return
@@ -298,10 +383,11 @@ class CloudAndProjectsViewModel(
                         mesh = mesh,
                         web = null,
                         error = null,
-                        nowSec = now,
+                        nowMs = nowMs(),
                         selectedHostId = null,
                     )
                 }
+                startQrClock(payload)
             },
             onFailure = { error -> failQr(approvalError(error), now, payload) },
         )
@@ -309,7 +395,7 @@ class CloudAndProjectsViewModel(
 
     private suspend fun openWeb(payload: ApproveQrPayload.TempWeb, now: Long) {
         updateQr {
-            QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowSec = now)
+            QrApprovalUiState(phase = QrApprovalPhase.LOADING, payload = payload, nowMs = now)
         }
         val inspection = repository.inspectTempWeb(payload)
         if (_uiState.value.qr.payload !== payload) return
@@ -329,10 +415,11 @@ class CloudAndProjectsViewModel(
                         web = web,
                         mesh = null,
                         error = null,
-                        nowSec = now,
+                        nowMs = nowMs(),
                         selectedHostId = web.computers.firstOrNull()?.environmentId,
                     )
                 }
+                startQrClock(payload)
             },
             onFailure = { error -> failQr(approvalError(error), now, payload) },
         )
@@ -373,7 +460,8 @@ class CloudAndProjectsViewModel(
         handleSigningErrors(qr) {
             approve()
             if (isCurrent(qr)) {
-                updateQr { copy(phase = QrApprovalPhase.SUCCESS, error = null, nowSec = nowSec()) }
+                qrClock?.cancel()
+                updateQr { copy(phase = QrApprovalPhase.SUCCESS, error = null, nowMs = nowMs()) }
             }
         }
     }
@@ -390,7 +478,7 @@ class CloudAndProjectsViewModel(
                     phase = QrApprovalPhase.REVIEW,
                     bindingKey = false,
                     error = approvalError(error),
-                    nowSec = nowSec(),
+                    nowMs = nowMs(),
                     needsSignKeyBind = needsSignKeyBind || signKeyRequired(error),
                 )
             }
@@ -446,7 +534,7 @@ class CloudAndProjectsViewModel(
                     phase = QrApprovalPhase.FAILED,
                     payload = payload,
                     error = reason,
-                    nowSec = now,
+                    nowMs = now,
                 ),
             )
         }

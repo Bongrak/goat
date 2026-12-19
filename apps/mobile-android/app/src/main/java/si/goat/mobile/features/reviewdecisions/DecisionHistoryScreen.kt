@@ -275,4 +275,3 @@ private fun DecisionRow(record: DecisionRecord) {
         }
     }
 }
-

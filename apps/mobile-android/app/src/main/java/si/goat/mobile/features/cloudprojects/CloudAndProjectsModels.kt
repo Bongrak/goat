@@ -49,6 +49,7 @@ interface CloudProjectsRepository {
     suspend fun signOut(): Result<Unit>
     suspend fun requestMachineApproval(nodeId: String): Result<CloudAccountSnapshot>
     suspend fun latestCloudRun(threadId: String): Result<CloudRunCard?>
+    /** Resend the original run's message, attachments and model. ThreadRouteScreen.tsx:1076-1093. */
     suspend fun retryCloudRun(threadId: String): Result<Unit>
     suspend fun projects(): Result<List<ProjectGroup>>
     /** Selected members scope the unloaded count too. SettingsProjectOverviewRouteScreen.tsx:254-256. */
@@ -61,8 +62,9 @@ interface CloudProjectsRepository {
     suspend fun approveTempWeb(body: TempWebApprovalRequest): Result<Unit>
     suspend fun requestApprovalKeyBinding(nodeId: String, body: BindApprovalKeyRequest): Result<ApprovalKeyBindResult>
 
-    suspend fun pendingShares(): Result<List<IncomingShareDraft>>
-    suspend fun dismissShare(id: String): Result<Unit>
+    /** apps/mobile/src/features/sharing/IncomingShareProvider.tsx:57-73. False reads persisted drafts only. */
+    suspend fun pendingShares(ingestNative: Boolean): Result<List<IncomingShareDraft>>
+    suspend fun consumeShare(id: String): Result<Unit>
 }
 
 /** In-memory sample used by previews. It does not talk to a live host. */
@@ -241,10 +243,10 @@ class PreviewCloudProjectsRepository(
 
     override suspend fun approveTempWeb(body: TempWebApprovalRequest) = Result.success(Unit)
 
-    override suspend fun pendingShares(): Result<List<IncomingShareDraft>> =
+    override suspend fun pendingShares(ingestNative: Boolean): Result<List<IncomingShareDraft>> =
         Result.success(IncomingShareModel.sortAndDedupe(shares.toList()))
 
-    override suspend fun dismissShare(id: String): Result<Unit> {
+    override suspend fun consumeShare(id: String): Result<Unit> {
         val before = shares.size
         shares.removeAll { it.id == id }
         return if (shares.size == before) {
