@@ -492,19 +492,13 @@ private struct ReviewCommentPasteTextView: UIViewRepresentable {
         view.tintColor = tintColor
         view.delegate = context.coordinator
         view.onPasteImages = context.coordinator.handlePasteImages
+        view.shouldAutoFocus = autoFocus
         view.text = text
-        if autoFocus {
-            DispatchQueue.main.async {
-                if view.window != nil && !view.isFirstResponder {
-                    view.becomeFirstResponder()
-                }
-            }
-        }
         return view
     }
 
     func updateUIView(_ uiView: ImagePasteTextView, context: Context) {
-        if uiView.text != text {
+        if uiView.markedTextRange == nil && uiView.text != text {
             uiView.text = text
         }
         uiView.textColor = foregroundColor
@@ -533,6 +527,18 @@ private struct ReviewCommentPasteTextView: UIViewRepresentable {
 
 private final class ImagePasteTextView: UITextView {
     var onPasteImages: (([Data]) -> Void)?
+    var shouldAutoFocus = false
+    private var didAutoFocus = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, shouldAutoFocus, !didAutoFocus else { return }
+        didAutoFocus = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil, !self.isFirstResponder else { return }
+            self.becomeFirstResponder()
+        }
+    }
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(UIResponderStandardEditActions.paste(_:)),
@@ -545,11 +551,18 @@ private final class ImagePasteTextView: UITextView {
     override func paste(_ sender: Any?) {
         let board = UIPasteboard.general
         if board.hasImages {
+            let preferredTypes: [UTType] = [.gif, .png, .webP, .jpeg]
             var datas: [Data] = []
-            for utType in [UTType.jpeg, UTType.png, UTType.gif, UTType.webP] {
-                if let raw = board.data(forPasteboardType: utType.identifier), !raw.isEmpty {
-                    datas.append(raw)
-                    break
+            for item in board.items {
+                var matched: Data?
+                for utType in preferredTypes {
+                    if let raw = item[utType.identifier] as? Data, !raw.isEmpty {
+                        matched = raw
+                        break
+                    }
+                }
+                if let matched {
+                    datas.append(matched)
                 }
             }
             if datas.isEmpty {
