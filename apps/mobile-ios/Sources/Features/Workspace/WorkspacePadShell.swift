@@ -12,13 +12,14 @@ struct WorkspacePadShell: View {
 
     var body: some View {
         @Bindable var navigator = viewModel.navigator
+        @Bindable var workspace = viewModel
         if collapsed {
             NavigationStack(path: $navigator.path) {
                 primaryColumn
                     .goatRouteDestinations()
             }
         } else {
-            NavigationSplitView(columnVisibility: $columnVisibility) {
+            NavigationSplitView(columnVisibility: splitVisibility) {
                 primaryColumn
                     .toolbar(removing: .sidebarToggle)
             } detail: {
@@ -26,23 +27,48 @@ struct WorkspacePadShell: View {
                 // detaches the empty screen while a page is open (`createWorkspaceStackNavigator.ios.tsx:401-403`).
                 NavigationStack(path: detailTail) {
                     detailRoot
-                    .toolbar {
-                        ToolbarItem(placement: .navigation) {
-                            Button {
-                                withAnimation {
-                                    columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+                        .toolbar {
+                            ToolbarItem(placement: .navigation) {
+                                Button {
+                                    withAnimation {
+                                        columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
+                                    }
+                                } label: {
+                                    Image(systemName: "sidebar.left")
                                 }
-                            } label: {
-                                Image(systemName: "sidebar.left")
+                                .accessibilityLabel("Toggle sidebar")
                             }
-                            .accessibilityLabel("Toggle sidebar")
                         }
-                    }
-                    .goatRouteDestinations()
+                        .goatRouteDestinations()
+                }
+                // RN's files inspector is UIKit's inspector column (`createWorkspaceStackNavigator.ios.tsx:364-382,447-455`);
+                // SwiftUI's inspector is that column, sized by RN's rule (`lib/layout.ts:377-411`).
+                .inspector(isPresented: $workspace.isFilesInspectorPresented) {
+                    WorkspaceFilesInspectorColumn(workspace: viewModel)
+                        .inspectorColumnWidth(
+                            min: WorkspaceInspectorLayout.minWidth,
+                            ideal: viewModel.inspectorLayout.idealWidth,
+                            max: viewModel.inspectorLayout.maxWidth
+                        )
+                }
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { detailWidth in
+                    // The system sizes the sidebar; measure it while it shows beside the page.
+                    guard splitVisibility.wrappedValue == .all, !viewModel.isFilesInspectorPresented,
+                          viewModel.inspectorViewportWidth > detailWidth else { return }
+                    viewModel.padSidebarWidth = viewModel.inspectorViewportWidth - detailWidth
                 }
             }
             .navigationSplitViewStyle(.balanced)
         }
+    }
+
+    /// The person's sidebar choice, except while the inspector needs the room (RN suppresses the sidebar without
+    /// changing the person's choice, `lib/layout.ts:308-322`).
+    private var splitVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: { viewModel.inspectorSuppressesSidebar ? .detailOnly : columnVisibility },
+            set: { columnVisibility = $0 }
+        )
     }
 
     @ViewBuilder
