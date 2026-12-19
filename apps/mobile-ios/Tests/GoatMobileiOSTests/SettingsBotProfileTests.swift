@@ -342,4 +342,10 @@ struct SettingsBotProfileTests {
         #expect(received?.name == nil)
         #expect(received?.purpose == "Research")
     }
+
+    @Test func toolSummariesDistinguishAllNoneAndNamed() {
+        #expect(SettingsBotToolSelection.all.summary == "All")
+        #expect(SettingsBotToolSelection.names([]).summary == "None")
+        #expect(SettingsBotToolSelection.names(["alpha", "beta"]).summary == "alpha, beta")
+    }
 }
