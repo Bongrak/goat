@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.files
 
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.features.pullrequests.sheets.rememberPullRequestReviewDrafts
 import si.goat.mobile.features.pullrequests.data.PullRequestReviewDraftStore
 import si.goat.mobile.features.pullrequests.data.PullRequestRoutes
 import si.goat.mobile.features.pullrequests.data.PullRequestTarget
@@ -19,7 +20,7 @@ import si.goat.mobile.navigation.GoatRouteName
  */
 internal fun GoatDestinationRegistry.registerPullRequestFileDestinations(
     coreClient: GoatCoreClient,
-    drafts: PullRequestReviewDraftStore,
+    drafts: PullRequestReviewDraftStore? = null,
 ) {
     register(GoatRouteName.PullRequestFiles) { route ->
         val params = (route as GoatRoute.PullRequestFiles).params
@@ -40,7 +41,7 @@ internal fun GoatDestinationRegistry.registerPullRequestFileDestinations(
             focusLine = PullRequestRoutes.line(params),
             replacingDraftId = PullRequestRoutes.draftId(params),
             coreClient = coreClient,
-            drafts = drafts,
+            drafts = drafts ?: rememberPullRequestReviewDrafts(),
         )
     }
     register(GoatRouteName.ThreadPullRequests) { route ->
