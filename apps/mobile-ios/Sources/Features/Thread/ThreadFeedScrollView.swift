@@ -350,10 +350,11 @@ public struct ThreadFeedRowView: View {
 
 
 extension ThreadFeedScrollView {
-    /// What a feed template card's Use template does.
+    /// What a feed template card's Use template does: RN's prompt in the draft, then the composer takes focus with
+    /// the cursor at the end (ComposerFocusHook).
     static func useTemplateAction(for viewModel: ThreadDetailViewModel) -> @MainActor (ThreadArtifactTemplate) -> Void {
         { [viewModel] template in
-            viewModel.draftText = template.appending(to: viewModel.draftText)
+            viewModel.applyArtifactTemplate(template)
         }
     }
 }
