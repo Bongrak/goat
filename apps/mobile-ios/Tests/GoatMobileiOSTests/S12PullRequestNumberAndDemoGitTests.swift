@@ -37,10 +37,10 @@ final class S12PullRequestNumberAndDemoGitTests: XCTestCase {
         XCTAssertEqual(PullRequestNumberFormatting.lineLocation(path: "Sources/Foo.swift", line: 1024), "Foo.swift:1024")
 
         // Review sheet subtitle builders also produce plain strings with no grouping separators.
-        XCTAssertEqual(PRReviewRules.reviewSubtitle(number: 6599, headSHA: "4f1c2a9e"), "#6599 \u{00B7} 4f1c2a9")
+        XCTAssertEqual(PRReviewRules.reviewSubtitle(number: 6599, headSHA: "4f1c2a9e"), "#6599 \u{00B7} reviewing 4f1c2a9")
         XCTAssertEqual(
             PRReviewRules.inlineCommentSubtitle(number: 6599, position: .added(newLine: 1024)),
-            "#6599 \u{00B7} +1024"
+            "#6599 \u{00B7} Line 1024"
         )
     }
 
