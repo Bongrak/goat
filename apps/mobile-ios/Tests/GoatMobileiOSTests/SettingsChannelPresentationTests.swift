@@ -41,3 +41,10 @@ extension SettingsChannelPresentationTests {
         #expect(SettingsChannelPresentation.slackError("invalid_token") == "Slack rejected the token.")
     }
 }
+
+extension SettingsChannelPresentationTests {
+    @Test func workspaceAccessUsesHumanReadableRuntimeMode() {
+        #expect(SettingsChannelPresentation.access(authMode: "workspace", runtimeMode: "auto-accept-edits") == "Everyone in the workspace: Auto-accept edits")
+        #expect(SettingsChannelPresentation.access(authMode: "linked", runtimeMode: "full-access") == "Linked accounts only")
+    }
+}
