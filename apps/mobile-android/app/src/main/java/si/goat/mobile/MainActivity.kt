@@ -15,6 +15,7 @@ import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.navigation.GoatShellViewModel
 import si.goat.mobile.ui.theme.GoatNativeTheme
 import si.goat.mobile.ui.theme.GoatPaletteTheme
+import si.goat.mobile.ui.theme.GoatThemePaletteId
 import si.goat.mobile.ui.theme.GoatThemePalettes
 import si.goat.mobile.ui.workspace.GoatWorkspaceApp
 
@@ -56,18 +57,29 @@ class MainActivity : ComponentActivity() {
                     navigation = shell.navigation,
                 )
             }
-            if (preferences.isMaterialYouActive(Build.VERSION.SDK_INT)) {
-                GoatNativeTheme(
-                    darkTheme = darkTheme,
-                    dynamicColor = true,
-                    content = workspaceContent,
-                )
-            } else {
-                GoatPaletteTheme(
-                    paletteId = GoatThemePalettes.resolve(preferences.themeId).id,
-                    darkTheme = darkTheme,
-                    content = workspaceContent,
-                )
+            val resolvedPaletteId = GoatThemePalettes.resolve(preferences.themeId).id
+            when {
+                preferences.isMaterialYouActive(Build.VERSION.SDK_INT) -> {
+                    GoatNativeTheme(
+                        darkTheme = darkTheme,
+                        dynamicColor = true,
+                        content = workspaceContent,
+                    )
+                }
+                resolvedPaletteId == GoatThemePaletteId.STOCK -> {
+                    GoatNativeTheme(
+                        darkTheme = darkTheme,
+                        dynamicColor = false,
+                        content = workspaceContent,
+                    )
+                }
+                else -> {
+                    GoatPaletteTheme(
+                        paletteId = resolvedPaletteId,
+                        darkTheme = darkTheme,
+                        content = workspaceContent,
+                    )
+                }
             }
         }
     }

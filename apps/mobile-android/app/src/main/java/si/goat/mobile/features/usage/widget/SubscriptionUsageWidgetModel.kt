@@ -305,11 +305,18 @@ private fun buildProviderState(
         }
     }
 
+    val weeklySpentKeys = sortedAccounts
+        .filter { acct -> acct.windows.any { it.kind == UsageLimitWindowKind.WEEKLY && it.usedPercent >= 100.0 } }
+        .mapTo(HashSet()) { it.key }
+
     val pooledWindows = grouped.values.mapNotNull { allEntries ->
         val counted = allEntries.filter { it.account.isCountedForWidget() }
         if (counted.isEmpty()) return@mapNotNull null
         val first = counted.first().window
-        val avgUsed = counted.map { it.window.usedPercent.coerceIn(0.0, 100.0) }.sorted().average()
+        val avgUsed = counted.map { entry ->
+            val weeklyBlocked = entry.window.kind == UsageLimitWindowKind.SESSION && entry.account.key in weeklySpentKeys
+            if (weeklyBlocked) 100.0 else entry.window.usedPercent.coerceIn(0.0, 100.0)
+        }.sorted().average()
         val remaining = (100.0 - avgUsed).roundToInt().coerceIn(0, 100)
         val resets = counted.mapNotNull { e -> e.window.resetsAtEpochMs?.let { PooledReset(e.account, it) } }
             .sortedBy { it.atEpochMs }

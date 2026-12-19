@@ -104,7 +104,7 @@ interface GoatCoreClient {
     suspend fun updateAppTheme(mode: AppThemeMode): CoreActionResult
 
     suspend fun setThemeId(themeId: String): CoreActionResult =
-        CoreActionResult.Unavailable(USAGE_NOT_ATTACHED_REASON)
+        CoreActionResult.Unavailable("Theme preferences are not attached to this runtime yet.")
 
     suspend fun setDynamicColorEnabled(enabled: Boolean): CoreActionResult
 

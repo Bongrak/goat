@@ -151,30 +151,22 @@ class ThemePaletteU140Test {
     @Test
     fun mainActivityRoutesCuratedPalettesAndMaterialYouWithoutModifyingUiTheme() {
         val mainActivity = readAndroidMainSource("MainActivity.kt")
-        val guard = "if (preferences.isMaterialYouActive(Build.VERSION.SDK_INT))"
-        assertTrue("MainActivity must gate Material You via isMaterialYouActive", mainActivity.contains(guard))
-
-        val afterGuard = mainActivity.substringAfter(guard)
-        val materialYouBranch = afterGuard.substringBefore("} else {")
-        val curatedBranch = afterGuard.substringAfter("} else {")
-
-        assertTrue(materialYouBranch.contains("GoatNativeTheme("))
-        assertTrue(materialYouBranch.contains("darkTheme = darkTheme"))
-        assertTrue(materialYouBranch.contains("dynamicColor = true"))
-        assertFalse(materialYouBranch.contains("GoatPaletteTheme("))
-
-        assertTrue(curatedBranch.contains("GoatPaletteTheme("))
-        assertTrue(curatedBranch.contains("paletteId = GoatThemePalettes.resolve(preferences.themeId).id"))
-        assertTrue(curatedBranch.contains("darkTheme = darkTheme"))
-        assertFalse(curatedBranch.contains("GoatNativeTheme("))
-
-        assertEquals(
-            "GoatNativeTheme must only be invoked inside the isMaterialYouActive branch",
-            1,
-            Regex("""GoatNativeTheme\(""").findAll(mainActivity).count(),
+        assertTrue(
+            "MainActivity must gate Material You via isMaterialYouActive",
+            mainActivity.contains("preferences.isMaterialYouActive(Build.VERSION.SDK_INT)"),
         )
+        assertTrue(
+            "MainActivity must resolve palette via GoatThemePalettes.resolve(preferences.themeId)",
+            mainActivity.contains("GoatThemePalettes.resolve(preferences.themeId).id"),
+        )
+        assertTrue(
+            "MainActivity must preserve GoatNativeTheme(dynamicColor = false) for Stock default",
+            mainActivity.contains("resolvedPaletteId == GoatThemePaletteId.STOCK"),
+        )
+        assertTrue(mainActivity.contains("dynamicColor = true"))
+        assertTrue(mainActivity.contains("dynamicColor = false"))
         assertEquals(
-            "GoatPaletteTheme must handle the curated-palette else branch",
+            "GoatPaletteTheme must handle the 5 non-stock curated palettes",
             1,
             Regex("""GoatPaletteTheme\(""").findAll(mainActivity).count(),
         )

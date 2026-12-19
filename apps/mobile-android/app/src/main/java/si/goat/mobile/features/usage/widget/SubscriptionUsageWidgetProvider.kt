@@ -19,15 +19,6 @@ import si.goat.mobile.MainActivity
 import si.goat.mobile.R
 import java.time.ZoneId
 
-private const val LIGHT_PRIMARY_INK = 0xFF15171B.toInt()
-private const val LIGHT_MUTED_INK = 0xFF363E49.toInt()
-private const val LIGHT_DANGER_INK = 0xFFB51D2B.toInt()
-
-private const val DARK_CARD_BG = 0xFF24262C.toInt()
-private const val DARK_PRIMARY_INK = 0xFFF1F2F5.toInt()
-private const val DARK_MUTED_INK = 0xFFBCC2CF.toInt()
-private const val DARK_DANGER_INK = 0xFFFF7B86.toInt()
-
 /**
  * Android home-screen AppWidgetProvider for GOAT 2 Subscription Usage (U4-29).
  * Renders adaptive full/compact quota bars, handles stale/expired transitions without a running
@@ -156,19 +147,18 @@ class SubscriptionUsageWidgetProvider : AppWidgetProvider() {
                 zoneId = zoneId,
             )
 
-            val isDarkSurface = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            val isDarkSurface = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
-            val primaryInk = if (isDarkSurface) DARK_PRIMARY_INK else LIGHT_PRIMARY_INK
-            val mutedInk = if (isDarkSurface) DARK_MUTED_INK else LIGHT_MUTED_INK
-            val dangerInk = if (isDarkSurface) DARK_DANGER_INK else LIGHT_DANGER_INK
+            val primaryInk = context.getColor(R.color.widget_ink_primary)
+            val mutedInk = context.getColor(R.color.widget_ink_muted)
+            val dangerInk = context.getColor(R.color.widget_ink_danger)
 
             val views = RemoteViews(context.packageName, R.layout.widget_subscription_usage)
             if (isDarkSurface && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 views.setColorStateList(
                     R.id.widget_root,
                     "setBackgroundTintList",
-                    ColorStateList.valueOf(DARK_CARD_BG),
+                    ColorStateList.valueOf(context.getColor(R.color.widget_surface)),
                 )
             }
 

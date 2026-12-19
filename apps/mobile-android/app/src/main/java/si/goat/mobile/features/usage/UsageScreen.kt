@@ -91,7 +91,6 @@ fun UsageScreen(
 
     LaunchedEffect(state.snapshot) {
         val snap = state.snapshot ?: return@LaunchedEffect
-        if (snap.environments.isEmpty()) return@LaunchedEffect
         runCatching {
             val nowMs = state.nowEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
             val widgetSnapshot = buildWidgetSnapshot(
@@ -526,7 +525,7 @@ private fun UsageEnvironmentFilterMenu(
 }
 
 private fun usageWidgetDeepLinkUrl(): String = when (BuildConfig.GOAT_APP_CHANNEL) {
-    "preview" -> "goat2-native://settings/usage"
-    "dev" -> "goat2-native-dev://settings/usage"
-    else -> "goat2://settings/usage"
+    "preview" -> "goat2-native://settings/usage?tab=limits"
+    "dev" -> "goat2-native-dev://settings/usage?tab=limits"
+    else -> "goat2://settings/usage?tab=limits"
 }

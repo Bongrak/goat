@@ -11,7 +11,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#15171B"
+        android:textColor="@color/widget_ink_primary"
         android:textSize="11sp"
         android:textStyle="bold" />
 
@@ -43,7 +43,7 @@
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#363E49"
+        android:textColor="@color/widget_ink_muted"
         android:textSize="10sp"
         android:visibility="gone" />
 
@@ -54,6 +54,6 @@
         android:layout_marginTop="2dp"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#363E49"
+        android:textColor="@color/widget_ink_muted"
         android:textSize="10sp" />
 </LinearLayout>

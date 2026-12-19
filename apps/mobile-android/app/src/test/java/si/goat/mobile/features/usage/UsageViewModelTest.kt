@@ -148,6 +148,7 @@ class UsageViewModelTest {
         )
         val vm = UsageViewModel(
             coreClient = fakeClient,
+            initialTabParam = "usage",
             clock = { currentMs },
             zoneId = utc,
             autoLoad = true,
@@ -233,6 +234,7 @@ class UsageViewModelTest {
         )
         val gatedVm = UsageViewModel(
             coreClient = gatedClient,
+            initialTabParam = "usage",
             clock = { fixedMorningMs },
             zoneId = utc,
             autoLoad = true,
@@ -309,12 +311,38 @@ class UsageViewModelTest {
         assertTrue(rejected)
     }
 
+    @Test
+    fun remainingPullRefreshUsesRefreshUsageLimitsAndRangeSwitchDoesNotFlashPullSpinner() = runTest(testDispatcher) {
+        val client = RecordingUsageCoreClient(
+            onLoadSummary = { window, _ -> CoreValueResult.Success(UsageSnapshotData(window = window)) },
+        )
+        val vm = UsageViewModel(
+            coreClient = client,
+            initialTabParam = "limits",
+            clock = { fixedMorningMs },
+            zoneId = utc,
+            autoLoad = true,
+        )
+        assertEquals(UsageTab.LIMITS, vm.uiState.value.tab)
+        assertEquals(0, client.limitsRefreshCallCount)
+
+        vm.refresh()
+        assertEquals(1, client.limitsRefreshCallCount)
+
+        vm.selectTab(UsageTab.USAGE)
+        vm.selectRange(UsageRange.DAYS_30)
+        assertFalse(vm.uiState.value.isRefreshing)
+    }
+
     private class RecordingUsageCoreClient(
         private val delegate: GoatCoreClient = PreviewGoatCoreClient(),
         private val onLoadSummary: suspend (UsageWindowRequest, Boolean) -> CoreValueResult<UsageSnapshotData>,
     ) : GoatCoreClient by delegate {
         var summaryCallCount: Int = 0
             private set
+        var limitsRefreshCallCount: Int = 0
+            private set
+        private var lastWindow: UsageWindowRequest = UsageWindowRequest("2026-12-13", "2026-12-19", "UTC")
 
         override suspend fun loadUsageSummary(
             window: UsageWindowRequest,
@@ -322,7 +350,15 @@ class UsageViewModelTest {
             refresh: Boolean,
         ): CoreValueResult<UsageSnapshotData> {
             summaryCallCount += 1
+            lastWindow = window
             return onLoadSummary(window, refresh)
+        }
+
+        override suspend fun refreshUsageLimits(
+            environmentIds: Set<String>?,
+        ): CoreValueResult<UsageSnapshotData> {
+            limitsRefreshCallCount += 1
+            return onLoadSummary(lastWindow, true)
         }
 
         override suspend fun loadScopedUsageLedger(

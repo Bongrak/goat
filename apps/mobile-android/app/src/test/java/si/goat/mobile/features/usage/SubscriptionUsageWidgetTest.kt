@@ -456,6 +456,30 @@ class SubscriptionUsageWidgetTest {
         assertNull(shadowAlarm.peekNextScheduledAlarm())
     }
 
+    @Test
+    fun spentWeeklyWindowMarksSessionWindowFullyUsed() {
+        val env = envWithAccounts(
+            configured = setOf(UsageProviderKind.CODEX),
+            accounts = listOf(
+                account(
+                    key = "codex-weekly-spent",
+                    provider = UsageProviderKind.CODEX,
+                    observedAt = observedMs,
+                    windows = listOf(
+                        win("s1", "5-hour", UsageLimitWindowKind.SESSION, 20.0, observedMs + 3_600_000L),
+                        win("w1", "Weekly", UsageLimitWindowKind.WEEKLY, 100.0, observedMs + 86_400_000L),
+                    ),
+                ),
+            ),
+        )
+        val snap = buildWidgetSnapshot(listOf(env), nowEpochMs = observedMs + 60_000L, deepLinkUrl = "", zoneId = utc)
+        val codex = snap.providers!!.single()
+        val session = codex.windows.first { it.kind == UsageLimitWindowKind.SESSION }
+        val weekly = codex.windows.first { it.kind == UsageLimitWindowKind.WEEKLY }
+        assertEquals(0, session.remaining)
+        assertEquals(0, weekly.remaining)
+    }
+
     private fun envWithAccounts(
         configured: Set<UsageProviderKind> = emptySet(),
         accounts: List<UsageLimitAccount>,

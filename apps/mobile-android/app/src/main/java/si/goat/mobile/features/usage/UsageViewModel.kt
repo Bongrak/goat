@@ -148,8 +148,8 @@ data class UsageScreenUiState(
             }
             if (!errorMessage.isNullOrBlank() && snapshot == null) return errorMessage
             val snap = snapshot ?: return null
-            if (selectedEnvironmentIds != null && selectedEnvironmentIds.isEmpty()) return "No environments selected."
-            if (snap.environments.isEmpty()) return "No connected environments."
+            if (selectedEnvironmentIds != null && selectedEnvironmentIds.isEmpty()) return "Select an environment to see usage."
+            if (snap.environments.isEmpty()) return "Connect an environment to see usage."
             val selected = if (selectedEnvironmentIds == null) snap.environments else snap.environments.filter { it.environmentId in selectedEnvironmentIds }
             if (selected.isNotEmpty() && selected.all { it.contractMismatch != null }) {
                 val first = selected.first()
@@ -168,9 +168,9 @@ data class UsageScreenUiState(
             if (snapshot == null) return null
             if (limitGroups.isNotEmpty() || visiblePeers.any { it.limitGroups.isNotEmpty() }) return null
             return if (selectedEnvironmentIds != null && selectedEnvironmentIds.isEmpty()) {
-                "No environments selected."
+                "Select an environment to see limits."
             } else {
-                "No subscription limits reported yet."
+                "No provider on the selected environments reports subscription limits."
             }
         }
 
@@ -242,7 +242,7 @@ class UsageViewModel(
             current.copy(
                 nowEpochMs = now,
                 isLoading = !refresh && current.snapshot == null,
-                isRefreshing = refresh || current.snapshot != null,
+                isRefreshing = refresh,
                 isNotAttached = false,
                 errorMessage = null,
             )
@@ -250,7 +250,11 @@ class UsageViewModel(
         activeLoadJob = viewModelScope.launch {
             try {
                 val result = runCancellableValue("Could not load usage telemetry.") {
-                    coreClient.loadUsageSummary(window = window, environmentIds = null, refresh = refresh)
+                    if (refresh && _uiState.value.tab == UsageTab.LIMITS) {
+                        coreClient.refreshUsageLimits(environmentIds = _uiState.value.selectedEnvironmentIds)
+                    } else {
+                        coreClient.loadUsageSummary(window = window, environmentIds = null, refresh = refresh)
+                    }
                 }
                 if (gen != requestGeneration.get()) return@launch
                 when (result) {
@@ -343,12 +347,16 @@ class UsageViewModel(
     }
 
     fun selectAllMachines() {
-        _uiState.update { it.copy(selectedEnvironmentIds = null, scope = UsageScope.Fleet, scopedErrorMessage = null) }
+        _uiState.update {
+            it.copy(selectedEnvironmentIds = null, scope = UsageScope.Fleet, scopedLedger = null, scopedErrorMessage = null)
+        }
         loadScopedLedger(UsageScopedTarget.Fleet, refresh = false)
     }
 
     fun selectPeerMachine(nodeId: String, name: String) {
-        _uiState.update { it.copy(scope = UsageScope.Machine(nodeId, name), scopedErrorMessage = null) }
+        _uiState.update {
+            it.copy(scope = UsageScope.Machine(nodeId, name), scopedLedger = null, scopedErrorMessage = null)
+        }
         loadScopedLedger(UsageScopedTarget.Machine(nodeId, name), refresh = false)
     }
 

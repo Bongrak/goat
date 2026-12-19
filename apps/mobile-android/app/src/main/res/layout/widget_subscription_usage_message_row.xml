@@ -11,6 +11,6 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#363E49"
+        android:textColor="@color/widget_ink_muted"
         android:textSize="11sp" />
 </LinearLayout>
