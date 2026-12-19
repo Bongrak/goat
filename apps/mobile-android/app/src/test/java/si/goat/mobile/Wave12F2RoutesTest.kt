@@ -489,4 +489,24 @@ class Wave12F2RoutesTest {
         assertNotNull(vm.uiState.value.draft?.task?.webhookUrl)
         assertFalse(oldUrl == vm.uiState.value.draft?.task?.webhookUrl)
     }
+
+    @Test
+    fun registersScheduledTaskBranchRouteAndFiltersAndSelectsBranch() = runTest(dispatcher) {
+        val registry = GoatDestinationRegistry().apply {
+            registerSettingsSuite(PreviewGoatCoreClient())
+        }
+        assertTrue(registry.isRegistered(GoatRouteName.SettingsScheduledTaskBranch))
+        assertTrue(registry.canDraw(checkNotNull(ScheduledTaskRoutes.branchPickerRoute())))
+
+        val vm = SettingsScheduledTaskEditorViewModel(PreviewSettingsSuiteService())
+        vm.openNew()
+        advanceUntilIdle()
+        vm.loadBranches("release")
+        advanceUntilIdle()
+        assertEquals(listOf("release/2.0"), vm.uiState.value.branches.map { it.name })
+        vm.selectBranch("release/2.0")
+        vm.setStartFromOrigin(false)
+        assertEquals("release/2.0", vm.uiState.value.draft?.baseRef)
+        assertEquals(false, vm.uiState.value.draft?.startFromOrigin)
+    }
 }
