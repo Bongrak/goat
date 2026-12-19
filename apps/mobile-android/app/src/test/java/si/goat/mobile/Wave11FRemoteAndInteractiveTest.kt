@@ -2428,4 +2428,15 @@ class Wave11FRemoteAndInteractiveTest {
 
     private data class BoardAck(val boardId: String, val eventId: String, val state: BoardReceiptState)
     private data class BoardPostCall(val boardId: String, val input: BoardPostInput, val clientRequestId: String)
+    @Test
+    fun t_DP_9_controlsRevealOnDisconnect() {
+        val vm = DevicePreviewViewModel(FakeDevicePreviewClient(), "thread-1")
+        vm.setDevices(listOf(devicePreview()))
+        vm.onFrame(byteArrayOf(1), 1, 1)
+        vm.toggleControls()
+        assertFalse(vm.uiState.value.controlsVisible)
+        vm.onStreamError("Disconnected")
+        assertTrue(vm.uiState.value.controlsVisible)
+    }
+
 }

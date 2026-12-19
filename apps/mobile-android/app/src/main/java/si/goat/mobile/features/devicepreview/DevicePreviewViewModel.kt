@@ -85,7 +85,7 @@ class DevicePreviewUiState(
     fun failClosed(): DevicePreviewUiState {
         if (isStreamMounted) return this
         if (frame == null && frameWidth == 0 && frameHeight == 0 && !inputConnected) return this
-        return copy(frame = null, frameWidth = 0, frameHeight = 0, inputConnected = false)
+        return copy(frame = null, frameWidth = 0, frameHeight = 0, inputConnected = false, controlsVisible = true)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -157,6 +157,7 @@ class DevicePreviewViewModel(
                     frameWidth = 0,
                     frameHeight = 0,
                     inputConnected = false,
+                    controlsVisible = true,
                 ).failClosed()
             } else {
                 next.failClosed()
@@ -173,6 +174,7 @@ class DevicePreviewViewModel(
                 frameWidth = 0,
                 frameHeight = 0,
                 inputConnected = false,
+                controlsVisible = true,
             ).failClosed()
         }
     }
@@ -207,6 +209,7 @@ class DevicePreviewViewModel(
         _uiState.update { state ->
             state.copy(
                 inputConnected = false,
+                controlsVisible = true,
                 consecutiveErrors = state.consecutiveErrors + 1,
                 errorMessage = message,
             )

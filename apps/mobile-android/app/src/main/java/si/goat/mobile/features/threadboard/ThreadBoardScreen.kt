@@ -5,12 +5,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -22,12 +24,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,118 +62,94 @@ import si.goat.mobile.ui.theme.GoatTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ThreadBoardScreen(
+fun ThreadBoardSheet(
     viewModel: ThreadBoardViewModel,
+    onDismiss: () -> Unit,
     onOpenEvent: (Long) -> Unit = {},
-    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val colors = GoatTheme.colors
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = modifier,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+        containerColor = colors.screen,
+        sheetMaxWidth = 880.dp,
+    ) {
+        BoxWithConstraints {
+            val wide = maxWidth >= GoatTokens.MediumBreakpoint + 100.dp
+            Column(Modifier.fillMaxWidth().height(maxHeight * if (wide) 0.85f else 0.62f).imePadding()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = GoatTokens.HeaderEdgePadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Board", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = colors.foreground)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close board", tint = colors.foreground)
+                    }
+                }
+                ThreadBoardBody(viewModel, onOpenEvent, wide, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadBoardBody(
+    viewModel: ThreadBoardViewModel,
+    onOpenEvent: (Long) -> Unit,
+    wide: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    if (onBack != null) BackHandler(onBack = onBack)
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.screen)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding(),
-    ) {
-        TopAppBar(
-            title = {
-                Column {
-                    Text(
-                        text = "Board",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = colors.foreground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val subtitle = state.menuSubtitle
-                    if (subtitle != null) {
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.foregroundMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            },
-            navigationIcon = {
-                if (onBack != null) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.size(GoatTokens.MinTouchTarget),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = colors.foreground,
-                        )
-                    }
-                }
-            },
-            windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = colors.screen,
-                titleContentColor = colors.foreground,
-                navigationIconContentColor = colors.foreground,
-            ),
-        )
-        val error = state.errorMessage
-        if (error != null) {
-            GoatFeedbackBanner(
-                message = error,
-                isDanger = true,
-                modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp),
-            )
+    Column(modifier.fillMaxWidth()) {
+        state.errorMessage?.let { error ->
+            GoatFeedbackBanner(message = error, isDanger = true, modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp))
         }
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                NeedsYouSection(
-                    state = state,
-                    onOpenEvent = onOpenEvent,
-                    onResolve = viewModel::resolve,
-                    onClearStale = viewModel::clearAllStale,
-                )
+        if (wide) {
+            Row(Modifier.weight(1f)) {
+                BoardOverview(state, viewModel, onOpenEvent, Modifier.weight(1f))
+                BoardTimeline(state, onOpenEvent, Modifier.weight(1f))
             }
-            if (state.channels.isNotEmpty()) {
-                item { ChannelRow(state = state, onSelect = viewModel::selectChannel) }
-            }
-            item {
-                Text(
-                    text = "Activity",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = colors.foregroundMuted,
-                    modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding),
-                )
-            }
-            if (state.timeline.isEmpty() && state.channel != BOARD_CHANNEL_ALL) {
-                item {
-                    Text(
-                        text = "No updates in #" + state.channel + ". Select All to see other channels.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.foregroundMuted,
-                        modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding),
-                    )
+            BoardComposer(state, viewModel)
+        } else {
+            Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f)) {
+                    BoardOverview(state, viewModel, onOpenEvent, Modifier.weight(1f))
+                    BoardComposer(state, viewModel)
                 }
-            }
-            items(state.timeline, key = { it.eventId }) { event ->
-                TimelineRow(event = event, onOpenEvent = onOpenEvent)
+                BoardTimeline(state, onOpenEvent, Modifier.weight(1f))
             }
         }
-        ComposerBar(
-            draft = state.draft,
-            enabled = state.canWrite && !state.sending,
-            canSend = state.canWrite && !state.sending && state.draft.trim().isNotEmpty(),
-            onDraft = viewModel::updateDraft,
-            onPost = { viewModel.post() },
-        )
     }
+}
+
+@Composable
+private fun BoardOverview(state: ThreadBoardUiState, viewModel: ThreadBoardViewModel, onOpenEvent: (Long) -> Unit, modifier: Modifier) {
+    LazyColumn(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { NeedsYouSection(state, onOpenEvent, viewModel::resolve, viewModel::clearAllStale) }
+        if (state.channels.isNotEmpty()) item { ChannelRow(state, viewModel::selectChannel) }
+    }
+}
+
+@Composable
+private fun BoardTimeline(state: ThreadBoardUiState, onOpenEvent: (Long) -> Unit, modifier: Modifier) {
+    val colors = GoatTheme.colors
+    LazyColumn(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Activity", style = MaterialTheme.typography.labelMedium, color = colors.foregroundMuted, modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding)) }
+        if (state.timeline.isEmpty() && state.channel != BOARD_CHANNEL_ALL) item {
+            Text("No updates in #" + state.channel + ". Select All to see other channels.", style = MaterialTheme.typography.bodyMedium, color = colors.foregroundMuted, modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding))
+        }
+        items(state.timeline, key = { it.eventId }) { event -> TimelineRow(event, onOpenEvent) }
+    }
+}
+
+@Composable
+private fun BoardComposer(state: ThreadBoardUiState, viewModel: ThreadBoardViewModel) {
+    ComposerBar(draft = state.draft, enabled = state.canWrite && !state.sending,
+        canSend = state.canWrite && !state.sending && state.draft.trim().isNotEmpty(),
+        onDraft = viewModel::updateDraft, onPost = { viewModel.post() })
 }
 
 @Composable
