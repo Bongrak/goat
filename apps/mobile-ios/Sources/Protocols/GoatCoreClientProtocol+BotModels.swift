@@ -10,4 +10,7 @@ public extension GoatCoreClientProtocol {
     func setSettingsBotFallbacks(environmentID: String, botID: String, fallbacks: [SettingsBotFallback]) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "setSettingsBotFallbacks")
     }
+    func setSettingsBotRouting(environmentID: String, update: SettingsBotRoutingUpdate) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "setSettingsBotRouting")
+    }
 }

@@ -364,6 +364,10 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await ensureCutoverAllowed(operation: "unmuting proactive source")
         try await underlying.unmuteSettingsBotProactiveSource(environmentID: environmentID, kind: kind, sourceID: sourceID)
     }
+    public func setSettingsBotRouting(environmentID: String, update: SettingsBotRoutingUpdate) async throws {
+        try await ensureCutoverAllowed(operation: "changing bot routing")
+        try await underlying.setSettingsBotRouting(environmentID: environmentID, update: update)
+    }
     public func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
         try await ensureCutoverAllowed(operation: "loading bot alert settings")
         return try await underlying.loadBotAlertSettings()

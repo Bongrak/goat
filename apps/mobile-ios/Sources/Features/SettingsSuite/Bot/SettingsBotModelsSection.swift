@@ -15,6 +15,23 @@ struct SettingsBotModelsSection: View {
     var body: some View {
         if let snapshot = model.snapshot {
             let allowed = snapshot.connected && snapshot.writable && !model.busy
+            let settingsAllowed = snapshot.connected && snapshot.settingsWritable && !model.busy
+            if let routing = snapshot.sessionRouting {
+                Section("Messages") {
+                    Toggle("Answer with the bot session", isOn: Binding(get: { routing == "session" },
+                        set: { value in Task { await model.setSessionRouting(value) } }))
+                        .disabled(!settingsAllowed)
+                    Text("Use the bot session to understand and answer messages. Turn off to use reception first.").font(.footnote)
+                }
+            }
+            if let placement = snapshot.autoPlacement {
+                Section("Workers") {
+                    Toggle("Automatically choose a worker computer", isOn: Binding(get: { placement },
+                        set: { value in Task { await model.setAutoPlacement(value) } }))
+                        .disabled(!settingsAllowed)
+                    Text("Use connected SSH computers with the same repository and model, based on quota and active work. Instructions, notes and named skills go to the selected computer.").font(.footnote)
+                }
+            }
             Section {
                 DisclosureGroup("GOAT Bot model · \(snapshot.selected.label)", isExpanded: $pickerOpen) {
                     ForEach(snapshot.choices) { choice in

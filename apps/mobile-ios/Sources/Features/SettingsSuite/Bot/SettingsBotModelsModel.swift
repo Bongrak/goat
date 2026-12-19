@@ -7,6 +7,7 @@ final class SettingsBotModelsModel {
     private let load: @MainActor () async throws -> SettingsBotModelsSnapshot
     private let saveFallbacks: @MainActor (String, String, [SettingsBotFallback]) async throws -> Void
     private let selectModel: @MainActor (String, String, SettingsBotModelChoice) async throws -> Void
+    private let saveRouting: @MainActor (String, SettingsBotRoutingUpdate) async throws -> Void
     private(set) var snapshot: SettingsBotModelsSnapshot?
     private(set) var error: String?
     private(set) var busy = false
@@ -14,8 +15,10 @@ final class SettingsBotModelsModel {
          saveFallbacks: @escaping @MainActor (String, String, [SettingsBotFallback]) async throws -> Void,
          selectModel: @escaping @MainActor (String, String, SettingsBotModelChoice) async throws -> Void = { _, _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "setSettingsBotModel")
+         }, saveRouting: @escaping @MainActor (String, SettingsBotRoutingUpdate) async throws -> Void = { _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "setSettingsBotRouting")
          }) {
-        self.load = load; self.saveFallbacks = saveFallbacks; self.selectModel = selectModel
+        self.load = load; self.saveFallbacks = saveFallbacks; self.selectModel = selectModel; self.saveRouting = saveRouting
     }
     func refresh() async {
         do { snapshot = try await load(); error = nil }
@@ -27,6 +30,21 @@ final class SettingsBotModelsModel {
         busy = true
         do { try await selectModel(snapshot.environmentID, snapshot.botID, choice); await refresh() }
         catch { self.error = "Couldn't save bot model. Try again." }
+        busy = false
+    }
+    func setSessionRouting(_ enabled: Bool) async {
+        guard snapshot?.sessionRouting != nil else { return }
+        await changeRouting(.sessionRouting(enabled ? "session" : "reception"))
+    }
+    func setAutoPlacement(_ enabled: Bool) async {
+        guard snapshot?.autoPlacement != nil else { return }
+        await changeRouting(.autoPlacement(enabled))
+    }
+    private func changeRouting(_ update: SettingsBotRoutingUpdate) async {
+        guard let snapshot, snapshot.connected, snapshot.settingsWritable, !busy else { return }
+        busy = true
+        do { try await saveRouting(snapshot.environmentID, update); await refresh() }
+        catch { self.error = "Couldn't save bot settings. Try again." }
         busy = false
     }
     func addBackup(_ choice: SettingsBotModelChoice, consented: Bool) async {

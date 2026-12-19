@@ -28,7 +28,8 @@ extension SettingsPageDestinations {
                 models: { id in SettingsBotModelsModel(
                     load: { try await client.loadSettingsBotModels(environmentID: id) },
                     saveFallbacks: { try await client.setSettingsBotFallbacks(environmentID: $0, botID: $1, fallbacks: $2) },
-                    selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) }
+                    selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) },
+                    saveRouting: { try await client.setSettingsBotRouting(environmentID: $0, update: $1) }
                 ) },
                 proactive: { id in SettingsBotProactiveModel(
                     load: { try await client.loadSettingsBotProactive(environmentID: id) },
@@ -68,7 +69,8 @@ enum SettingsBotPreviewFixtures {
             models: { id in SettingsBotModelsModel(
                 load: { try await client.loadSettingsBotModels(environmentID: id) },
                 saveFallbacks: { try await client.setSettingsBotFallbacks(environmentID: $0, botID: $1, fallbacks: $2) },
-                selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) }
+                selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) },
+                saveRouting: { try await client.setSettingsBotRouting(environmentID: $0, update: $1) }
             ) },
             proactive: { id in SettingsBotProactiveModel(
                 load: { try await client.loadSettingsBotProactive(environmentID: id) },

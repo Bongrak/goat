@@ -45,6 +45,11 @@ public struct SettingsBotFallback: Equatable, Sendable {
     }
 }
 
+public enum SettingsBotRoutingUpdate: Equatable, Sendable {
+    case sessionRouting(String)
+    case autoPlacement(Bool)
+}
+
 public struct SettingsBotModelsSnapshot: Equatable, Sendable {
     public let environmentID: String
     public let botID: String
@@ -54,10 +59,15 @@ public struct SettingsBotModelsSnapshot: Equatable, Sendable {
     public let choices: [SettingsBotModelChoice]
     public let backupsSupported: Bool
     public let fallbacks: [SettingsBotFallback]
+    public let sessionRouting: String?
+    public let autoPlacement: Bool?
+    public let settingsWritable: Bool
     public init(environmentID: String, botID: String, connected: Bool, writable: Bool,
                 selected: SettingsBotModelChoice, choices: [SettingsBotModelChoice],
-                backupsSupported: Bool, fallbacks: [SettingsBotFallback]) {
+                backupsSupported: Bool, fallbacks: [SettingsBotFallback], sessionRouting: String? = nil,
+                autoPlacement: Bool? = nil, settingsWritable: Bool? = nil) {
         self.environmentID = environmentID; self.botID = botID; self.connected = connected; self.writable = writable
         self.selected = selected; self.choices = choices; self.backupsSupported = backupsSupported; self.fallbacks = fallbacks
+        self.sessionRouting = sessionRouting; self.autoPlacement = autoPlacement; self.settingsWritable = settingsWritable ?? writable
     }
 }
