@@ -81,4 +81,16 @@ struct SettingsBotProfileTests {
         await model.resetMemory(botID: "main", confirmed: true)
         #expect(resets == ["main"])
     }
+
+    @Test func sessionResetUsesTheBotsSessionThread() async {
+        var threads: [String] = []
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false, sessionThreadID: "thread-1")
+            ]) }, rename: { _, _, _ in }, resetSession: { _, thread in threads.append(thread) }
+        )
+        await model.refresh()
+        await model.resetSession(botID: "main")
+        #expect(threads == ["thread-1"])
+    }
 }
