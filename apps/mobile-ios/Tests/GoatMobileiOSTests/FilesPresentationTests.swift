@@ -18,6 +18,21 @@ final class FilesPresentationTests: XCTestCase {
         }
     }
 
+    /// P6G2-06: keyboard Return in New folder (RN NewFolderSheet.tsx:37-58): empty closes, the unchanged start folder asks
+    /// for a name after it, a ready name is created.
+    @MainActor
+    func testNewFolderReturnKey() async {
+        let model = FilesBrowserViewModel(context: GoatFilesContext(environmentId: "mac", threadId: "t1"), client: PreviewGoatCoreClient())
+        let empty = await model.submitFolderName("   ", startPath: "src/")
+        XCTAssertEqual(empty, .close)
+        XCTAssertNil(model.folderError)
+        let unchanged = await model.submitFolderName("src/", startPath: "src/")
+        XCTAssertEqual(unchanged, .stay)
+        XCTAssertEqual(model.folderError, "Type the new folder's name after src/.")
+        let created = await model.submitFolderName("src/new", startPath: "src/")
+        XCTAssertEqual(created, .created)
+    }
+
     /// RN FileMarkdownPreview omits `preserveSoftBreaks`, so a single newline inside a paragraph reads as a space.
     @MainActor
     func testMarkdownPreviewJoinsSoftBreaksWithASpace() async throws {
