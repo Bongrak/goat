@@ -22,4 +22,19 @@ struct SettingsBotModelsTests {
         #expect(saved.first?.consent?.fromProvider == "one")
         #expect(saved.first?.consent?.scope == "bot_fallback")
     }
+
+    @Test func sameProviderBackupNeedsNoConsent() async {
+        var saved: [SettingsBotFallback] = []
+        let primary = SettingsBotModelChoice(instanceID: "one", model: "main", label: "Main", providerLabel: "One")
+        let backup = SettingsBotModelChoice(instanceID: "one", model: "other", label: "Other", providerLabel: "One")
+        let model = SettingsBotModelsModel(
+            load: { .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                          selected: primary, choices: [primary, backup], backupsSupported: true, fallbacks: []) },
+            saveFallbacks: { _, _, items in saved = items }
+        )
+        await model.refresh()
+        await model.addBackup(backup, consented: false)
+        #expect(saved.count == 1)
+        #expect(saved.first?.consent == nil)
+    }
 }

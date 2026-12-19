@@ -94,6 +94,9 @@ public protocol GoatCoreClientProtocol: Sendable {
     func updateSettingsBotProfile(environmentID: String, botID: String, name: String, avatarImageURL: String) async throws
     func generateSettingsBotAvatar(environmentID: String, prompt: String, model: String?) async throws -> SettingsBotAvatarCandidate
     func adoptSettingsBotAvatar(environmentID: String, mediaID: String) async throws -> String
+    func loadSettingsBotModels(environmentID: String) async throws -> SettingsBotModelsSnapshot
+    func setSettingsBotModel(environmentID: String, botID: String, selection: SettingsBotModelChoice) async throws
+    func setSettingsBotFallbacks(environmentID: String, botID: String, fallbacks: [SettingsBotFallback]) async throws
 }
 
 public extension GoatCoreClientProtocol {

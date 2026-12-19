@@ -23,6 +23,11 @@ extension SettingsPageDestinations {
                     updateProfile: { try await client.updateSettingsBotProfile(environmentID: $0, botID: $1, name: $2, avatarImageURL: $3) },
                     generateAvatar: { try await client.generateSettingsBotAvatar(environmentID: $0, prompt: $1, model: $2) },
                     adoptAvatar: { try await client.adoptSettingsBotAvatar(environmentID: $0, mediaID: $1) }
+                ) },
+                models: { id in SettingsBotModelsModel(
+                    load: { try await client.loadSettingsBotModels(environmentID: id) },
+                    saveFallbacks: { try await client.setSettingsBotFallbacks(environmentID: $0, botID: $1, fallbacks: $2) },
+                    selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) }
                 ) }
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
@@ -50,6 +55,11 @@ enum SettingsBotPreviewFixtures {
                 setMemoryIsolation: { try await client.setSettingsBotMemoryIsolation(environmentID: $0, botID: $1, excluded: $2) },
                 uploadAvatar: { try await client.uploadSettingsBotAvatar(environmentID: $0, data: $1, mimeType: $2) },
                 updateProfile: { try await client.updateSettingsBotProfile(environmentID: $0, botID: $1, name: $2, avatarImageURL: $3) }
+            ) },
+            models: { id in SettingsBotModelsModel(
+                load: { try await client.loadSettingsBotModels(environmentID: id) },
+                saveFallbacks: { try await client.setSettingsBotFallbacks(environmentID: $0, botID: $1, fallbacks: $2) },
+                selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) }
             ) })
         let channels = SettingsBotChannelsModel(load: { try await client.loadBotSettingsChannels() })
         let connectors = SettingsBotConnectorsModel(load: { try await client.loadBotSettingsConnectors() }, canOpen: { _ in false }, onOpen: { _ in })

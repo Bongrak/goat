@@ -39,11 +39,13 @@ final class SettingsBotHomeModel {
     private(set) var busy = false
     let alerts: SettingsBotAlertsModel?
     let profile: (@MainActor (String) -> SettingsBotProfileModel)?
+    let models: (@MainActor (String) -> SettingsBotModelsModel)?
     init(load: @escaping @MainActor () async throws -> SettingsBotHomeSnapshot,
          changeHome: @escaping @MainActor (String) async throws -> Void,
          alerts: SettingsBotAlertsModel? = nil,
-         profile: (@MainActor (String) -> SettingsBotProfileModel)? = nil) {
-        self.load = load; self.changeHome = changeHome; self.alerts = alerts; self.profile = profile
+         profile: (@MainActor (String) -> SettingsBotProfileModel)? = nil,
+         models: (@MainActor (String) -> SettingsBotModelsModel)? = nil) {
+        self.load = load; self.changeHome = changeHome; self.alerts = alerts; self.profile = profile; self.models = models
     }
     var targets: [SettingsBotHomeTarget] { snapshot?.targets.filter { $0.supportsHome && $0.supportsBot } ?? [] }
     var homeStatus: String {

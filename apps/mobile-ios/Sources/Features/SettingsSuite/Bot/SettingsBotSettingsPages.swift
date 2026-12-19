@@ -32,6 +32,10 @@ struct SettingsBotHomePage: View {
                             }.disabled(!model.canSelectHome(target.id))
                         }
                     }
+                    if snapshot.resolutionKnown, let id = snapshot.homeID,
+                       snapshot.targets.contains(where: { $0.id == id }), let models = model.models {
+                        SettingsBotModelsHost(makeModel: { models(id) }).id(id)
+                    }
                 } else {
                     Text(snapshot.targets.isEmpty ? "Pair a machine to choose where GOAT Bot runs." : "Update GOAT on your computer to choose where GOAT Bot runs.")
                 }
