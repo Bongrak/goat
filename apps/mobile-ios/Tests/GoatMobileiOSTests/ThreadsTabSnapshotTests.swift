@@ -107,8 +107,13 @@ final class ThreadsTabSnapshotTests: XCTestCase {
                                          activeThreadCount: 0)
         let idleMachine = MachineSummary(id: "cc-linux-01", name: "cc-linux-01", transportLabel: "Tailscale", status: .online,
                                          activeThreadCount: 0)
-        let scopedClient = PreviewGoatCoreClient(snapshot: emptySnapshot(machines: [busyMachine, idleMachine]),
-                                                 page2Threads: [], messagesByThreadID: [:])
+        let busyThread = ThreadSummary(id: "thr-busy", title: "Keychain Cutover Contract", projectName: "goat",
+                                       machineName: "mac-studio", previewText: "", runState: .idle, unreadCount: 0,
+                                       isPinned: false, machineID: "mac-studio")
+        let scopedSnapshot = WorkspaceSnapshot(accountInitials: "J", activeMachine: busyMachine,
+                                               machines: [busyMachine, idleMachine], bots: [], threads: [busyThread],
+                                               inboxItems: [], librarySections: [])
+        let scopedClient = PreviewGoatCoreClient(snapshot: scopedSnapshot, page2Threads: [], messagesByThreadID: [:])
         let scopedWorkspace = await loadedWorkspace(scopedClient, vm: scopedVM)
         // The tab attaches the shared Machines sheet pick before any filter change (ThreadsTabView.makeViewModel).
         scopedVM.fleetUI = scopedWorkspace.fleetUI

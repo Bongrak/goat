@@ -28,6 +28,14 @@ Refactors bc4917ad0c and 2fe80f5337 only move the time rule and the Priority men
   its label; it now picks the option key.
 - P12O1-07: the menu is borderless, so a tap on the label or the line no longer opens it. "Mark all as read" stays
   disabled, because its client call is still missing.
+- P12O2-07 follow-up ccf6950dd0: the tab passes the matched project key to the filter row, so a stale key shows an
+  unselected "All projects" chip, as RN's `selected={selectedProject !== undefined}` does (`ThreadListFilters.tsx:405`).
+  RN builds project options for the picked machine only (`HomeScreen.tsx:402-411`), so a project from another machine
+  also reads as all projects.
+- Snapshot harness: `FleetUIStore` kept the Machines sheet pick in the standard defaults, so the empty-scope pick
+  leaked into the other states and into later runs on the shared simulator. Each state now gets its own suite. The
+  leaked key `goat.fleet.ui.v1` was removed from the simulator's `com.apple.dt.xctest.tool` defaults. The
+  empty-scope state is now a picked machine with no threads, and `stale-project` shows a stale key.
 
 - RN's label is the title, the status word (Woke, the status word, Waiting, Working or Unread), the time, the
   provider name, "messages queued to send", title regeneration and the worktree. It names neither the project, the
