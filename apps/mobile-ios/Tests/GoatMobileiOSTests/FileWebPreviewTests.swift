@@ -1,10 +1,51 @@
 import XCTest
 import WebKit
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
 @testable import GoatMobileiOSCore
 
 @MainActor
 final class FileWebPreviewTests: XCTestCase {
+    #if canImport(AppKit)
+    func testLinkedPDFKeepsWebViewMounted() async throws {
+        let initial = try XCTUnwrap(URL(string: "https://preview.invalid/api/assets/doc.html"))
+        let host = NSHostingView(rootView: FileWebPreview(url: initial, fixtureHTML: "<p>Document</p>"))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        let webView = try XCTUnwrap(descendant(host, WKWebView.self))
+        let coordinator = try XCTUnwrap(webView.navigationDelegate as? FileWebView.Coordinator)
+        let action = PDFNavigationAction(url: try XCTUnwrap(URL(string: "https://preview.invalid/api/assets/report.pdf")))
+        coordinator.webView(webView, decidePolicyFor: action) { _ in }
+        // discipline-allow: test-fixed-sleep Allow SwiftUI to reconcile the navigation state.
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(25))
+            host.layoutSubtreeIfNeeded()
+        }
+        XCTAssertTrue(descendant(host, WKWebView.self) === webView, "Document web view was unmounted")
+    }
+
+    private func descendant<T: NSView>(_ root: NSView, _ type: T.Type) -> T? {
+        if let match = root as? T { return match }
+        for child in root.subviews {
+            if let match = descendant(child, type) { return match }
+        }
+        return nil
+    }
+
+    private final class PDFNavigationAction: WKNavigationAction {
+        let url: URL
+        init(url: URL) { self.url = url; super.init() }
+        override var request: URLRequest { URLRequest(url: url) }
+        override var targetFrame: WKFrameInfo? { nil }
+    }
+    #endif
+
     func testConfigurationDisablesPersistentDataAndAutomaticWindows() {
         let config = FileWebPreview.makeConfiguration()
         XCTAssertFalse(config.websiteDataStore.isPersistent)

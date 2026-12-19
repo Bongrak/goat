@@ -16,4 +16,7 @@ navigation and specifies loading and failure copy without a retry button;
   zero failures. A concurrency warning observed in that run was subsequently addressed;
   `swift build --build-tests -Xswiftc -warnings-as-errors` then passed.
 - NOT RUN: iOS simulator tests: the shared simulator lock was already held.
-- O1-6651-05 and O1-6651-11 remain open.
+- Before O1-6651-11, `swift test --filter FileWebPreviewTests.testLinkedPDFKeepsWebViewMounted`
+  ran one test and failed because the original web view was unmounted. After the change, the
+  same test ran once with zero failures.
+- O1-6651-05 remains open.
