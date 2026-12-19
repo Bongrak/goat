@@ -178,6 +178,38 @@ legacy `#181818` iOS still uses), and Material You dynamic colour stays opt-in.
 - NOT RUN: release build variants.
 - NOT RUN: TalkBack on a device.
 
+## PR 2: Memory restyle and Live View removal
+
+Branch `goat2_nt_android_a4_restyle`, stacked on PR 1 (#6577).
+
+- Memory (look table rows 49-50, no other owner): the private Memory button wrappers now call
+  `GoatPrimaryButton` and `GoatSecondaryButton`, the edit sheet's three `OutlinedTextField`s are
+  `GoatTextField`s (iOS `MemoryEditorSheetView` plain inputs, `MemoryComponents.swift:413-468`), and
+  the two full-width dividers are `GoatHairline`. Behaviour, state and copy are unchanged.
+- Live View (rows 45-47): removed instead of restyled, on the coordinator's call. The screen was
+  invented (session strip, privacy curtain, in-screen controls); RN has the full-screen Browser and
+  Desktop preview that lane 11F built (`ThreadBrowserPreview`, `ThreadDevicePreview`, on the trunk
+  since #6563). Removed: `features/liveview`, the `LIVE_VIEW` route, client and screen-factory
+  lines in `features/gitwrite/M4BRouteRegistry.kt` and `M4BScreenFactory.kt`, and the tests that
+  only served it (the Live View half of `M4BMediaStudioAndLiveViewTests`, now `M4BMediaStudioTests`;
+  four Live View tests and the Live View source scan in `Wave7GM4BDomainSurfacesQualityTest`; the
+  Live View route and constant checks in `M4BParityRegistryAndTokensTests`). Consumers checked with
+  `git grep`: nothing else on the trunk used a Live View type; `features/remotebrowser` only cites RN
+  `liveView*.ts` files in comments.
+- Kept on purpose: the ten `live_view_*` strings in every locale. `Wave8FLocalizationCompletenessTest`
+  requires Android `values/strings.xml` to match the iOS catalog key for key, and the iOS trunk still
+  has Live View. They go when iOS drops them.
+- Test host fix: `ComponentHost.show` keys each call, because `onGloballyPositioned` does not fire when
+  the next content measures the same (the same screen in the other theme rendered 1px).
+- Evidence: `MemoryRestyleRenderTest` renders the entry card, pending queue strip and edit sheet in Light
+  and Dark, and asserts every action is labelled, at least 48dp high, and that the sheet has three
+  editable fields.
+- Observed: `:app:testDebugUnitTest :app:assemblePreviewDebug :app:contactSheetPreviewDebug` exit 0,
+  661 tests per flavor (668 minus the 7 removed Live View tests), 8 classes in
+  `contactSheetPreviewDebug`, 0 failures.
+- NOT RUN: emulator or device check; independent review of PR 2 (Memory is a look-only change and the
+  Live View change is a deletion; the lane review limit was spent on PR 1).
+
 ## Look table: what each stock Material surface calls
 
 Coordinator parity pass 3, table "A4 look table", trunk `5454b173fc`. Paths are under
