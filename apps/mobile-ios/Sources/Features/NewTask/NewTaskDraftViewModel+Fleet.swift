@@ -1,9 +1,10 @@
 import Foundation
 
 extension NewTaskDraftViewModel {
-    /// Retries a failed (or pending) attachment upload on a fleet draft.
+    /// Retries a failed (or pending) attachment upload on a fleet draft (RN `composer-attachment-uploads.ts:72-76`).
     public func retry(attachmentId: String) {
-        guard let target = fleetTarget,
+        guard canOperate,
+              let target = fleetTarget,
               let fleetClient,
               let item = attachments.first(where: { $0.id == attachmentId })
         else { return }
