@@ -198,4 +198,23 @@ struct SettingsBotProfileTests {
         #expect(received?.avatarImageURL == "/avatar/image.png")
         #expect(received?.color == "#5F6672")
     }
+
+    @Test func failedReloadDoesNotLeaveReadableProfileVisible() async {
+        final class Reader { var fail = false }
+        let reader = Reader()
+        let model = SettingsBotProfileModel(
+            load: {
+                if reader.fail { throw GoatCoreError.coreBindingNotAttached(operation: "profile read") }
+                return .init(environmentID: "home", connected: true, writable: true, bots: [
+                    .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+                ])
+            }, rename: { _, _, _ in }
+        )
+        await model.refresh()
+        #expect(model.snapshot?.bots.count == 1)
+        reader.fail = true
+        await model.refresh()
+        #expect(model.snapshot == nil)
+        #expect(model.error != nil)
+    }
 }
