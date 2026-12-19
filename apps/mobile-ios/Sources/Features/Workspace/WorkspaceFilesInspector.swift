@@ -53,7 +53,9 @@ extension WorkspaceViewModel {
 
     /// The tree the workspace page on top asks for. A thread shows its files once its header's Files asked for them
     /// (RN keys `inspectorSelection` by thread, `ThreadRouteScreen.tsx:690-706`); the Files and File screens always
-    /// keep the navigator beside them, with the open file selected (`ThreadFilesRouteScreen.tsx:741-749`).
+    /// keep the navigator beside them, with the open file selected (`ThreadFilesRouteScreen.tsx:741-749`). Project
+    /// Files has no thread, so RN draws its own browser there without the column (`ThreadFilesRouteScreen.tsx:366`);
+    /// a project file it opens (RN `NewTaskFile`, the same file screen) does keep the column.
     public var filesInspector: WorkspaceFilesInspectorContent? {
         guard inspectorLayout.supported, let top = navigator.path.last else { return nil }
         switch top {

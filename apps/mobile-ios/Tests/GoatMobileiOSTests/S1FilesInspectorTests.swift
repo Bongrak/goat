@@ -130,4 +130,25 @@ final class S1FilesInspectorTests: XCTestCase {
         XCTAssertEqual(workspace.toggledPadSidebar(from: .all), .detailOnly, "Nothing suppresses it: the button hides it")
         XCTAssertEqual(workspace.toggledPadSidebar(from: .detailOnly), .all)
     }
+
+    /// RN `ProjectFiles` is `ThreadFilesTreeScreen` without a thread, so it draws its own browser and no column
+    /// (`ThreadFilesRouteScreen.tsx:366`). A file it opens is RN `NewTaskFile`, the file screen, which keeps the
+    /// project's navigator in the column (`Stack.tsx:874-877`, `ThreadFilesRouteScreen.tsx:530-532,722-749`).
+    func testProjectFilesHasNoColumnButAProjectFileKeepsTheNavigatorBesideIt() async throws {
+        let workspace = await padWorkspace()
+        workspace.navigator.registry.register(.projectFiles) { _ in Text("Project files") }
+        let route = GoatRoute.projectFiles(environmentId: "mac-studio", projectId: "proj-goat", cwd: "/srv/goat", projectName: "goat")
+        workspace.navigator.selectDetail(route)
+        XCTAssertNil(workspace.filesInspector, "The project tree is the page itself")
+
+        // FilesBrowserView opens a project's file as ThreadFile with the project's context.
+        let context = GoatFilesContext(environmentId: "mac-studio", projectId: "proj-goat", cwd: "/srv/goat", projectName: "goat")
+        workspace.navigator.navigate(.threadFile(context, path: "README.md"))
+        XCTAssertEqual(workspace.filesInspector, WorkspaceFilesInspectorContent(context: context, selectedPath: "README.md"))
+        XCTAssertTrue(workspace.isFilesInspectorPresented)
+
+        workspace.selectInspectorFile("Package.swift")
+        XCTAssertEqual(workspace.navigator.path, [route, .threadFile(context, path: "Package.swift")],
+                       "A file picked in the column replaces the focused file")
+    }
 }
