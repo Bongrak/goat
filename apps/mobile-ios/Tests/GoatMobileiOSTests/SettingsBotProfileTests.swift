@@ -163,4 +163,24 @@ struct SettingsBotProfileTests {
         #expect(model.error != nil)
         #expect(!model.busy)
     }
+
+    @Test func avatarGenerationIsPreviewedBeforeAdoption() async {
+        var adopted: [String] = []
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, imageModels: ["provider::model"], bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) }, rename: { _, _, _ in },
+            generateAvatar: { _, prompt, _ in
+                #expect(prompt == "A goat")
+                return .init(mediaID: "image-1", previewURL: "/preview/image-1")
+            }, adoptAvatar: { _, mediaID in adopted.append(mediaID); return "/avatars/image-1" }
+        )
+        await model.refresh()
+        let candidate = await model.generateAvatar(prompt: "A goat", model: "provider::model")
+        #expect(candidate?.mediaID == "image-1")
+        #expect(adopted.isEmpty)
+        let path = await model.adoptAvatar(mediaID: "image-1")
+        #expect(adopted == ["image-1"])
+        #expect(path == "/avatars/image-1")
+    }
 }
