@@ -199,4 +199,32 @@ final class ThreadGitPass7Tests: XCTestCase {
         await confirmOffline.load()
         XCTAssertTrue(confirmOffline.allowsLoadRetry)
     }
+
+    // MARK: - P7T2a-09: Native Glass Sheet Headers & Circular xmark Close on GitCommit
+
+    func testGitSheetsUseNativeNavigationHeadersAndCircularXmarkOnGitCommit() throws {
+        let gitDir = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/Git", isDirectory: true)
+
+        for filename in ["GitOverviewSheetView.swift", "GitCommitSheetView.swift", "GitBranchesSheetView.swift"] {
+            let source = try String(contentsOf: gitDir.appendingPathComponent(filename), encoding: .utf8)
+            XCTAssertFalse(
+                source.contains(".toolbar(.hidden, for: .navigationBar)"),
+                "\(filename) must use the native glass sheet navigation header instead of hiding .navigationBar"
+            )
+            XCTAssertTrue(
+                source.contains("GitNativeSheetHeaderModifier"),
+                "\(filename) should apply GitNativeSheetHeaderModifier"
+            )
+        }
+
+        let commitSource = try String(
+            contentsOf: gitDir.appendingPathComponent("GitCommitSheetView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(commitSource.contains("leadingCancelTitle"))
+    }
 }

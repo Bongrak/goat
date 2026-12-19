@@ -24,76 +24,72 @@ public struct GitOverviewSheetView: View {
     public var body: some View {
         @Bindable var bindableModel = viewModel
 
-        VStack(spacing: 0) {
-            GitSheetHeader(
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ThreadGitActionFailureBanner(thread: viewModel.thread, store: viewModel.feedbackStore)
+
+                if viewModel.status == nil, let errorMessage = viewModel.loadErrorMessage {
+                    GitSheetLoadErrorCard(
+                        title: "Could not load git status",
+                        message: errorMessage,
+                        isLoading: viewModel.isLoading,
+                        allowsRetry: viewModel.allowsLoadRetry
+                    ) {
+                        Task { await viewModel.load() }
+                    }
+                } else {
+                    overviewMenuCard
+
+                    if !viewModel.linkedPullRequests.isEmpty {
+                        GitOverviewLinkedPullRequestsSection(
+                            terminology: viewModel.terminology,
+                            links: viewModel.linkedPullRequests,
+                            canEdit: viewModel.canLinkPullRequests,
+                            canWatch: viewModel.canWatchPullRequests,
+                            canOpenLink: { link in
+                                ThreadGitPullRequestRouting.canOpen(
+                                    route: viewModel.resolveLinkedPullRequestRoute(link),
+                                    navigator: navigator
+                                )
+                            },
+                            onOpen: { link in
+                                guard let route = viewModel.resolveLinkedPullRequestRoute(link),
+                                      let navigator,
+                                      navigator.registry.canDraw(route)
+                                else { return }
+                                navigator.dismissPresentation()
+                                navigator.navigate(route)
+                            },
+                            onToggleWatch: { link in
+                                Task { _ = await viewModel.toggleWatch(link) }
+                            },
+                            onUnlink: { link in
+                                Task { _ = await viewModel.unlinkPullRequest(link) }
+                            }
+                        )
+                    }
+
+                    if let worktreePath = viewModel.worktreePath {
+                        worktreeSection(path: worktreePath)
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+        }
+        .refreshable {
+            await viewModel.refresh()
+        }
+        .background(palette.sheet.color.ignoresSafeArea())
+        .modifier(
+            GitNativeSheetHeaderModifier(
                 title: viewModel.currentBranchLabel,
                 subtitle: viewModel.statusSummary,
                 closeAccessibilityLabel: "Close",
                 onClose: closeSheet
             )
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ThreadGitActionFailureBanner(thread: viewModel.thread, store: viewModel.feedbackStore)
-
-                    if viewModel.status == nil, let errorMessage = viewModel.loadErrorMessage {
-                        GitSheetLoadErrorCard(
-                            title: "Could not load git status",
-                            message: errorMessage,
-                            isLoading: viewModel.isLoading,
-                            allowsRetry: viewModel.allowsLoadRetry
-                        ) {
-                            Task { await viewModel.load() }
-                        }
-                    } else {
-                        overviewMenuCard
-
-                        if !viewModel.linkedPullRequests.isEmpty {
-                            GitOverviewLinkedPullRequestsSection(
-                                terminology: viewModel.terminology,
-                                links: viewModel.linkedPullRequests,
-                                canEdit: viewModel.canLinkPullRequests,
-                                canWatch: viewModel.canWatchPullRequests,
-                                canOpenLink: { link in
-                                    ThreadGitPullRequestRouting.canOpen(
-                                        route: viewModel.resolveLinkedPullRequestRoute(link),
-                                        navigator: navigator
-                                    )
-                                },
-                                onOpen: { link in
-                                    guard let route = viewModel.resolveLinkedPullRequestRoute(link),
-                                          let navigator,
-                                          navigator.registry.canDraw(route)
-                                    else { return }
-                                    navigator.dismissPresentation()
-                                    navigator.navigate(route)
-                                },
-                                onToggleWatch: { link in
-                                    Task { _ = await viewModel.toggleWatch(link) }
-                                },
-                                onUnlink: { link in
-                                    Task { _ = await viewModel.unlinkPullRequest(link) }
-                                }
-                            )
-                        }
-
-                        if let worktreePath = viewModel.worktreePath {
-                            worktreeSection(path: worktreePath)
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 28)
-            }
-            .refreshable {
-                await viewModel.refresh()
-            }
-        }
-        .background(palette.sheet.color.ignoresSafeArea())
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
+        )
         .task {
             if loadOnAppear {
                 await viewModel.load()
@@ -266,13 +262,71 @@ public struct GitOverviewSheetView: View {
 
 // MARK: - Shared Git Sheet Chrome
 
-/// Leading circular `xmark` close button + centered title & optional subtitle (matches RN `SheetHeader`).
+/// Native Liquid Glass navigation header for `GitOverview`, `GitCommit`, and `GitBranches`
+/// (RN `SHEET_GLASS_HEADER_OPTIONS` / `SheetHeader.tsx:31-57`, P7T2a-09).
+struct GitNativeSheetHeaderModifier: ViewModifier {
+    @Environment(\.goatPalette) private var palette
+    let title: String
+    var subtitle: String? = nil
+    var closeAccessibilityLabel: String = "Close"
+    let onClose: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let base = content
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .foregroundStyle(palette.icon.color)
+                    }
+                    .accessibilityLabel(closeAccessibilityLabel)
+                }
+            }
+
+        if #available(iOS 26.0, macOS 26.0, *) {
+            if let subtitle, !subtitle.isEmpty {
+                base
+                    .navigationTitle(title)
+                    .navigationSubtitle(subtitle)
+            } else {
+                base.navigationTitle(title)
+            }
+        } else {
+            base
+                .navigationTitle(title)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        VStack(spacing: 1) {
+                            Text(title)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(palette.foreground.color)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if let subtitle, !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundStyle(palette.foregroundMuted.color)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+/// Inline circular `xmark` close button + centered title for headerless `GitConfirmSheetView`.
 struct GitSheetHeader: View {
     @Environment(\.goatPalette) private var palette
     let title: String
     var subtitle: String? = nil
     var closeAccessibilityLabel: String = "Close"
-    var leadingCancelTitle: String? = nil
     let onClose: () -> Void
 
     var body: some View {
@@ -291,38 +345,26 @@ struct GitSheetHeader: View {
                         .truncationMode(.middle)
                 }
             }
-            .padding(.horizontal, leadingCancelTitle == nil ? 64 : 84)
+            .padding(.horizontal, 64)
 
             HStack {
-                if let leadingCancelTitle {
-                    Button(action: onClose) {
-                        Text(leadingCancelTitle)
+                Button(action: onClose) {
+                    ZStack {
+                        Circle()
+                            .fill(palette.card.color)
+                            .frame(width: 40, height: 40)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
+                            )
+                        Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(palette.foreground.color)
-                            .padding(.horizontal, 4)
-                            .goatMinTouchTarget()
                     }
-                    .buttonStyle(GoatPlainChromeButtonStyle())
-                    .accessibilityLabel(closeAccessibilityLabel)
-                } else {
-                    Button(action: onClose) {
-                        ZStack {
-                            Circle()
-                                .fill(palette.card.color)
-                                .frame(width: 40, height: 40)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
-                                )
-                            Image(systemName: "xmark")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(palette.foreground.color)
-                        }
-                        .goatMinTouchTarget()
-                    }
-                    .buttonStyle(GoatPlainChromeButtonStyle())
-                    .accessibilityLabel(closeAccessibilityLabel)
+                    .goatMinTouchTarget()
                 }
+                .buttonStyle(GoatPlainChromeButtonStyle())
+                .accessibilityLabel(closeAccessibilityLabel)
                 Spacer()
             }
         }
