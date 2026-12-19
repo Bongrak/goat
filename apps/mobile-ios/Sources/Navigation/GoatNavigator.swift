@@ -81,6 +81,8 @@ public final class GoatNavigator {
     /// on screen right now (a branch checkout in flight). Every navigation that would drop such a route from the
     /// root path or any presented stack is refused as a whole, before any state changes.
     @ObservationIgnored public var removalGuard: (@MainActor (GoatRoute) -> Bool)?
+    /// The URL schemes `open(url:)` takes: the ones this build registers (`GoatDeepLink.appSchemes`).
+    @ObservationIgnored public var linkSchemes: Set<String> = GoatDeepLink.appSchemes
     /// Receives `goat2://new?prompt=...` links (RN `usePromptLinkResolver`). Links that arrive before a handler is
     /// installed wait in `pendingPromptLink` and are delivered when it is set.
     @ObservationIgnored public var promptLinkHandler: (@MainActor (Result<NewThreadLink, PromptLinkError>) -> Void)? {
