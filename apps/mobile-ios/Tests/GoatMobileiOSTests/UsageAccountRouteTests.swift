@@ -35,6 +35,23 @@ struct UsageAccountRouteTests {
         #expect(missing.account == nil)
     }
 
+    @Test func accountPoolsWindowsAndSourcesAcrossSelectedEnvironments() {
+        let first = UsageLimitAccount(id: "account", provider: .codex, name: "Codex",
+            windows: [.init(id: "day", label: "Day", usedPercent: 20, kind: "rolling")], signedInLabels: ["Studio"])
+        let second = UsageLimitAccount(id: "account", provider: .codex, name: "Codex",
+            windows: [.init(id: "week", label: "Week", usedPercent: 30, kind: "rolling")], signedInLabels: ["Laptop"])
+        let snapshot = UsageSnapshot(environments: [
+            .init(id: "a", label: "Studio", enabled: true, connected: true, limits: [first]),
+            .init(id: "b", label: "Laptop", enabled: true, connected: true, limits: [second]),
+        ])
+        let model = UsageAccountViewModel(request: .init(.settingsUsageAccount, params: [
+            "accountKey": "account", "windowId": "week", "windowKind": "rolling", "environmentIds": "a,b",
+        ]), initialSnapshot: snapshot)
+        #expect(model.account?.signedInLabels == ["Studio", "Laptop"])
+        #expect(model.account?.windows.map(\.id) == ["day", "week"])
+        #expect(model.window?.id == "week")
+    }
+
     @Test func redeemUsesTheSelectedAccountAndRefreshes() async {
         let account = UsageLimitAccount(id: "account", provider: .codex, name: "Codex")
         let snapshot = UsageSnapshot(environments: [.init(id: "a", label: "A", enabled: true, connected: true, limits: [account])])
