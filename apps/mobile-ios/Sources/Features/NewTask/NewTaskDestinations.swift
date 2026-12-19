@@ -75,6 +75,16 @@ struct NewTaskDraftRouteView: View {
 /// gives the workspace its New thread destination (RN `AdaptiveWorkspaceLayout.tsx:504-566`).
 @MainActor
 public enum NewTaskDestinations {
+    /// What the draft's settings and model picker routes draw.
+    enum PickerRouteContent: Equatable {
+        case picker
+        case close
+    }
+
+    static func pickerRouteContent(models: NewTaskDraftModelCache) -> PickerRouteContent {
+        .picker
+    }
+
     /// The draft a picker route was pushed from: the Thread draft directly below it, or nil when the shell opened it.
     static func pickerRetargetDraftId(defaultMachine: Bool, stack: [GoatRoute]) -> String? {
         defaultMachine ? nil : precedingDraftId(before: .newTaskProject, in: stack)
