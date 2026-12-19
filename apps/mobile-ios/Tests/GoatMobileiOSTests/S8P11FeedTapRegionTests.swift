@@ -16,11 +16,11 @@ final class S8P11FeedTapRegionTests: XCTestCase {
                        "the find bar's field must keep its tap (relay step i)")
     }
 
-    func testTheGapBetweenPendingCardsIsAFeedTapButACardIsNot() {
+    func testTheGapBetweenPendingCardsIsNotAFeedTapAndACardIsNot() {
         let approval = CGRect(x: 16, y: 150, width: 368, height: 140)
         let question = CGRect(x: 16, y: 302, width: 368, height: 180)
-        XCTAssertTrue(ThreadFeedTapRegions.accepts(location: CGPoint(x: 200, y: 296), areas: [feed, cardSlot], excluded: [approval, question]),
-                      "a tap between the cards reaches the feed in RN (relay step g)")
+        XCTAssertFalse(ThreadFeedTapRegions.accepts(location: CGPoint(x: 200, y: 296), areas: [feed], excluded: [approval, question]),
+                       "the card slot is not the feed: RN's card overlay is outside the feed's touch view (TDS:1441-1447, 1627-1631)")
         XCTAssertFalse(ThreadFeedTapRegions.accepts(location: CGPoint(x: 200, y: 200), areas: [feed, cardSlot], excluded: [approval, question]))
         XCTAssertFalse(ThreadFeedTapRegions.accepts(location: CGPoint(x: 200, y: 600), areas: [feed, cardSlot], excluded: []),
                        "outside both areas (the composer) is not a feed tap")
@@ -34,7 +34,6 @@ final class S8P11FeedTapRegionTests: XCTestCase {
         XCTAssertTrue(try source("Sources/Features/Thread/ComposerFloatingMenus.swift").contains(".threadFeedTapExcluded()"))
         XCTAssertEqual(try source("Sources/Features/Thread/ThreadPendingRequestsView.swift")
             .components(separatedBy: ".threadFeedTapExcluded()").count - 1, 2, "the approval and the question card")
-        XCTAssertTrue(try source("Sources/Features/Thread/ThreadComposerColumn.swift").contains(".threadFeedTapArea()"))
         let regions = try source("Sources/Features/Thread/ThreadFeedTapRegions.swift")
         XCTAssertTrue(regions.contains("ThreadFeedTapRegionMarker"), "the markers report their frames to the recognizer")
     }
