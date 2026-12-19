@@ -284,8 +284,10 @@ public enum PreviewGoatCoreFixtures {
                     role: .user,
                     authorLabel: "You",
                     body: "Verify 0xdead10cc quiesce and ProMotion 120Hz feed anchor.",
-                    timestampLabel: "12:41",
-                    isStreaming: false
+                    timestampLabel: "",
+                    isStreaming: false,
+                    createdAt: feedReferenceDate,
+                    updatedAt: feedReferenceDate
                 ),
                 ThreadMessageItem(
                     id: "msg-2",
@@ -302,8 +304,10 @@ public enum PreviewGoatCoreFixtures {
                     assert(policy.mmapSizeBytes == 0)
                     ```
                     """,
-                    timestampLabel: "12:42",
+                    timestampLabel: "",
                     isStreaming: false,
+                    createdAt: feedReferenceDate.addingTimeInterval(58),
+                    updatedAt: feedReferenceDate.addingTimeInterval(64),
                     toolCalls: [
                         ThreadToolCallCard(
                             id: "tc-1",
@@ -332,8 +336,10 @@ public enum PreviewGoatCoreFixtures {
                     role: .assistant,
                     authorLabel: "GOAT",
                     body: "Ready to finalize the Threads tab default grouping.",
-                    timestampLabel: "12:43",
+                    timestampLabel: "",
                     isStreaming: true,
+                    createdAt: feedReferenceDate.addingTimeInterval(160),
+                    updatedAt: feedReferenceDate.addingTimeInterval(160),
                     askRequest: ThreadAskRequestCard(
                         decisionID: "dec-ask-2",
                         question: "Pick the default layout for the Threads tab:",
@@ -348,8 +354,10 @@ public enum PreviewGoatCoreFixtures {
                     role: .assistant,
                     authorLabel: "Reviewer",
                     body: "Confirm U9ATA49N28 Keychain access group configuration before cutover.",
-                    timestampLabel: "12:24",
+                    timestampLabel: "",
                     isStreaming: false,
+                    createdAt: feedReferenceDate.addingTimeInterval(-1_020),
+                    updatedAt: feedReferenceDate.addingTimeInterval(-1_020),
                     inlineApproval: ThreadInlineApprovalCard(
                         decisionID: "dec-1",
                         title: "Approve production signing verification",
