@@ -29,10 +29,21 @@ extension View {
     /// cap counts the composer as 0), no drawing, no touches and nothing for VoiceOver, its '@' and '/' menus included.
     func threadComposerSlotHidden(_ hidden: Bool) -> some View {
         frame(height: hidden ? 0 : nil, alignment: .top)
-            .clipped()
+            // Clipped only while hidden: the shown bar's '@' and '/' menus draw above its bounds and must keep their
+            // drawing and touches. A shape (not an if) keeps the bar mounted when the slot toggles.
+            .clipShape(ThreadComposerSlotClip(hidden: hidden))
             .opacity(hidden ? 0 : 1)
             .allowsHitTesting(!hidden)
             .accessibilityHidden(hidden)
+    }
+}
+
+/// The hidden slot's clip; unbounded while the slot is shown.
+struct ThreadComposerSlotClip: Shape {
+    var hidden: Bool
+
+    func path(in rect: CGRect) -> Path {
+        Path(hidden ? rect : rect.insetBy(dx: -100_000, dy: -100_000))
     }
 }
 
