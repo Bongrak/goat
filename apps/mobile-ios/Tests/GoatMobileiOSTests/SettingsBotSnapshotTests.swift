@@ -31,7 +31,7 @@ final class SettingsBotSnapshotTests: XCTestCase {
                 window.makeKeyAndVisible()
                 controller.view.frame = window.bounds
                 controller.view.layoutIfNeeded()
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+                try? await Task.sleep(for: .milliseconds(600))
                 controller.view.layoutIfNeeded()
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 2

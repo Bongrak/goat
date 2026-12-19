@@ -85,7 +85,7 @@ final class SettingsChannelsConnectorsSnapshotTests: XCTestCase {
                 window.makeKeyAndVisible()
                 controller.view.frame = window.bounds
                 controller.view.layoutIfNeeded()
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
+                try? await Task.sleep(for: .milliseconds(600))
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 2
                 format.opaque = true
