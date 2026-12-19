@@ -236,7 +236,7 @@ struct ThreadRowView: View {
     }
 
     private var accessibilityLabel: String {
-        var parts = [thread.title, thread.projectLabel ?? "", thread.machineName]
+        var parts = [thread.title, thread.rowProjectLabel ?? "", thread.machineName]
         if let status = ThreadRowStatusPresentation.presentation(for: thread.status) { parts.append(status.label) }
         if row.pinned { parts.append("Pinned") }
         if isUnread { parts.append("Unread") }
