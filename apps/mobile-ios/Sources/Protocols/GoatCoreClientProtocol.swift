@@ -126,6 +126,23 @@ public protocol GoatCoreClientProtocol: Sendable {
     /// RN ThreadRouteScreen.tsx:883-950 stages and launches the selected project script.
     func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot
 
+    // MARK: Terminal Launcher host operations (s6t, RN NewTerminalSheet.tsx)
+    /// RN `NewTerminalSheet.tsx:83-88,133,153-154` reads fleet machines, thread shells/folders, terminal access
+    /// scope, execution-machine settings, direct-host model options, and existing terminal IDs.
+    func loadTerminalLauncherSnapshot() async throws -> TerminalLauncherSnapshot
+    /// RN `NewTerminalSheet.tsx:218-235` (`threadEnvironment.create`) creates a backing chat on a paired machine
+    /// that has no thread with an absolute folder yet.
+    func createTerminalBackingThread(_ request: CreateTerminalBackingThreadRequest) async throws -> String
+    /// RN `openThreadTerminal.ts:31-40` + `ThreadTerminalRouteScreen.tsx:238-362` opens a terminal with a staged
+    /// working directory and optional one-shot `initialInput` (`cd ~/...`).
+    func openTerminal(
+        environmentID: String,
+        threadID: String?,
+        terminalID: String,
+        cwd: String?,
+        initialInput: String?
+    ) async throws -> TerminalSnapshot
+
     func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot
     func loadPullRequestDetail(prID: String) async throws -> PrDetailItem
     func setPullRequestWatched(prID: String, watched: Bool) async throws -> PrSummaryItem
@@ -380,6 +397,24 @@ public extension GoatCoreClientProtocol {
     }
     func runTerminalProjectScript(threadID: String?, scriptID: String) async throws -> TerminalSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "runTerminalProjectScript")
+    }
+
+    func loadTerminalLauncherSnapshot() async throws -> TerminalLauncherSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadTerminalLauncherSnapshot")
+    }
+
+    func createTerminalBackingThread(_ request: CreateTerminalBackingThreadRequest) async throws -> String {
+        throw GoatCoreError.coreBindingNotAttached(operation: "createTerminalBackingThread(\(request.environmentId))")
+    }
+
+    func openTerminal(
+        environmentID: String,
+        threadID: String?,
+        terminalID: String,
+        cwd: String?,
+        initialInput: String?
+    ) async throws -> TerminalSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "openTerminal(\(environmentID), \(terminalID))")
     }
 
     func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {
