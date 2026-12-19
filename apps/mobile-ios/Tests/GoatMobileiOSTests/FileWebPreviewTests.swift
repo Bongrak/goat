@@ -14,6 +14,10 @@ final class FileWebPreviewTests: XCTestCase {
         let host = NSHostingView(rootView: FileWebPreview(url: initial, fixtureHTML: "<p>Document</p>"))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
                               styleMask: [.titled], backing: .buffered, defer: false)
+        // ARC owns the window: closing must not release it a second time, and no open animation may outlive the test
+        // (it crashed a later suite's run loop in the full run).
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
