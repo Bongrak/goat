@@ -20,9 +20,9 @@ struct SettingsBotProactiveSection: View {
             let disabled = !snapshot.connected || !snapshot.canWrite || model.busy
             let inactive = disabled || !settings.enabled
             Section("Proactive Bot") {
-                toggle("Enable Proactive Bot", value: settings.enabled, disabled: disabled) { $0.enabled = $1 }
-                toggle("Morning briefing", value: settings.morningBriefingEnabled, disabled: inactive) { $0.morningBriefingEnabled = $1 }
-                toggle("Contextual nudges", value: settings.contextualNudgesEnabled, disabled: inactive) { $0.contextualNudgesEnabled = $1 }
+                toggle("Enable Proactive Bot", description: "Build incremental project memory and deliver private morning briefings or high-signal nudges.", value: settings.enabled, disabled: disabled) { $0.enabled = $1 }
+                toggle("Morning briefing", description: "Deliver one daily summary on your schedule.", value: settings.morningBriefingEnabled, disabled: inactive) { $0.morningBriefingEnabled = $1 }
+                toggle("Contextual nudges", description: "Surface urgent failures or channel mentions outside quiet hours.", value: settings.contextualNudgesEnabled, disabled: inactive) { $0.contextualNudgesEnabled = $1 }
                 Button("Run briefing now") { Task { await model.runNow() } }
                     .disabled(!snapshot.connected || !snapshot.canOperate || !settings.enabled || model.busy)
                 if settings.paused || (settings.pausedUntilMS ?? 0) > Int64(Date().timeIntervalSince1970 * 1000) {
@@ -40,7 +40,10 @@ struct SettingsBotProactiveSection: View {
             Section("Proactivity level") {
                 ForEach(["off", "briefings_only", "balanced", "proactive"], id: \.self) { level in
                     Button { Task { await model.update { $0.proactivityLevel = level } } } label: {
-                        HStack { Text(levelLabel(level)); Spacer(); if settings.proactivityLevel == level { Image(systemName: "checkmark") } }
+                        HStack {
+                            VStack(alignment: .leading) { Text(levelLabel(level)); Text(levelDescription(level)).font(.footnote) }
+                            Spacer(); if settings.proactivityLevel == level { Image(systemName: "checkmark") }
+                        }
                     }.disabled(inactive)
                 }
             }
@@ -54,14 +57,14 @@ struct SettingsBotProactiveSection: View {
                 }.disabled(inactive)
             }
             Section("Proactive sources") {
-                toggle("Threads", value: settings.sources.threadsEnabled, disabled: inactive) { $0.sources.threadsEnabled = $1 }
-                toggle("GitHub", value: settings.sources.githubEnabled, disabled: inactive) { $0.sources.githubEnabled = $1 }
-                toggle("Slack passive sweep", value: settings.sources.slackEnabled, disabled: inactive) { $0.sources.slackEnabled = $1 }
+                toggle("Threads", description: "Include thread completions, blockers, and pending requests.", value: settings.sources.threadsEnabled, disabled: inactive) { $0.sources.threadsEnabled = $1 }
+                toggle("GitHub", description: "Include pull requests, CI checks, and reviews.", value: settings.sources.githubEnabled, disabled: inactive) { $0.sources.githubEnabled = $1 }
+                toggle("Slack passive sweep", description: "Read opted-in Slack channels privately. Never auto-replies.", value: settings.sources.slackEnabled, disabled: inactive) { $0.sources.slackEnabled = $1 }
                 HStack {
                     TextField("Slack channel IDs", text: $slackIDs).disabled(inactive)
                     Button("Save") { Task { await model.update { $0.sources.slackChannelIDs = parseIDs(slackIDs) } } }.disabled(inactive)
                 }
-                toggle("Discord passive sweep", value: settings.sources.discordEnabled, disabled: inactive) { $0.sources.discordEnabled = $1 }
+                toggle("Discord passive sweep", description: "Read opted-in Discord channels privately. Never auto-replies.", value: settings.sources.discordEnabled, disabled: inactive) { $0.sources.discordEnabled = $1 }
                 HStack {
                     TextField("Discord channel IDs", text: $discordIDs).disabled(inactive)
                     Button("Save") { Task { await model.update { $0.sources.discordChannelIDs = parseIDs(discordIDs) } } }.disabled(inactive)
@@ -116,9 +119,11 @@ struct SettingsBotProactiveSection: View {
         time = settings.morningBriefingTime; slackIDs = settings.sources.slackChannelIDs.joined(separator: ", ")
         discordIDs = settings.sources.discordChannelIDs.joined(separator: ", ")
     }
-    private func toggle(_ title: String, value: Bool, disabled: Bool,
+    private func toggle(_ title: String, description: String, value: Bool, disabled: Bool,
                         change: @escaping (inout SettingsBotProactiveSettings, Bool) -> Void) -> some View {
-        Toggle(title, isOn: Binding(get: { value }, set: { value in Task { await model.update { change(&$0, value) } } }))
+        Toggle(isOn: Binding(get: { value }, set: { value in Task { await model.update { change(&$0, value) } } })) {
+            VStack(alignment: .leading) { Text(title); Text(description).font(.footnote) }
+        }
             .disabled(disabled)
     }
     private func parseIDs(_ text: String) -> [String] {
@@ -127,6 +132,14 @@ struct SettingsBotProactiveSection: View {
     }
     private func levelLabel(_ level: String) -> String {
         switch level { case "off": "Off"; case "briefings_only": "Briefings only"; case "balanced": "Balanced"; default: "Proactive" }
+    }
+    private func levelDescription(_ level: String) -> String {
+        switch level {
+        case "off": "Pause all briefings and nudges."
+        case "briefings_only": "Scheduled morning briefings without interrupting nudges."
+        case "balanced": "Morning briefings plus high-signal contextual nudges."
+        default: "More frequent nudges across opted-in sources."
+        }
     }
     private func outcome(_ value: String) -> String {
         switch value {
