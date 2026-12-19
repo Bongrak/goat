@@ -80,6 +80,7 @@ public final class PullRequestDetailViewModel {
     public private(set) var isLoadingMoreDiff = false
     public private(set) var isPerformingAction = false
     public private(set) var isGuideBusy = false
+    public private(set) var isReloadingStack = false
 
     public private(set) var loadErrorMessage: String?
     public private(set) var guideErrorMessage: String?
@@ -88,6 +89,7 @@ public final class PullRequestDetailViewModel {
 
     private var loadGeneration: UInt64 = 0
     private var checksGeneration: UInt64 = 0
+    private var stackGeneration: UInt64 = 0
 
     public init(
         target: GoatPullRequestTarget,
@@ -208,8 +210,29 @@ public final class PullRequestDetailViewModel {
 
         if selectedTab == .guide && !showGuideTab { selectedTab = .overview }
         isLoading = false
-        if let current = detail, current.entry.state == .open {
+        if let current = detail, current.entry.state == .open || current.entry.state == .draft {
             await refreshLiveChecks()
+        }
+    }
+
+    /// Retries stack membership lookup after a failed load (RN `PullRequestMergeControls.tsx:279-281`).
+    public func reloadStack() async {
+        guard !isReloadingStack else { return }
+        isReloadingStack = true
+        stackGeneration &+= 1
+        let generation = stackGeneration
+        let loadGen = loadGeneration
+        defer { isReloadingStack = false }
+        do {
+            let loaded = try await coordinator.client.loadPullRequestStack(target: target)
+            guard generation == stackGeneration, loadGen == loadGeneration else { return }
+            stack = loaded
+            isStackLoaded = true
+            stackLoadError = nil
+        } catch {
+            guard generation == stackGeneration, loadGen == loadGeneration else { return }
+            isStackLoaded = false
+            stackLoadError = Self.errorMessage(error, fallback: "Couldn't check stack membership.")
         }
     }
 

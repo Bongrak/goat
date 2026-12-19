@@ -44,10 +44,11 @@ public struct PullRequestReviewersView: View {
 
     private var isAllowed: Bool {
         guard let detail else { return false }
+        let isOpen = detail.entry.state == .open || detail.entry.state == .draft
         return detail.isConnected
             && detail.capabilities.canWrite
             && detail.entry.canWrite
-            && detail.entry.state == .open
+            && isOpen
             && detail.capabilities.requestReviewers
     }
 
@@ -57,8 +58,8 @@ public struct PullRequestReviewersView: View {
         if !detail.capabilities.canWrite || !detail.entry.canWrite {
             return "This device isn't allowed to change source control on this environment."
         }
-        if detail.entry.state != .open {
-            return "Reviewers can only be requested on open pull requests."
+        if detail.entry.state != .open && detail.entry.state != .draft {
+            return "Reviewers can only be requested on open \(detail.entry.changeRequestSingular)s."
         }
         return "This provider doesn't support requesting reviewers."
     }
@@ -413,5 +414,66 @@ private struct ConditionalSearchableModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Non-ScrollView reviewers sheet content for `ImageRenderer` headless snapshots.
+public struct PullRequestReviewersContentView: View {
+    @Environment(\.goatPalette) private var palette
+    public let number: Int
+    public let repository: String
+    public let candidates: [PullRequestReviewerEntry]
+    public let readOnlyReason: String?
+
+    public init(
+        number: Int,
+        repository: String,
+        candidates: [PullRequestReviewerEntry],
+        readOnlyReason: String? = nil
+    ) {
+        self.number = number
+        self.repository = repository
+        self.candidates = candidates
+        self.readOnlyReason = readOnlyReason
+    }
+
+    public var body: some View {
+        let sorted = candidates.sorted { lhs, rhs in
+            if lhs.isRequested != rhs.isRequested { return lhs.isRequested }
+            return lhs.login.localizedCaseInsensitiveCompare(rhs.login) == .orderedAscending
+        }
+        return VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Request review").font(GoatTokens.Typography.headerTitle).foregroundStyle(palette.foreground.color)
+                Text("#\(number) \u{00B7} \(repository)").font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color).goatTabularDigits()
+            }
+            if let readOnlyReason, !readOnlyReason.isEmpty {
+                Text(readOnlyReason).font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(sorted.enumerated()), id: \.element.id) { index, candidate in
+                    if index > 0 { Rectangle().fill(palette.hairlineColor).frame(height: GoatTokens.Layout.hairlineWidth) }
+                    HStack(spacing: 12) {
+                        PullRequestAvatarView(login: candidate.login, avatarUrl: candidate.avatarUrl, size: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(candidate.name ?? candidate.login).font(GoatTokens.Typography.rowTitle).foregroundStyle(palette.foreground.color).lineLimit(1)
+                            Text(candidate.isTeam ? "\(candidate.login) \u{00B7} Team" : candidate.login).font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        if candidate.isRequested {
+                            HStack(spacing: 5) {
+                                Text("Requested").font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color)
+                                Image(systemName: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.icon.color)
+                            }
+                        } else {
+                            Image(systemName: "plus").font(.system(size: 15, weight: .medium)).foregroundStyle(palette.iconMuted.color)
+                        }
+                    }
+                    .padding(.horizontal, GoatTokens.Layout.cardPadding).padding(.vertical, 10).frame(minHeight: 58)
+                }
+            }
+            .goatCardStyle(palette)
+        }
+        .padding(GoatTokens.Layout.screenHorizontalPadding).frame(maxWidth: .infinity, alignment: .leading).background(palette.sheet.color)
     }
 }

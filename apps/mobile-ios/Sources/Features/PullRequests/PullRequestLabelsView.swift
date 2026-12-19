@@ -250,3 +250,59 @@ public struct PullRequestLabelsView: View {
         return raw.isEmpty ? fallback : raw
     }
 }
+
+/// Non-ScrollView labels sheet content for `ImageRenderer` headless snapshots.
+public struct PullRequestLabelsContentView: View {
+    @Environment(\.goatPalette) private var palette
+    public let number: Int
+    public let repository: String
+    public let candidates: [PullRequestLabelItem]
+    public let readOnlyReason: String?
+
+    public init(
+        number: Int,
+        repository: String,
+        candidates: [PullRequestLabelItem],
+        readOnlyReason: String? = nil
+    ) {
+        self.number = number
+        self.repository = repository
+        self.candidates = candidates
+        self.readOnlyReason = readOnlyReason
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: GoatTokens.Layout.sectionSpacing) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Labels").font(GoatTokens.Typography.headerTitle).foregroundStyle(palette.foreground.color)
+                Text("#\(number) \u{00B7} \(repository)").font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color).goatTabularDigits()
+            }
+            if let readOnlyReason, !readOnlyReason.isEmpty {
+                Text(readOnlyReason).font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(candidates.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Rectangle().fill(palette.hairlineColor).frame(height: GoatTokens.Layout.hairlineWidth) }
+                    HStack(spacing: 12) {
+                        Circle()
+                            .fill(PullRequestColorHelper.color(hex: item.color, fallback: palette.iconMuted.color))
+                            .frame(width: 10, height: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.name).font(GoatTokens.Typography.rowTitle).foregroundStyle(palette.foreground.color).lineLimit(1)
+                            if let description = item.description, !description.isEmpty {
+                                Text(description).font(GoatTokens.Typography.caption).foregroundStyle(palette.foregroundMuted.color).lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: item.isApplied ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(item.isApplied ? palette.primary.color : palette.iconMuted.color)
+                    }
+                    .padding(.horizontal, GoatTokens.Layout.cardPadding).padding(.vertical, 12).frame(minHeight: 54)
+                }
+            }
+            .goatCardStyle(palette)
+        }
+        .padding(GoatTokens.Layout.screenHorizontalPadding).frame(maxWidth: .infinity, alignment: .leading).background(palette.sheet.color)
+    }
+}

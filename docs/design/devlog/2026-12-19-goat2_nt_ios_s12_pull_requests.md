@@ -60,12 +60,16 @@
   - `thr-ci-nightly` (`cc-linux-01`): seeded branch `feat/cellular-backoff` with draft stacked PR `#6540` (`https://github.com/goat-si/pen/pull/6540`, stack layer 2 of 2 atop `#6538`) across Git status, Thread Chrome, and thread PR links.
   - Added `PreviewPullRequestV2Backing.canonicalKey(for:)` so PR URL navigation with empty `projectId` (`useOpenPullRequest.ts:26-42` / `PullRequestLinkParser.route(fromURL:)`) resolves detail, stack, guide, diff, and mutations cleanly.
 - **`P6G4-14` closed:** Replaced inline `GoatSearchField` with native `.searchable(...)` across `PullRequestsView`, `PullRequestReviewersView`, `PullRequestLabelsView`, and `PullRequestFilterSearchView`.
-- **`P6G4-15`:** Added `s12-pr-draft-stack-overview` (Light & Dark) to `S12PullRequestsSnapshotTests` (26 2x PNGs total).
+- **`P6G4-15` & `P8B2-04` closed:** Added Light & Dark headless renders for `s12-pr-draft-stack-overview` plus the 4 remaining PR routes (`PullRequestReviewers`, `PullRequestLabels`, `PullRequestInlineComment`, `PullRequestEdit`) in `S12PullRequestsSnapshotTests` (34 Light & Dark 2x PNGs covering all 13 PR routes).
+- **`P8B2-01` (P1) closed:** Treated `.open || .draft` as open across Overview checks/reviewers/branch rows (`PullRequestOverviewContentView`), `PullRequestReviewersView`, `PullRequestDetailViewModel.loadAll()` live checks refresh, and `PullRequestStackMergeEvaluator` so draft stack layers report `"Mark every layer being merged ready for review."` instead of `"Reopen the closed layers"`.
+- **`P8B2-02` (P1) closed:** Disabled the Overview primary Merge button when `detail.autoMergeMethod != nil`, surfaced `"Reconnect to merge"` when disconnected, and added `"Retry stack lookup"` backed by `PullRequestDetailViewModel.reloadStack()` when `stackLoadError != nil && capabilities.supportsStackActions`.
+- **`P8B2-03` (P2) closed:** Added RN's expanded Stack card footer (`"Base: <base>. Open a layer to review it or merge the stack through that layer."`) and replaced remaining hardcoded `"pull request"` labels/prompts with `entry.changeRequestSingular` across `PullRequestOverviewContentView`, `PullRequestDetailView`, and `PullRequestFileScreenView`.
+- **Tests:** Added `S12PullRequestsPass8Tests` covering `P8B2-01..03`, `reloadStack()` recovery from a failing stack lookup, and persisted URL-target label round-trip reads.
 
 ## Verification & `NOT RUN:`
 
 - `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
 - `git diff --check origin/goat2_native_ios_trunk -- apps/mobile-ios`: clean.
-- Static `NativeDesignGateTests` regex scan across all 517 Swift sources: 0 violations; every S12-owned file <= 600 lines.
+- Static `NativeDesignGateTests` regex scan across all Swift sources: 0 violations; every S12-owned file <= 600 lines.
 - `NOT RUN:` Local `swift build` / `swift test` (CLT-only Mac; `swift-package` dyld crash in `BuildServerProtocol.framework` — verified via hosted `Native iOS build and tests` workflow on Xcode 27.2).
-- `NOT RUN:` iOS Simulator / Phone Use / `GOAT_SNAPSHOT_DIR` PNG upload (requires Xcode Mac; render command provided in PR #6574 and READY report).
+- `NOT RUN:` iOS Simulator / Phone Use / `GOAT_SNAPSHOT_DIR` PNG upload (requires Xcode Mac; render command provided in PR #6635 and READY report).
