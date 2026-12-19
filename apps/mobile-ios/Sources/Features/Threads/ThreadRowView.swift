@@ -191,13 +191,11 @@ struct ThreadRowView: View {
     private var isUnread: Bool { thread.unreadCount > 0 }
 
     private var originLine: String {
-        var parts = [thread.projectName, thread.machineName].filter { !$0.isEmpty }
-        if let remote = row.lifecycle.remoteMachineName, !parts.contains(remote) { parts.append(remote) }
-        return parts.joined(separator: " · ")
+        ThreadRowOrigin.text(for: thread, remoteMachineName: row.lifecycle.remoteMachineName)
     }
 
     private var accessibilityLabel: String {
-        var parts = [thread.title, thread.projectName, thread.machineName]
+        var parts = [thread.title, thread.projectLabel ?? "", thread.machineName]
         if let status = ThreadRowStatusPresentation.presentation(for: thread.status) { parts.append(status.label) }
         if row.pinned { parts.append("Pinned") }
         if isUnread { parts.append("Unread") }

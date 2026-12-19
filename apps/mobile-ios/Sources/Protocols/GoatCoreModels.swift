@@ -212,6 +212,12 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     public let updatedRelativeLabel: String
     /// The host status (`FfiThreadSummary.status`).
     public let status: ThreadListStatus
+    /// The host project id (`FfiThreadSummary.project_id`).
+    public let projectID: String
+    /// The project record the client joins by environment and project id (`FfiProjectRecord.title` and
+    /// `workspace_root`); nil when the client has none.
+    public let projectTitle: String?
+    public let projectWorkspaceRoot: String?
     public let unreadCount: Int
     public let isPinned: Bool
     public let isArchived: Bool
@@ -239,7 +245,10 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         isArchived: Bool = false,
         isOwnedAgent: Bool = true,
         machineID: String = "",
-        status: ThreadListStatus? = nil
+        status: ThreadListStatus? = nil,
+        projectID: String = "",
+        projectTitle: String? = nil,
+        projectWorkspaceRoot: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -249,6 +258,9 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         self.previewText = previewText
         self.updatedRelativeLabel = updatedRelativeLabel
         self.status = status ?? ThreadListStatus(runState: runState)
+        self.projectID = projectID
+        self.projectTitle = projectTitle
+        self.projectWorkspaceRoot = projectWorkspaceRoot
         self.unreadCount = unreadCount
         self.isPinned = isPinned
         self.isArchived = isArchived

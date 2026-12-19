@@ -155,12 +155,19 @@ public final class ThreadsViewModel {
         showsTerminalsRoster(terminalRouteAvailable: terminalRouteAvailable) ? .newTerminal : .newThread
     }
 
-    /// Distinct projects of the listed threads, most recent first (RN `homeProjectFilterOptions`).
-    public func projectOptions(from threads: [ThreadSummary]) -> [String] {
+    /// Distinct projects of the listed threads, most recent first (RN `homeProjectFilterOptions`), keyed by project
+    /// id and shown by folder label; a project with no label (an id only) is not offered.
+    public func projectOptions(from threads: [ThreadSummary]) -> [ThreadProjectOption] {
         var seen = Set<String>()
-        return threads.filter { !$0.isArchived && !$0.projectName.isEmpty }
-            .map(\.projectName)
-            .filter { seen.insert($0).inserted }
+        return threads.filter { !$0.isArchived && !$0.projectKey.isEmpty }
+            .compactMap { thread in thread.projectLabel.map { ThreadProjectOption(key: thread.projectKey, label: $0) } }
+            .filter { seen.insert($0.key).inserted }
+    }
+
+    /// The chosen project's label; a key no listed thread carries reads as its own label unless it is an id.
+    public func selectedProjectLabel(in options: [ThreadProjectOption]) -> String? {
+        guard let key = selectedProjectName else { return nil }
+        return options.first { $0.key == key }?.label ?? ThreadProjectLabel.folderLabel(nil, key) ?? "Project"
     }
 
     // MARK: Search (RN ThreadsTabHeader.tsx:40-118)

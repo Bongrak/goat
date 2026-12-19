@@ -98,6 +98,7 @@ public struct ThreadsTabView: View {
     private var filterRow: some View {
         let selectedName = viewModel.selectedMachineID.map { id in machines.first { $0.id == id }?.name ?? id }
         let terminalRoute = destinations.openTerminal != nil
+        let projectOptions = viewModel.projectOptions(from: threads)
         return ThreadsFilterRow(
             machines: machines,
             selectedMachineName: selectedName,
@@ -106,8 +107,9 @@ public struct ThreadsTabView: View {
                 ? ThreadsTerminalsModel.chipCount(viewModel.scopedTerminalSessions(connectedMachineIDs: connectedMachineIDs)) : nil,
             showsTerminalsChip: viewModel.showsTerminalsChip(terminalRouteAvailable: terminalRoute),
             terminalsSelected: viewModel.showsTerminalsRoster(terminalRouteAvailable: terminalRoute),
-            projects: viewModel.projectOptions(from: threads),
+            projects: projectOptions,
             selectedProject: viewModel.selectedProjectName,
+            selectedProjectLabel: viewModel.selectedProjectLabel(in: projectOptions),
             showsReset: viewModel.showsResetFilters,
             onMachines: destinations.openMachines,
             onToggleTerminals: { viewModel.toggleTerminals() },
@@ -272,7 +274,7 @@ public struct ThreadsTabView: View {
             query: viewModel.isSearchPresented ? viewModel.searchQuery : "",
             searchPending: viewModel.isSearchPending,
             searchFailed: viewModel.searchFailed,
-            projectTitle: viewModel.selectedProjectName,
+            projectTitle: viewModel.selectedProjectLabel(in: viewModel.projectOptions(from: threads)),
             machineLabel: machineLabel
         )
     }

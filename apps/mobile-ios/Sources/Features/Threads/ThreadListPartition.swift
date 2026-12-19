@@ -131,7 +131,7 @@ public enum ThreadListPartition {
         let live = input.threads.filter { !$0.isArchived }
         let scoped = live.filter { thread in
             if let machineID = input.machineID, thread.machineID != machineID { return false }
-            if let project = input.projectName, thread.projectName != project {
+            if let project = input.projectName, thread.projectKey != project {
                 // RN keeps active work and queued sends from other projects listed while not searching
                 // (`threadListV2.ts:488-495`, `isActiveThreadWork` in `threadInbox.ts:70-75`).
                 let life = lifecycle.lifecycle(for: thread.id)
@@ -278,7 +278,7 @@ public enum ThreadListPartition {
         let inScope = { (thread: ThreadSummary) -> Bool in
             !thread.isArchived
                 && (input.machineID == nil || thread.machineID == input.machineID)
-                && (input.projectName == nil || thread.projectName == input.projectName)
+                && (input.projectName == nil || thread.projectKey == input.projectName)
         }
         var seen = Set(local.map(\.id))
         var results = local

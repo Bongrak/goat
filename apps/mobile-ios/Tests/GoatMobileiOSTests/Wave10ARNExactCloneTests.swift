@@ -306,7 +306,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertEqual(threadsVM.searchQuery, "", "Closing search must clear active query")
 
         let allThreads = workspace.snapshot?.threads ?? []
-        XCTAssertEqual(threadsVM.projectOptions(from: allThreads), ["goat", "pen-node"])
+        XCTAssertEqual(threadsVM.projectOptions(from: allThreads).map(\.label), ["goat", "pen-node"])
         threadsVM.selectProject("pen-node")
         let penRows = threadsVM.layout(threads: allThreads, selectedThreadID: nil).rows
         XCTAssertTrue(penRows.allSatisfy { $0.thread.projectName == "pen-node" || $0.thread.runState == .running || $0.thread.runState == .needsApproval })
