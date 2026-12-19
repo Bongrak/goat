@@ -68,4 +68,28 @@ final class S8QueuedMessagesFeedTests: XCTestCase {
         XCTAssertFalse(pendingCode.contains("Queued"), "the capped pending slot holds only the cards")
         XCTAssertTrue(pendingCode.contains("ThreadPendingRequestsView"))
     }
+
+    /// Round 3 P2: a message queued while a reply streams stays after the turn's rows and does not add a Thinking row
+    /// or become the runless turn's prompt.
+    func testAQueuedMessageAfterAStreamingReplyStaysOutOfTheTurn() {
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        let prompt = ThreadMessageItem(id: "u1", role: .user, authorLabel: "You", body: "Build it", timestampLabel: "", isStreaming: false)
+        let reply = ThreadMessageItem(id: "a1", role: .assistant, authorLabel: "Agent", body: "Working on", timestampLabel: "", isStreaming: true)
+        let entry = OutboxMessageEntry(id: "o1", threadID: "t", text: "Then ship it")
+        let queued = ThreadQueuedMessages.messages(for: [entry])[0]
+        let source = ThreadFeedSource(
+            entries: [
+                .message(ThreadFeedMessage(item: prompt, runID: nil, createdAt: start)),
+                .message(ThreadFeedMessage(item: reply, runID: nil, createdAt: start.addingTimeInterval(1))),
+                .message(ThreadFeedMessage(item: queued, runID: nil, createdAt: start.addingTimeInterval(2))),
+            ],
+            activeWorkStartedAt: start,
+            runlessWorkActive: true
+        )
+        let rows = ThreadFeedPresenter.rows(for: source, disclosure: ThreadFeedDisclosure())
+        XCTAssertEqual(rows.last?.id, queued.id, "the queued message ends the feed")
+        XCTAssertFalse(rows.contains { if case .thinking = $0 { return true }; return false },
+                       "the streaming reply is still the turn's tail, so no Thinking row")
+        XCTAssertFalse(rows.contains { $0.id == "run-fold:runless:\(queued.id)" }, "the queued message is not the turn's prompt")
+    }
 }

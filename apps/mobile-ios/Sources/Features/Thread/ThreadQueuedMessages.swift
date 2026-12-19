@@ -52,3 +52,32 @@ public enum ThreadQueuedMessages {
         )
     }
 }
+
+extension ThreadFeedPresenter {
+    /// The feed's rows. Queued outbox messages are not part of the running turn: they never become its prompt, never
+    /// hide its Thinking row by being last, and sit after every turn and status row, in send order.
+    public static func rows(
+        for source: ThreadFeedSource,
+        disclosure: ThreadFeedDisclosure,
+        timingKnown: Bool = true
+    ) -> [ThreadFeedRow] {
+        var queued: [ThreadFeedMessage] = []
+        var turn: [ThreadFeedSourceEntry] = []
+        for entry in source.entries {
+            if case .message(let message) = entry, case .queued = message.item.localTime {
+                queued.append(message)
+            } else {
+                turn.append(entry)
+            }
+        }
+        guard !queued.isEmpty else { return presentedRows(for: source, disclosure: disclosure, timingKnown: timingKnown) }
+        let turnSource = ThreadFeedSource(
+            entries: turn,
+            latestRun: source.latestRun,
+            activeWorkStartedAt: source.activeWorkStartedAt,
+            runlessWorkActive: source.runlessWorkActive
+        )
+        return presentedRows(for: turnSource, disclosure: disclosure, timingKnown: timingKnown)
+            + queued.map { .message(ThreadFeedMessageRow(message: $0, showsAssistantMeta: false, checkpoint: nil)) }
+    }
+}
