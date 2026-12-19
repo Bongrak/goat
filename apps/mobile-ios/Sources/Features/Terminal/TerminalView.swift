@@ -6,6 +6,8 @@ import UIKit
 /// Pushed terminal screen; RN TerminalHeader.tsx and TerminalOverlayControls.tsx.
 public struct TerminalView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.threadHeaderLayout) private var headerLayout
     @Bindable public var viewModel: TerminalViewModel
     private let attachOutput: (() -> Void)?
     @State private var showClose = false
@@ -34,6 +36,11 @@ public struct TerminalView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    if headerLayout?.usesSplitView == true {
+                        Button("Back to chat", systemImage: "chevron.left") { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .principal) {
                     VStack(spacing: 0) {
                         Text("Terminal").font(.headline).foregroundStyle(theme.foregroundColor.color)
@@ -59,6 +66,14 @@ public struct TerminalView: View {
             .task(id: ObjectIdentifier(viewModel)) {
                 if case .idle = viewModel.loadState { await viewModel.loadRoute() }
             }
+            #if canImport(UIKit)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                keyboardVisible = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+                keyboardVisible = false
+            }
+            #endif
             .onAppear { terminalVisible = true }
             .onDisappear { terminalVisible = false }
             .alert(closeCopy.title, isPresented: $showClose) {
@@ -72,6 +87,12 @@ public struct TerminalView: View {
             .onChange(of: viewModel.browseMode) { _, browsing in
                 if browsing { keyboardVisible = false }
             }
+    }
+
+    private func dismissKeyboard() {
+        #if canImport(UIKit)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        #endif
     }
 
     private var closeCopy: (title: String, message: String) {
@@ -143,23 +164,7 @@ public struct TerminalView: View {
                 Text(message).font(.caption).foregroundStyle(palette.foregroundMuted.color)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
-            if viewModel.showsDisconnectedBanner || viewModel.isReconnecting || viewModel.queuedReconnectInputCount > 0 {
-                HStack {
-                    let count = viewModel.queuedReconnectInputCount
-                    Text(count > 0 ? "Reconnecting… (\(count) queued)" : "Connection interrupted")
-                    Spacer()
-                    Button("Reconnect") { Task { await viewModel.reconnectActiveSession() } }
-                        .disabled(viewModel.isReconnecting || !viewModel.access.canOperate)
-                }.padding(8).terminalGlass(palette: palette)
-            }
-            HStack {
-                Spacer()
-                if let grid = localGrid, session.dimensions != grid, viewModel.access.canOperate {
-                    Button("Tap to fit (\(grid.cols)×\(grid.rows))") {
-                        Task { await viewModel.fitTerminal(cols: grid.cols, rows: grid.rows) }
-                    }.padding(8).terminalGlass(palette: palette)
-                }
-            }.frame(height: 44)
+            ZStack(alignment: .topLeading) {
             #if canImport(UIKit) && canImport(GhosttyKit)
             if terminalVisible {
                 TerminalGhosttySurface(sessionID: session.sessionID, client: viewModel.client,
@@ -176,16 +181,39 @@ public struct TerminalView: View {
             Text("Terminal rendering is available on iOS.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             #endif
+                if session.status == .reconnecting || viewModel.isReconnecting || viewModel.queuedReconnectInputCount > 0 {
+                    let count = viewModel.queuedReconnectInputCount
+                    Label(count > 0 ? "Reconnecting… (\(count) queued)" : "Reconnecting…", systemImage: "arrow.clockwise")
+                        .font(.caption).padding(8).terminalGlass(palette: palette).padding(8)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if let grid = localGrid, session.dimensions != grid, viewModel.access.canOperate {
+                    Button("Tap to fit (\(grid.cols)×\(grid.rows))") {
+                        Task { await viewModel.fitTerminal(cols: grid.cols, rows: grid.rows) }
+                    }.padding(8).terminalGlass(palette: palette).padding(8)
+                }
+            }
             if viewModel.browseMode {
                 HStack {
-                    Text("Browse mode"); Spacer()
+                    Image(systemName: "eye")
+                    VStack(alignment: .leading) {
+                        Text("Browse mode").font(.subheadline.weight(.semibold))
+                        Text("Scroll and inspect without typing").font(.caption).foregroundStyle(theme.mutedForegroundColor.color)
+                    }
+                    Spacer()
                     if let attachOutput { Button("Attach output", action: attachOutput) }
                     Button("Type") { viewModel.browseMode = false; focusRequest += 1 }
                 }.padding().terminalGlass(palette: palette)
             } else {
-                TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose)
-                Button("Show keyboard") { focusRequest += 1 }
-                    .disabled(!viewModel.access.canOperate)
+                if !keyboardVisible && viewModel.access.canOperate && session.status.isInteractive {
+                    Button("Compose", systemImage: "square.and.pencil") { showCompose = true }
+                }
+                if keyboardVisible {
+                    TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose, dismissKeyboard: dismissKeyboard)
+                } else if viewModel.access.canOperate && !showCompose {
+                    Button("Show keyboard", systemImage: "keyboard") { focusRequest += 1 }
+                }
             }
         }
         .task(id: session.sessionID) {
