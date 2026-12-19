@@ -4,62 +4,42 @@ import Foundation
 public enum PreviewGoatCoreFixtures {
     public static var sampleModels: [ComposerModelOption] {
         [
-            ComposerModelOption(id: "claude-opus-4-6", displayName: "Claude Opus 4.6", providerLabel: "Anthropic"),
-            ComposerModelOption(id: "gpt-6-3-astra", displayName: "GPT-6.3 Astra", providerLabel: "OpenAI"),
+            ComposerModelOption(
+                id: "claude-opus-4-6",
+                displayName: "Claude Opus 4.6",
+                providerLabel: "Anthropic",
+                optionDescriptors: [
+                    .boolean(id: "fastMode", label: "Fast Mode", currentValue: false),
+                    .boolean(id: "persistenceMode", label: "Persistence", currentValue: false),
+                ],
+                supportedRuntimeModes: [.approvalRequired, .fullAccess]
+            ),
+            ComposerModelOption(
+                id: "gpt-6-3-astra",
+                displayName: "GPT-6.3 Astra",
+                providerLabel: "OpenAI",
+                optionDescriptors: [
+                    .select(
+                        id: "serviceTier",
+                        label: "Service Tier",
+                        options: [
+                            ProviderOptionChoice(id: "default", label: "Standard", isDefault: true),
+                            ProviderOptionChoice(id: "fast", label: "Fast", description: "1.5x faster"),
+                            ProviderOptionChoice(id: "ultrafast", label: "Ultrafast", description: "Even faster, more expensive"),
+                        ],
+                        currentValue: "default"
+                    )
+                ]
+            ),
             ComposerModelOption(id: "gemini-4-neon", displayName: "Gemini 4 Neon", providerLabel: "Google"),
         ]
     }
 
-    public static var sampleAutocompleteItems: [ComposerAutocompleteItem] {
+    /// Provider slash commands for the preview thread's cwd, in host order (RN `slashCommands`).
+    public static var sampleProviderSlashCommands: [ComposerProviderSlashCommand] {
         [
-            ComposerAutocompleteItem(
-                id: "m-goat",
-                trigger: .mention,
-                insertText: "@goat ",
-                title: "@goat",
-                subtitle: "Primary workspace coordinator",
-                sfSymbol: "cpu"
-            ),
-            ComposerAutocompleteItem(
-                id: "m-reviewer",
-                trigger: .mention,
-                insertText: "@reviewer ",
-                title: "@reviewer",
-                subtitle: "Read-only code and security auditor",
-                sfSymbol: "checkmark.shield"
-            ),
-            ComposerAutocompleteItem(
-                id: "m-file",
-                trigger: .mention,
-                insertText: "@GoatTokens.swift ",
-                title: "@GoatTokens.swift",
-                subtitle: "Design system color & layout tokens",
-                sfSymbol: "doc.text"
-            ),
-            ComposerAutocompleteItem(
-                id: "s-plan",
-                trigger: .slash,
-                insertText: "/plan ",
-                title: "/plan",
-                subtitle: "Draft a step-by-step change plan first",
-                sfSymbol: "list.bullet.clipboard"
-            ),
-            ComposerAutocompleteItem(
-                id: "s-review",
-                trigger: .slash,
-                insertText: "/review ",
-                title: "/review",
-                subtitle: "Audit uncommitted diff on current branch",
-                sfSymbol: "magnifyingglass"
-            ),
-            ComposerAutocompleteItem(
-                id: "s-compact",
-                trigger: .slash,
-                insertText: "/compact",
-                title: "/compact",
-                subtitle: "Summarize context window for this thread",
-                sfSymbol: "arrow.down.right.and.arrow.up.left"
-            ),
+            ComposerProviderSlashCommand(name: "compact", description: "Summarize the conversation to free context"),
+            ComposerProviderSlashCommand(name: "review", description: "Review the current changes"),
         ]
     }
 

@@ -46,6 +46,16 @@ public protocol GoatCoreClientProtocol: Sendable {
         configuration: ComposerConfiguration?
     ) async throws -> ThreadMessageItem
     func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot
+    /// Sends a composer message with an explicit dispatch (RN `message.dispatch`, `commands.ts:713-809`).
+    func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult
+    /// Continues a resumable run or releases a held queue (RN `resume-thread.ts:70-108`).
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration
     func queueOutboxMessage(
         threadID: String,
@@ -151,6 +161,26 @@ public protocol GoatCoreClientProtocol: Sendable {
 }
 
 public extension GoatCoreClientProtocol {
+    /// Clients written before dispatch modes: an idle send (`auto`) is a plain start, so it goes through
+    /// `sendMessage`; steering or queueing needs a client that implements this method.
+    func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        guard dispatchMode == .auto else {
+            throw GoatCoreError.coreBindingNotAttached(operation: "dispatchMessage(\(dispatchMode.rawValue))")
+        }
+        let message = try await sendMessage(threadID: threadID, text: text, attachments: attachments, configuration: configuration)
+        return ComposerDispatchResult(message: message, runState: .idle)
+    }
+
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "resumeThread(\(threadID))")
+    }
+
     /// Clients without a core binding have no header data: throw like every unbound operation.
     func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadChrome")
@@ -400,6 +430,20 @@ public struct UnconfiguredGoatCoreClient: GoatCoreClientProtocol {
 
     public func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "stopThreadRun(\(threadID))")
+    }
+
+    public func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        throw GoatCoreError.coreBindingNotAttached(operation: "dispatchMessage(\(threadID))")
+    }
+
+    public func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "resumeThread(\(threadID))")
     }
 
     public func updateComposerConfiguration(

@@ -13,6 +13,23 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
     var pauseNextSend: Bool = false
     var pauseNextQueueOutbox: Bool = false
     var pauseNextRetryOutbox: Bool = false
+    private var composerConfigurationRecords: [ComposerConfiguration] = []
+    private var configurationGate: CheckedContinuation<Void, Never>?
+    /// Holds the next updateComposerConfiguration call until releaseConfigurationUpdate() (out-of-order tests).
+    var pauseNextConfigurationUpdate: Bool = false
+    var isConfigurationUpdatePaused: Bool { lock.withLock { configurationGate != nil } }
+
+    func releaseConfigurationUpdate() {
+        let gate = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            let current = configurationGate
+            configurationGate = nil
+            return current
+        }
+        gate?.resume()
+    }
+    var recordedComposerConfigurations: [ComposerConfiguration] {
+        lock.withLock { composerConfigurationRecords }
+    }
     var forcedError: GoatCoreError? {
         get { inner.forcedError }
         set { inner.forcedError = newValue }
@@ -286,11 +303,44 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.stopThreadRun(threadID: threadID)
     }
 
+    func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        // Route through this double's pause-gated sendMessage so send-race tests keep their gate.
+        let message = try await sendMessage(
+            threadID: threadID,
+            text: text,
+            attachments: attachments,
+            configuration: configuration
+        )
+        let detail = try await inner.loadThreadDetail(threadID: threadID, machineID: nil)
+        return ComposerDispatchResult(message: message, runState: detail.runState)
+    }
+
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        try await inner.resumeThread(threadID: threadID)
+    }
+
     func updateComposerConfiguration(
         threadID: String,
         configuration: ComposerConfiguration
     ) async throws -> ComposerConfiguration {
-        try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration)
+        let shouldPause = lock.withLock { () -> Bool in
+            let pause = pauseNextConfigurationUpdate
+            pauseNextConfigurationUpdate = false
+            return pause
+        }
+        if shouldPause {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.withLock { configurationGate = continuation }
+            }
+        }
+        lock.withLock { composerConfigurationRecords.append(configuration) }
+        return try await inner.updateComposerConfiguration(threadID: threadID, configuration: configuration)
     }
 
     func queueOutboxMessage(

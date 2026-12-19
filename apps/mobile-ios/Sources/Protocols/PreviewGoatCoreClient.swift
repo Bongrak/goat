@@ -13,6 +13,14 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var outboxEntriesByID: [String: OutboxMessageEntry]
     var inFlightOutboxRetryIDs: Set<String> = []
     var streamingActiveByThreadID: [String: Bool]
+    /// Messages queued behind the active turn, per thread (preview of the host queue).
+    var queueCountByThreadID: [String: Int] = [:]
+    /// Threads whose last run is resumable (interrupted) in the preview.
+    var resumableThreadIDs: Set<String> = []
+    /// Every dispatch mode the composer sent, in order (test spy).
+    var recordedDispatchModes: [ComposerDispatchMode] = []
+    /// Capture time of the last live snapshot, shown by the offline connection notice.
+    var previewSnapshotCapturedAt: Date = Date().addingTimeInterval(-4 * 60)
     var notificationPrivacy: NotificationPrivacyMode = .safeGeneric
     var appearancePreference: AppearancePreference = .system
     var storageBreakdown: StorageCacheBreakdown
@@ -202,8 +210,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                 composerConfigByThreadID[threadID] = ComposerConfiguration(
                     modelID: model.id,
                     modelLabel: model.displayName,
-                    effort: .high,
-                    mode: .auto
+                    effort: .high
                 )
             }
             streamingActiveByThreadID[threadID] = true
