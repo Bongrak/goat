@@ -501,3 +501,15 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.performPullRequestAction(prID: prID, action: action)
     }
 }
+
+/// Collects what `WorkspaceViewModel.reportFailure` receives, as "operation: message".
+@MainActor
+final class WorkspaceFailureRecorder {
+    private(set) var entries: [String] = []
+
+    func attach(to workspace: WorkspaceViewModel) {
+        workspace.reportFailure = { [weak self] operation, error in
+            self?.entries.append("\(operation): \(error.localizedDescription)")
+        }
+    }
+}

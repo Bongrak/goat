@@ -226,24 +226,23 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     func testP0_6_SelectMachineAndResolveDecisionFailuresPreserveLoadedSnapshot() async {
         let client = PreviewGoatCoreClient()
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
+        let failures = WorkspaceFailureRecorder()
+        failures.attach(to: workspace)
         await workspace.refresh()
         XCTAssertNotNil(workspace.snapshot)
         let loadedBefore = workspace.snapshot
 
-        // 1. selectMachine failure while loaded must preserve snapshot and show connectionBannerMessage
+        // 1. selectMachine failure while loaded must preserve snapshot and report the failure
         client.forcedError = .rpcFailure(message: "Temporary host switch failure")
         await workspace.selectMachine(id: "macbookpro2")
         XCTAssertEqual(workspace.snapshot, loadedBefore, "selectMachine error must not wipe loaded workspace")
-        XCTAssertEqual(workspace.connectionBannerMessage, "Temporary host switch failure")
+        XCTAssertEqual(failures.entries, ["selectMachine: Temporary host switch failure"])
 
-        workspace.dismissConnectionBanner()
-        XCTAssertNil(workspace.connectionBannerMessage)
-
-        // 2. resolveDecision failure while loaded must preserve snapshot and show connectionBannerMessage
+        // 2. resolveDecision failure while loaded must preserve snapshot and report the failure
         client.forcedError = .rpcFailure(message: "Temporary decision RPC failure")
         await workspace.resolveDecision(id: "dec-ask-2", action: .approve)
         XCTAssertEqual(workspace.snapshot, loadedBefore, "resolveDecision error must not wipe loaded workspace")
-        XCTAssertEqual(workspace.connectionBannerMessage, "Temporary decision RPC failure")
+        XCTAssertEqual(failures.entries.last, "resolveDecision: Temporary decision RPC failure")
     }
 
     // MARK: - P1-1..P1-5: Design philosophy & presentation model contracts
@@ -393,14 +392,16 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
     func testCGateR1_PostDecisionRefreshFailurePreservesLoadedSnapshotAndBanner() async {
         let client = FailingPostResolveRefreshClient()
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
+        let failures = WorkspaceFailureRecorder()
+        failures.attach(to: workspace)
         await workspace.refresh()
         let before = workspace.snapshot
         XCTAssertNotNil(before)
 
-        // Decision RPC succeeds, then follow-up refresh() fails -> snapshot MUST stay loaded with banner.
+        // Decision RPC succeeds, then follow-up refresh() fails -> snapshot MUST stay loaded and the failure is reported.
         await workspace.resolveDecision(id: "dec-ask-2", action: .approve)
         XCTAssertEqual(workspace.snapshot, before, "Post-decision refresh failure must preserve loaded snapshot")
-        XCTAssertEqual(workspace.connectionBannerMessage, "Transient refresh error after resolve")
+        XCTAssertEqual(failures.entries, ["refresh: Transient refresh error after resolve"])
     }
 
     @MainActor

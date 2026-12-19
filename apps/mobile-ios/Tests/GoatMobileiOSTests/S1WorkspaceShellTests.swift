@@ -32,6 +32,53 @@ final class S1WorkspaceShellTests: XCTestCase {
 
     // MARK: - Machines sheet picks (pass 7: P7T2b-03, P7T1a-12, P7T1a-03)
 
+    private func failingWorkspace() async -> (WorkspaceViewModel, PreviewGoatCoreClient, WorkspaceFailureRecorder) {
+        let client = PreviewGoatCoreClient()
+        let suite = "S1WorkspaceShellTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let workspace = WorkspaceViewModel(client: client, identity: .preview, fleetUI: FleetUIStore(defaults: UserDefaults(suiteName: suite)!))
+        let recorder = WorkspaceFailureRecorder()
+        recorder.attach(to: workspace)
+        await workspace.refresh()
+        return (workspace, client, recorder)
+    }
+
+    /// RN drops a failed pull's outcome (pullRefreshController.ts:89 stores lastOutcome, use-environment-pull-refresh.ts:
+    /// 132-133 never returns it); a lost connection shows through the machine's state in the status pill instead.
+    func testFailedRefreshKeepsTheLoadedWorkspaceAndIsLogged() async {
+        let (workspace, client, recorder) = await failingWorkspace()
+        let before = workspace.snapshot
+        XCTAssertNotNil(before)
+        client.forcedError = .rpcFailure(message: "Host did not answer")
+        await workspace.refresh()
+        XCTAssertEqual(workspace.snapshot, before, "The loaded lists stay")
+        XCTAssertEqual(recorder.entries, ["refresh: Host did not answer"])
+    }
+
+    /// RN's Machines-sheet pick is local state and cannot fail (fleetModel.ts:739-769); the pick stands and the
+    /// core's failure is logged.
+    func testFailedMachineSwitchKeepsThePickAndIsLogged() async {
+        let (workspace, client, recorder) = await failingWorkspace()
+        let before = workspace.snapshot
+        workspace.fleetUI.recordPick("macbookpro2", from: .threads)
+        client.forcedError = .rpcFailure(message: "Temporary host switch failure")
+        await workspace.selectMachine(id: "macbookpro2")
+        XCTAssertEqual(workspace.snapshot, before)
+        XCTAssertEqual(workspace.fleetUI.selectedEnvironmentId, "macbookpro2", "The tabs still filter on the pick")
+        XCTAssertEqual(recorder.entries, ["selectMachine: Temporary host switch failure"])
+    }
+
+    func testFirstLoadFailureShowsTheFailedStateInsteadOfLogging() async {
+        let client = PreviewGoatCoreClient()
+        client.forcedError = .rpcFailure(message: "Host did not answer")
+        let workspace = WorkspaceViewModel(client: client, identity: .preview)
+        let recorder = WorkspaceFailureRecorder()
+        recorder.attach(to: workspace)
+        await workspace.refresh()
+        XCTAssertEqual(workspace.loadState, .failed("Host did not answer"))
+        XCTAssertEqual(recorder.entries, [])
+    }
+
     func testAllMachinesInTheMachinesSheetClearsTheMediaStudioMachine() async {
         let (workspace, _) = await loadedWorkspace()
         workspace.navigator.registry.register(.mediaStudio) { _ in Text("Media") }

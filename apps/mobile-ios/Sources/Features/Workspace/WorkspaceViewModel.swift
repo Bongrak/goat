@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// Thin presentation load state following UX-STATE-01 (explicit loading, loaded, and recoverable error states).
 public enum WorkspaceLoadState: Sendable, Equatable {
@@ -87,7 +88,16 @@ public final class WorkspaceViewModel {
     public var appearancePreference: AppearancePreference = .system
     public private(set) var loadState: WorkspaceLoadState = .idle
     public private(set) var cutoverState: KeychainCutoverMigrationState = .idle
-    public private(set) var connectionBannerMessage: String?
+    /// Receives failures RN shows nowhere (see each call site); the default writes them to the system log. A
+    /// failure with nothing loaded yet shows as `loadState = .failed` instead.
+    @ObservationIgnored public var reportFailure: @MainActor (_ operation: String, _ error: any Error) -> Void =
+        WorkspaceViewModel.logFailure
+
+    private static let logger = Logger(subsystem: "app.goat.mobile", category: "workspace")
+
+    static func logFailure(_ operation: String, _ error: any Error) {
+        logger.error("\(operation, privacy: .public) failed: \(error.localizedDescription)")
+    }
 
     public var isPairingSheetPresented: Bool {
         get { activePairingViewModel != nil }
@@ -228,7 +238,9 @@ public final class WorkspaceViewModel {
         } catch {
             guard requestGen == workspaceGeneration else { return }
             if snapshot != nil {
-                connectionBannerMessage = error.localizedDescription
+                // RN keeps the loaded lists and shows nothing for a failed refresh (use-environment-pull-refresh.ts:
+                // 125-134 drops the outcome); a lost connection shows through machine state in the status pill.
+                reportFailure("refresh", error)
             } else {
                 loadState = .failed(error.localizedDescription)
             }
@@ -256,34 +268,29 @@ public final class WorkspaceViewModel {
             guard requestGen == workspaceGeneration else { return }
             applySnapshot(next, previousMachineID: previousMachineID)
             isMachinePickerPresented = false
-        } catch let error as GoatCoreError {
-            guard requestGen == workspaceGeneration else { return }
-            if snapshot != nil {
-                connectionBannerMessage = error.localizedDescription
-            } else if case .authExpired = error {
-                connectionBannerMessage = error.localizedDescription
-            } else {
-                loadState = .failed(error.localizedDescription)
-            }
         } catch {
             guard requestGen == workspaceGeneration else { return }
             if snapshot != nil {
-                connectionBannerMessage = error.localizedDescription
+                // RN's pick is local state and cannot fail (fleetModel.ts:739-769): the pick stands, the core's
+                // failure is logged.
+                reportFailure("selectMachine", error)
             } else {
                 loadState = .failed(error.localizedDescription)
             }
         }
     }
 
+    /// No app caller: Settings › Machines reconnects through `SettingsMachinesViewModel`.
     public func reconnectMachine(id: String) async {
         do {
             _ = try await client.reconnectMachine(id: id)
             await refresh()
         } catch {
-            connectionBannerMessage = error.localizedDescription
+            reportFailure("reconnectMachine", error)
         }
     }
 
+    /// No app caller: pairing and Settings › Machines remove through their own view models.
     public func removeMachine(id: String) async {
         workspaceGeneration &+= 1
         let requestGen = workspaceGeneration
@@ -295,13 +302,14 @@ public final class WorkspaceViewModel {
             applySnapshot(next, previousMachineID: previousMachineID)
         } catch {
             guard requestGen == workspaceGeneration else { return }
-            connectionBannerMessage = error.localizedDescription
+            reportFailure("removeMachine", error)
         }
     }
 
+    /// No app caller: the Inbox and the thread resolve through `InboxViewModel` and `ThreadDetailViewModel`.
     public func resolveDecision(id: String, action: InboxDecisionAction) async {
         guard snapshot?.inboxItems.contains(where: { $0.id == id }) == true else {
-            connectionBannerMessage = "Cannot resolve unknown decision \(id)."
+            reportFailure("resolveDecision", GoatCoreError.rpcFailure(message: "Cannot resolve unknown decision \(id)."))
             return
         }
         // Inbox approvals have no biometric prompt: the shipping RN app asks for Face ID only in the QR approval
@@ -311,7 +319,7 @@ public final class WorkspaceViewModel {
             await refresh()
         } catch {
             if snapshot != nil {
-                connectionBannerMessage = error.localizedDescription
+                reportFailure("resolveDecision", error)
             } else {
                 loadState = .failed(error.localizedDescription)
             }
@@ -441,10 +449,6 @@ public final class WorkspaceViewModel {
         activePairingViewModel = nil
     }
 
-    public func dismissConnectionBanner() {
-        connectionBannerMessage = nil
-    }
-
     public func applyAppearance(_ preference: AppearancePreference) {
         appearancePreference = preference
     }
@@ -462,7 +466,6 @@ public final class WorkspaceViewModel {
 
     private func applySnapshot(_ next: WorkspaceSnapshot, previousMachineID: String?) {
         loadState = .loaded(next)
-        connectionBannerMessage = nil
         let validMachineIDs = Set(next.machines.map(\.id))
         let nextMachineID = next.activeMachine?.id
         if previousMachineID != nextMachineID {

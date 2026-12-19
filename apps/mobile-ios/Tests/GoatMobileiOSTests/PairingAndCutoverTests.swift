@@ -220,6 +220,8 @@ final class PairingAndCutoverTests: XCTestCase {
             identity: .preview,
             biometricAuthorizer: StubBiometricAuthorizer(outcome: .authorized)
         )
+        let failures = WorkspaceFailureRecorder()
+        failures.attach(to: workspace)
         let threadsVM = ThreadListFixtures.viewModel()
 
         await workspace.refresh()
@@ -230,7 +232,7 @@ final class PairingAndCutoverTests: XCTestCase {
 
         // Unknown decision fails closed in WorkspaceViewModel
         await workspace.resolveDecision(id: "unknown-decision", action: .approve)
-        XCTAssertTrue(workspace.connectionBannerMessage?.contains("unknown") == true)
+        XCTAssertTrue(failures.entries.last?.contains("unknown") == true)
 
         // Removing active machine removes all mac-studio threads & invalidates paged cache
         await workspace.removeMachine(id: "mac-studio")
