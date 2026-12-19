@@ -22,6 +22,19 @@ final class S1LinkSchemeTests: XCTestCase {
         XCTAssertEqual(GoatDeepLink.registeredSchemes(infoDictionary: nil), [])
     }
 
+    /// The accessor other surfaces (Settings OAuth return URLs) call, so they take the same schemes as app links.
+    func testAcceptsSchemeChecksTheBuildsRegisteredSchemes() {
+        let dev = GoatDeepLink.registeredSchemes(infoDictionary: info("goat2-native-dev"))
+        XCTAssertTrue(GoatDeepLink.acceptsScheme("goat2-native-dev", registered: dev))
+        XCTAssertTrue(GoatDeepLink.acceptsScheme("GOAT2-Native-Dev", registered: dev))
+        XCTAssertFalse(GoatDeepLink.acceptsScheme("goat2-dev", registered: dev))
+        XCTAssertFalse(GoatDeepLink.acceptsScheme("goat2", registered: dev))
+        let production = GoatDeepLink.registeredSchemes(infoDictionary: info("goat2"))
+        XCTAssertTrue(GoatDeepLink.acceptsScheme("goat2", registered: production))
+        XCTAssertEqual(GoatDeepLink.acceptsScheme("goat2"), GoatDeepLink.appSchemes.contains("goat2"),
+                       "Without a set it checks the running build's schemes")
+    }
+
     private func navigator(registering scheme: String) -> GoatNavigator {
         let navigator = GoatNavigator(registry: GoatDestinationRegistry(), effects: .none)
         navigator.linkSchemes = GoatDeepLink.registeredSchemes(infoDictionary: info(scheme))

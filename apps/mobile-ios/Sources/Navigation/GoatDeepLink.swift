@@ -33,6 +33,12 @@ public enum GoatDeepLink: Equatable, Sendable {
     /// the native app installs beside the RN app without two apps claiming one scheme.
     public static let appSchemes: Set<String> = registeredSchemes(infoDictionary: Bundle.main.infoDictionary)
 
+    /// Whether a link with `scheme` belongs to this build (case-insensitive). The one check for every app link and
+    /// return URL the build receives, so they read one source (`appSchemes`).
+    public static func acceptsScheme(_ scheme: String, registered: Set<String> = appSchemes) -> Bool {
+        registered.contains(scheme.lowercased())
+    }
+
     /// Parses a link's route. Returns `nil` for links RN does not route (`shouldHandleAppLink`) or that match no
     /// route. Which schemes the app takes is `GoatNavigator.open(url:)`'s check.
     public static func parse(_ url: URL) -> GoatDeepLink? {
@@ -151,7 +157,7 @@ extension GoatNavigator {
     /// RN `Linking` entry point: parses and opens an app URL. Returns `false` for links RN does not route.
     @discardableResult
     public func open(url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), linkSchemes.contains(scheme) else { return false }
+        guard let scheme = url.scheme, GoatDeepLink.acceptsScheme(scheme, registered: linkSchemes) else { return false }
         guard let link = GoatDeepLink.parse(url) else { return false }
         return open(link)
     }
