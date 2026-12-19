@@ -11,7 +11,7 @@ extension LiveGoatCoreClient {
         let meta = frames.inboxResolutionMeta(for: decisionID)
         let (envID, rawThreadID) = try resolveDecisionTarget(decisionID: decisionID)
         let requestID = meta?.requestID ?? decisionID
-        let outcome = action == .approve ? "accept" : "decline"
+        let outcome = action.providerDecision.rawValue
         let clientRequestID = UUID().uuidString
         let paramsJSON = LiveGoatCoreClientProjections.encodeJSON([
             "threadId": rawThreadID,
@@ -71,6 +71,96 @@ extension LiveGoatCoreClient {
             paramsJSON: paramsJSON,
             clientRequestID: UUID().uuidString
         )
+    }
+
+    public func answerDecision(decisionID: String, answers: [String: ThreadUserInputAnswer]) async throws {
+        guard !answers.isEmpty else {
+            throw GoatCoreError.rpcFailure(message: "Enter an answer before submitting.")
+        }
+        let meta = frames.inboxResolutionMeta(for: decisionID)
+        let (envID, rawThreadID) = try resolveDecisionTarget(decisionID: decisionID)
+        let requestID = meta?.requestID ?? decisionID
+
+        var payload: [String: Any] = [
+            "threadId": rawThreadID,
+            "requestId": requestID,
+        ]
+        if answers.count == 1, let (questionID, value) = answers.first, questionID == "goat2:resend" {
+            let single = singleAnswerValue(value).lowercased()
+            let outcome: String
+            switch single {
+            case "resend": outcome = "resend"
+            case "dropped", "drop": outcome = "dropped"
+            default:
+                throw GoatCoreError.rpcFailure(message: "Resend answer requires 'resend' or 'dropped'.")
+            }
+            payload["outcome"] = outcome
+        } else if answers.count == 1, let (questionID, value) = answers.first, questionID == "goat2:decision" {
+            let optionID = singleAnswerValue(value)
+            guard !optionID.isEmpty else {
+                throw GoatCoreError.rpcFailure(message: "Decision answer requires a non-empty optionId.")
+            }
+            payload["outcome"] = "decided"
+            payload["optionId"] = optionID
+        } else {
+            var wireAnswers: [String: Any] = [:]
+            for (questionID, answer) in answers {
+                switch answer {
+                case .text(let value):
+                    wireAnswers[questionID] = value
+                case .choices(let values):
+                    wireAnswers[questionID] = values
+                }
+            }
+            payload["outcome"] = "answered"
+            payload["answers"] = wireAnswers
+        }
+        let paramsJSON = LiveGoatCoreClientProjections.encodeJSON(payload)
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "resolve_request",
+            paramsJSON: paramsJSON,
+            clientRequestID: UUID().uuidString
+        )
+    }
+
+    public func dismissDecisionQuestion(decisionID: String) async throws {
+        let meta = frames.inboxResolutionMeta(for: decisionID)
+        let (envID, rawThreadID) = try resolveDecisionTarget(decisionID: decisionID)
+        let requestID = meta?.requestID ?? decisionID
+        let clientRequestID = UUID().uuidString
+        let paramsJSON = LiveGoatCoreClientProjections.encodeJSON([
+            "threadId": rawThreadID,
+            "requestId": requestID,
+            "outcome": ThreadApprovalDecision.cancel.rawValue,
+        ])
+        if lock.withLock({ socketIDByEnv[envID] == nil }) {
+            _ = try bridge.enqueueOutbox(
+                entryID: "dismiss-\(requestID)-\(clientRequestID)",
+                clientRequestID: clientRequestID,
+                environmentID: envID,
+                scopeID: rawThreadID,
+                kind: .offlineApproval,
+                payloadJSON: paramsJSON,
+                attachmentPaths: []
+            )
+            return
+        }
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "resolve_request",
+            paramsJSON: paramsJSON,
+            clientRequestID: clientRequestID
+        )
+    }
+
+    private func singleAnswerValue(_ answer: ThreadUserInputAnswer) -> String {
+        switch answer {
+        case .text(let value):
+            return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .choices(let values):
+            return values.count == 1 ? values[0].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        }
     }
 
     public func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
@@ -150,6 +240,14 @@ extension LiveGoatCoreClient {
             json: pageJSON,
             activeMarkdownOverride: activeMarkdown
         )
+        for message in projected.messages {
+            if let apprID = message.inlineApproval?.decisionID {
+                frames.recordThreadRequestTarget(requestID: apprID, environmentID: envID, threadID: rawThreadID)
+            }
+            if let askID = message.askRequest?.decisionID {
+                frames.recordThreadRequestTarget(requestID: askID, environmentID: envID, threadID: rawThreadID)
+            }
+        }
         if projected.maxSeq > 0 {
             lock.withLock {
                 maxSeqByScopedThread[scoped] = max(maxSeqByScopedThread[scoped] ?? 0, projected.maxSeq)
@@ -160,6 +258,12 @@ extension LiveGoatCoreClient {
         let outboxEntries = LiveGoatCoreClientProjections.projectOutboxEntries(outboxRecords)
         let summary = try await fetchThreadSummary(environmentID: envID, rawThreadID: rawThreadID, fallbackPinned: nil, fallbackArchived: nil)
         let config = lock.withLock { composerConfigByScopedThread[scoped] } ?? ComposerConfiguration()
+        let isStreaming = summary.runState == .running || activeMarkdown != nil
+        let feedSource = LiveGoatCoreClientFeedProjection.projectFeedSource(
+            json: pageJSON,
+            messages: projected.messages,
+            isStreamingActive: isStreaming
+        )
         return ThreadDetailSnapshot(
             summary: summary,
             messages: projected.messages,
@@ -168,8 +272,9 @@ extension LiveGoatCoreClient {
             availableModels: [],
             autocompleteItems: [],
             outboxEntries: outboxEntries,
-            isStreamingActive: summary.runState == .running || activeMarkdown != nil,
-            isMachineOffline: isOffline
+            isStreamingActive: isStreaming,
+            isMachineOffline: isOffline,
+            feed: feedSource
         )
     }
 
@@ -212,17 +317,23 @@ extension LiveGoatCoreClient {
             )
         }
 
+        var resolvedMessageID = clientRequestID
         if lock.withLock({ socketIDByEnv[envID] != nil }) {
-            _ = try await performCanonicalRPC(
+            let rpcJSON = try await performCanonicalRPC(
                 environmentID: envID,
                 method: "send_input",
                 paramsJSON: payloadJSON,
                 clientRequestID: clientRequestID
             )
+            try? bridge.ackOutboxDelivered(clientRequestID: clientRequestID)
+            _ = lock.withLock { outboxScopeByEntryID.removeValue(forKey: entryID) }
+            if let serverInputID = LiveGoatCoreClientProjections.extractInputID(from: rpcJSON) {
+                resolvedMessageID = serverInputID
+            }
         }
 
         return ThreadMessageItem(
-            id: clientRequestID,
+            id: resolvedMessageID,
             role: .user,
             authorLabel: "You",
             body: trimmed,
@@ -299,16 +410,22 @@ extension LiveGoatCoreClient {
             throw GoatCoreError.rpcFailure(message: "Queued message '\(entryID)' could not be retried.")
         }
         let tracked = lock.withLock { outboxScopeByEntryID[entryID] }
+        var resolvedID = entryID
         if let tracked, lock.withLock({ socketIDByEnv[tracked.environmentID] != nil }) {
-            _ = try await performCanonicalRPC(
+            let rpcJSON = try await performCanonicalRPC(
                 environmentID: tracked.environmentID,
                 method: "send_input",
                 paramsJSON: tracked.payloadJSON,
                 clientRequestID: tracked.clientRequestID
             )
+            try? bridge.ackOutboxDelivered(clientRequestID: tracked.clientRequestID)
+            _ = lock.withLock { outboxScopeByEntryID.removeValue(forKey: entryID) }
+            if let serverInputID = LiveGoatCoreClientProjections.extractInputID(from: rpcJSON) {
+                resolvedID = serverInputID
+            }
         }
         let body = tracked.flatMap { LiveGoatCoreClientProjections.parseJSONObject($0.payloadJSON)?["text"] as? String } ?? ""
-        return ThreadMessageItem(id: entryID, role: .user, authorLabel: "You", body: body, timestampLabel: "Now", isStreaming: false)
+        return ThreadMessageItem(id: resolvedID, role: .user, authorLabel: "You", body: body, timestampLabel: "Now", isStreaming: false)
     }
 
     public func cancelOutboxMessage(entryID: String) async throws {

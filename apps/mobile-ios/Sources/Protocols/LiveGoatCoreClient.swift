@@ -68,10 +68,20 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
         self.wakeToken = try? bridge.subscribeWake { [weak self] in
             self?.scheduleDrain()
         }
-        bridge.setInboundFrameHandler { [weak self] envID, _, rawJSON in
+        frames.onPhoneHello = { [weak self] envID, socketID in
+            self?.handlePhoneHelloConnected(environmentID: envID, socketID: socketID)
+        }
+        frames.onWorkspaceChanged = { [weak self] in
+            self?.notifyWorkspaceChanged()
+        }
+        frames.onThreadChanged = { [weak self] envID, rawThreadID in
+            self?.notifyThreadChanged(environmentID: envID, rawThreadID: rawThreadID)
+        }
+        bridge.setInboundFrameHandler { [weak self] envID, socketID, rawJSON in
             guard let self else { return }
             self.frames.handleInboundFrame(
                 environmentID: envID,
+                socketID: socketID,
                 rawJSON: rawJSON,
                 machineNameLookup: { self.machineDisplayName(for: $0) }
             )
@@ -110,14 +120,18 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
 
         if let activeID = lock.withLock({ activeMachineID }),
            lock.withLock({ socketIDByEnv[activeID] != nil }) {
-            if let raw = try? await performCanonicalRPC(
-                environmentID: activeID,
-                method: "list_bots",
-                paramsJSON: "{}",
-                clientRequestID: UUID().uuidString
-            ) {
-                let bots = LiveGoatCoreClientProjections.projectBots(json: raw, machineName: machineDisplayName(for: activeID))
-                lock.withLock { cachedBotsByEnv[activeID] = bots }
+            let hasCachedBots = lock.withLock { cachedBotsByEnv[activeID] != nil }
+            if !hasCachedBots {
+                if let raw = try? await performCanonicalRPC(
+                    environmentID: activeID,
+                    method: "list_bots",
+                    paramsJSON: "{}",
+                    clientRequestID: UUID().uuidString,
+                    timeoutMs: 3_000
+                ) {
+                    let bots = LiveGoatCoreClientProjections.projectBots(json: raw, machineName: machineDisplayName(for: activeID))
+                    lock.withLock { cachedBotsByEnv[activeID] = bots }
+                }
             }
         }
 
@@ -174,6 +188,20 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
     }
 
     public func pairMachine(input: PairingMethodInput) async throws -> MachineSummary {
+        try await pairMachineInternal(input: input, onVerificationCode: nil)
+    }
+
+    public func pairPenLink(
+        _ link: String,
+        onVerificationCode: @escaping @Sendable (String) -> Void
+    ) async throws -> MachineSummary {
+        try await pairMachineInternal(input: .pairingURI(link), onVerificationCode: onVerificationCode)
+    }
+
+    private func pairMachineInternal(
+        input: PairingMethodInput,
+        onVerificationCode: (@Sendable (String) -> Void)?
+    ) async throws -> MachineSummary {
         let rawInput: String
         switch input {
         case .qrPayload(let value), .pairingURI(let value), .manualCode(let value):
@@ -191,7 +219,8 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
                         let paired = try LiveGoatCoreClientPairing.pairWithPenQR(
                             qr: qr,
                             bridge: bridgeRef,
-                            store: storeRef
+                            store: storeRef,
+                            onSasCode: onVerificationCode
                         )
                         continuation.resume(returning: paired)
                     } catch {
@@ -199,13 +228,30 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
                     }
                 }
             }
-            lock.withLock {
+            let evictedEnvIDs = lock.withLock { () -> [String] in
+                let stale = pairedMachines.values
+                    .filter { $0.nodeID == record.nodeID && $0.environmentID != record.environmentID }
+                    .map(\.environmentID)
+                for oldEnv in stale {
+                    pairedMachines.removeValue(forKey: oldEnv)
+                    machineOrder.removeAll { $0 == oldEnv }
+                    connectionStatusByEnv.removeValue(forKey: oldEnv)
+                    subscribedThreadsByEnv.removeValue(forKey: oldEnv)
+                    cachedBotsByEnv.removeValue(forKey: oldEnv)
+                    if let oldSock = socketIDByEnv.removeValue(forKey: oldEnv) ?? pendingSocketIDByEnv.removeValue(forKey: oldEnv) {
+                        bridge.closeManagedSocket(socketID: oldSock, reason: "replaced")
+                    }
+                }
                 pairedMachines[record.environmentID] = record
                 if !machineOrder.contains(record.environmentID) {
                     machineOrder.insert(record.environmentID, at: 0)
                 }
                 activeMachineID = record.environmentID
                 connectionStatusByEnv[record.environmentID] = .connecting
+                return stale
+            }
+            for oldEnv in evictedEnvIDs {
+                frames.clearEnvironment(oldEnv)
             }
             persistMachinesSnapshot()
             try connectMachineSocket(record)

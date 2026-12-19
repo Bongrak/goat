@@ -102,10 +102,11 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
     }
 
     private let handle: NativeClientHandle
-    private let pairingService: PenPairingService
+    private let pairingService: GoatClientCore.PenPairingService
     private let lock = NSLock()
     private var wakeListeners: [UInt64: WakeListenerAdapter] = [:]
     private var attachmentEpochsBySocket: [String: UInt64] = [:]
+    private var outboxEnvByClientRequestID: [String: String] = [:]
     private var inboundFrameHandler: (@Sendable (String, String, String) -> Void)?
     private var socketCloseDetailHandler: (@Sendable (String, String, UInt16, String, String?) -> Void)?
     private var activeSurfaceLabel: String = "workspace"
@@ -127,7 +128,7 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
 
         var pairingConfig = defaultPenPairingConfig()
         pairingConfig.channel = penChannel == .dev ? .dev : .release
-        self.pairingService = PenPairingService(config: pairingConfig)
+        self.pairingService = GoatClientCore.PenPairingService(config: pairingConfig)
     }
 
     private static func nowMs() -> UInt64 {
@@ -398,8 +399,10 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         )
         switch try handle.composerOutbox().enqueueOutboxEntry(request: request, nowMs: Self.nowMs()) {
         case .enqueued(let entry):
+            lock.withLock { outboxEnvByClientRequestID[entry.clientRequestId] = environmentID }
             return Self.mapOutboxEntry(entry)
         case .duplicateIgnored(let existingID, let reqID, let status):
+            lock.withLock { outboxEnvByClientRequestID[reqID] = environmentID }
             return NativeOutboxEntryRecord(
                 entryID: existingID, clientRequestID: reqID, environmentID: environmentID, scopeID: scopeID,
                 kind: kind, payloadJSON: payloadJSON, status: Self.outboxStatusLabel(status)
@@ -409,6 +412,19 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
 
     public func listOutbox(environmentID: String, scopeID: String) throws -> [NativeOutboxEntryRecord] {
         try handle.composerOutbox().listOutboxEntries(environmentId: environmentID, scopeId: scopeID).map(Self.mapOutboxEntry)
+    }
+
+    public func ackOutboxDelivered(clientRequestID: String) throws {
+        let now = Self.nowMs()
+        if let envID = lock.withLock({ outboxEnvByClientRequestID.removeValue(forKey: clientRequestID) }) {
+            _ = try? handle.composerOutbox().takeReadyForDispatch(
+                environmentId: envID,
+                socketGeneration: 1,
+                nowMs: now,
+                maxEntries: 64
+            )
+        }
+        _ = try handle.composerOutbox().ackDelivered(clientRequestId: clientRequestID, nowMs: now)
     }
 
     public func cancelOutbox(entryID: String) throws -> Bool {
@@ -510,6 +526,9 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
     }
     public func listOutbox(environmentID: String, scopeID: String) throws -> [NativeOutboxEntryRecord] {
         throw GoatCoreError.coreBindingNotAttached(operation: "listOutbox")
+    }
+    public func ackOutboxDelivered(clientRequestID: String) throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "ackOutboxDelivered")
     }
     public func cancelOutbox(entryID: String) throws -> Bool {
         throw GoatCoreError.coreBindingNotAttached(operation: "cancelOutbox")

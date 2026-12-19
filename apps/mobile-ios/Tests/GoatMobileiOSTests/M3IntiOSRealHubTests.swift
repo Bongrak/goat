@@ -144,7 +144,7 @@ final class M3IntiOSRealHubTests: XCTestCase {
         let readPageRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "read_page" }))
         XCTAssertTrue(readPageRPC.paramsJSON.contains("\"before\":9007199254740991"))
 
-        // Path 4: Send-first outbox + `send_input` with canonical `InputMode` + `cancel_queued` with `threadId` & `inputId`
+        // Path 4: Send-first outbox + `send_input` with canonical `InputMode` + outbox ack on delivery + `cancel_queued`
         _ = try await client.sendMessage(
             threadID: "env-mbp::thr-1",
             text: "ship it",
@@ -153,11 +153,15 @@ final class M3IntiOSRealHubTests: XCTestCase {
         )
         let sendRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "send_input" }))
         XCTAssertTrue(sendRPC.paramsJSON.contains("\"mode\":\"collect\""))
-        XCTAssertEqual(bridge.outboxEntries.filter { $0.kind == .threadMessage }.count, 1)
-        let entryID = bridge.outboxEntries[0].entryID
-        try await client.cancelOutboxMessage(entryID: entryID)
+        XCTAssertTrue(bridge.outboxEntries.isEmpty, "Delivered send_input must ack outbox entry so no stuck Queued row remains")
+        let queued = try await client.queueOutboxMessage(
+            threadID: "env-mbp::thr-1",
+            text: "queued draft",
+            attachments: []
+        )
+        try await client.cancelOutboxMessage(entryID: queued.id)
         let cancelRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "cancel_queued" }))
-        XCTAssertTrue(cancelRPC.paramsJSON.contains("\"inputId\":\"\(entryID)\""))
+        XCTAssertTrue(cancelRPC.paramsJSON.contains("\"inputId\":\"\(queued.id)\""))
         XCTAssertTrue(cancelRPC.paramsJSON.contains("\"threadId\":\"thr-1\""))
 
         // Path 5: Inbox resolve_request (`outcome` + `threadId`), snooze_thread (RFC3339 `snoozedUntil`), mark_read (`seq`)

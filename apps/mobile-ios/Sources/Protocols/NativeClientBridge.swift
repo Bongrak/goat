@@ -391,6 +391,7 @@ public protocol NativeClientBridgeProtocol: AnyObject, Sendable {
         attachmentPaths: [String]
     ) throws -> NativeOutboxEntryRecord
     func listOutbox(environmentID: String, scopeID: String) throws -> [NativeOutboxEntryRecord]
+    func ackOutboxDelivered(clientRequestID: String) throws
     func cancelOutbox(entryID: String) throws -> Bool
     func retryOutbox(entryID: String) throws -> Bool
 

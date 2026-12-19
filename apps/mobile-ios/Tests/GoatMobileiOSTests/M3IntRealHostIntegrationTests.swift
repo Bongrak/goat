@@ -14,6 +14,8 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
         let redPairUrl: String?
         let environmentId: String
         let expectedMinThreads: Int
+        let expectedProjectTitle: String?
+        let expectPendingApproval: Bool?
     }
 
     private func loadConfigOrSkip() throws -> HarnessConfig {
@@ -99,23 +101,62 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
         while Date() < deadline {
             await client.waitForDrainIdle()
             snapshot = try await client.loadWorkspaceSnapshot()
-            if snapshot.activeMachine?.status == .online && snapshot.threads.count >= cfg.expectedMinThreads {
+            let hasExpectedProject = cfg.expectedProjectTitle == nil
+                || snapshot.threads.contains(where: { $0.projectName == cfg.expectedProjectTitle })
+            let hasExpectedApproval = cfg.expectPendingApproval != true || !snapshot.inboxItems.isEmpty
+            if snapshot.activeMachine?.status == .online
+                && snapshot.threads.count >= cfg.expectedMinThreads
+                && hasExpectedProject
+                && hasExpectedApproval {
                 break
             }
             // discipline-allow: test-fixed-sleep polling external scratch goat2-host Pen WebSocket under bounded 20s deadline
             try await Task.sleep(nanoseconds: 250_000_000)
         }
 
+        // P1: UI reads online machine count (must be 1/1, not 0/1).
         XCTAssertEqual(snapshot.activeMachine?.status, .online, "Expected Pen socket to reach .online")
+        XCTAssertEqual(
+            snapshot.machines.filter { $0.status == .online }.count,
+            1,
+            "UI machine pill reads online count; expected 1/1 online"
+        )
+        // P2: Unique thread IDs, resolved project title (no raw UUID), idle rows NOT marked .needsApproval.
         XCTAssertGreaterThanOrEqual(
             snapshot.threads.count,
             cfg.expectedMinThreads,
             "Expected live HostFrame::CardChanged threads from scratch host, got \(snapshot.threads.count)"
         )
+        XCTAssertEqual(
+            Set(snapshot.threads.map(\.id)).count,
+            snapshot.threads.count,
+            "Thread list must have unique host-scoped IDs"
+        )
+        for thread in snapshot.threads {
+            XCTAssertFalse(
+                LiveGoatCoreClientFrames.looksLikeUUID(thread.projectName),
+                "Thread '\(thread.title)' leaked raw project UUID '\(thread.projectName)' to UI"
+            )
+        }
+        if let expectedProject = cfg.expectedProjectTitle {
+            XCTAssertTrue(
+                snapshot.threads.contains(where: { $0.projectName == expectedProject }),
+                "Expected resolved projectName '\(expectedProject)', got \(snapshot.threads.map(\.projectName))"
+            )
+        }
+        if let idleThread = snapshot.threads.first(where: { $0.title.contains("Real Hub Seed Thread 1") }) {
+            XCTAssertNotEqual(
+                idleThread.runState,
+                .needsApproval,
+                "Idle thread with JSON null needsYou must not render as Needs you"
+            )
+        }
         XCTAssertGreaterThan(client.ffiMetricsSnapshot().rustInternalEventsTotal, 0)
 
-        // Path 3: Thread feed via `subscribe_thread` + `read_page` against real scratch host.
-        let targetThread = try XCTUnwrap(snapshot.threads.first(where: { $0.title.contains("Real Hub Seed Thread") }) ?? snapshot.threads.first)
+        // Path 3 & L8-01/L8-05: Thread feed via `subscribe_thread` + `read_page` with typed feed work log + real Dates.
+        let targetThread = try XCTUnwrap(
+            snapshot.threads.first(where: { $0.title.contains("Real Hub Seed Thread 1") }) ?? snapshot.threads.first
+        )
         let detail = try await client.loadThreadDetail(threadID: targetThread.id, machineID: machine.id)
         XCTAssertEqual(detail.summary.id, targetThread.id)
         XCTAssertGreaterThanOrEqual(
@@ -123,8 +164,29 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
             1,
             "Expected read_page to project seeded messages from real scratch host, got \(detail.messages.count)"
         )
+        let feed = try XCTUnwrap(detail.feed, "Expected ThreadDetailSnapshot.feed to be populated for work-log folds")
+        XCTAssertFalse(feed.entries.isEmpty, "Expected typed feed entries from real HostFrame::Page lines")
 
-        // Path 4: Send message via Rust send-first outbox + canonical `send_input` against real scratch host.
+        // Path 4: Send message via Rust send-first outbox + canonical `send_input` -> server inputId, empty outbox, live thread_event!
+        final class LiveEventLatch: @unchecked Sendable {
+            private let lock = NSLock()
+            private var seen = false
+            func mark() { lock.withLock { seen = true } }
+            var isSeen: Bool { lock.withLock { seen } }
+        }
+        let liveLatch = LiveEventLatch()
+        let rawTargetThread = HostScopedThreadID.parse(targetThread.id)?.threadID ?? targetThread.id
+        let threadObserver = NotificationCenter.default.addObserver(
+            forName: .goatLiveThreadDidChange,
+            object: nil,
+            queue: nil
+        ) { notif in
+            if (notif.userInfo?["rawThreadId"] as? String) == rawTargetThread {
+                liveLatch.mark()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(threadObserver) }
+
         let sent = try await client.sendMessage(
             threadID: targetThread.id,
             text: "Hello from real-hub integration test",
@@ -132,10 +194,57 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
             configuration: nil
         )
         XCTAssertEqual(sent.body, "Hello from real-hub integration test")
+        XCTAssertFalse(sent.id.hasPrefix("local-"), "Expected real server inputId, got \(sent.id)")
+
+        let eventDeadline = Date().addingTimeInterval(15.0)
+        while Date() < eventDeadline && !liveLatch.isSeen {
+            // discipline-allow: test-fixed-sleep waiting for real scratch goat2-host live thread_event over Pen WS
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        XCTAssertTrue(liveLatch.isSeen, "Expected live HostFrame::ThreadEvent notification after send_input")
+
         let afterSend = try await client.loadThreadDetail(threadID: targetThread.id, machineID: machine.id)
+        XCTAssertTrue(afterSend.outboxEntries.isEmpty, "Expected delivered send_input to ack outbox cleanly")
         XCTAssertTrue(
             afterSend.messages.contains(where: { $0.body.contains("Hello from real-hub integration test") }),
             "Expected sent message in read_page after real send_input"
         )
+
+        // Path 5: Real Inbox item count, deduplicated inline approval card (1 not 2), and `resolve_request` by raw requestId.
+        if cfg.expectPendingApproval == true {
+            XCTAssertGreaterThanOrEqual(snapshot.inboxItems.count, 1, "Expected live Inbox item from real pending approval")
+            let approvalThread = try XCTUnwrap(
+                snapshot.threads.first(where: { $0.title.contains("Approval Thread") }),
+                "Expected seeded Approval Thread in workspace threads"
+            )
+            let approvalDetail = try await client.loadThreadDetail(threadID: approvalThread.id, machineID: machine.id)
+            let inlineApprovals = approvalDetail.messages.compactMap(\.inlineApproval)
+            XCTAssertEqual(
+                inlineApprovals.count,
+                1,
+                "Pending approval must render once (not duplicated); got ids=\(inlineApprovals.map(\.decisionID)) messages=\(approvalDetail.messages.map { "\($0.id):\($0.authorLabel):\($0.inlineApproval?.decisionID ?? "none")" })"
+            )
+            let rawRequestID = try XCTUnwrap(inlineApprovals.first?.decisionID)
+            do {
+                try await client.resolveDecision(decisionID: rawRequestID, action: .approve)
+            } catch {
+                XCTFail("resolveDecision(\(rawRequestID), .approve) threw: \(error)")
+                throw error
+            }
+
+            let inboxClearDeadline = Date().addingTimeInterval(15.0)
+            var cleared = false
+            while Date() < inboxClearDeadline {
+                await client.waitForDrainIdle()
+                let refreshed = try await client.loadWorkspaceSnapshot()
+                if refreshed.inboxItems.isEmpty {
+                    cleared = true
+                    break
+                }
+                // discipline-allow: test-fixed-sleep polling real host Inbox frame after resolve_request
+                try await Task.sleep(nanoseconds: 250_000_000)
+            }
+            XCTAssertTrue(cleared, "Expected real goat2-host Inbox to clear after resolve_request(\(rawRequestID), accept)")
+        }
     }
 }

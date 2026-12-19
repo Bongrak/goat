@@ -183,7 +183,8 @@ enum LiveGoatCoreClientPairing {
         qr: ParsedPenQrPayload,
         bridge: any NativeClientBridgeProtocol,
         store: NativePairedMachineStore,
-        deviceName: String? = nil
+        deviceName: String? = nil,
+        onSasCode: (@Sendable (String) -> Void)? = nil
     ) throws -> PersistedPairedMachineRecord {
         let phoneIdentity = try loadOrCreatePhoneIdentity(bridge: bridge, store: store)
         let dialRelays = qr.relays.isEmpty ? bridge.compiledRelays() : qr.relays
@@ -200,6 +201,7 @@ enum LiveGoatCoreClientPairing {
         )
         let opened = try bridge.pairOpen(request: dial)
         defer { bridge.pairClose(handleID: opened.handleID) }
+        onSasCode?(opened.sasCode)
         GoatCoreLog.info("Pen pairing opened nodeId=\(qr.nodeID) awaiting host confirmation")
 
         let safeName = sanitizedDeviceName(deviceName)

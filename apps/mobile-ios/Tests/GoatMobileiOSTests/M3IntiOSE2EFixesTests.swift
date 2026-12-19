@@ -179,4 +179,100 @@ final class M3IntiOSE2EFixesTests: XCTestCase {
         XCTAssertTrue(bootstrap.lastCoreStartupStatus.contains("Active core client: LiveGoatCoreClient"))
         XCTAssertTrue(logs.snapshot().contains(where: { $0.contains("Active core client: LiveGoatCoreClient") }))
     }
+
+    func testResolveAllFiveOutcomesMultiAnswerAndDismissUseCanonicalWireFormat() async throws {
+        let bridge = FakeNativeClientBridge()
+        let store = NativePairedMachineStore(backend: InMemoryKeychainForRealHub())
+        let client = LiveGoatCoreClient(bridge: bridge, identity: .dev, machineStore: store)
+        bridge.pairHttpResponder = { _, _, _ in
+            PenPairingHttpResponse(
+                status: 200,
+                bodyText: #"{"deviceId":"dev-ios","environmentId":"env-demo-mac","label":"Demo Mac"}"#
+            )
+        }
+        bridge.rpcResponder = { _, _ in (true, "{}", nil) }
+        let qrURL = "goat2-native-dev://pair?pen=\(buildSamplePenQrV2Base64URL())"
+        _ = try await client.pairMachine(input: .pairingURI(qrURL))
+        await client.waitForDrainIdle()
+        let sock = try XCTUnwrap(bridge.openedSockets.first?.socketID)
+
+        let inboxFrame = #"{"type":"inbox","subId":"sub-inbox","items":[{"id":"dec-a","source":"pending_request","kind":"approval","title":"Run build","context":"swift test","status":"open","pending":{"threadId":"thr-1","requestId":"req-a","approval":{"kind":"command","prompt":"swift test"}}},{"id":"dec-q","source":"pending_request","kind":"question","title":"Choose targets","context":"Select platforms","status":"open","pending":{"threadId":"thr-2","requestId":"req-q","questions":[{"id":"q1","question":"Platform?"},{"id":"q2","question":"Options?","multiSelect":true}]}}]}"#
+        bridge.emitInboundFrame(environmentID: "env-demo-mac", socketID: sock, rawJSON: inboxFrame)
+
+        let expectedOutcomes: [(InboxDecisionAction, String)] = [
+            (.approve, "accept"),
+            (.approveForSession, "acceptForSession"),
+            (.approveAlways, "acceptAlways"),
+            (.deny, "decline"),
+            (.cancel, "cancel"),
+        ]
+        for (action, wireOutcome) in expectedOutcomes {
+            try await client.resolveDecision(decisionID: "dec-a", action: action)
+            let rpc = try XCTUnwrap(bridge.recordedRPCs.last(where: { $0.method == "resolve_request" }))
+            let params = try XCTUnwrap(LiveGoatCoreClientProjections.parseJSONObject(rpc.paramsJSON))
+            XCTAssertEqual(params["outcome"] as? String, wireOutcome)
+            XCTAssertEqual(params["requestId"] as? String, "req-a")
+            XCTAssertEqual(params["threadId"] as? String, "thr-1")
+        }
+
+        try await client.answerDecision(
+            decisionID: "dec-q",
+            answers: [
+                "q1": .text("iOS"),
+                "q2": .choices(["SwiftUI", "Metal"]),
+            ]
+        )
+        let multiRPC = try XCTUnwrap(bridge.recordedRPCs.last(where: { $0.method == "resolve_request" }))
+        let multiParams = try XCTUnwrap(LiveGoatCoreClientProjections.parseJSONObject(multiRPC.paramsJSON))
+        XCTAssertEqual(multiParams["outcome"] as? String, "answered")
+        let answersMap = try XCTUnwrap(multiParams["answers"] as? [String: Any])
+        XCTAssertEqual(answersMap["q1"] as? String, "iOS")
+        XCTAssertEqual(answersMap["q2"] as? [String], ["SwiftUI", "Metal"])
+
+        try await client.answerDecision(decisionID: "dec-q", answers: ["goat2:decision": .text("opt_ship")])
+        let decidedRPC = try XCTUnwrap(bridge.recordedRPCs.last(where: { $0.method == "resolve_request" }))
+        let decidedParams = try XCTUnwrap(LiveGoatCoreClientProjections.parseJSONObject(decidedRPC.paramsJSON))
+        XCTAssertEqual(decidedParams["outcome"] as? String, "decided")
+        XCTAssertEqual(decidedParams["optionId"] as? String, "opt_ship")
+
+        try await client.answerDecision(decisionID: "dec-q", answers: ["goat2:resend": .text("resend")])
+        let resendRPC = try XCTUnwrap(bridge.recordedRPCs.last(where: { $0.method == "resolve_request" }))
+        let resendParams = try XCTUnwrap(LiveGoatCoreClientProjections.parseJSONObject(resendRPC.paramsJSON))
+        XCTAssertEqual(resendParams["outcome"] as? String, "resend")
+
+        try await client.dismissDecisionQuestion(decisionID: "dec-q")
+        let dismissRPC = try XCTUnwrap(bridge.recordedRPCs.last(where: { $0.method == "resolve_request" }))
+        let dismissParams = try XCTUnwrap(LiveGoatCoreClientProjections.parseJSONObject(dismissRPC.paramsJSON))
+        XCTAssertEqual(dismissParams["outcome"] as? String, "cancel")
+        XCTAssertEqual(dismissParams["requestId"] as? String, "req-q")
+        XCTAssertEqual(dismissParams["threadId"] as? String, "thr-2")
+    }
+
+    @MainActor
+    func testGoatCorePenPairingServiceStreamsVerificationCodeAndStaysFailClosedWhenUnbound() async throws {
+        let unboundServices = PairingServices.system(for: UnconfiguredGoatCoreClient())
+        XCTAssertTrue(unboundServices.pen is UnattachedPenPairingService)
+
+        let bridge = FakeNativeClientBridge()
+        let store = NativePairedMachineStore(backend: InMemoryKeychainForRealHub())
+        let client = LiveGoatCoreClient(bridge: bridge, identity: .dev, machineStore: store)
+        bridge.pairHttpResponder = { _, _, _ in
+            PenPairingHttpResponse(
+                status: 200,
+                bodyText: #"{"deviceId":"dev-ios","environmentId":"env-pen-svc","label":"Studio Mac"}"#
+            )
+        }
+        let qrURL = "goat2-dev://pair?pen=\(buildSamplePenQrV2Base64URL())"
+        let services = PairingServices.system(for: client)
+        let inspected = try await services.pen.inspectInvite(payload: qrURL)
+        XCTAssertFalse(inspected.isEmpty)
+
+        var seenViews: [PenPairingView] = []
+        let finalView = try await services.pen.pair(payload: qrURL) { view in
+            seenViews.append(view)
+        }
+        XCTAssertEqual(finalView, PenPairingView.paired(machineNodeId: "env-pen-svc"))
+        XCTAssertTrue(seenViews.contains(.dialling(replacing: false)))
+        XCTAssertTrue(seenViews.contains(.checking))
+    }
 }

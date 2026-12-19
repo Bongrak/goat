@@ -59,7 +59,12 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
             guard !pendingBatches.isEmpty else {
                 return NativeChangeBatch(changes: [], hasMore: false)
             }
-            return pendingBatches.removeFirst()
+            let next = pendingBatches.removeFirst()
+            return NativeChangeBatch(
+                changes: next.changes,
+                hasMore: next.hasMore || !pendingBatches.isEmpty,
+                approxBytes: next.approxBytes
+            )
         }
     }
 
@@ -224,6 +229,10 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
 
     func listOutbox(environmentID: String, scopeID: String) throws -> [NativeOutboxEntryRecord] {
         lock.withLock { outboxEntries.filter { $0.environmentID == environmentID && $0.scopeID == scopeID } }
+    }
+
+    func ackOutboxDelivered(clientRequestID: String) throws {
+        lock.withLock { outboxEntries.removeAll { $0.clientRequestID == clientRequestID } }
     }
 
     func cancelOutbox(entryID: String) throws -> Bool {

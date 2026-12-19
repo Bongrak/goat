@@ -8,8 +8,15 @@ let uniffiSwiftPath = packageDir.appendingPathComponent("Vendor/GoatClientCore/G
 let hasLocalGoatClientCore = FileManager.default.fileExists(atPath: xcframeworkPath)
     && FileManager.default.fileExists(atPath: uniffiSwiftPath)
 
-var packageTargets: [Target] = []
-var coreDependencies: [Target.Dependency] = []
+var packageTargets: [Target] = [
+    .binaryTarget(
+        name: "GhosttyKit",
+        path: "../mobile/modules/goat-terminal/Vendor/libghostty/GhosttyKit.xcframework"
+    ),
+]
+var coreDependencies: [Target.Dependency] = [
+    .target(name: "GhosttyKit", condition: .when(platforms: [.iOS])),
+]
 
 if hasLocalGoatClientCore {
     packageTargets.append(
@@ -39,8 +46,18 @@ packageTargets.append(
         exclude: [
             "AppEntry",
         ],
+        resources: [.process("Resources")],
         swiftSettings: [
             .enableUpcomingFeature("ExistentialAny"),
+        ],
+        linkerSettings: [
+            .linkedFramework("IOSurface", .when(platforms: [.iOS])),
+            .linkedFramework("Metal", .when(platforms: [.iOS])),
+            .linkedFramework("MetalKit", .when(platforms: [.iOS])),
+            .linkedFramework("QuartzCore", .when(platforms: [.iOS])),
+            .linkedFramework("UIKit", .when(platforms: [.iOS])),
+            .linkedLibrary("c++", .when(platforms: [.iOS])),
+            .linkedLibrary("z", .when(platforms: [.iOS])),
         ]
     )
 )

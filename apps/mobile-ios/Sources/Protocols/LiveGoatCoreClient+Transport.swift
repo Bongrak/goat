@@ -112,7 +112,7 @@ extension LiveGoatCoreClient {
     }
 
     func emitInitialHostSubscriptions(environmentID: String, socketID: String) {
-        for topic in ["subscribe_cards", "subscribe_inbox", "subscribe_fleet", "subscribe_host_status"] {
+        for topic in ["subscribe_cards", "subscribe_projects", "subscribe_inbox", "subscribe_fleet", "subscribe_host_status"] {
             try? bridge.subscribeTopic(
                 socketID: socketID,
                 environmentID: environmentID,
@@ -120,6 +120,64 @@ extension LiveGoatCoreClient {
                 paramsJSON: nil,
                 cursor: nil
             )
+        }
+    }
+
+    func notifyWorkspaceChanged() {
+        NotificationCenter.default.post(name: .goatLiveWorkspaceDidChange, object: nil)
+    }
+
+    func notifyThreadChanged(environmentID: String, rawThreadID: String) {
+        let scoped = HostScopedThreadID.format(environmentID: environmentID, threadID: rawThreadID)
+        NotificationCenter.default.post(
+            name: .goatLiveThreadDidChange,
+            object: nil,
+            userInfo: [
+                "threadId": scoped,
+                "rawThreadId": rawThreadID,
+                "environmentId": environmentID,
+            ]
+        )
+    }
+
+    func handlePhoneHelloConnected(environmentID: String, socketID: String) {
+        let becameConnected = lock.withLock { () -> String? in
+            let resolvedSocket = socketID.isEmpty ? (socketIDByEnv[environmentID] ?? pendingSocketIDByEnv[environmentID]) : socketID
+            guard let resolvedSocket, !resolvedSocket.isEmpty else {
+                connectionStatusByEnv[environmentID] = .online
+                return nil
+            }
+            if pendingSocketIDByEnv[environmentID] == resolvedSocket {
+                pendingSocketIDByEnv.removeValue(forKey: environmentID)
+            }
+            let previous = socketIDByEnv[environmentID]
+            socketIDByEnv[environmentID] = resolvedSocket
+            connectionStatusByEnv[environmentID] = .online
+            if previous != resolvedSocket {
+                subscribedThreadsByEnv.removeValue(forKey: environmentID)
+                return resolvedSocket
+            }
+            return nil
+        }
+        if let sock = becameConnected {
+            emitInitialHostSubscriptions(environmentID: environmentID, socketID: sock)
+            refreshBotsAsync(environmentID: environmentID)
+        }
+    }
+
+    private func refreshBotsAsync(environmentID: String) {
+        Task { [weak self] in
+            guard let self else { return }
+            if let raw = try? await self.performCanonicalRPC(
+                environmentID: environmentID,
+                method: "list_bots",
+                paramsJSON: "{}",
+                clientRequestID: UUID().uuidString
+            ) {
+                let bots = LiveGoatCoreClientProjections.projectBots(json: raw, machineName: self.machineDisplayName(for: environmentID))
+                self.lock.withLock { self.cachedBotsByEnv[environmentID] = bots }
+                self.notifyWorkspaceChanged()
+            }
         }
     }
 
@@ -200,7 +258,7 @@ extension LiveGoatCoreClient {
                     result: .failure(GoatCoreError.rpcFailure(message: errorMessage ?? "Host RPC failed."))
                 )
             }
-        case .socketStateChanged(let envID, let socketID, let state, _):
+        case .socketStateChanged(let envID, let socketID, let state, let detail):
             let lower = state.lowercased()
             if lower == "connected" || lower == "open" {
                 let becameConnected = lock.withLock { () -> Bool in
@@ -218,25 +276,50 @@ extension LiveGoatCoreClient {
                 }
                 if becameConnected {
                     emitInitialHostSubscriptions(environmentID: envID, socketID: socketID)
+                    refreshBotsAsync(environmentID: envID)
                 }
+                notifyWorkspaceChanged()
             } else {
-                let disconnectedActive = lock.withLock { () -> Bool in
+                let isRevoked = (detail ?? "").contains("4401")
+                let (disconnectedActive, reconnectRecord) = lock.withLock { () -> (Bool, PersistedPairedMachineRecord?) in
                     if pendingSocketIDByEnv[envID] == socketID {
                         pendingSocketIDByEnv.removeValue(forKey: envID)
                     }
                     if socketIDByEnv[envID] == socketID || socketID.isEmpty {
                         socketIDByEnv.removeValue(forKey: envID)
-                        connectionStatusByEnv[envID] = .offline
+                        connectionStatusByEnv[envID] = isRevoked ? .authExpired : .offline
                         subscribedThreadsByEnv.removeValue(forKey: envID)
-                        return true
+                        return (true, isRevoked ? nil : pairedMachines[envID])
                     }
-                    return false
+                    return (false, nil)
                 }
                 if disconnectedActive {
                     failPendingRPCs(for: envID, error: GoatCoreError.environmentOffline(environmentID: envID))
+                    notifyWorkspaceChanged()
+                    if let record = reconnectRecord {
+                        drainQueue.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                            guard let self else { return }
+                            let shouldReconnect = self.lock.withLock {
+                                self.pairedMachines[envID] != nil
+                                    && self.socketIDByEnv[envID] == nil
+                                    && self.pendingSocketIDByEnv[envID] == nil
+                            }
+                            if shouldReconnect {
+                                _ = try? self.connectMachineSocket(record)
+                            }
+                        }
+                    }
                 }
             }
-        case .workspaceSnapshotChanged, .threadDeltaAvailable, .inboxSummaryUpdated, .outboxChanged, .hostFrameText, .unknown:
+        case .threadDeltaAvailable(let envID, let threadID, _):
+            notifyThreadChanged(environmentID: envID, rawThreadID: threadID)
+        case .outboxChanged(_, let clientRequestID):
+            if !clientRequestID.isEmpty {
+                try? bridge.ackOutboxDelivered(clientRequestID: clientRequestID)
+            }
+        case .workspaceSnapshotChanged, .inboxSummaryUpdated:
+            notifyWorkspaceChanged()
+        case .hostFrameText, .unknown:
             break
         }
     }
@@ -305,6 +388,9 @@ extension LiveGoatCoreClient {
         if let meta = frames.inboxResolutionMeta(for: decisionID), !meta.threadID.isEmpty {
             return (meta.environmentID, meta.threadID)
         }
+        if let target = frames.threadRequestTarget(for: decisionID) {
+            return target
+        }
         if let parsed = HostScopedThreadID.parse(decisionID) {
             return (parsed.environmentID, parsed.threadID)
         }
@@ -360,9 +446,8 @@ extension LiveGoatCoreClient {
                 LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
             }
         }
-        let liveInbox = frames.liveInboxItems()
-        let inbox: [InboxDecisionItem] = if !liveInbox.isEmpty {
-            liveInbox
+        let inbox: [InboxDecisionItem] = if frames.hasAuthoritativeInbox() {
+            frames.liveInboxItems()
         } else {
             activityItems.map { item in
                 LiveGoatCoreClientProjections.projectInboxItem(from: item, machineNameLookup: machineDisplayName(for:))

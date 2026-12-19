@@ -34,7 +34,7 @@ enum LiveGoatCoreClientProjections {
         let scopedID = HostScopedThreadID.format(environmentID: card.environmentID, threadID: card.threadID)
         let runState: ThreadRunState
         let lower = card.status.lowercased()
-        if card.needsYou || lower == "needs_approval" || lower == "needs_you" || lower == "waiting" {
+        if card.needsYou || lower == "needs_approval" || lower == "needs_you" {
             runState = .needsApproval
         } else if card.running || lower == "running" {
             runState = .running
@@ -43,10 +43,11 @@ enum LiveGoatCoreClientProjections {
         } else {
             runState = .idle
         }
+        let cleanedProject = UUID(uuidString: card.projectName) == nil ? card.projectName : ""
         return ThreadSummary(
             id: scopedID,
             title: card.title.isEmpty ? "Untitled thread" : card.title,
-            projectName: card.projectName.isEmpty ? "workspace" : card.projectName,
+            projectName: cleanedProject,
             machineName: machineNameLookup(card.environmentID),
             previewText: card.previewText,
             updatedRelativeLabel: relativeTimestampLabel(epochMs: card.updatedAtMs),
@@ -64,30 +65,28 @@ enum LiveGoatCoreClientProjections {
         machineNameLookup: (String) -> String
     ) -> InboxDecisionItem {
         let scopedThreadID = HostScopedThreadID.format(environmentID: item.environmentID, threadID: item.threadID)
-        let bucket: InboxPriorityBucket
-        switch item.bucket.lowercased() {
-        case "needs_you": bucket = .needsYou
-        case "running": bucket = .running
-        case "snoozed": bucket = .snoozed
-        default: bucket = .unreadDone
-        }
         let kind: InboxDecisionKind
         let requiresBio: Bool
         switch (item.reason ?? "").lowercased() {
         case "approval", "pending_approval", "actionable_proposed_plan":
             kind = .approval
             requiresBio = true
-        case "question", "pending_user_input", "pending_guest_message":
-            kind = .question
+        case "decision":
+            kind = .decision
             requiresBio = false
-        case "run_failed", "runtime_error":
-            kind = .runFailure
+        case "handoff":
+            kind = .handoff
+            requiresBio = false
+        case "secret":
+            kind = .secret
+            requiresBio = false
+        case "question", "pending_user_input", "pending_guest_message":
+            kind = .userInput
             requiresBio = false
         default:
-            kind = bucket == .running ? .runningUpdate : .completedResult
+            kind = .userInput
             requiresBio = false
         }
-        let snoozeLabel = item.snoozedUntilMs.map { relativeFutureLabel(epochMs: $0) }
         return InboxDecisionItem(
             id: item.id,
             threadID: scopedThreadID,
@@ -97,11 +96,11 @@ enum LiveGoatCoreClientProjections {
             sourceLabel: machineNameLookup(item.environmentID),
             ageLabel: relativeTimestampLabel(epochMs: item.updatedAtMs),
             requiresBiometricApproval: requiresBio,
-            bucket: bucket,
-            isUnread: item.unread,
-            snoozeUntilLabel: snoozeLabel,
-            questionPrompt: kind == .question ? item.summary : nil,
-            quickAnswerOptions: []
+            machineID: item.environmentID,
+            approval: kind == .approval ? InboxApprovalRequest(detail: item.summary) : nil,
+            questions: kind == .userInput && !item.summary.isEmpty
+                ? [InboxQuestion(id: item.id, question: item.summary, allowsCustomAnswer: true)]
+                : []
         )
     }
 
@@ -125,25 +124,35 @@ enum LiveGoatCoreClientProjections {
         }
 
         var maxSeq: UInt64 = 0
+        var hostRequestIDByItemID: [String: String] = [:]
+        for entry in rawEntries {
+            let tag = (entry["type"] as? String ?? "").lowercased()
+            if tag == "request.opened" || tag == "request_opened",
+               let reqID = (entry["requestId"] as? String), !reqID.isEmpty,
+               let itemID = (entry["itemId"] as? String), !itemID.isEmpty {
+                hostRequestIDByItemID[itemID] = reqID
+            }
+        }
         var messages: [ThreadMessageItem] = []
         messages.reserveCapacity(rawEntries.count)
 
         for (index, entry) in rawEntries.enumerated() {
-            if let seq = uint64Value(entry["seq"]), seq > maxSeq {
-                maxSeq = seq
-            }
+            if let seq = uint64Value(entry["seq"]), seq > maxSeq { maxSeq = seq }
             let typeTag = (entry["type"] as? String ?? entry["role"] as? String ?? "").lowercased()
-            if ignoredLogLineTypes.contains(typeTag) {
+            if typeTag == "request.resolved" {
+                applyRequestResolution(entry, into: &messages)
                 continue
             }
+            if ignoredLogLineTypes.contains(typeTag) { continue }
             if typeTag == "item.completed", let nested = entry["item"] as? [String: Any] {
                 if let completedMsg = projectCompletedTurnItem(
                     nested,
                     seq: uint64Value(entry["seq"]),
                     index: index,
-                    timestamp: formatTimestampLabel(entry["at"] ?? entry["timestamp"] ?? entry["createdAtMs"])
+                    timestamp: formatTimestampLabel(entry["at"] ?? entry["timestamp"] ?? entry["createdAtMs"]),
+                    hostRequestIDByItemID: hostRequestIDByItemID
                 ) {
-                    messages.append(completedMsg)
+                    appendOrDeduplicateDecisionMessage(completedMsg, into: &messages)
                 }
                 continue
             }
@@ -165,18 +174,21 @@ enum LiveGoatCoreClientProjections {
                 continue
             }
 
-            messages.append(ThreadMessageItem(
-                id: id,
-                role: role,
-                authorLabel: author,
-                body: text,
-                timestampLabel: timestamp,
-                isStreaming: (entry["streaming"] as? Bool) ?? (entry["isStreaming"] as? Bool) ?? false,
-                toolCalls: [],
-                diffPreview: nil,
-                inlineApproval: inlineApproval,
-                askRequest: askRequest
-            ))
+            appendOrDeduplicateDecisionMessage(
+                ThreadMessageItem(
+                    id: id,
+                    role: role,
+                    authorLabel: author,
+                    body: text,
+                    timestampLabel: timestamp,
+                    isStreaming: (entry["streaming"] as? Bool) ?? (entry["isStreaming"] as? Bool) ?? false,
+                    toolCalls: [],
+                    diffPreview: nil,
+                    inlineApproval: inlineApproval,
+                    askRequest: askRequest
+                ),
+                into: &messages
+            )
         }
 
         if let activeMarkdownOverride, !activeMarkdownOverride.isEmpty {
@@ -325,20 +337,104 @@ enum LiveGoatCoreClientProjections {
         ]
     }
 
+    /// Extracts the host-assigned `inputId` returned by `send_input` (`CommandValue.input_id`) so
+    /// optimistic user messages reconcile 1:1 against `input.accepted` in `read_page`.
+    static func extractInputID(from rpcJSON: String?) -> String? {
+        guard let root = parseJSONObject(rpcJSON) else { return nil }
+        if let direct = (root["inputId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !direct.isEmpty {
+            return direct
+        }
+        if let value = root["value"] as? [String: Any],
+           let nested = (value["inputId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !nested.isEmpty {
+            return nested
+        }
+        return nil
+    }
+
     // MARK: - Private Helpers
 
     private static let ignoredLogLineTypes: Set<String> = [
         "thread.created", "thread.changed", "run.started", "run.accepted", "run.finished",
         "input.delivered", "input.changed", "input.steering", "input.steer_read",
         "checkpoint", "goal.updated", "provider.switched", "session.cleared",
-        "branch.switched", "child.started", "child.reported", "request.resolved",
+        "branch.switched", "child.started", "child.reported",
     ]
+
+    /// Deduplicates `request.opened` and `item.completed(approval_request|user_input_request)`
+    /// sharing the same `requestId` so a single approval/question never renders twice in the feed.
+    private static func appendOrDeduplicateDecisionMessage(
+        _ message: ThreadMessageItem,
+        into messages: inout [ThreadMessageItem]
+    ) {
+        if let apprID = message.inlineApproval?.decisionID,
+           let idx = messages.firstIndex(where: { $0.inlineApproval?.decisionID == apprID }) {
+            let existing = messages[idx]
+            let mergedBody = existing.body.count >= message.body.count ? existing.body : message.body
+            let existingAppr = existing.inlineApproval
+            let nextAppr = message.inlineApproval
+            let mergedAppr = ThreadInlineApprovalCard(
+                decisionID: apprID,
+                title: existingAppr?.title ?? nextAppr?.title ?? "Approval required",
+                summary: (existingAppr?.summary.count ?? 0) >= (nextAppr?.summary.count ?? 0)
+                    ? (existingAppr?.summary ?? mergedBody)
+                    : (nextAppr?.summary ?? mergedBody),
+                requiresBiometricApproval: true,
+                resolutionLabel: nextAppr?.resolutionLabel ?? existingAppr?.resolutionLabel
+            )
+            messages[idx] = ThreadMessageItem(
+                id: existing.id, role: existing.role, authorLabel: existing.authorLabel, body: mergedBody,
+                timestampLabel: existing.timestampLabel, isStreaming: false,
+                inlineApproval: mergedAppr, askRequest: existing.askRequest
+            )
+            return
+        }
+        if let askID = message.askRequest?.decisionID,
+           let idx = messages.firstIndex(where: { $0.askRequest?.decisionID == askID }) {
+            let existing = messages[idx]
+            if (message.askRequest?.questions.count ?? 0) > (existing.askRequest?.questions.count ?? 0) {
+                messages[idx] = message
+            }
+            return
+        }
+        messages.append(message)
+    }
+
+    private static func applyRequestResolution(
+        _ entry: [String: Any],
+        into messages: inout [ThreadMessageItem]
+    ) {
+        guard let reqID = (entry["requestId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !reqID.isEmpty else { return }
+        let outcome = ((entry["outcome"] as? String) ?? "").lowercased()
+        let resolutionLabel: String = switch outcome {
+        case "accept", "acceptforsession", "acceptalways", "approved": "Approved"
+        case "decline", "denied": "Denied"
+        case "cancel", "cancelled", "withdrawn", "expired": "Cancelled"
+        case "answered", "decided": (entry["text"] as? String) ?? "Answered"
+        default: outcome.isEmpty ? "Resolved" : outcome.capitalized
+        }
+        for idx in messages.indices {
+            let msg = messages[idx]
+            if let appr = msg.inlineApproval, appr.decisionID == reqID {
+                let updated = ThreadInlineApprovalCard(
+                    decisionID: appr.decisionID, title: appr.title, summary: appr.summary,
+                    requiresBiometricApproval: appr.requiresBiometricApproval, resolutionLabel: resolutionLabel
+                )
+                messages[idx] = ThreadMessageItem(
+                    id: msg.id, role: msg.role, authorLabel: msg.authorLabel, body: msg.body,
+                    timestampLabel: msg.timestampLabel, isStreaming: false,
+                    inlineApproval: updated, askRequest: msg.askRequest
+                )
+            }
+        }
+    }
 
     private static func projectCompletedTurnItem(
         _ item: [String: Any],
         seq: UInt64?,
         index: Int,
-        timestamp: String
+        timestamp: String,
+        hostRequestIDByItemID: [String: String]
     ) -> ThreadMessageItem? {
         let id = (item["id"] as? String) ?? seq.map { "seq-\($0)" } ?? "item-\(index)"
         let bodyType = ((item["type"] as? String) ?? "").lowercased()
@@ -350,10 +446,7 @@ enum LiveGoatCoreClientProjections {
         case "assistant_message":
             let text = (item["text"] as? String) ?? ""
             guard !text.isEmpty else { return nil }
-            return ThreadMessageItem(
-                id: id, role: .assistant, authorLabel: "GOAT", body: text,
-                timestampLabel: timestamp, isStreaming: (item["streaming"] as? Bool) ?? false
-            )
+            return ThreadMessageItem(id: id, role: .assistant, authorLabel: "GOAT", body: text, timestampLabel: timestamp, isStreaming: (item["streaming"] as? Bool) ?? false)
         case "proposed_plan":
             let md = (item["markdown"] as? String) ?? ""
             guard !md.isEmpty else { return nil }
@@ -363,20 +456,14 @@ enum LiveGoatCoreClientProjections {
             let out = (item["output"] as? String) ?? ""
             return ThreadMessageItem(id: id, role: .tool, authorLabel: "Command", body: out.isEmpty ? cmd : "\(cmd)\n\(out)", timestampLabel: timestamp, isStreaming: false)
         case "approval_request":
-            let reqID = (item["requestId"] as? String) ?? id
+            let reqID = hostRequestIDByItemID[id] ?? (item["requestId"] as? String) ?? id
             let prompt = (item["prompt"] as? String) ?? (item["reason"] as? String) ?? "Approval required"
             return ThreadMessageItem(
                 id: reqID, role: .assistant, authorLabel: "Approval", body: prompt, timestampLabel: timestamp, isStreaming: false,
-                inlineApproval: ThreadInlineApprovalCard(
-                    decisionID: reqID,
-                    title: "Approval required",
-                    summary: prompt,
-                    requiresBiometricApproval: true,
-                    resolutionLabel: nil
-                )
+                inlineApproval: ThreadInlineApprovalCard(decisionID: reqID, title: "Approval required", summary: prompt, requiresBiometricApproval: true, resolutionLabel: nil)
             )
         case "user_input_request":
-            let reqID = (item["requestId"] as? String) ?? id
+            let reqID = hostRequestIDByItemID[id] ?? (item["requestId"] as? String) ?? id
             let q0 = (item["questions"] as? [[String: Any]])?.first
             let question = (q0?["question"] as? String) ?? "Input requested"
             let opts = ((q0?["options"] as? [[String: Any]]) ?? []).compactMap { ($0["label"] as? String) ?? ($0["value"] as? String) }
@@ -430,8 +517,15 @@ enum LiveGoatCoreClientProjections {
         }
         let requestID = (entry["requestId"] as? String) ?? (entry["id"] as? String) ?? ""
         guard !requestID.isEmpty else { return nil }
-        let title = (entry["title"] as? String) ?? (entry["summary"] as? String) ?? "Approval required"
-        let summary = (entry["context"] as? String) ?? extractLineBody(entry)
+        let approvalKind = ((entry["approval"] as? [String: Any])?["kind"] as? String ?? reqKind).lowercased()
+        let title: String = switch approvalKind {
+        case "command", "exec", "shell": "Run a command"
+        case "file", "file_change", "edit": "Edit files"
+        default: (entry["title"] as? String) ?? "Approval required"
+        }
+        let summary = ((entry["approval"] as? [String: Any])?["prompt"] as? String)
+            ?? (entry["context"] as? String)
+            ?? extractLineBody(entry)
         return ThreadInlineApprovalCard(
             decisionID: requestID,
             title: title,

@@ -52,16 +52,28 @@ extension UniFFINativeClientBridge {
         let blob = LiveGoatCoreClientProjections.parseJSONObject(card.jsonBlob)
         let isPinned = (blob?["pinned"] as? Bool) ?? (blob?["isPinned"] as? Bool) ?? false
         let isArchived = (blob?["archived"] as? Bool) ?? (blob?["isArchived"] as? Bool) ?? (lowerStatus == "archived")
-        let projectName = (blob?["projectName"] as? String) ?? card.projectId
+        let explicitNeedsYou = (blob?["needsYou"] as? [String: Any]) != nil
+        let rawProject = (blob?["projectName"] as? String) ?? ""
+        let resolvedProject: String
+        if !rawProject.isEmpty, !LiveGoatCoreClientFrames.looksLikeUUID(rawProject) {
+            resolvedProject = rawProject
+        } else if let cwd = (blob?["effectiveCwd"] as? String) ?? (blob?["cwd"] as? String),
+                  !cwd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedProject = URL(fileURLWithPath: cwd).lastPathComponent
+        } else if !card.projectId.isEmpty, !LiveGoatCoreClientFrames.looksLikeUUID(card.projectId) {
+            resolvedProject = card.projectId
+        } else {
+            resolvedProject = ""
+        }
         return NativeShellCardRecord(
             environmentID: card.environmentId,
             threadID: card.threadId,
             title: card.title,
-            projectName: projectName.isEmpty ? "workspace" : projectName,
+            projectName: resolvedProject,
             previewText: card.subtitle,
             status: card.status,
             running: lowerStatus == "running",
-            needsYou: lowerStatus == "needs_approval" || lowerStatus == "needs_you" || lowerStatus == "waiting",
+            needsYou: explicitNeedsYou || lowerStatus == "needs_approval" || lowerStatus == "needs_you",
             archived: isArchived,
             pinned: isPinned,
             ownedAgent: card.owned,
