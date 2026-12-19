@@ -2,59 +2,78 @@ package si.goat.mobile.features.devicepreview
 
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FilterNone
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Surface
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -63,7 +82,13 @@ import si.goat.mobile.ui.components.GoatFeedbackBanner
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val FloatingBarInset: Dp = 4.dp
+private val FloatingBarEdgePadding: Dp = 12.dp
+private val FloatingBarElevation: Dp = 8.dp
+private val BarIconSize: Dp = 18.dp
+private val BannerCornerRadius: Dp = 10.dp
+private const val ControlsScrimAlpha: Float = 0.30f
+
 @Composable
 fun DevicePreviewScreen(
     viewModel: DevicePreviewViewModel,
@@ -100,63 +125,150 @@ fun DevicePreviewScreen(
     }
 
     BackHandler(enabled = onClose != null || !state.controlsVisible) {
-        if (!state.controlsVisible) {
-            viewModel.toggleControls()
-        } else {
-            onClose?.invoke()
-        }
+        if (!state.controlsVisible) viewModel.toggleControls() else onClose?.invoke()
     }
 
-    Box(modifier = modifier.fillMaxSize().background(colors.screen).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    Box(modifier = modifier.fillMaxSize().background(colors.screen)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            val errorMessage = state.errorMessage
-            if (errorMessage != null) {
-                Box(modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp)) {
-                    GoatFeedbackBanner(message = errorMessage, isWarning = true)
-                }
-            }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 DeviceStreamPane(state = state, viewModel = viewModel)
+                DeviceStreamBanners(
+                    state = state,
+                    includeBottomInset = !state.isViewOnly,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
             }
             if (state.isViewOnly) {
-                deviceLiveAccessMessage(DeviceLiveAccess.VIEW)?.let { message ->
-                    Text(text = message, modifier = Modifier.fillMaxWidth().padding(GoatTokens.HeaderEdgePadding),
-                        style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
-                }
+                deviceLiveAccessMessage(DeviceLiveAccess.VIEW)?.let { DeviceViewOnlyBanner(it) }
             }
         }
-        if (state.controlsVisible && state.inputConnected) {
-            Box(modifier = Modifier.fillMaxSize().semantics { contentDescription = "Hide device controls" }
-                .clickable { viewModel.toggleControls() })
-        }
-        Surface(
-            modifier = Modifier.align(Alignment.TopCenter).padding(GoatTokens.HeaderEdgePadding),
-            color = colors.card,
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        DevicePreviewControlsLayer(state = state, viewModel = viewModel, onClose = onClose)
+    }
+}
+
+@Composable
+private fun DevicePreviewControlsLayer(
+    state: DevicePreviewUiState,
+    viewModel: DevicePreviewViewModel,
+    onClose: (() -> Unit)?,
+) {
+    val colors = GoatTheme.colors
+    val topBarInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        if (state.controlsVisible) {
+            if (state.inputConnected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(colors.terminalCanvas.copy(alpha = ControlsScrimAlpha))
+                        .semantics {
+                            contentDescription = "Hide device controls"
+                            role = Role.Button
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = viewModel::toggleControls,
+                        ),
+                )
+            }
+            DevicePreviewFloatingBar(
+                modifier = Modifier
+                    .windowInsetsPadding(topBarInsets)
+                    .padding(start = FloatingBarEdgePadding, top = FloatingBarEdgePadding, end = FloatingBarEdgePadding)
+                    .fillMaxWidth(),
+                fillWidth = true,
+            ) {
                 if (onClose != null) {
-                    IconButton(onClick = onClose, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close device preview", tint = colors.foreground)
-                    }
+                    DevicePreviewBarButton(Icons.Rounded.Close, "Close device preview", enabled = true, onClick = onClose)
                 }
-                if (state.controlsVisible) {
-                    Text(text = state.selected?.displayName ?: "Devices", modifier = Modifier.weight(1f),
-                        textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium,
-                        color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = { viewModel.pressButton(DeviceHardwareButton.HOME) },
-                        enabled = state.canControl,
-                        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = "Home" }) {
-                        Text("Home", style = MaterialTheme.typography.labelMedium)
-                    }
-                    DeviceOptions(state, viewModel)
-                } else {
-                    TextButton(onClick = viewModel::toggleControls,
-                        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = "Show device controls" }) {
-                        Text("Show device controls", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
+                Text(
+                    text = state.selected?.displayName ?: "Devices",
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = if (onClose == null) 12.dp else 4.dp, end = 4.dp)
+                        .semantics { heading() },
+                    textAlign = TextAlign.Center,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                DevicePreviewBarButton(
+                    icon = Icons.Rounded.Home,
+                    contentDescription = "Home",
+                    enabled = state.canControl,
+                    onClick = { viewModel.pressButton(DeviceHardwareButton.HOME) },
+                )
+                DeviceOptions(state = state, viewModel = viewModel)
             }
+        } else {
+            DevicePreviewFloatingBar(
+                modifier = Modifier.windowInsetsPadding(topBarInsets).padding(top = FloatingBarEdgePadding),
+                fillWidth = false,
+            ) {
+                if (onClose != null) {
+                    DevicePreviewBarButton(Icons.Rounded.Close, "Close device preview", enabled = true, onClick = onClose)
+                }
+                DevicePreviewBarButton(
+                    icon = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Show device controls",
+                    enabled = true,
+                    onClick = viewModel::toggleControls,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevicePreviewFloatingBar(
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val colors = GoatTheme.colors
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = colors.card,
+        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+        shadowElevation = FloatingBarElevation,
+    ) {
+        Row(
+            modifier = (if (fillWidth) Modifier.fillMaxWidth() else Modifier).padding(FloatingBarInset),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(GoatTokens.HeaderActionGap),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun DevicePreviewBarButton(
+    icon: ImageVector,
+    contentDescription: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = GoatTheme.colors
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = colors.groupedCard,
+        modifier = Modifier.size(GoatTokens.MinTouchTarget).semantics { role = Role.Button },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) colors.foreground else colors.foregroundTertiary,
+                modifier = Modifier.size(BarIconSize),
+            )
         }
     }
 }
@@ -165,36 +277,63 @@ fun DevicePreviewScreen(
 private fun DeviceOptions(state: DevicePreviewUiState, viewModel: DevicePreviewViewModel) {
     var expanded by remember { mutableStateOf(false) }
     val colors = GoatTheme.colors
+    val capabilities = state.selected?.capabilities
+
     Box {
-        TextButton(onClick = { expanded = true },
-            modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = "Device options" }) {
-            Text("⋯", style = MaterialTheme.typography.titleMedium, color = colors.foreground)
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DevicePreviewBarButton(Icons.Rounded.MoreHoriz, "Device options", enabled = true) { expanded = true }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(GoatTokens.CardRadius),
+            containerColor = colors.card,
+            border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+        ) {
             if (state.previews.size > 1) {
+                Text(
+                    text = "Devices",
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.foregroundMuted,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
                 state.previews.forEach { preview ->
-                    DropdownMenuItem(
-                        text = { Column {
-                            Text(preview.displayName, style = MaterialTheme.typography.labelMedium, color = colors.foreground)
-                            if (preview.description.isNotEmpty()) Text(preview.description, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
-                        } },
-                        trailingIcon = if (preview.key == state.selected?.key) ({ Text("✓", color = colors.foreground) }) else null,
-                        onClick = { expanded = false; viewModel.selectDevice(preview.key) },
-                        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = preview.displayName },
+                    DevicePickerMenuItem(
+                        preview = preview,
+                        selected = preview.key == state.selected?.key,
+                        onClick = {
+                            expanded = false
+                            viewModel.selectDevice(preview.key)
+                        },
                     )
                 }
+                HorizontalDivider(color = colors.divider)
             }
-            if (state.selected?.capabilities?.canBack == true) {
-                DeviceMenuItem("Back", state.canControl) { expanded = false; viewModel.pressButton(DeviceHardwareButton.BACK) }
+            if (capabilities?.canBack == true) {
+                DeviceMenuItem("Back", Icons.AutoMirrored.Rounded.ArrowBack, state.canControl) {
+                    expanded = false
+                    viewModel.pressButton(DeviceHardwareButton.BACK)
+                }
             }
-            DeviceMenuItem("App switcher", state.canControl) { expanded = false; viewModel.pressButton(DeviceHardwareButton.APP_SWITCHER) }
-            if (state.selected?.capabilities?.canRotate == true) {
-                DeviceMenuItem("Rotate device", state.canControl) { expanded = false; viewModel.pressButton(DeviceHardwareButton.ROTATE) }
+            DeviceMenuItem("App switcher", Icons.Rounded.FilterNone, state.canControl) {
+                expanded = false
+                viewModel.pressButton(DeviceHardwareButton.APP_SWITCHER)
             }
-            if (state.selected?.capabilities?.canShutdown == true) {
-                DeviceMenuItem(if (state.shuttingDown) "Shutting down…" else "Shut down device",
-                    !state.shuttingDown && !state.isViewOnly && state.blockReason == null) {
-                    expanded = false; viewModel.shutdown()
+            if (capabilities?.canRotate == true) {
+                DeviceMenuItem("Rotate device", Icons.Rounded.RotateRight, state.canControl) {
+                    expanded = false
+                    viewModel.pressButton(DeviceHardwareButton.ROTATE)
+                }
+            }
+            if (capabilities?.canShutdown == true) {
+                HorizontalDivider(color = colors.divider)
+                DeviceMenuItem(
+                    label = if (state.shuttingDown) "Shutting down…" else "Shut down device",
+                    icon = Icons.Rounded.PowerSettingsNew,
+                    enabled = !state.shuttingDown && !state.isViewOnly && state.blockReason == null,
+                ) {
+                    expanded = false
+                    viewModel.shutdown()
                 }
             }
         }
@@ -202,54 +341,97 @@ private fun DeviceOptions(state: DevicePreviewUiState, viewModel: DevicePreviewV
 }
 
 @Composable
-private fun DeviceMenuItem(label: String, enabled: Boolean, onClick: () -> Unit) {
-    DropdownMenuItem(text = { Text(label, style = MaterialTheme.typography.labelMedium) },
-        onClick = onClick, enabled = enabled,
-        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = label })
+private fun DevicePickerMenuItem(preview: DevicePreview, selected: Boolean, onClick: () -> Unit) {
+    val colors = GoatTheme.colors
+    DropdownMenuItem(
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = preview.displayName,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (preview.description.isNotEmpty()) {
+                    Text(
+                        text = preview.description,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = colors.foregroundMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        trailingIcon = if (selected) {
+            { Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.foreground, modifier = Modifier.size(BarIconSize)) }
+        } else {
+            null
+        },
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = preview.displayName },
+    )
+}
+
+@Composable
+private fun DeviceMenuItem(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
+    val colors = GoatTheme.colors
+    val contentTint = if (enabled) colors.foreground else colors.foregroundTertiary
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = label,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                color = contentTint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingIcon = { Icon(icon, contentDescription = null, tint = contentTint, modifier = Modifier.size(BarIconSize)) },
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = label },
+    )
 }
 
 @Composable
 private fun DeviceStreamPane(state: DevicePreviewUiState, viewModel: DevicePreviewViewModel) {
     val colors = GoatTheme.colors
     val blockReason = state.blockReason
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = GoatTokens.HeaderEdgePadding),
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(colors.screen), contentAlignment = Alignment.Center) {
         when {
-            blockReason != null -> {
-                Text(
-                    text = blockReason,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.foregroundMuted,
-                    textAlign = TextAlign.Center,
-                )
+            blockReason != null -> DevicePrivacyCurtain(message = blockReason)
+            !state.isFocused || !state.isForeground -> Unit
+            state.selected == null -> {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), color = colors.foreground, strokeWidth = 2.dp)
             }
             state.isStreamMounted && state.frame == null -> {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(horizontal = 24.dp).semantics(mergeDescendants = true) {},
                 ) {
                     CircularProgressIndicator(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clearAndSetSemantics { },
+                        modifier = Modifier.size(24.dp).clearAndSetSemantics { },
                         color = colors.foreground,
                         strokeWidth = 2.dp,
                     )
                     Text(
                         text = "Connecting to device...",
-                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         color = colors.foregroundMuted,
                         textAlign = TextAlign.Center,
                     )
                 }
             }
             state.selected != null && state.frame != null -> {
-                val selectedPreview = state.selected
-                if (selectedPreview != null) {
+                state.selected?.let { selectedPreview ->
                     DeviceFrame(
                         state = state,
                         label = selectedPreview.screenLabel,
@@ -263,13 +445,87 @@ private fun DeviceStreamPane(state: DevicePreviewUiState, viewModel: DevicePrevi
 }
 
 @Composable
+private fun DevicePrivacyCurtain(message: String) {
+    val colors = GoatTheme.colors
+    Box(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = message,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            color = colors.foregroundMuted,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+private fun DeviceStreamBanners(
+    state: DevicePreviewUiState,
+    includeBottomInset: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = GoatTheme.colors
+    val errorMessage = state.errorMessage
+    val showReconnecting = state.selected != null && state.frame != null && !state.inputConnected
+    if (errorMessage == null && !showReconnecting) return
+
+    val insetSides = if (includeBottomInset) WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal else WindowInsetsSides.Horizontal
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(insetSides))
+            .padding(horizontal = FloatingBarEdgePadding, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (errorMessage != null) GoatFeedbackBanner(message = errorMessage, isWarning = true)
+        if (showReconnecting) {
+            Surface(
+                shape = RoundedCornerShape(BannerCornerRadius),
+                color = colors.groupedCard,
+                border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+            ) {
+                Text(
+                    text = "Reconnecting device controls...",
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = colors.foregroundMuted,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceViewOnlyBanner(message: String) {
+    val colors = GoatTheme.colors
+    Column(modifier = Modifier.fillMaxWidth().background(colors.card)) {
+        HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.border)
+        Text(
+            text = message,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = colors.foregroundMuted,
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
 private fun DeviceFrame(
     state: DevicePreviewUiState,
     label: String,
     physical: Boolean,
     viewModel: DevicePreviewViewModel,
 ) {
-    val colors = GoatTheme.colors
     val bytes = state.frame
     val image = remember(bytes) {
         bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
@@ -284,49 +540,23 @@ private fun DeviceFrame(
         Box(
             modifier = frameModifier
                 .clipToBounds()
-                .then(
-                    if (image == null) {
-                        Modifier.semantics { contentDescription = label }
-                    } else {
-                        Modifier
-                    },
-                )
+                .then(if (image == null) Modifier.semantics { contentDescription = label } else Modifier)
                 .devicePointerInput(canControl = state.canControl, physical = physical, viewModel = viewModel),
             contentAlignment = Alignment.Center,
         ) {
             if (image != null) {
                 val degrees = streamRotationDegrees(state, physical)
-                BoxWithConstraints(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val sideways = degrees == 90f || degrees == -90f
                     Image(
                         bitmap = image,
                         contentDescription = label,
                         contentScale = if (physical) ContentScale.Fit else ContentScale.FillBounds,
                         modifier = (
-                            if (sideways) {
-                                Modifier.requiredSize(width = maxHeight, height = maxWidth)
-                            } else {
-                                Modifier.fillMaxSize()
-                            }
+                            if (sideways) Modifier.requiredSize(width = maxHeight, height = maxWidth) else Modifier.fillMaxSize()
                         ).graphicsLayer { rotationZ = degrees },
                     )
                 }
-            }
-            if (!state.inputConnected) {
-                Text(
-                    text = "Reconnecting device controls...",
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(colors.screen)
-                        .padding(vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.foregroundMuted,
-                    textAlign = TextAlign.Center,
-                )
             }
         }
     }
@@ -340,12 +570,7 @@ private fun Modifier.devicePointerInput(
     if (!canControl) return@pointerInput
     if (physical) {
         detectTapGestures { offset ->
-            viewModel.tapPhysical(
-                size.width.toDouble(),
-                size.height.toDouble(),
-                offset.x.toDouble(),
-                offset.y.toDouble(),
-            )
+            viewModel.tapPhysical(size.width.toDouble(), size.height.toDouble(), offset.x.toDouble(), offset.y.toDouble())
         }
     } else {
         awaitEachGesture {
@@ -384,18 +609,12 @@ private fun hubFrameAspect(state: DevicePreviewUiState): Float {
 private fun fittedFrameSize(maxWidth: Dp, maxHeight: Dp, aspect: Float): Pair<Dp, Dp> {
     if (maxWidth <= 0.dp || maxHeight <= 0.dp || aspect <= 0f) return maxWidth to maxHeight
     val boxAspect = maxWidth.value / maxHeight.value
-    return if (boxAspect > aspect) {
-        (maxHeight * aspect) to maxHeight
-    } else {
-        maxWidth to (maxWidth / aspect)
-    }
+    return if (boxAspect > aspect) (maxHeight * aspect) to maxHeight else maxWidth to (maxWidth / aspect)
 }
 
 private fun streamRotationDegrees(state: DevicePreviewUiState, physical: Boolean): Float {
     if (physical) return 0f
-    val portraitFramebuffer = state.screenWidth > 0 &&
-        state.screenHeight > 0 &&
-        state.screenWidth <= state.screenHeight
+    val portraitFramebuffer = state.screenWidth > 0 && state.screenHeight > 0 && state.screenWidth <= state.screenHeight
     if (!portraitFramebuffer || state.selected?.kind != DevicePreviewKind.IOS_SIMULATOR) return 0f
     return when (state.orientation) {
         DeviceOrientation.LANDSCAPE_LEFT -> 90f
