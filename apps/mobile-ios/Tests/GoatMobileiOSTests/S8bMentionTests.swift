@@ -64,7 +64,7 @@ final class S8bMentionTests: XCTestCase {
 
     // MARK: P8B1-14
 
-    private final class ManualSleepClock: @unchecked Sendable {
+    private final class ManualDebounceClock: @unchecked Sendable {
         private let lock = NSLock()
         private var waiters: [Int: CheckedContinuation<Void, any Error>] = [:]
         private var scheduleWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
@@ -74,7 +74,7 @@ final class S8bMentionTests: XCTestCase {
 
         var durations: [Duration] { lock.withLock { recorded } }
 
-        func sleep(_ duration: Duration) async throws {
+        func wait(_ duration: Duration) async throws {
             let id = lock.withLock { () -> Int in
                 nextID += 1
                 recorded.append(duration)
@@ -142,10 +142,10 @@ final class S8bMentionTests: XCTestCase {
 
     @MainActor
     func testP8B114MentionSearchDebouncesRapidKeystrokes() async {
-        let clock = ManualSleepClock()
+        let clock = ManualDebounceClock()
         let recorder = QueryRecorder()
         recorder.result = [tokens]
-        let search = ComposerMentionSearch(debounceDuration: .milliseconds(200), sleep: clock.sleep) { query in
+        let search = ComposerMentionSearch(debounceDuration: .milliseconds(200), sleep: clock.wait) { query in
             recorder.run(query)
         }
 
