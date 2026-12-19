@@ -120,7 +120,9 @@ public struct ThreadComposerBarView: View {
             ComposerDraftLifecycle.handleComposerDisappear(store: viewModel.draftStore)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { viewModel.flushDraft() }
+            if let store = viewModel.draftStore {
+                ComposerDraftLifecycle.handleScenePhaseChange(phase, store: store)
+            }
         }
         .onChange(of: viewModel.draftText) { _, newDraft in
             updateWrapLatch(draftLength: newDraft.count, editorHeight: measuredEditorHeight)

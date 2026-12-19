@@ -20,12 +20,12 @@ public enum ComposerDraftLifecycle {
     }
 
     public static func handleComposerDisappear(store: ComposerDraftStore?) {
-        _ = store
+        store?.flushIfPending()
     }
 
     public static func handleScenePhaseChange(_ phase: ScenePhase, store: ComposerDraftStore = .live) {
-        _ = phase
-        _ = store
+        guard phase != .active else { return }
+        store.flushIfPending()
     }
 }
 
@@ -46,7 +46,7 @@ public final class ComposerDraftLifecycleObserver: @unchecked Sendable {
             object: nil,
             queue: nil
         ) { _ in
-            _ = store
+            store.flushIfPending()
         }
     }
 

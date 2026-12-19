@@ -56,6 +56,7 @@ public final class ComposerDraftStore: @unchecked Sendable {
     private let lock = NSLock()
     private var drafts: [String: ComposerDraftRecord] = [:]
     private var writeScheduled = false
+    private var needsWriteRetry = false
     private var _lastWriteError: String?
     private var _attachmentError: String?
     /// Attachment ids an in-flight send or a queued outbox entry still reads, per key (counted); never pruned.
@@ -215,11 +216,19 @@ public final class ComposerDraftStore: @unchecked Sendable {
         }
     }
 
+    /// Flushes only when a debounced write is pending or a previous write failed (RN `use-composer-drafts.ts:1009-1025`).
+    public func flushIfPending() {
+        let shouldFlush = lock.withLock { writeScheduled || needsWriteRetry }
+        guard shouldFlush else { return }
+        flush()
+    }
+
     /// Writes the current map now (debounce fire, app leaving the foreground, tests).
     public func flush() {
         lock.withLock {
             writeScheduled = false
             guard !hydrationFailed else {
+                needsWriteRetry = false
                 _lastWriteError = "Composer drafts were not saved because the existing drafts file could not be read."
                 return
             }
@@ -229,8 +238,10 @@ public final class ComposerDraftStore: @unchecked Sendable {
                 encoder.dateEncodingStrategy = .iso8601
                 encoder.outputFormatting = [.sortedKeys]
                 try encoder.encode(FileShape(version: Self.schemaVersion, drafts: drafts)).write(to: fileURL, options: .atomic)
+                needsWriteRetry = false
                 _lastWriteError = nil
             } catch {
+                needsWriteRetry = true
                 _lastWriteError = "Composer drafts could not be saved: \(error.localizedDescription)"
             }
         }
