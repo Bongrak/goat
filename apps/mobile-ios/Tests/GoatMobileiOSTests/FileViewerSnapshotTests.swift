@@ -33,12 +33,14 @@ final class FileViewerSnapshotTests: XCTestCase {
                 controller.view.frame = window.bounds
                 controller.view.layoutIfNeeded()
                 var ready = fixture == "error"
+                var webCapture: (UIImage, CGRect)?
                 for _ in 0..<100 where !ready {
                     if fixture == "html", let webView = descendant(controller.view, of: WKWebView.self) {
                         if !webView.isLoading,
                            let text = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''") as? String,
                            text.contains("Project notes") {
-                            _ = try await webView.takeSnapshot(configuration: nil)
+                            let snapshot = try await webView.takeSnapshot(configuration: nil)
+                            webCapture = (snapshot, webView.convert(webView.bounds, to: controller.view))
                             ready = true
                         }
                     } else if fixture == "pdf", let pdfView = descendant(controller.view, of: PDFView.self) {
@@ -55,6 +57,7 @@ final class FileViewerSnapshotTests: XCTestCase {
                 controller.view.layoutIfNeeded()
                 let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
                     controller.view.layer.render(in: context.cgContext)
+                    if let (snapshot, bounds) = webCapture { snapshot.draw(in: bounds) }
                 }
                 let cgImage = try XCTUnwrap(image.cgImage)
                 var pixels = [UInt8](repeating: 0, count: 32 * 32)
