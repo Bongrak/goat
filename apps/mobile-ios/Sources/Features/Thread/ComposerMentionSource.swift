@@ -62,15 +62,28 @@ public enum ComposerMentionSource {
 @MainActor
 @Observable
 final class ComposerMentionSearch {
+    typealias Sleep = @Sendable (Duration) async throws -> Void
+
+    /// RN `COMPOSER_PATH_SEARCH_DEBOUNCE_MS` (`state/queries.ts:108,524`).
+    static let debounceDuration: Duration = .milliseconds(200)
+
     private(set) var candidates: [ComposerTriggerCandidate] = []
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     private var lastQuery: String?
     /// Only the newest load or retry writes results, errors and the loading flag.
     private var generation: UInt64 = 0
+    @ObservationIgnored private let debounceDuration: Duration
+    @ObservationIgnored private let sleep: Sleep
     @ObservationIgnored private let search: @Sendable (String) async throws -> [FileSearchMatchItem]
 
-    init(search: @escaping @Sendable (String) async throws -> [FileSearchMatchItem]) {
+    init(
+        debounceDuration: Duration = ComposerMentionSearch.debounceDuration,
+        sleep: @escaping Sleep = { try await Task.sleep(for: $0) },
+        search: @escaping @Sendable (String) async throws -> [FileSearchMatchItem]
+    ) {
+        self.debounceDuration = debounceDuration
+        self.sleep = sleep
         self.search = search
     }
 

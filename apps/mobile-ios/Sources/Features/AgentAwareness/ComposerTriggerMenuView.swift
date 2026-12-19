@@ -123,14 +123,18 @@ public struct ComposerTriggerMenuView: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, onRetry == nil ? 12 : 6)
             if let onRetry {
-                Button("Retry", action: onRetry)
-                    .agentText(size: 12, relativeTo: .caption)
-                    .foregroundStyle(palette.foreground.color)
-                    .accessibilityLabel("Retry search")
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 12)
+                retryButton(action: onRetry)
             }
         }
+    }
+
+    func retryButton(action: @escaping () -> Void) -> some View {
+        Button("Retry", action: action)
+            .agentText(size: 12, relativeTo: .caption)
+            .foregroundStyle(palette.foreground.color)
+            .accessibilityLabel("Retry search")
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
     }
 
     @ViewBuilder
