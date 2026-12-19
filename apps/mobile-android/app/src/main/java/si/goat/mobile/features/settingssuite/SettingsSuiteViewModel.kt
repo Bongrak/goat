@@ -51,6 +51,7 @@ data class SettingsSuiteUiState(
     val memoryUndo: MemoryPendingUndo? = null,
     val interruptedMemoryUndo: MemoryInterruptedUndoNotice? = null,
     val channelPlatformFilter: SettingsChannelPlatform? = null,
+    val archivedEnvironmentId: String? = null,
 ) {
     val isMutating: Boolean get() = activeMutations > 0
 
@@ -105,6 +106,8 @@ data class SettingsSuiteUiState(
         memoryUndo = memoryUndo,
         interruptedMemoryUndo = interruptedMemoryUndo,
         channelPlatformFilter = channelPlatformFilter,
+        archivedEnvironmentId = archivedEnvironmentId,
+        scope = scope,
     )
 }
 
@@ -172,6 +175,9 @@ class SettingsSuiteViewModel(
 
     fun setChannelPlatformFilter(platform: SettingsChannelPlatform?) =
         state.update { it.copy(channelPlatformFilter = platform) }
+
+    fun setArchivedEnvironmentId(environmentId: String?) =
+        state.update { it.copy(archivedEnvironmentId = environmentId) }
 
     fun dismissBanners() = state.update { it.copy(actionErrorMessage = null, statusBannerMessage = null) }
 

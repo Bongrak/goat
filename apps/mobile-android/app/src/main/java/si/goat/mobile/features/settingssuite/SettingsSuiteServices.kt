@@ -662,6 +662,7 @@ private fun applyConfirmed(snapshot: SettingsSuiteSnapshot, confirmation: Settin
             )
         }
         is SettingsConfirmation.ResetBotMemory -> snapshot
+        is SettingsConfirmation.RemoveCheckout -> snapshot
     }
     return M4CResult.Success(next)
 }
@@ -833,4 +834,5 @@ internal val PREVIEW_AREA_MUTATIONS: List<(SettingsSuiteSnapshot, SettingsMutati
     ::applyAppearancePreviewMutation,
     ::applyNotificationsPreviewMutation,
     ::applyAutomationAndProjectPreviewMutation,
+    ::applyProjectAndArchivePreviewMutation,
 )

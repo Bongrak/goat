@@ -98,6 +98,8 @@ data class SettingsPageUi(
     val memoryUndo: MemoryPendingUndo? = null,
     val interruptedMemoryUndo: MemoryInterruptedUndoNotice? = null,
     val channelPlatformFilter: SettingsChannelPlatform? = null,
+    val archivedEnvironmentId: String? = null,
+    val scope: SettingsScope = SettingsScope(),
 )
 
 sealed interface SettingsMutation {
@@ -112,6 +114,9 @@ sealed interface SettingsMutation {
     data class AddBackupModel(val id: String, val model: String, val provider: String) : SettingsMutation
     data class RemoveBackupModel(val id: String) : SettingsMutation
     data class SetConnectorAccess(val connectorId: String, val access: SettingsConnectorAccess) : SettingsMutation
+    data class RenameProject(val projectKey: String, val name: String) : SettingsMutation
+    data class SetProjectPinned(val projectKey: String, val pinned: Boolean) : SettingsMutation
+    data class SetProjectArchived(val projectKey: String, val archived: Boolean) : SettingsMutation
 }
 
 object SettingsControlIds {
@@ -187,6 +192,10 @@ object SettingsControlIds {
     const val CONNECTOR_ACCESS_PREFIX = "connector.access."
     const val CONNECTOR_TOGGLE_PREFIX = "connector.toggle."
     const val CONNECTOR_RECONSENT_PREFIX = "connector.reconsent."
+    const val ARCHIVED_REFRESH = "archived.refresh"
+    const val ARCHIVED_UNARCHIVE_PREFIX = "archived.unarchive."
+    const val PROJECT_PIN = "project.pin"
+    const val PROJECT_ARCHIVE_TOGGLE = "project.archiveToggle"
 }
 
 object SettingsPages {
@@ -205,7 +214,7 @@ object SettingsPages {
         SettingsRoute.CONNECTORS -> connectors(snapshot)
         SettingsRoute.DECISION_INBOX -> decisions(snapshot, ui)
         SettingsRoute.SCHEDULED_TASKS -> scheduled(snapshot)
-        SettingsRoute.PROJECT_OVERVIEW -> overview(snapshot)
+        SettingsRoute.PROJECT_OVERVIEW -> overview(snapshot, ui)
         SettingsRoute.PROJECT_GROUPING -> grouping(snapshot)
         SettingsRoute.THREAD_BEHAVIOR -> threads(snapshot, ui)
         SettingsRoute.FOLLOW_UPS -> followUps(snapshot)

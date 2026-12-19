@@ -15,7 +15,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
+import si.goat.mobile.features.settingssuite.ProjectOverviewState
 import si.goat.mobile.features.settingssuite.SettingsActionEffect
+import si.goat.mobile.features.settingssuite.SettingsArchiveLogic
 import si.goat.mobile.features.settingssuite.SettingsArchivedThread
 import si.goat.mobile.features.settingssuite.SettingsBackupModel
 import si.goat.mobile.features.settingssuite.SettingsBotMember
@@ -41,7 +43,9 @@ import si.goat.mobile.features.settingssuite.SettingsModelChoice
 import si.goat.mobile.features.settingssuite.SettingsMutation
 import si.goat.mobile.features.settingssuite.SettingsPageUi
 import si.goat.mobile.features.settingssuite.SettingsPages
+import si.goat.mobile.features.settingssuite.SettingsProjectCheckout
 import si.goat.mobile.features.settingssuite.SettingsProjectGroup
+import si.goat.mobile.features.settingssuite.SettingsProjectOverviewLogic
 import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsScope
 import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
@@ -322,5 +326,166 @@ class Wave12F2AutomationsTest {
         assertTrue(after.connectorApprovals.isEmpty())
         assertEquals(SettingsConnectorStatus.CONNECTED, after.connectors.first().status)
         assertEquals(SettingsConnectorAccess.READ, after.connectors.first().access)
+    }
+
+    @Test
+    fun n311ArchivedThreadsSupportsEmptyCopySearchSortEnvFilterAndUnarchive() = runTest(dispatcher) {
+        val emptySnapshot = SettingsSuiteFixtures.snapshot().copy(archived = emptyList())
+        val emptyPage = SettingsPages.build(SettingsRoute.ARCHIVED_THREADS, emptySnapshot, SettingsPageUi())
+        assertTrue("Empty archived threads must have empty sections so renderer shows empty state", emptyPage.sections.isEmpty())
+        assertEquals("No archived threads", emptyPage.emptyTitle)
+        assertEquals("Threads you archive will appear here.", emptyPage.emptyDetail)
+
+        val populated = SettingsSuiteFixtures.snapshot().copy(
+            archived = listOf(
+                SettingsArchivedThread(
+                    id = "t-old",
+                    title = "Fix gradle lock",
+                    machine = "Studio Mac",
+                    archivedAtMillis = 1000L,
+                    environmentId = "env-studio",
+                    projectTitle = "goat",
+                    branch = "goat2",
+                ),
+                SettingsArchivedThread(
+                    id = "t-new",
+                    title = "Ship Android parity",
+                    machine = "Build Box",
+                    archivedAtMillis = 2000L,
+                    environmentId = "env-build",
+                    projectTitle = "goat",
+                ),
+            ),
+        )
+        assertEquals("Search archived threads", SettingsArchiveLogic.SEARCH_PLACEHOLDER)
+        assertEquals("Unarchive Fix gradle lock", SettingsArchiveLogic.unarchiveAccessibility("Fix gradle lock"))
+
+        val noMatch = SettingsPages.build(
+            SettingsRoute.ARCHIVED_THREADS,
+            populated,
+            SettingsPageUi(archivedQuery = "zzzz-no-match"),
+        )
+        assertTrue(noMatch.sections.isEmpty())
+        assertEquals("No matching threads", noMatch.emptyTitle)
+        assertEquals("Try another search or environment.", noMatch.emptyDetail)
+
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(populated))
+        vm.load()
+        advanceUntilIdle()
+
+        // Default is Newest first
+        val newestFirst = vm.uiState.value.page(SettingsRoute.ARCHIVED_THREADS)!!
+        assertEquals(
+            listOf("Ship Android parity", "Fix gradle lock"),
+            newestFirst.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Action>().map { it.label },
+        )
+
+        // Oldest first via setArchivedNewestFirst(false)
+        vm.setArchivedNewestFirst(false)
+        val oldestFirst = vm.uiState.value.page(SettingsRoute.ARCHIVED_THREADS)!!
+        val unarchiveActions = oldestFirst.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Action>()
+        assertEquals(listOf("Fix gradle lock", "Ship Android parity"), unarchiveActions.map { it.label })
+
+        // Environment filter
+        vm.setArchivedEnvironmentId("env-studio")
+        val envFiltered = vm.uiState.value.page(SettingsRoute.ARCHIVED_THREADS)!!
+        assertEquals(
+            listOf("Fix gradle lock"),
+            envFiltered.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Action>().map { it.label },
+        )
+
+        // Search query
+        vm.setArchivedEnvironmentId(null)
+        vm.setArchivedQuery("gradle")
+        val searched = vm.uiState.value.page(SettingsRoute.ARCHIVED_THREADS)!!
+        assertEquals(
+            listOf("Fix gradle lock"),
+            searched.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Action>().map { it.label },
+        )
+
+        // Unarchive removes the thread
+        vm.setArchivedQuery("")
+        vm.apply(SettingsMutation.Act(unarchiveActions.first().id))
+        advanceUntilIdle()
+        val after = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot
+        assertEquals(listOf("t-new"), after.archived.map { it.id })
+    }
+
+    @Test
+    fun n311ProjectOverviewScopeHintsRenamePinArchiveCheckoutsAndRemove() = runTest(dispatcher) {
+        val checkouts = listOf(
+            SettingsProjectCheckout("chk-1", "env-studio", "Studio Mac", "/Users/avery/goat", "studio.local"),
+            SettingsProjectCheckout("chk-2", "env-build", "Build Box", "/home/build/goat"),
+        )
+        val group = SettingsProjectGroup(
+            key = "proj-goat",
+            label = "goat",
+            archived = false,
+            pinned = false,
+            checkouts = checkouts,
+        )
+        val unselected = SettingsSuiteFixtures.snapshot().copy(
+            hubInputs = SettingsHubInputs(selectedProjectLabel = null),
+            projectGroups = listOf(group),
+        )
+        val hintPage = SettingsPages.build(SettingsRoute.PROJECT_OVERVIEW, unselected, SettingsPageUi())
+        assertTrue("Unselected project overview should have empty sections with scope filter hint", hintPage.sections.isEmpty())
+        assertEquals(
+            "Choose a project with the filter above to manage its name, checkouts and removal.",
+            hintPage.emptyTitle,
+        )
+
+        // Project selected but scoped to an offline / non-matching environment
+        val noMatchScope = SettingsScope(selectedEnvironmentIds = setOf("env-other"), selectedProjectKey = "proj-goat")
+        assertEquals(ProjectOverviewState.NoCheckoutsInScope, SettingsProjectOverviewLogic.resolve(unselected, noMatchScope))
+        val noMatchPage = SettingsPages.build(SettingsRoute.PROJECT_OVERVIEW, unselected, SettingsPageUi(scope = noMatchScope))
+        assertEquals(
+            "This project has no checkout on the selected connected environments. Change the filter above.",
+            noMatchPage.emptyTitle,
+        )
+
+        val selected = unselected.copy(hubInputs = SettingsHubInputs(selectedProjectLabel = "goat"))
+        val overviewPage = SettingsPages.build(SettingsRoute.PROJECT_OVERVIEW, selected, SettingsPageUi())
+        val controls = overviewPage.sections.flatMap { it.controls }
+        assertTrue(controls.filterIsInstance<SettingsControl.Toggle>().any { it.label == "Pin" })
+        assertTrue(controls.filterIsInstance<SettingsControl.Action>().any { it.label == "Archive project" })
+        assertEquals("2 checkouts", SettingsProjectOverviewLogic.checkoutCountLabel(2))
+        assertEquals("Remove this project everywhere", SettingsProjectOverviewLogic.removeLabel(hasOtherMembers = false, visibleCount = 2))
+
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(selected))
+        vm.load()
+        advanceUntilIdle()
+        vm.setScope(SettingsScope(selectedProjectKey = "proj-goat"))
+
+        // Rename, Pin, Archive, then Unarchive
+        vm.apply(SettingsMutation.RenameProject("proj-goat", "goat-core"))
+        vm.apply(SettingsMutation.SetProjectPinned("proj-goat", true))
+        vm.apply(SettingsMutation.SetProjectArchived("proj-goat", true))
+        advanceUntilIdle()
+        val edited = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.projectGroups.first()
+        assertEquals("goat-core", edited.label)
+        assertTrue(edited.pinned)
+        assertTrue(edited.archived)
+        assertEquals("Unarchive project", SettingsProjectOverviewLogic.archiveLabel(edited.archived))
+
+        // Remove single checkout via confirm
+        val removeChk = SettingsConfirmation.RemoveCheckout("proj-goat", "chk-2", "env-build", "/home/build/goat")
+        assertEquals("Remove checkout", removeChk.title)
+        vm.request(removeChk)
+        vm.confirm(removeChk)
+        advanceUntilIdle()
+        assertEquals(
+            listOf("chk-1"),
+            (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.projectGroups.first().checkouts.map { it.id },
+        )
+
+        // Remove project via confirm
+        val removeProj = SettingsConfirmation.RemoveProject("goat-core")
+        vm.request(removeProj)
+        vm.confirm(removeProj)
+        advanceUntilIdle()
+        val afterRemove = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot
+        assertTrue(afterRemove.projectGroups.isEmpty())
+        assertEquals(null, afterRemove.hubInputs.selectedProjectLabel)
     }
 }

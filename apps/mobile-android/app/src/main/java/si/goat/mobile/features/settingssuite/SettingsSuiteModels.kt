@@ -66,6 +66,10 @@ data class SettingsProjectGroup(
     val key: String,
     val label: String,
     val archived: Boolean = false,
+    val pinned: Boolean = false,
+    val canOrganize: Boolean = true,
+    val canRemove: Boolean = true,
+    val checkouts: List<SettingsProjectCheckout> = emptyList(),
 )
 
 /** Null selected ids mean every environment. settings-environment-filter.logic.ts:8-22. */
@@ -481,5 +485,18 @@ sealed interface SettingsConfirmation {
         override val confirmLabel: String = "Reset bot memory"
         override val message: String =
             "Wipes $name's MEMORY.md, bot-scoped episodic and semantic memory records, search index entries, and live injected memory.\n\nKeeps bot configuration, instructions, routines, shared global memory, other bots' memory, and your chat transcript."
+    }
+
+    /** RN SettingsProjectOverviewRouteScreen.tsx:258-262 (Remove checkout confirmation). */
+    data class RemoveCheckout(
+        val projectKey: String,
+        val checkoutId: String,
+        val environmentId: String,
+        val path: String,
+    ) : SettingsConfirmation {
+        override val title: String = "Remove checkout"
+        override val confirmLabel: String = "Remove checkout"
+        override val message: String =
+            "Remove checkout " + '"' + path + '"' + " and delete its threads? Files on disk are not touched."
     }
 }

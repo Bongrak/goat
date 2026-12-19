@@ -38,6 +38,8 @@ internal fun isCustomAutomationOrProjectRoute(route: SettingsRoute): Boolean = w
     SettingsRoute.GOAT_BOT,
     SettingsRoute.CHANNELS,
     SettingsRoute.CONNECTORS,
+    SettingsRoute.ARCHIVED_THREADS,
+    SettingsRoute.PROJECT_OVERVIEW,
     -> true
     else -> false
 }
@@ -54,6 +56,8 @@ internal fun SettingsAutomationOrProjectBody(
         SettingsRoute.GOAT_BOT -> SettingsGoatBotScreen(snapshot, state, viewModel)
         SettingsRoute.CHANNELS -> SettingsChannelsScreen(snapshot, state, viewModel)
         SettingsRoute.CONNECTORS -> SettingsConnectorsScreen(snapshot, state, viewModel, actions)
+        SettingsRoute.ARCHIVED_THREADS -> SettingsArchiveScreen(snapshot, state, viewModel)
+        SettingsRoute.PROJECT_OVERVIEW -> SettingsProjectOverviewScreen(snapshot, state, viewModel)
         else -> Unit
     }
 }

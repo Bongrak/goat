@@ -310,7 +310,17 @@ data class SettingsMemoryItem(
     val deviceId: String? = null,
 )
 
-data class SettingsArchivedThread(val id: String, val title: String, val machine: String, val archivedAtMillis: Long)
+data class SettingsArchivedThread(
+    val id: String,
+    val title: String,
+    val machine: String,
+    val archivedAtMillis: Long,
+    val environmentId: String = "",
+    val projectTitle: String = "",
+    val branch: String? = null,
+    val canOperate: Boolean = true,
+    val isRemoteMachine: Boolean = false,
+)
 
 data class SettingsProviderAccount(val id: String, val providerName: String, val accountLabel: String, val signedIn: Boolean)
 
