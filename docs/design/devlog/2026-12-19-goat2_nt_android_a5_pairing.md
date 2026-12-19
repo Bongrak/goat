@@ -40,10 +40,18 @@ QR hand-off, and removal of the invented pairing cards.
 - Code review round 1 (Codex `gpt-6.1-terra` xhigh) found three P1s, fixed with red-first tests: the Pen
   cancel/discard queue (RN `pendingCancelRef`), a hub save that fails no longer replaces the old hub, and the header
   Back asks before cancelling a running pairing. The fourth P1 (no approval launcher) is the hand-off above.
+- Code review round 2 found one P1: the cancel/discard queue ran in the page's scope, so leaving right after
+  Cancel could drop it. It now runs on the cleanup scope that outlives the page
+  (`leavingWhileACancelIsPendingStillFinishesTheCancelAndDiscard` fails without the fix). No third round.
 
 ## Proof
 
-Results of the final head are recorded in the PR body (test counts per flavor, discipline check, renders).
+Observed on the final head (fresh run, `--max-workers=1`):
+- `:app:testDebugUnitTest`: preview 364, dev 364, production 364 tests, 0 failures; `contactSheetPreviewDebug` 3, 0 failures.
+- `:app:assemblePreviewDebug` passed; `node scripts/check-discipline.ts origin/goat2_native_android_trunk HEAD` 0 findings.
+- 24 headless renders (12 states, Light and Dark) from `PairingContactSheetTest`.
+- A run with three workers ran the Kotlin daemon out of its 2 GB heap compiling three flavors at once; the
+  passing run used one worker and `-Pkotlin.daemon.jvmargs=-Xmx3g` on the command line.
 
 - NOT RUN: emulator or device capture (no emulator on this host); evidence is headless Robolectric.
 - NOT RUN: live pairing against a GOAT host (the live client, lane M3-INT, does not exist yet).

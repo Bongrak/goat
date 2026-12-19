@@ -40,7 +40,8 @@ internal class PairingPenFlow(
 
     /**
      * RN `pendingCancelRef`: cancellations and discards run one after another, and a new pairing starts only
-     * after they finished, so a late discard can never drop the attempt that replaced it.
+     * after they finished, so a late discard can never drop the attempt that replaced it. The queue runs on
+     * [cleanupScope], so leaving the page while a cancel or discard is pending still finishes it.
      */
     private var pendingCancel: Job? = null
 
@@ -55,7 +56,7 @@ internal class PairingPenFlow(
         if (running) {
             running = false
             val discard = !resuming
-            cleanupScope.launch { host.cancelPenPairing(discard) }
+            enqueueCleanup { runCatching { host.cancelPenPairing(discard) } }
         }
     }
 
@@ -71,7 +72,7 @@ internal class PairingPenFlow(
 
     private fun enqueueCleanup(work: suspend () -> Unit) {
         val previous = pendingCancel
-        pendingCancel = scope.launch {
+        pendingCancel = cleanupScope.launch {
             previous?.join()
             work()
         }
@@ -120,7 +121,7 @@ internal class PairingPenFlow(
             val route = routeFor()
             if (route != null) {
                 val error = runCatching { host.verifyPenRoute(route, payload.takeIf { resumeNodeId == null }, resumeNodeId) }
-                    .getOrElse { it.message ?: PEN_FAILED_COPY }
+                    .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else it.message ?: PEN_FAILED_COPY }
                 if (error != null) {
                     release()
                     if (!isCurrent()) return@launch
@@ -134,7 +135,10 @@ internal class PairingPenFlow(
             val request = resumeNodeId?.let { PenPairingRequest.Resume(it) } ?: PenPairingRequest.Payload(payload)
             val outcome = runCatching {
                 host.runPenPairing(request) { view -> if (isCurrent()) showRunningView(view) }
-            }.getOrElse { PenPairingOutcome.Failed(it.message ?: PEN_FAILED_COPY) }
+            }.getOrElse {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                PenPairingOutcome.Failed(it.message ?: PEN_FAILED_COPY)
+            }
             if (attempt == mine) running = false
             when (outcome) {
                 is PenPairingOutcome.Failed -> {

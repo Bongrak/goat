@@ -46,6 +46,13 @@ private class FakePairingHost(loaded: Boolean = true, environments: List<SavedEn
     var machines = listOf<PenMachine>()
     var rememberResult: CoreActionResult = CoreActionResult.Accepted
     var cancelGate: CompletableDeferred<Unit>? = null
+    val discards = mutableListOf<String?>()
+
+    override suspend fun discardPendingPen(nodeId: String?) {
+        // A real host call suspends; a cancelled cleanup stops here.
+        kotlinx.coroutines.yield()
+        discards += nodeId
+    }
 
     override suspend fun connectHub(pairingUrl: String, routeFor: String?, preferRoute: Boolean): HubConnectResult {
         connectCalls += pairingUrl
@@ -345,5 +352,27 @@ class PairingRouteViewModelTest {
         runCurrent()
         assertEquals(2, host.penRequests.size)
         assertEquals(listOf(true), host.cancels)
+    }
+
+    @Test
+    fun leavingWhileACancelIsPendingStillFinishesTheCancelAndDiscard() = runTest {
+        val host = FakePairingHost().apply {
+            penViews = listOf(PenPairingView.Code("482913"))
+            cancelGate = CompletableDeferred()
+        }
+        val pageScope = kotlinx.coroutines.CoroutineScope(backgroundScope.coroutineContext + kotlinx.coroutines.Job())
+        val vm = PairingRouteViewModel(host, PenChannel.RELEASE, PairingRouteParams(), allowDevPrefill = false, scope = pageScope, cleanupScope = backgroundScope)
+        vm.start()
+        runCurrent()
+        vm.onPenLinkChange(penLink)
+        runCurrent()
+        vm.onPenCancel()
+        runCurrent()
+        vm.onCleared()
+        pageScope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        host.cancelGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(true), host.cancels)
+        assertEquals(listOf<String?>(null), host.discards)
     }
 }
