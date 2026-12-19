@@ -1,0 +1,253 @@
+package si.goat.mobile.features.settingssuite
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import si.goat.mobile.ui.theme.GoatTheme
+import si.goat.mobile.ui.theme.GoatTokens
+
+/**
+ * Settings > Machines screen matching RN SettingsEnvironmentsRouteScreen.tsx:107-390.
+ */
+@Composable
+internal fun SettingsMachinesScreen(
+    viewModel: SettingsSuiteViewModel,
+    actions: SettingsActions,
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snapshot = (state.loadState as? SettingsSuiteLoadState.Loaded)?.snapshot ?: return
+    val colors = GoatTheme.colors
+    val machines = snapshot.machines
+    val hub = machines.firstOrNull { it.isHub }
+    val onlineCount = machines.count { it.online }
+    val canPair = actions.canOpen(SettingsTarget.PairMachine)
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        if (machines.isEmpty()) {
+            item {
+                Column(
+                    Modifier.padding(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("No machine paired", style = MaterialTheme.typography.titleMedium, color = colors.foreground)
+                    Text(
+                        "Pair this phone with a computer running GOAT to reach its bots, threads, and approvals here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.foregroundMuted,
+                    )
+                }
+            }
+            if (canPair) {
+                item {
+                    PairingActionCard(
+                        label = "Pair a machine",
+                        subtitle = null,
+                        onClick = { actions.open(SettingsTarget.PairMachine) },
+                    )
+                }
+            }
+            return@LazyColumn
+        }
+
+        if (canPair) {
+            item {
+                PairingActionCard(
+                    label = if (hub != null) "Change machine" else "Pair a machine",
+                    subtitle = hub?.label,
+                    onClick = { actions.open(SettingsTarget.PairMachine) },
+                )
+            }
+        }
+
+        if (machines.size > 1 || hub == null) {
+            item {
+                MachinesHubCard(
+                    hubLabel = hub?.label ?: "No Hub selected",
+                    onlineCount = onlineCount,
+                    totalCount = machines.size,
+                )
+            }
+        }
+
+        item {
+            Surface(color = colors.card, shape = RoundedCornerShape(GoatTokens.SheetRadius)) {
+                Column {
+                    machines.forEachIndexed { index, machine ->
+                        if (index > 0) HorizontalDivider(color = colors.divider)
+                        val detailTarget = SettingsTarget.EnvironmentDetail(machine.id)
+                        val canOpenDetail = actions.canOpen(detailTarget)
+                        MachineRow(
+                            machine = machine,
+                            showHubBadge = machines.size >= 2 && machine.isHub,
+                            canOpenDetail = canOpenDetail,
+                            onOpen = { actions.open(detailTarget) },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (canPair) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Advanced", style = MaterialTheme.typography.labelLarge, color = colors.foregroundMuted)
+                    PairingActionCard(
+                        label = "Pair another machine",
+                        subtitle = null,
+                        onClick = { actions.open(SettingsTarget.PairMachine) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairingActionCard(
+    label: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+) {
+    val colors = GoatTheme.colors
+    Surface(color = colors.card, shape = RoundedCornerShape(GoatTokens.SheetRadius)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = GoatTokens.MinTouchTarget)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.foreground)
+                subtitle?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.foregroundMuted)
+        }
+    }
+}
+
+@Composable
+private fun MachinesHubCard(
+    hubLabel: String,
+    onlineCount: Int,
+    totalCount: Int,
+) {
+    val colors = GoatTheme.colors
+    Surface(color = colors.card, shape = RoundedCornerShape(GoatTokens.SheetRadius)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(colors.foreground)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text("Hub", style = MaterialTheme.typography.bodySmall, color = colors.screen)
+                }
+                Text(
+                    hubLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                "Always-on primary machine that coordinates your fleet, mobile sync, and bots.",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.foregroundMuted,
+            )
+            Text(
+                "Fleet $onlineCount/$totalCount online",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.foregroundMuted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MachineRow(
+    machine: SettingsMachine,
+    showHubBadge: Boolean,
+    canOpenDetail: Boolean,
+    onOpen: () -> Unit,
+) {
+    val colors = GoatTheme.colors
+    val dotColor = if (machine.online) colors.statusOnline else colors.danger
+    val baseModifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = GoatTokens.MinTouchTarget)
+    val rowModifier = if (canOpenDetail) baseModifier.clickable(onClick = onOpen) else baseModifier
+    Row(
+        rowModifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    machine.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showHubBadge) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colors.foreground)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text("Hub", style = MaterialTheme.typography.bodySmall, color = colors.screen)
+                    }
+                }
+            }
+            val detail = listOfNotNull(
+                machine.displayUrl?.takeIf { it.isNotBlank() },
+                if (machine.online) "Connected" else "Offline",
+            ).joinToString(" \u00b7 ")
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (canOpenDetail) {
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.foregroundMuted)
+        }
+    }
+}

@@ -26,6 +26,10 @@ internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteVie
         SettingsAccountScreen(viewModel = viewModel, actions = actions)
         return
     }
+    if (page.route == SettingsRoute.PAIRED_HOSTS) {
+        SettingsMachinesScreen(viewModel = viewModel, actions = actions)
+        return
+    }
     val colors = GoatTheme.colors
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (shouldShowEmptyState(page)) item {

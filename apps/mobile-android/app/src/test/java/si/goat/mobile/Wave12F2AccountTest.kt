@@ -19,6 +19,7 @@ import org.junit.Before
 import org.junit.Test
 import si.goat.mobile.features.settings.M4CResult
 import si.goat.mobile.features.settings.M4CServiceError
+import si.goat.mobile.features.settingssuite.ENVIRONMENT_DETAIL_EXTERNAL_PREFIX
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsAccountBusyAction
 import si.goat.mobile.features.settingssuite.SettingsAccountFormat
@@ -28,6 +29,7 @@ import si.goat.mobile.features.settingssuite.SettingsConfirmation
 import si.goat.mobile.features.settingssuite.SettingsControl
 import si.goat.mobile.features.settingssuite.SettingsControlIds
 import si.goat.mobile.features.settingssuite.SettingsDeletionStep
+import si.goat.mobile.features.settingssuite.SettingsMachine
 import si.goat.mobile.features.settingssuite.SettingsMutation
 import si.goat.mobile.features.settingssuite.SettingsPageUi
 import si.goat.mobile.features.settingssuite.SettingsPages
@@ -42,6 +44,7 @@ import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.SettingsWebSession
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 import si.goat.mobile.features.settingssuite.accountModel
+import si.goat.mobile.features.settingssuite.resolveExternalTarget
 import si.goat.mobile.features.settingssuite.shouldShowEmptyState
 import si.goat.mobile.features.settingssuite.visibleControls
 
@@ -262,5 +265,53 @@ class Wave12F2AccountTest {
         gate.complete(M4CResult.Success(initial.copy(account = initial.account.copy(signedIn = false))))
         advanceUntilIdle()
         assertNull(slowVm.uiState.value.accountBusyAction)
+    }
+
+    @Test
+    fun u416MachinesPageShowsHubCardMachineRowsAndGatedActions() {
+        val base = SettingsSuiteFixtures.snapshot()
+        val page = SettingsPages.build(SettingsRoute.PAIRED_HOSTS, base, SettingsPageUi())
+        val allControls = page.sections.flatMap { it.controls }
+
+        // Change machine primary action gated on PairMachine.
+        val changeMachine = allControls.filterIsInstance<SettingsControl.Action>().first { it.id == SettingsControlIds.PAIR_MACHINE }
+        assertEquals("Change machine", changeMachine.label)
+        assertEquals("Studio Mac", changeMachine.subtitle)
+        val noPair = SettingsActions(canOpen = { it !is SettingsTarget.PairMachine }, open = {}, back = {})
+        assertTrue(visibleControls(page.sections.first(), noPair).isEmpty())
+
+        // Hub card with Fleet count and body copy.
+        val hubSection = page.sections.first { it.title == "Hub" }
+        assertEquals("Always-on primary machine that coordinates your fleet, mobile sync, and bots.", hubSection.footer)
+        val hubInfos = hubSection.controls.filterIsInstance<SettingsControl.Info>()
+        assertEquals("Studio Mac", hubInfos.first { it.label == "Hub" }.value)
+        assertEquals("Fleet 2/2 online", hubInfos.first { it.label == "Fleet" }.value)
+
+        // Machine rows resolve to SettingsTarget.EnvironmentDetail(id) and gate on canOpen.
+        val studioRow = allControls.filterIsInstance<SettingsControl.Action>().first { it.id == "machines.env.env-studio" }
+        val buildRow = allControls.filterIsInstance<SettingsControl.Action>().first { it.id == "machines.env.env-build" }
+        assertEquals("Studio Mac", studioRow.label)
+        assertEquals("Build Box", buildRow.label)
+        assertEquals(
+            SettingsTarget.EnvironmentDetail("env-studio"),
+            resolveExternalTarget(studioRow.effect as SettingsActionEffect.External),
+        )
+        assertEquals(ENVIRONMENT_DETAIL_EXTERNAL_PREFIX + "env-build", (buildRow.effect as SettingsActionEffect.External).key)
+        val machineSection = page.sections.first { s -> s.controls.any { it.id == "machines.env.env-studio" } }
+        val onlyStudioOpen = SettingsActions(canOpen = { it == SettingsTarget.EnvironmentDetail("env-studio") }, open = {}, back = {})
+        assertEquals(listOf("machines.env.env-studio"), visibleControls(machineSection, onlyStudioOpen).map { it.id })
+
+        // No Hub selected fallback when no machine is Hub.
+        val noHub = base.copy(
+            machines = listOf(
+                SettingsMachine("env-studio", "Studio Mac", isHub = false, online = true),
+                SettingsMachine("env-build", "Build Box", isHub = false, online = false),
+            ),
+        )
+        val noHubPage = SettingsPages.build(SettingsRoute.PAIRED_HOSTS, noHub, SettingsPageUi())
+        val noHubSection = noHubPage.sections.first { it.title == "Hub" }
+        assertEquals("No Hub selected", noHubSection.controls.filterIsInstance<SettingsControl.Info>().first { it.label == "Hub" }.value)
+        assertEquals("Fleet 1/2 online", noHubSection.controls.filterIsInstance<SettingsControl.Info>().first { it.label == "Fleet" }.value)
+        assertEquals("Pair a machine", (noHubPage.sections.first().controls.single() as SettingsControl.Action).label)
     }
 }

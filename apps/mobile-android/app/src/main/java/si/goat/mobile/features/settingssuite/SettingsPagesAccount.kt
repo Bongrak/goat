@@ -333,7 +333,7 @@ internal fun deviceControls(snapshot: SettingsSuiteSnapshot): Array<SettingsCont
 }
 
 internal fun machines(snapshot: SettingsSuiteSnapshot): SettingsPage {
-    // RN SettingsEnvironmentsRouteScreen.tsx:111,145-156: unpaired empty copy + Pair a machine action.
+    // RN SettingsEnvironmentsRouteScreen.tsx:107-310: unpaired empty copy, Change machine, Hub card, machine rows, Advanced.
     if (snapshot.machines.isEmpty()) {
         return page(
             SettingsRoute.PAIRED_HOSTS,
@@ -352,19 +352,56 @@ internal fun machines(snapshot: SettingsSuiteSnapshot): SettingsPage {
     }
     val online = snapshot.machines.count { it.online }
     val hub = snapshot.machines.firstOrNull { it.isHub }
-    return page(
-        SettingsRoute.PAIRED_HOSTS,
-        listOf(
+    val pairingLabel = if (hub != null) "Change machine" else "Pair a machine"
+    val sections = buildList {
+        add(
             section(
-info("machines.hub", "Hub", hub?.label ?: "No Hub selected"),
-info("machines.fleet", "Fleet", "$online/" + snapshot.machines.size + " online"),
-SettingsControl.Action(SettingsControlIds.PAIR_MACHINE, "Pair another machine", effect = SettingsActionEffect.External("pair.machine")),
-title = "Hub",
-footer = "Always-on primary machine that coordinates your fleet, mobile sync, and bots."
-),
-        ),
-    )
+                SettingsControl.Action(
+                    id = SettingsControlIds.PAIR_MACHINE,
+                    label = pairingLabel,
+                    subtitle = hub?.label,
+                    effect = SettingsActionEffect.External("pair.machine"),
+                ),
+            ),
+        )
+        if (snapshot.machines.size > 1 || hub == null) {
+            add(
+                section(
+                    info("machines.hub", "Hub", hub?.label ?: "No Hub selected"),
+                    info("machines.fleet", "Fleet", "Fleet $online/${snapshot.machines.size} online"),
+                    title = "Hub",
+                    footer = "Always-on primary machine that coordinates your fleet, mobile sync, and bots.",
+                ),
+            )
+        }
+        val machineRows = snapshot.machines.map { machine ->
+            SettingsControl.Action(
+                id = "machines.env." + machine.id,
+                label = machine.label,
+                subtitle = machineRowSubtitle(machine, showHubBadge = snapshot.machines.size >= 2 && machine.isHub),
+                effect = SettingsActionEffect.External(ENVIRONMENT_DETAIL_EXTERNAL_PREFIX + machine.id),
+            )
+        }
+        add(section(*machineRows.toTypedArray()))
+        add(
+            section(
+                SettingsControl.Action(
+                    id = "machines.pairAnother",
+                    label = "Pair another machine",
+                    effect = SettingsActionEffect.External("pair.machine"),
+                ),
+                title = "Advanced",
+            ),
+        )
+    }
+    return page(SettingsRoute.PAIRED_HOSTS, sections)
 }
+
+internal fun machineRowSubtitle(machine: SettingsMachine, showHubBadge: Boolean): String = buildList {
+    if (showHubBadge) add("Hub")
+    machine.displayUrl?.takeIf { it.isNotBlank() }?.let(::add)
+    add(if (machine.online) "Connected" else "Offline")
+}.joinToString(" \u00b7 ")
 
 internal fun hubDevices(snapshot: SettingsSuiteSnapshot): SettingsPage {
     // RN SettingsHubNodesRouteScreen.tsx:131-141,278,439-445: empty state copy when no hub or no devices.
