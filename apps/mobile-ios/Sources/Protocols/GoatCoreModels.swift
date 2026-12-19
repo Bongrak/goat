@@ -211,6 +211,8 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     public let previewText: String
     /// When the thread last changed (`FfiThreadSummary.updated_at_ms`); the row formats it. Nil when unknown.
     public let updatedAt: Date?
+    /// The thread's linked pull requests (RN thread shell `pullRequests`); the row derives its badge from them.
+    public let pullRequests: [ThreadLinkedPullRequestRecord]
     /// The host status (`FfiThreadSummary.status`).
     public let status: ThreadListStatus
     /// The host project id (`FfiThreadSummary.project_id`).
@@ -264,7 +266,8 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         projectID: String = "",
         projectTitle: String? = nil,
         projectWorkspaceRoot: String? = nil,
-        updatedAt: Date? = nil
+        updatedAt: Date? = nil,
+        pullRequests: [ThreadLinkedPullRequestRecord] = []
     ) {
         self.id = id
         self.title = title
@@ -273,6 +276,7 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         self.machineName = machineName
         self.previewText = previewText
         self.updatedAt = updatedAt
+        self.pullRequests = pullRequests
         self.status = status ?? ThreadListStatus(runState: runState)
         self.projectID = projectID
         self.projectTitle = projectTitle

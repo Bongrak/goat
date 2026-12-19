@@ -250,6 +250,8 @@ public struct ThreadsTabView: View {
             menu: ThreadRowActionResolver.menu(context),
             showsPreview: viewModel.isSearchPresented && !viewModel.searchQuery.isEmpty,
             snoozeWakeLabel: wake,
+            pullRequest: ThreadRowPullRequest.resolve(for: row.thread, canOpen: destinations.canOpenRoute),
+            onOpenPullRequest: destinations.openRoute,
             onOpen: { open(row.thread) },
             onAction: { action in
                 Task {

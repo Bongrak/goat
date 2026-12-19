@@ -55,6 +55,9 @@ struct ThreadRowView: View {
     let menu: [ThreadRowMenuEntry]
     let showsPreview: Bool
     let snoozeWakeLabel: String?
+    /// RN's pull request badge, present only when its route can open (P6G4-12).
+    var pullRequest: ThreadRowPullRequest?
+    var onOpenPullRequest: (GoatRoute) -> Void = { _ in }
     let onOpen: () -> Void
     let onAction: (ThreadRowAction) -> Void
 
@@ -66,11 +69,16 @@ struct ThreadRowView: View {
             VStack(alignment: .leading, spacing: isSlim ? 0 : 4) {
                 titleLine
                 if !isSlim {
-                    Text(originLine)
-                        .font(.subheadline)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .lineLimit(1)
-                        .padding(.leading, 22)
+                    HStack(spacing: 6) {
+                        Text(originLine)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .lineLimit(1)
+                        if let pullRequest {
+                            pullRequestBadge(pullRequest)
+                        }
+                    }
+                    .padding(.leading, 22)
                     if showsPreview && !thread.previewText.isEmpty {
                         Text(thread.previewText)
                             .font(.subheadline)
@@ -195,6 +203,26 @@ struct ThreadRowView: View {
 
     private var originLine: String {
         ThreadRowOrigin.text(for: thread, remoteMachineName: row.lifecycle.remoteMachineName)
+    }
+
+    /// RN's row pull request badge (`thread-list-v2-items.tsx:1199-1238`): glyph and monospaced label in the state's
+    /// tint; its own tap target inside the row.
+    private func pullRequestBadge(_ pullRequest: ThreadRowPullRequest) -> some View {
+        let badge = pullRequest.badge
+        return Button { onOpenPullRequest(pullRequest.route) } label: {
+            HStack(spacing: 3) {
+                Image(systemName: badge.systemImage)
+                    .font(.caption2.weight(.semibold))
+                Text(badge.label)
+                    .font(.caption.monospaced())
+                    .lineLimit(1)
+            }
+            .foregroundStyle(badge.tint(palette))
+            .frame(minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(badge.actionAccessibilityLabel)
     }
 
     private var accessibilityLabel: String {

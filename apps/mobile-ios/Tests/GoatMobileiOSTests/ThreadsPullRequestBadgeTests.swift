@@ -63,4 +63,14 @@ final class ThreadsPullRequestBadgeTests: XCTestCase {
         XCTAssertEqual(drafts?.state, .open)
         XCTAssertEqual(drafts?.isDraft, true)
     }
+
+    /// A control whose RN screen is not registered stays hidden (coordinator rule, navigator `canOpen`).
+    func testTheBadgeHidesUntilItsScreenIsRegistered() {
+        let single = thread([link(12)])
+        XCTAssertNil(ThreadRowPullRequest.resolve(for: single, canOpen: { _ in false }))
+        XCTAssertEqual(ThreadRowPullRequest.resolve(for: single, canOpen: { $0 == .pullRequest })?.route.name, .pullRequest)
+        let several = thread([link(1), link(2)])
+        XCTAssertNil(ThreadRowPullRequest.resolve(for: several, canOpen: { $0 == .pullRequest }),
+                     "several links open ThreadPullRequests")
+    }
 }
