@@ -7,6 +7,7 @@ extension LiveGoatCoreClient {
         environmentID: String,
         method: String,
         paramsJSON: String,
+        clientRequestID: String? = nil,
         timeoutMs: UInt64 = LiveGoatCoreClient.defaultRpcTimeoutMs
     ) async throws -> String? {
         let socketID = try requireAttachedSocket(for: environmentID)
@@ -15,12 +16,18 @@ extension LiveGoatCoreClient {
             environmentID: environmentID,
             method: method,
             paramsJSON: paramsJSON,
+            clientRequestID: clientRequestID,
             timeoutMs: timeoutMs
         )
 
         let timeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: timeoutMs * 1_000_000)
-            self?.completePendingRPC(
+            do {
+                try await Task.sleep(nanoseconds: timeoutMs * 1_000_000)
+            } catch {
+                // Task cancelled on normal completion: exit cleanly without touching pending/early caches.
+                return
+            }
+            self?.resolvePendingRPCOnly(
                 requestID: requestID,
                 result: .failure(GoatCoreError.rpcFailure(message: "RPC '\(method)' timed out after \(timeoutMs)ms."))
             )
@@ -41,6 +48,10 @@ extension LiveGoatCoreClient {
                     if Task.isCancelled {
                         return .immediate(.failure(CancellationError()))
                     }
+                    // Guard against disconnect racing between `sendRpcRequest` and registration.
+                    guard socketIDByEnv[environmentID] == socketID else {
+                        return .immediate(.failure(GoatCoreError.environmentOffline(environmentID: environmentID)))
+                    }
                     pendingRPCs[requestID] = (environmentID: environmentID, continuation: continuation)
                     return .registered
                 }
@@ -49,7 +60,7 @@ extension LiveGoatCoreClient {
                 }
             }
         } onCancel: { [weak self] in
-            self?.completePendingRPC(requestID: requestID, result: .failure(CancellationError()))
+            self?.resolvePendingRPCOnly(requestID: requestID, result: .failure(CancellationError()))
         }
     }
 
@@ -81,14 +92,33 @@ extension LiveGoatCoreClient {
             generation: gen,
             localNoiseKeyB64: phoneIdentity.noiseKeyB64
         )
-        try bridge.openManagedSocket(environmentID: machine.environmentID, request: req)
         lock.withLock {
-            socketIDByEnv[machine.environmentID] = req.socketID
-            connectionStatusByEnv[machine.environmentID] = .online
+            pendingSocketIDByEnv[machine.environmentID] = req.socketID
+            connectionStatusByEnv[machine.environmentID] = .connecting
             subscribedThreadsByEnv.removeValue(forKey: machine.environmentID)
         }
-        for topic in ["cards", "inbox", "fleet", "host_status"] {
-            try? bridge.subscribeTopic(socketID: req.socketID, environmentID: machine.environmentID, topic: topic, cursor: nil)
+        do {
+            try bridge.openManagedSocket(environmentID: machine.environmentID, request: req)
+        } catch {
+            lock.withLock {
+                if pendingSocketIDByEnv[machine.environmentID] == req.socketID {
+                    pendingSocketIDByEnv.removeValue(forKey: machine.environmentID)
+                }
+                connectionStatusByEnv[machine.environmentID] = .offline
+            }
+            throw error
+        }
+    }
+
+    func emitInitialHostSubscriptions(environmentID: String, socketID: String) {
+        for topic in ["subscribe_cards", "subscribe_inbox", "subscribe_fleet", "subscribe_host_status"] {
+            try? bridge.subscribeTopic(
+                socketID: socketID,
+                environmentID: environmentID,
+                topic: topic,
+                paramsJSON: nil,
+                cursor: nil
+            )
         }
     }
 
@@ -101,10 +131,12 @@ extension LiveGoatCoreClient {
             return sock
         }
         if let socketID {
+            let params = LiveGoatCoreClientProjections.encodeJSON(["threadId": rawThreadID])
             try? bridge.subscribeTopic(
                 socketID: socketID,
                 environmentID: environmentID,
-                topic: "thread:\(rawThreadID)",
+                topic: "subscribe_thread",
+                paramsJSON: params,
                 cursor: nil
             )
         }
@@ -160,31 +192,56 @@ extension LiveGoatCoreClient {
         switch change {
         case .rpcResponseReceived(_, let requestID, let ok, let resultJSON, _, let errorMessage):
             if ok {
-                completePendingRPC(requestID: requestID, result: .success(resultJSON))
+                deliverRPCResponse(requestID: requestID, result: .success(resultJSON))
             } else {
-                completePendingRPC(
+                deliverRPCResponse(
                     requestID: requestID,
                     result: .failure(GoatCoreError.rpcFailure(message: errorMessage ?? "Host RPC failed."))
                 )
             }
-        case .socketStateChanged(let envID, let state, _):
+        case .socketStateChanged(let envID, let socketID, let state, _):
             let lower = state.lowercased()
             if lower == "connected" || lower == "open" {
-                lock.withLock { connectionStatusByEnv[envID] = .online }
-            } else {
-                lock.withLock {
-                    connectionStatusByEnv[envID] = .offline
-                    socketIDByEnv.removeValue(forKey: envID)
-                    subscribedThreadsByEnv.removeValue(forKey: envID)
+                let becameConnected = lock.withLock { () -> Bool in
+                    if pendingSocketIDByEnv[envID] == socketID {
+                        pendingSocketIDByEnv.removeValue(forKey: envID)
+                    }
+                    let previous = socketIDByEnv[envID]
+                    socketIDByEnv[envID] = socketID
+                    connectionStatusByEnv[envID] = .online
+                    if previous != socketID {
+                        subscribedThreadsByEnv.removeValue(forKey: envID)
+                        return true
+                    }
+                    return false
                 }
-                failPendingRPCs(for: envID, error: GoatCoreError.environmentOffline(environmentID: envID))
+                if becameConnected {
+                    emitInitialHostSubscriptions(environmentID: envID, socketID: socketID)
+                }
+            } else {
+                let disconnectedActive = lock.withLock { () -> Bool in
+                    if pendingSocketIDByEnv[envID] == socketID {
+                        pendingSocketIDByEnv.removeValue(forKey: envID)
+                    }
+                    if socketIDByEnv[envID] == socketID || socketID.isEmpty {
+                        socketIDByEnv.removeValue(forKey: envID)
+                        connectionStatusByEnv[envID] = .offline
+                        subscribedThreadsByEnv.removeValue(forKey: envID)
+                        return true
+                    }
+                    return false
+                }
+                if disconnectedActive {
+                    failPendingRPCs(for: envID, error: GoatCoreError.environmentOffline(environmentID: envID))
+                }
             }
         case .workspaceSnapshotChanged, .threadDeltaAvailable, .inboxSummaryUpdated, .outboxChanged, .hostFrameText, .unknown:
             break
         }
     }
 
-    func completePendingRPC(requestID: String, result: Result<String?, any Error>) {
+    /// Delivers a real Rust drain response, caching into bounded `earlyRPCResponses` if it arrived pre-registration.
+    func deliverRPCResponse(requestID: String, result: Result<String?, any Error>) {
         let continuation: CheckedContinuation<String?, any Error>? = lock.withLock {
             if let entry = pendingRPCs.removeValue(forKey: requestID) {
                 return entry.continuation
@@ -198,6 +255,14 @@ extension LiveGoatCoreClient {
             }
             earlyRPCResponses[requestID] = result
             return nil
+        }
+        continuation?.resume(with: result)
+    }
+
+    /// Resolves an in-flight pending RPC on timeout or cancellation ONLY (never pollutes `earlyRPCResponses`).
+    func resolvePendingRPCOnly(requestID: String, result: Result<String?, any Error>) {
+        let continuation: CheckedContinuation<String?, any Error>? = lock.withLock {
+            pendingRPCs.removeValue(forKey: requestID)?.continuation
         }
         continuation?.resume(with: result)
     }

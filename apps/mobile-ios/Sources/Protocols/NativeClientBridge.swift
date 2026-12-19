@@ -62,7 +62,7 @@ public enum NativeClientChange: Sendable, Equatable {
         errorCode: String?,
         errorMessage: String?
     )
-    case socketStateChanged(environmentID: String, state: String, detail: String?)
+    case socketStateChanged(environmentID: String, socketID: String, state: String, detail: String?)
     case hostFrameText(environmentID: String, text: String)
     case unknown(kind: String)
 }
@@ -353,9 +353,16 @@ public protocol NativeClientBridgeProtocol: AnyObject, Sendable {
         environmentID: String,
         method: String,
         paramsJSON: String,
+        clientRequestID: String?,
         timeoutMs: UInt64?
     ) throws -> String
-    func subscribeTopic(socketID: String, environmentID: String, topic: String, cursor: String?) throws
+    func subscribeTopic(
+        socketID: String,
+        environmentID: String,
+        topic: String,
+        paramsJSON: String?,
+        cursor: String?
+    ) throws
 
     // Pen Pairing
     func newPhoneIdentity() throws -> PenPhoneIdentityRecord

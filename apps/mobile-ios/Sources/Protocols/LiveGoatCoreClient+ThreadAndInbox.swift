@@ -11,11 +11,10 @@ extension LiveGoatCoreClient {
         let (envID, rawThreadID) = try resolveDecisionTarget(decisionID: decisionID)
         let outcome = action == .approve ? "accept" : "decline"
         let clientRequestID = UUID().uuidString
-        let payloadJSON = LiveGoatCoreClientProjections.encodeJSON([
+        let paramsJSON = LiveGoatCoreClientProjections.encodeJSON([
             "threadId": rawThreadID,
             "requestId": decisionID,
             "outcome": outcome,
-            "clientRequestId": clientRequestID,
         ])
         if lock.withLock({ socketIDByEnv[envID] == nil }) {
             _ = try bridge.enqueueOutbox(
@@ -24,12 +23,17 @@ extension LiveGoatCoreClient {
                 environmentID: envID,
                 scopeID: rawThreadID,
                 kind: .offlineApproval,
-                payloadJSON: payloadJSON,
+                payloadJSON: paramsJSON,
                 attachmentPaths: []
             )
             return
         }
-        _ = try await performCanonicalRPC(environmentID: envID, method: "resolve_request", paramsJSON: payloadJSON)
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "resolve_request",
+            paramsJSON: paramsJSON,
+            clientRequestID: clientRequestID
+        )
     }
 
     public func answerDecision(decisionID: String, answer: String) async throws {
@@ -38,14 +42,18 @@ extension LiveGoatCoreClient {
             throw GoatCoreError.rpcFailure(message: "Enter an answer before submitting.")
         }
         let (envID, rawThreadID) = try resolveDecisionTarget(decisionID: decisionID)
-        let payloadJSON = LiveGoatCoreClientProjections.encodeJSON([
+        let paramsJSON = LiveGoatCoreClientProjections.encodeJSON([
             "threadId": rawThreadID,
             "requestId": decisionID,
             "outcome": "answered",
             "text": trimmed,
-            "clientRequestId": UUID().uuidString,
         ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "resolve_request", paramsJSON: payloadJSON)
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "resolve_request",
+            paramsJSON: paramsJSON,
+            clientRequestID: UUID().uuidString
+        )
     }
 
     public func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
@@ -53,18 +61,24 @@ extension LiveGoatCoreClient {
         let params = LiveGoatCoreClientProjections.encodeJSON([
             "threadId": rawThreadID,
             "snoozedUntil": LiveGoatCoreClientProjections.snoozedUntilRFC3339(durationLabel: durationLabel),
-            "clientRequestId": UUID().uuidString,
         ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "snooze_thread", paramsJSON: params)
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "snooze_thread",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
     }
 
     public func unsnoozeInboxItem(itemID: String) async throws {
         let (envID, rawThreadID) = try resolveDecisionTarget(decisionID: itemID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "threadId": rawThreadID,
-            "clientRequestId": UUID().uuidString,
-        ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "unsnooze_thread", paramsJSON: params)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["threadId": rawThreadID])
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "unsnooze_thread",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
     }
 
     public func markInboxItemRead(itemID: String) async throws {
@@ -74,9 +88,13 @@ extension LiveGoatCoreClient {
         let params = LiveGoatCoreClientProjections.encodeJSON([
             "threadId": rawThreadID,
             "seq": seq,
-            "clientRequestId": UUID().uuidString,
         ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "mark_read", paramsJSON: params)
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "mark_read",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
     }
 
     public func markAllInboxRead() async throws {
@@ -157,7 +175,6 @@ extension LiveGoatCoreClient {
             "threadId": rawThreadID,
             "text": trimmed,
             "mode": LiveGoatCoreClientProjections.wireInputMode(for: resolvedConfig),
-            "clientRequestId": clientRequestID,
         ])
 
         _ = try bridge.enqueueOutbox(
@@ -170,11 +187,21 @@ extension LiveGoatCoreClient {
             attachmentPaths: attachments.map(\.localURI)
         )
         lock.withLock {
-            outboxScopeByEntryID[entryID] = (environmentID: envID, threadID: rawThreadID, payloadJSON: payloadJSON)
+            outboxScopeByEntryID[entryID] = (
+                environmentID: envID,
+                threadID: rawThreadID,
+                clientRequestID: clientRequestID,
+                payloadJSON: payloadJSON
+            )
         }
 
         if lock.withLock({ socketIDByEnv[envID] != nil }) {
-            _ = try await performCanonicalRPC(environmentID: envID, method: "send_input", paramsJSON: payloadJSON)
+            _ = try await performCanonicalRPC(
+                environmentID: envID,
+                method: "send_input",
+                paramsJSON: payloadJSON,
+                clientRequestID: clientRequestID
+            )
         }
 
         return ThreadMessageItem(
@@ -189,11 +216,13 @@ extension LiveGoatCoreClient {
 
     public func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot {
         let (envID, rawThreadID) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "threadId": rawThreadID,
-            "clientRequestId": UUID().uuidString,
-        ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "stop_thread", paramsJSON: params)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["threadId": rawThreadID])
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "stop_thread",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
         return try await loadThreadDetail(threadID: threadID, machineID: envID)
     }
 
@@ -219,7 +248,6 @@ extension LiveGoatCoreClient {
             "threadId": rawThreadID,
             "text": text,
             "mode": "followup",
-            "clientRequestId": clientRequestID,
         ])
         _ = try bridge.enqueueOutbox(
             entryID: entryID,
@@ -231,7 +259,12 @@ extension LiveGoatCoreClient {
             attachmentPaths: attachments.map(\.localURI)
         )
         lock.withLock {
-            outboxScopeByEntryID[entryID] = (environmentID: envID, threadID: rawThreadID, payloadJSON: payloadJSON)
+            outboxScopeByEntryID[entryID] = (
+                environmentID: envID,
+                threadID: rawThreadID,
+                clientRequestID: clientRequestID,
+                payloadJSON: payloadJSON
+            )
         }
         return OutboxMessageEntry(
             id: entryID,
@@ -253,7 +286,8 @@ extension LiveGoatCoreClient {
             _ = try await performCanonicalRPC(
                 environmentID: tracked.environmentID,
                 method: "send_input",
-                paramsJSON: tracked.payloadJSON
+                paramsJSON: tracked.payloadJSON,
+                clientRequestID: tracked.clientRequestID
             )
         }
         let body = tracked.flatMap { LiveGoatCoreClientProjections.parseJSONObject($0.payloadJSON)?["text"] as? String } ?? ""
@@ -267,9 +301,13 @@ extension LiveGoatCoreClient {
             let params = LiveGoatCoreClientProjections.encodeJSON([
                 "threadId": tracked.threadID,
                 "inputId": entryID,
-                "clientRequestId": UUID().uuidString,
             ])
-            _ = try? await performCanonicalRPC(environmentID: tracked.environmentID, method: "cancel_queued", paramsJSON: params)
+            _ = try? await performCanonicalRPC(
+                environmentID: tracked.environmentID,
+                method: "cancel_queued",
+                paramsJSON: params,
+                clientRequestID: UUID().uuidString
+            )
         }
     }
 }

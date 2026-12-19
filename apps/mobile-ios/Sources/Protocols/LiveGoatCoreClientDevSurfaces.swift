@@ -66,7 +66,7 @@ extension LiveGoatCoreClient {
             "to": toRef,
             "oldPath": path,
             "newPath": path,
-            "changeType": "modified",
+            "changeType": "change",
         ])
         let raw = try await performCanonicalRPC(environmentID: envID, method: "vcs_diff_file_contents", paramsJSON: params)
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw)
@@ -114,17 +114,8 @@ extension LiveGoatCoreClient {
         let (envID, _) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
         let nextState = toggleReviewedDiffFileState(key: "\(envID)::\(scope.rawValue)::\(path)")
         if let prRef = firstKnownPullRequestRef() {
-            let params = LiveGoatCoreClientProjections.encodeJSON([
-                "cwd": ".",
-                "pullRequest": prRef,
-                "input": ["path": path, "viewed": nextState],
-                "clientRequestId": UUID().uuidString,
-            ])
-            _ = try? await performCanonicalRPC(
-                environmentID: envID,
-                method: "pull_request_set_file_viewed",
-                paramsJSON: params
-            )
+            let params = LiveGoatCoreClientProjections.encodeJSON(["cwd": ".", "pullRequest": prRef, "input": ["path": path, "viewed": nextState]])
+            _ = try? await performCanonicalRPC(environmentID: envID, method: "pull_request_set_file_viewed", paramsJSON: params, clientRequestID: UUID().uuidString)
         }
         return nextState
     }
@@ -139,12 +130,8 @@ extension LiveGoatCoreClient {
     public func loadFilesSnapshot(threadID: String?, dirPath: String) async throws -> FilesSnapshot {
         let (envID, _) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
         let normalizedDir = dirPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "cwd": ".",
-            "directoryPath": normalizedDir.isEmpty ? "." : normalizedDir,
-            "clientRequestId": UUID().uuidString,
-        ])
-        let raw = try await performCanonicalRPC(environmentID: envID, method: "workspace_list_entries", paramsJSON: params)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["cwd": ".", "directoryPath": normalizedDir.isEmpty ? "." : normalizedDir])
+        let raw = try await performCanonicalRPC(environmentID: envID, method: "workspace_list_entries", paramsJSON: params, clientRequestID: UUID().uuidString)
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw)
         let entriesArr = (root?["entries"] as? [[String: Any]]) ?? []
         let items: [FileTreeEntryItem] = entriesArr.compactMap { dict in
@@ -187,12 +174,8 @@ extension LiveGoatCoreClient {
         endLine: Int
     ) async throws -> FilePreviewResult {
         let (envID, _) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "cwd": ".",
-            "relativePath": path,
-            "clientRequestId": UUID().uuidString,
-        ])
-        let raw = try await performCanonicalRPC(environmentID: envID, method: "workspace_read_file", paramsJSON: params)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["cwd": ".", "relativePath": path])
+        let raw = try await performCanonicalRPC(environmentID: envID, method: "workspace_read_file", paramsJSON: params, clientRequestID: UUID().uuidString)
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw)
         let content = (root?["content"] as? String) ?? (root?["text"] as? String) ?? ""
         let isBinary = (root?["isBinary"] as? Bool) ?? false
@@ -224,11 +207,8 @@ extension LiveGoatCoreClient {
 
     public func searchFiles(threadID: String?, query: String, limit: Int) async throws -> [FileSearchMatchItem] {
         let (envID, _) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "input": ["cwd": ".", "query": query, "limit": max(1, limit)],
-            "clientRequestId": UUID().uuidString,
-        ])
-        let raw = try await performCanonicalRPC(environmentID: envID, method: "workspace_search_entries", paramsJSON: params)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["input": ["cwd": ".", "query": query, "limit": max(1, limit)]])
+        let raw = try await performCanonicalRPC(environmentID: envID, method: "workspace_search_entries", paramsJSON: params, clientRequestID: UUID().uuidString)
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw)
         let matches = (root?["entries"] as? [[String: Any]]) ?? (root?["matches"] as? [[String: Any]]) ?? []
         return matches.compactMap { dict in
@@ -250,11 +230,8 @@ extension LiveGoatCoreClient {
 
     public func loadTerminalSnapshot(threadID: String?) async throws -> TerminalSnapshot {
         let (envID, rawThreadID) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "threadId": rawThreadID,
-            "clientRequestId": UUID().uuidString,
-        ])
-        let raw = try await performCanonicalRPC(environmentID: envID, method: "terminal_list", paramsJSON: params)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["threadId": rawThreadID])
+        let raw = try await performCanonicalRPC(environmentID: envID, method: "terminal_list", paramsJSON: params, clientRequestID: UUID().uuidString)
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw)
         let rawSessions = (root?["terminals"] as? [[String: Any]]) ?? (root?["sessions"] as? [[String: Any]]) ?? []
         let sessions = rawSessions.compactMap { Self.projectTerminalSession($0, envID: envID, threadID: rawThreadID) }
@@ -268,12 +245,19 @@ extension LiveGoatCoreClient {
 
     public func selectTerminalSession(sessionID: String) async throws -> TerminalSnapshot {
         let envID = try resolveEnvironmentID(explicit: cachedTerminalSession(id: sessionID)?.environmentID)
+        let socketID = try requireAttachedSocket(for: envID)
         let params = LiveGoatCoreClientProjections.encodeJSON([
             "terminalId": sessionID,
             "cols": 80,
             "rows": 24,
         ])
-        _ = try? await performCanonicalRPC(environmentID: envID, method: "subscribe_terminal", paramsJSON: params)
+        try? bridge.subscribeTopic(
+            socketID: socketID,
+            environmentID: envID,
+            topic: "subscribe_terminal",
+            paramsJSON: params,
+            cursor: nil
+        )
         let sessions = allCachedTerminalSessions()
         return TerminalSnapshot(revision: 1, activeSessionID: sessionID, sessions: sessions)
     }
@@ -284,13 +268,13 @@ extension LiveGoatCoreClient {
             "threadId": rawThreadID,
             "cols": 80,
             "rows": 24,
-            "clientRequestId": UUID().uuidString,
         ]
         if let cwd, !cwd.isEmpty { payload["cwd"] = cwd }
         let raw = try await performCanonicalRPC(
             environmentID: envID,
             method: "terminal_open",
-            paramsJSON: LiveGoatCoreClientProjections.encodeJSON(payload)
+            paramsJSON: LiveGoatCoreClientProjections.encodeJSON(payload),
+            clientRequestID: UUID().uuidString
         )
         let obj = LiveGoatCoreClientProjections.parseJSONObject(raw) ?? [:]
         let item = Self.projectTerminalSession(obj, envID: envID, threadID: rawThreadID)
@@ -329,49 +313,24 @@ extension LiveGoatCoreClient {
     public func clearTerminalScrollback(sessionID: String) async throws -> TerminalSessionItem {
         let existing = cachedTerminalSession(id: sessionID)
         let envID = try resolveEnvironmentID(explicit: existing?.environmentID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "terminalId": sessionID,
-            "clientRequestId": UUID().uuidString,
-        ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "terminal_clear", paramsJSON: params)
-        return existing ?? TerminalSessionItem(
-            sessionID: sessionID,
-            environmentID: envID,
-            threadID: "",
-            cwd: ".",
-            status: .running,
-            metadata: TerminalMetadata(title: "Terminal", scrollbackLines: 0)
-        )
+        let params = LiveGoatCoreClientProjections.encodeJSON(["terminalId": sessionID])
+        _ = try await performCanonicalRPC(environmentID: envID, method: "terminal_clear", paramsJSON: params, clientRequestID: UUID().uuidString)
+        return existing ?? TerminalSessionItem(sessionID: sessionID, environmentID: envID, threadID: "", cwd: ".", status: .running, metadata: TerminalMetadata(title: "Terminal", scrollbackLines: 0))
     }
 
     public func reconnectTerminalSession(sessionID: String) async throws -> TerminalSessionItem {
         let existing = cachedTerminalSession(id: sessionID)
         let envID = try resolveEnvironmentID(explicit: existing?.environmentID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "terminalId": sessionID,
-            "cols": existing?.dimensions.cols ?? 80,
-            "rows": existing?.dimensions.rows ?? 24,
-            "clientRequestId": UUID().uuidString,
-        ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "terminal_restart", paramsJSON: params)
-        return existing ?? TerminalSessionItem(
-            sessionID: sessionID,
-            environmentID: envID,
-            threadID: "",
-            cwd: ".",
-            status: .running,
-            metadata: TerminalMetadata(title: "Terminal", scrollbackLines: 0)
-        )
+        let params = LiveGoatCoreClientProjections.encodeJSON(["terminalId": sessionID, "cols": existing?.dimensions.cols ?? 80, "rows": existing?.dimensions.rows ?? 24])
+        _ = try await performCanonicalRPC(environmentID: envID, method: "terminal_restart", paramsJSON: params, clientRequestID: UUID().uuidString)
+        return existing ?? TerminalSessionItem(sessionID: sessionID, environmentID: envID, threadID: "", cwd: ".", status: .running, metadata: TerminalMetadata(title: "Terminal", scrollbackLines: 0))
     }
 
     public func closeTerminalSession(sessionID: String) async throws -> TerminalSnapshot {
         let existing = cachedTerminalSession(id: sessionID)
         let envID = try resolveEnvironmentID(explicit: existing?.environmentID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "terminalId": sessionID,
-            "clientRequestId": UUID().uuidString,
-        ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "terminal_close", paramsJSON: params)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["terminalId": sessionID])
+        _ = try await performCanonicalRPC(environmentID: envID, method: "terminal_close", paramsJSON: params, clientRequestID: UUID().uuidString)
         removeCachedTerminalSession(id: sessionID)
         let remaining = allCachedTerminalSessions()
         return TerminalSnapshot(revision: 1, activeSessionID: remaining.first?.sessionID, sessions: remaining)
@@ -393,9 +352,13 @@ extension LiveGoatCoreClient {
             "state": stateStr,
             "involvement": "all",
             "limit": 50,
-            "clientRequestId": UUID().uuidString,
         ])
-        let raw = try await performCanonicalRPC(environmentID: envID, method: "pull_request_list", paramsJSON: params)
+        let raw = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "pull_request_list",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw)
         let arr = (root?["pullRequests"] as? [[String: Any]]) ?? (root?["items"] as? [[String: Any]]) ?? []
         let items = arr.compactMap(Self.projectPrSummary)
@@ -415,9 +378,13 @@ extension LiveGoatCoreClient {
         let params = LiveGoatCoreClientProjections.encodeJSON([
             "cwd": ".",
             "pullRequest": prRef,
-            "clientRequestId": UUID().uuidString,
         ])
-        let raw = try await performCanonicalRPC(environmentID: envID, method: "pull_request_get", paramsJSON: params)
+        let raw = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "pull_request_get",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
         let root = LiveGoatCoreClientProjections.parseJSONObject(raw) ?? [:]
         let summary = Self.projectPrSummary((root["pullRequest"] as? [String: Any]) ?? root)
             ?? cachedPullRequest(id: prID)
@@ -449,9 +416,13 @@ extension LiveGoatCoreClient {
             "threadId": rawThreadID,
             "pullRequest": pullRequestWireRef(for: prID),
             "watching": watched,
-            "clientRequestId": UUID().uuidString,
         ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "watch_thread_pull_request", paramsJSON: params)
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "watch_thread_pull_request",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
         let existing = try await loadPullRequestDetail(prID: prID).summary
         return PrSummaryItem(
             prID: existing.prID,
@@ -478,27 +449,31 @@ extension LiveGoatCoreClient {
         switch action {
         case .merge(let mergeMethod, let headSHA):
             method = "pull_request_run_action"
-            input = ["action": "merge", "method": mergeMethod.rawValue.lowercased(), "expectedHeadSha": headSHA]
+            input = ["action": "merge", "mergeMethod": mergeMethod.rawValue.lowercased(), "headSha": headSHA]
         case .close(let headSHA):
             method = "pull_request_run_action"
-            input = ["action": "close", "expectedHeadSha": headSHA]
+            input = ["action": "close", "headSha": headSHA]
         case .reopen(let headSHA):
             method = "pull_request_run_action"
-            input = ["action": "reopen", "expectedHeadSha": headSHA]
+            input = ["action": "reopen", "headSha": headSHA]
         case .approve(let headSHA):
             method = "pull_request_submit_review"
-            input = ["event": "approve", "body": "", "expectedHeadSha": headSHA]
+            input = ["verdict": "approve", "body": "", "comments": [], "expectedHeadSha": headSHA]
         case .requestChanges(let body, let headSHA):
             method = "pull_request_submit_review"
-            input = ["event": "request_changes", "body": body, "expectedHeadSha": headSHA]
+            input = ["verdict": "request-changes", "body": body, "comments": [], "expectedHeadSha": headSHA]
         }
         let params = LiveGoatCoreClientProjections.encodeJSON([
             "cwd": ".",
             "pullRequest": prRef,
             "input": input,
-            "clientRequestId": UUID().uuidString,
         ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: method, paramsJSON: params)
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: method,
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
         return try await loadPullRequestDetail(prID: prID)
     }
 

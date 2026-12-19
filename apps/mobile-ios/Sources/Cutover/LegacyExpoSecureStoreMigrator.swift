@@ -328,11 +328,20 @@ public actor LegacyExpoSecureStoreMigrator {
             }
         }
 
-        // 4. Optional per-environment offline approval outbox DEKs (present only when offline approvals were queued).
+        // 4. Optional per-environment offline approval outbox DEKs (RN uses JS `encodeURIComponent(envId)`).
         for envID in discoveredOutboxEnvIDs {
-            let encoded = LegacyExpoSecureStoreKeys.encodeSecureKeySegment(envID)
-            let dekKey = LegacyExpoSecureStoreKeys.offlineOutboxDekKey(encodedEnvironmentID: encoded)
-            appendUnique(MigrationKeySpec(key: dekKey, namespace: .nativeSecretStore, required: false), into: &leafKeySpecs)
+            let uriEncoded = LegacyExpoSecureStoreKeys.encodeURIComponent(envID)
+            appendUnique(
+                MigrationKeySpec(key: LegacyExpoSecureStoreKeys.offlineOutboxDekKey(encodedEnvironmentID: uriEncoded), namespace: .nativeSecretStore, required: false),
+                into: &leafKeySpecs
+            )
+            let segEncoded = LegacyExpoSecureStoreKeys.encodeSecureKeySegment(envID)
+            if segEncoded != uriEncoded {
+                appendUnique(
+                    MigrationKeySpec(key: LegacyExpoSecureStoreKeys.offlineOutboxDekKey(encodedEnvironmentID: segEncoded), namespace: .nativeSecretStore, required: false),
+                    into: &leafKeySpecs
+                )
+            }
         }
 
         var staticSpecs: [MigrationKeySpec] = []

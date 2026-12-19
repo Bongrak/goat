@@ -31,7 +31,8 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
     var maxSeqByScopedThread: [String: UInt64] = [:]
     var cachedBotsByEnv: [String: [BotRosterItem]] = [:]
     var composerConfigByScopedThread: [String: ComposerConfiguration] = [:]
-    var outboxScopeByEntryID: [String: (environmentID: String, threadID: String, payloadJSON: String)] = [:]
+    var outboxScopeByEntryID: [String: (environmentID: String, threadID: String, clientRequestID: String, payloadJSON: String)] = [:]
+    var pendingSocketIDByEnv: [String: String] = [:]
 
     var pendingRPCs: [String: (environmentID: String, continuation: CheckedContinuation<String?, any Error>)] = [:]
     var earlyRPCResponses: [String: Result<String?, any Error>] = [:]
@@ -86,7 +87,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
 
         let offlineMachines = lock.withLock { () -> [PersistedPairedMachineRecord] in
             machineOrder.compactMap { envID in
-                guard socketIDByEnv[envID] == nil else { return nil }
+                guard socketIDByEnv[envID] == nil, pendingSocketIDByEnv[envID] == nil else { return nil }
                 return pairedMachines[envID]
             }
         }
@@ -99,8 +100,12 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
 
         if let activeID = lock.withLock({ activeMachineID }),
            lock.withLock({ socketIDByEnv[activeID] != nil }) {
-            let params = LiveGoatCoreClientProjections.encodeJSON(["clientRequestId": UUID().uuidString])
-            if let raw = try? await performCanonicalRPC(environmentID: activeID, method: "list_bots", paramsJSON: params) {
+            if let raw = try? await performCanonicalRPC(
+                environmentID: activeID,
+                method: "list_bots",
+                paramsJSON: "{}",
+                clientRequestID: UUID().uuidString
+            ) {
                 let bots = LiveGoatCoreClientProjections.projectBots(json: raw, machineName: machineDisplayName(for: activeID))
                 lock.withLock { cachedBotsByEnv[activeID] = bots }
             }
@@ -130,12 +135,13 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
             }
             return found
         }
-        if let oldSocket = lock.withLock({ socketIDByEnv.removeValue(forKey: id) }) {
+        if let oldSocket = lock.withLock({ socketIDByEnv.removeValue(forKey: id) ?? pendingSocketIDByEnv.removeValue(forKey: id) }) {
             bridge.closeManagedSocket(socketID: oldSocket, reason: "reconnect")
             lock.withLock { _ = subscribedThreadsByEnv.removeValue(forKey: id) }
         }
         try connectMachineSocket(machine)
-        return machine.toMachineSummary(status: .online, activeThreadCount: 0)
+        let liveStatus = lock.withLock { connectionStatusByEnv[id] ?? .connecting }
+        return machine.toMachineSummary(status: liveStatus, activeThreadCount: 0)
     }
 
     public func removeMachine(id: String) async throws -> WorkspaceSnapshot {
@@ -146,7 +152,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
             subscribedThreadsByEnv.removeValue(forKey: id)
             cachedBotsByEnv.removeValue(forKey: id)
             if activeMachineID == id { activeMachineID = machineOrder.first }
-            return socketIDByEnv.removeValue(forKey: id)
+            return socketIDByEnv.removeValue(forKey: id) ?? pendingSocketIDByEnv.removeValue(forKey: id)
         }
         if let oldSocket {
             bridge.closeManagedSocket(socketID: oldSocket, reason: "removed")
@@ -176,7 +182,8 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
             }
             persistMachinesSnapshot()
             try connectMachineSocket(record)
-            return record.toMachineSummary(status: .online, activeThreadCount: 0)
+            let liveStatus = lock.withLock { connectionStatusByEnv[record.environmentID] ?? .connecting }
+            return record.toMachineSummary(status: liveStatus, activeThreadCount: 0)
 
         case .pairingURI(_, _), .manualCode(_):
             throw GoatCoreError.invalidPairingInput(
@@ -195,12 +202,12 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
             "kind": "bot",
             "botId": botID,
             "text": trimmed,
-            "clientRequestId": UUID().uuidString,
         ]
         let raw = try await performCanonicalRPC(
             environmentID: envID,
             method: "start_thread",
-            paramsJSON: LiveGoatCoreClientProjections.encodeJSON(payload)
+            paramsJSON: LiveGoatCoreClientProjections.encodeJSON(payload),
+            clientRequestID: UUID().uuidString
         )
         let obj = LiveGoatCoreClientProjections.parseJSONObject(raw)
         let threadID = (obj?["threadId"] as? String) ?? (obj?["id"] as? String) ?? UUID().uuidString
@@ -246,11 +253,13 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
 
     public func setThreadPinned(threadID: String, isPinned: Bool) async throws -> ThreadSummary {
         let (envID, rawThreadID) = try resolveEnvironmentAndThread(scopedOrRawThreadID: threadID)
-        let params = LiveGoatCoreClientProjections.encodeJSON([
-            "threadId": rawThreadID,
-            "clientRequestId": UUID().uuidString,
-        ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: isPinned ? "pin_thread" : "unpin_thread", paramsJSON: params)
+        let params = LiveGoatCoreClientProjections.encodeJSON(["threadId": rawThreadID])
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: isPinned ? "pin_thread" : "unpin_thread",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
         return try await fetchThreadSummary(environmentID: envID, rawThreadID: rawThreadID, fallbackPinned: isPinned, fallbackArchived: nil)
     }
 
@@ -259,9 +268,13 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
         let params = LiveGoatCoreClientProjections.encodeJSON([
             "threadId": rawThreadID,
             "archived": isArchived,
-            "clientRequestId": UUID().uuidString,
         ])
-        _ = try await performCanonicalRPC(environmentID: envID, method: "archive_thread", paramsJSON: params)
+        _ = try await performCanonicalRPC(
+            environmentID: envID,
+            method: "archive_thread",
+            paramsJSON: params,
+            clientRequestID: UUID().uuidString
+        )
         return try await fetchThreadSummary(environmentID: envID, rawThreadID: rawThreadID, fallbackPinned: nil, fallbackArchived: isArchived)
     }
 

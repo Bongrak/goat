@@ -253,8 +253,8 @@ public enum PairingLinkParser {
         return ParsedPenQrPayload(
             version: version,
             nodeID: nodeID,
-            serverNoisePubB64: Data(serverNoisePub).base64EncodedString(),
-            secretB64: Data(secret).base64EncodedString(),
+            serverNoisePubB64: encodeBase64URL(Data(serverNoisePub)),
+            secretB64: encodeBase64URL(Data(secret)),
             expiresAtUnixSeconds: expiresAt,
             relays: relays,
             direct: direct
@@ -513,6 +513,13 @@ public enum PairingLinkParser {
             out.append(base32Alphabet[(value << (5 - bits)) & 31])
         }
         return out
+    }
+
+    public static func encodeBase64URL(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
     }
 
     public static func decodeBase64URL(_ text: String) -> Data? {

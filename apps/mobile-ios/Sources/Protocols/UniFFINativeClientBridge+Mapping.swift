@@ -39,7 +39,7 @@ extension UniFFINativeClientBridge {
                 socketUpdates.append((socketID: socketID, epoch: connected ? epoch : nil))
                 let state = connected ? "connected" : "disconnected"
                 let detail = closeCode.map { "closeCode=\($0)" }
-                mapped.append(.socketStateChanged(environmentID: envID, state: state, detail: detail))
+                mapped.append(.socketStateChanged(environmentID: envID, socketID: socketID, state: state, detail: detail))
             case .rpcProgressReceived, .resyncRequested:
                 mapped.append(.unknown(kind: "progress"))
             }

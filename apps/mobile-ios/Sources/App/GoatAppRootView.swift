@@ -37,13 +37,16 @@ public struct GoatAppRootView: View {
             // RN app links (`App.tsx:231-257`): goat2://inbox, goat2://threads/<machine>/<thread>, settings/...,
             // plus Pen pairing links (`goat2://pair?pen=...`, `goat2-native://pair?...`).
             .onOpenURL { url in
-                if !workspaceViewModel.navigator.open(url: url),
-                   PairingLinkParser.tryParse(url.absoluteString) != nil {
-                    workspaceViewModel.presentPairing()
-                    if let pairingVM = workspaceViewModel.activePairingViewModel {
-                        pairingVM.selectedInputTab = .pairingLink
-                        pairingVM.pairingLinkText = url.absoluteString
-                    }
+                guard !workspaceViewModel.navigator.open(url: url) else { return }
+                let scheme = url.scheme?.lowercased() ?? ""
+                guard PairingLinkParser.acceptedPairLinkSchemes.contains(scheme),
+                      PairingLinkParser.tryParse(url.absoluteString) != nil else {
+                    return
+                }
+                workspaceViewModel.presentPairing()
+                if let pairingVM = workspaceViewModel.activePairingViewModel {
+                    pairingVM.selectedInputTab = .pairingLink
+                    pairingVM.pairingLinkText = url.absoluteString
                 }
             }
     }

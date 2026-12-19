@@ -2,271 +2,6 @@ import Foundation
 import XCTest
 @testable import GoatMobileiOSCore
 
-// MARK: - Deterministic Fake NativeClientBridge
-
-private final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Sendable {
-    struct RecordedRPC: Equatable {
-        let environmentID: String
-        let socketID: String
-        let method: String
-        let paramsJSON: String
-    }
-
-    private let lock = NSLock()
-    var wakeCallback: (@Sendable () -> Void)?
-    var pendingBatches: [NativeChangeBatch] = []
-    var openedSockets: [PenOpenSocketRequest] = []
-    var closedSockets: [String] = []
-    var rawFramesSent: [(socketID: String, text: String)] = []
-    var subscribedTopics: [(environmentID: String, topic: String)] = []
-    var recordedRPCs: [RecordedRPC] = []
-    var rpcResponder: (@Sendable (_ method: String, _ paramsJSON: String) -> (ok: Bool, resultJSON: String?, error: String?))?
-    var pairHttpResponder: (@Sendable (_ method: String, _ path: String, _ body: String?) -> PenPairingHttpResponse)?
-    var shellCards: [NativeShellCardRecord] = []
-    var activityItems: [NativeActivityItemRecord] = []
-    var markdownOverride: String?
-    var outboxEntries: [NativeOutboxEntryRecord] = []
-    var activeSurfaces: [NativeClientSurface] = []
-    var quiesceReport = NativeQuiesceReport(totalOpenConnectionsAfter: 0, safeToSuspend: true)
-    var throwOnQuiesce = false
-    var nextReqSeq = 0
-
-    func subscribeWake(_ onWake: @escaping @Sendable () -> Void) throws -> UInt64 {
-        lock.withLock { wakeCallback = onWake }
-        return 1
-    }
-
-    func unsubscribeWake(token: UInt64) {
-        lock.withLock { wakeCallback = nil }
-    }
-
-    func triggerWake(with batch: NativeChangeBatch) {
-        let cb = lock.withLock { () -> (@Sendable () -> Void)? in
-            pendingBatches.append(batch)
-            return wakeCallback
-        }
-        cb?()
-    }
-
-    func drainChanges(maxItems: UInt32) -> NativeChangeBatch {
-        lock.withLock {
-            guard !pendingBatches.isEmpty else {
-                return NativeChangeBatch(changes: [], hasMore: false)
-            }
-            return pendingBatches.removeFirst()
-        }
-    }
-
-    func setActiveSurface(_ surface: NativeClientSurface) {
-        lock.withLock { activeSurfaces.append(surface) }
-    }
-
-    func metricsSnapshot() -> FfiBoundaryMetricsSnapshot {
-        FfiBoundaryMetricsSnapshot(
-            rustInternalEventsTotal: 42,
-            ffiDrainBatchesTotal: 3,
-            ffiDrainItemsTotal: 5,
-            ffiDrainBytesTotal: 1024,
-            ffiWakeSignalsTotal: 2,
-            ffiWakeSignalsCoalesced: 1,
-            rpcRequestsSentTotal: UInt64(lock.withLock { recordedRPCs.count }),
-            rpcResponsesReceivedTotal: UInt64(lock.withLock { recordedRPCs.count }),
-            quiesceCount: 1,
-            activeOpenConnections: 0,
-            activeSurface: "workspace"
-        )
-    }
-
-    func canonicalMethodName(_ method: String) -> String { method }
-
-    func openManagedSocket(environmentID: String, request: PenOpenSocketRequest) throws {
-        lock.withLock { openedSockets.append(request) }
-    }
-
-    func closeManagedSocket(socketID: String, reason: String) {
-        lock.withLock { closedSockets.append(socketID) }
-    }
-
-    func sendRawText(socketID: String, text: String) throws {
-        lock.withLock { rawFramesSent.append((socketID, text)) }
-    }
-
-    func sendRpcRequest(
-        socketID: String,
-        environmentID: String,
-        method: String,
-        paramsJSON: String,
-        timeoutMs: UInt64?
-    ) throws -> String {
-        let (reqID, responder) = lock.withLock { () -> (String, (@Sendable (String, String) -> (ok: Bool, resultJSON: String?, error: String?))?) in
-            nextReqSeq += 1
-            let id = "req-\(nextReqSeq)"
-            recordedRPCs.append(RecordedRPC(environmentID: environmentID, socketID: socketID, method: method, paramsJSON: paramsJSON))
-            return (id, rpcResponder)
-        }
-        if let responder {
-            let reply = responder(method, paramsJSON)
-            triggerWake(with: NativeChangeBatch(
-                changes: [.rpcResponseReceived(
-                    environmentID: environmentID,
-                    requestID: reqID,
-                    ok: reply.ok,
-                    resultJSON: reply.resultJSON,
-                    errorCode: reply.ok ? nil : "500",
-                    errorMessage: reply.error
-                )],
-                hasMore: false
-            ))
-        }
-        return reqID
-    }
-
-    func subscribeTopic(socketID: String, environmentID: String, topic: String, cursor: String?) throws {
-        lock.withLock { subscribedTopics.append((environmentID, topic)) }
-    }
-
-    func newPhoneIdentity() throws -> PenPhoneIdentityRecord {
-        PenPhoneIdentityRecord(noiseKeyB64: "bG9jYWxub2lzZWtleQ==", noisePubB64: "bm9pc2VwdWI=", signPubB64: "c2lnbnB1Yg==")
-    }
-
-    func phoneIdentity(fromNoiseKeyB64 noiseKeyB64: String) throws -> PenPhoneIdentityRecord {
-        PenPhoneIdentityRecord(noiseKeyB64: noiseKeyB64, noisePubB64: "bm9pc2VwdWI=", signPubB64: "c2lnbnB1Yg==")
-    }
-
-    func pairOpen(request: PenPairingDialRequest) throws -> PenPairingOpenedRecord {
-        PenPairingOpenedRecord(handleID: "pair-1", sasCode: "123456")
-    }
-
-    func pairHttp(handleID: String, method: String, path: String, bodyText: String?, timeoutMs: UInt32) throws -> PenPairingHttpResponse {
-        if let responder = lock.withLock({ pairHttpResponder }) {
-            return responder(method, path, bodyText)
-        }
-        return PenPairingHttpResponse(status: 200, bodyText: "{\"status\":\"approved\",\"environmentId\":\"env-mbp\",\"hostName\":\"MacBook Pro\"}")
-    }
-
-    func pairClose(handleID: String) {}
-
-    func queryShellCards(environmentID: String?, limit: UInt32) throws -> [NativeShellCardRecord] {
-        lock.withLock {
-            guard let environmentID else { return shellCards }
-            return shellCards.filter { $0.environmentID == environmentID }
-        }
-    }
-
-    func listActivityItems(environmentID: String?) throws -> [NativeActivityItemRecord] {
-        lock.withLock {
-            guard let environmentID else { return activityItems }
-            return activityItems.filter { $0.environmentID == environmentID }
-        }
-    }
-
-    func activeMarkdownSnapshot(environmentID: String, threadID: String) -> String? {
-        lock.withLock { markdownOverride }
-    }
-
-    func enqueueOutbox(
-        entryID: String, clientRequestID: String, environmentID: String, scopeID: String,
-        kind: NativeOutboxKind, payloadJSON: String, attachmentPaths: [String]
-    ) throws -> NativeOutboxEntryRecord {
-        let rec = NativeOutboxEntryRecord(
-            entryID: entryID, clientRequestID: clientRequestID, environmentID: environmentID,
-            scopeID: scopeID, kind: kind, payloadJSON: payloadJSON, status: "queued"
-        )
-        lock.withLock { outboxEntries.append(rec) }
-        return rec
-    }
-
-    func listOutbox(environmentID: String, scopeID: String) throws -> [NativeOutboxEntryRecord] {
-        lock.withLock { outboxEntries.filter { $0.environmentID == environmentID && $0.scopeID == scopeID } }
-    }
-
-    func cancelOutbox(entryID: String) throws -> Bool {
-        lock.withLock { outboxEntries.removeAll { $0.entryID == entryID } }
-        return true
-    }
-
-    func retryOutbox(entryID: String) throws -> Bool { true }
-    func pauseWrites() -> NativeLifecycleReport { NativeLifecycleReport(lifecycleGeneration: 1, openConnections: 1) }
-
-    func quiesceAndClose(generation: UInt64, deadlineMs: UInt32) throws -> NativeQuiesceReport {
-        if lock.withLock({ throwOnQuiesce }) {
-            throw GoatCoreError.rpcFailure(message: "quiesce failed")
-        }
-        return lock.withLock { quiesceReport }
-    }
-
-    func willEnterForeground() -> NativeLifecycleReport { NativeLifecycleReport(lifecycleGeneration: 2, openConnections: 0) }
-    func didBecomeActive() -> NativeLifecycleReport { NativeLifecycleReport(lifecycleGeneration: 2, openConnections: 0) }
-    func trimMemory() -> NativeTrimReport { NativeTrimReport(freedBytes: 512) }
-}
-
-private final class InMemoryKeychainForRealHub: KeychainStorageBackend, @unchecked Sendable {
-    private let lock = NSLock()
-    var values: [String: Data] = [:]
-
-    private func slot(_ service: String, _ account: Data) -> String {
-        "\(service)::\(String(decoding: account, as: UTF8.self))"
-    }
-
-    func copyMatching(_ query: LegacyKeychainLookupQuery) -> KeychainLookupOutcome {
-        lock.withLock {
-            if let data = values[slot(query.service, query.accountData)] { return .found(data) }
-            return .notFound
-        }
-    }
-
-    func upsert(_ item: NativeKeychainWriteItem) -> OSStatus {
-        lock.withLock { values[slot(item.service, item.accountData)] = item.valueData }
-        return errSecSuccess
-    }
-
-    func addIfAbsent(_ item: NativeKeychainWriteItem) -> OSStatus {
-        lock.withLock {
-            let key = slot(item.service, item.accountData)
-            if values[key] != nil { return errSecDuplicateItem }
-            values[key] = item.valueData
-            return errSecSuccess
-        }
-    }
-
-    func delete(_ query: LegacyKeychainLookupQuery) -> OSStatus {
-        lock.withLock { _ = values.removeValue(forKey: slot(query.service, query.accountData)) }
-        return errSecSuccess
-    }
-}
-
-private final class MutableProtectedDataProvider: ProtectedDataAvailabilityProvider, @unchecked Sendable {
-    private let lock = NSLock()
-    private var available: Bool
-    private var handlers: [@Sendable () -> Void] = []
-
-    init(initial: Bool) { self.available = initial }
-
-    var isProtectedDataAvailable: Bool {
-        lock.withLock { available }
-    }
-
-    func observeAvailability(_ handler: @escaping @Sendable () -> Void) -> AnyObject {
-        lock.withLock { handlers.append(handler) }
-        return NSObject()
-    }
-
-    func unlock() {
-        let callbacks = lock.withLock { () -> [@Sendable () -> Void] in
-            available = true
-            return handlers
-        }
-        for cb in callbacks { cb() }
-    }
-}
-
-private final class NoOpBgTaskRunner: SuspensionBackgroundTaskRunner, @unchecked Sendable {
-    func begin(name: String, expiration: @escaping @Sendable () -> Void) -> Int? { 1 }
-    func end(_ taskID: Int) {}
-}
-
-// MARK: - M3-INT iOS Real-Hub End-to-End & Security Tests
-
 final class M3IntiOSRealHubTests: XCTestCase {
     private func buildSamplePenQrV2Base64URL(
         relay: String = "wss://158-180-76-7.sslip.io",
@@ -308,6 +43,11 @@ final class M3IntiOSRealHubTests: XCTestCase {
         XCTAssertEqual(qr.relays, ["wss://158-180-76-7.sslip.io"])
         XCTAssertEqual(qr.direct, ["100.64.1.9:47021"])
         XCTAssertEqual(qr.inferredRouteKind, .tailscaleDirect)
+        // Must be unpadded Base64URL for Rust `decode_b64url` (`URL_SAFE_NO_PAD`)!
+        XCTAssertFalse(qr.serverNoisePubB64.contains("="))
+        XCTAssertFalse(qr.serverNoisePubB64.contains("+"))
+        XCTAssertFalse(qr.serverNoisePubB64.contains("/"))
+        XCTAssertFalse(qr.secretB64.contains("="))
 
         // Fail closed on empty compiled relay allowlist!
         XCTAssertThrowsError(try PairingLinkParser.parse(link, compiledRelays: []))
@@ -337,17 +77,38 @@ final class M3IntiOSRealHubTests: XCTestCase {
             }
         }
 
-        // Path 1: Pairing over Pen QR v2 -> POST /api/pen/pair -> openManagedSocket(localSignKeyB64: "", service: "goat2", wsPath: "/ws")
+        // Path 1: Pairing over Pen QR v2 -> POST /api/pen/pair (`name`/`platform`/`appVersion`, no raw `signPub`) ->
+        // GET /api/pen/pair/result (204 -> 200 without `status`) -> async socket connected -> canonical `subscribe_*`!
+        final class PollCounter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            func next() -> Int { lock.withLock { count += 1; return count } }
+        }
+        let pollCounter = PollCounter()
+        bridge.pairHttpResponder = { method, _, _ in
+            if method == "POST" {
+                return PenPairingHttpResponse(status: 202, bodyText: "{\"pending\":true}")
+            }
+            if pollCounter.next() == 1 { return PenPairingHttpResponse(status: 204, bodyText: "") }
+            return PenPairingHttpResponse(status: 200, bodyText: "{\"deviceId\":\"dev-1\",\"environmentId\":\"env-mbp\",\"label\":\"MacBook Pro\"}")
+        }
         let qrURL = "goat2://pair?pen=\(buildSamplePenQrV2Base64URL())"
         let machine = try await client.pairMachine(input: .qrPayload(qrURL))
+        await client.waitForDrainIdle()
         XCTAssertEqual(machine.id, "env-mbp")
         XCTAssertEqual(machine.name, "MacBook Pro")
+        let postCall = try XCTUnwrap(bridge.pairHttpCalls.first(where: { $0.method == "POST" }))
+        XCTAssertEqual(postCall.path, "/api/pen/pair")
+        XCTAssertTrue(postCall.body?.contains("\"name\"") == true)
+        XCTAssertTrue(postCall.body?.contains("\"appVersion\"") == true)
+        XCTAssertFalse(postCall.body?.contains("\"signPub\"") == true)
+        XCTAssertTrue(bridge.pairHttpCalls.contains(where: { $0.method == "GET" && $0.path == "/api/pen/pair/result" }))
         XCTAssertEqual(bridge.openedSockets.count, 1)
         XCTAssertEqual(bridge.openedSockets[0].localSignKeyB64, "")
         XCTAssertEqual(bridge.openedSockets[0].service, "goat2")
         XCTAssertEqual(bridge.openedSockets[0].wsPath, "/ws")
-        XCTAssertTrue(bridge.subscribedTopics.contains(where: { $0.topic == "cards" }))
-        XCTAssertTrue(bridge.subscribedTopics.contains(where: { $0.topic == "inbox" }))
+        XCTAssertTrue(bridge.subscribedTopics.contains(where: { $0.topic == "subscribe_cards" }))
+        XCTAssertTrue(bridge.subscribedTopics.contains(where: { $0.topic == "subscribe_inbox" }))
 
         // Path 2: Thread list + Inbox population from hot-shell cards & listActivityItems
         bridge.shellCards = [
@@ -414,16 +175,26 @@ final class M3IntiOSRealHubTests: XCTestCase {
         let markReadRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "mark_read" }))
         XCTAssertTrue(markReadRPC.paramsJSON.contains("\"seq\":8"))
 
-        // M4-A closed wire schemas + fire-and-forget `terminal_input` + `pull_request_submit_review`
+        // M4-A closed wire schemas + fire-and-forget `terminal_input` + `subscribe_terminal` + `pull_request_submit_review`
         _ = try await client.loadDiffSnapshot(threadID: "env-mbp::thr-1", scope: .workingTree)
         let diffRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "vcs_diff" }))
         XCTAssertTrue(diffRPC.paramsJSON.contains("\"scope\":\"uncommitted\""))
+
+        _ = try await client.loadDiffFile(threadID: "env-mbp::thr-1", scope: .workingTree, path: "a.swift")
+        let diffFileRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "vcs_diff_file_contents" }))
+        XCTAssertTrue(diffFileRPC.paramsJSON.contains("\"changeType\":\"change\""))
+
+        _ = try await client.selectTerminalSession(sessionID: "term-1")
+        XCTAssertTrue(bridge.subscribedTopics.contains(where: { $0.topic == "subscribe_terminal" && $0.paramsJSON?.contains("\"terminalId\":\"term-1\"") == true }))
 
         _ = try await client.sendTerminalInput(sessionID: "term-1", input: "ls\n")
         XCTAssertTrue(bridge.rawFramesSent.contains(where: { $0.text.contains("\"type\":\"terminal_input\"") }))
 
         _ = try await client.performPullRequestAction(prID: "goat-si/goat#6558", action: .approve(expectedHeadSHA: "abc123"))
-        XCTAssertTrue(bridge.recordedRPCs.contains(where: { $0.method == "pull_request_submit_review" }))
+        let reviewRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "pull_request_submit_review" }))
+        XCTAssertTrue(reviewRPC.paramsJSON.contains("\"verdict\":\"approve\""))
+        XCTAssertTrue(reviewRPC.paramsJSON.contains("\"comments\":[]"))
+        XCTAssertTrue(client.earlyRPCResponses.isEmpty, "Normal RPC completion must not pollute earlyRPCResponses")
     }
 
     func testOfflineApprovalEnqueuesOfflineApprovalKindAndDisconnectResubscribes() async throws {
@@ -433,12 +204,14 @@ final class M3IntiOSRealHubTests: XCTestCase {
         bridge.rpcResponder = { _, _ in (true, "{\"lines\":[]}", nil) }
 
         _ = try await client.pairMachine(input: .qrPayload("goat2://pair?pen=\(buildSamplePenQrV2Base64URL())"))
+        await client.waitForDrainIdle()
         _ = try await client.loadThreadDetail(threadID: "env-mbp::thr-1", machineID: "env-mbp")
-        XCTAssertEqual(bridge.subscribedTopics.filter { $0.topic == "thread:thr-1" }.count, 1)
+        XCTAssertEqual(bridge.subscribedTopics.filter { $0.topic == "subscribe_thread" && $0.paramsJSON?.contains("\"threadId\":\"thr-1\"") == true }.count, 1)
 
         // Simulate disconnect -> must clear subscribedThreads & enqueue offlineApproval when resolving offline!
+        let activeSocketID = try XCTUnwrap(bridge.openedSockets.last?.socketID)
         bridge.triggerWake(with: NativeChangeBatch(
-            changes: [.socketStateChanged(environmentID: "env-mbp", state: "disconnected", detail: "eof")],
+            changes: [.socketStateChanged(environmentID: "env-mbp", socketID: activeSocketID, state: "disconnected", detail: "eof")],
             hasMore: false
         ))
         await client.waitForDrainIdle()
@@ -455,8 +228,9 @@ final class M3IntiOSRealHubTests: XCTestCase {
 
         // Reconnect and verify thread re-subscribes!
         _ = try await client.reconnectMachine(id: "env-mbp")
+        await client.waitForDrainIdle()
         _ = try await client.loadThreadDetail(threadID: "env-mbp::thr-1", machineID: "env-mbp")
-        XCTAssertEqual(bridge.subscribedTopics.filter { $0.topic == "thread:thr-1" }.count, 2)
+        XCTAssertEqual(bridge.subscribedTopics.filter { $0.topic == "subscribe_thread" && $0.paramsJSON?.contains("\"threadId\":\"thr-1\"") == true }.count, 2)
     }
 
     func testSuspensionParticipantFailsClosedAndPreservesActiveSurface() {
@@ -484,11 +258,12 @@ final class M3IntiOSRealHubTests: XCTestCase {
 
     func testBootstrapDefersSQLiteUntilPostCutoverAndMigratesV0AndOutboxDEK() async throws {
         let keychain = InMemoryKeychainForRealHub()
-        // Seed legacy `goat.connections` v0 and its offline outbox DEK in Expo `app:no-auth` service.
-        let v0JSON = "[{\"environmentId\":\"env-legacy-1\",\"label\":\"Old Mac\"}]"
+        // Seed legacy `goat.connections` v0 with `:`/`/` in envID and RN `encodeURIComponent` outbox DEK key.
+        let v0JSON = "[{\"environmentId\":\"env:legacy/1\",\"label\":\"Old Mac\"}]"
         let dekKey = LegacyExpoSecureStoreKeys.offlineOutboxDekKey(
-            encodedEnvironmentID: LegacyExpoSecureStoreKeys.encodeSecureKeySegment("env-legacy-1")
+            encodedEnvironmentID: LegacyExpoSecureStoreKeys.encodeURIComponent("env:legacy/1")
         )
+        XCTAssertEqual(dekKey, "goat.offline-outbox.dek.env%3Alegacy%2F1")
         _ = keychain.upsert(NativeKeychainWriteItem(
             service: "app:no-auth", logicalKey: LegacyExpoSecureStoreKeys.legacyConnectionsV0,
             valueData: Data(v0JSON.utf8), accessGroup: nil, accessibility: .whenUnlocked

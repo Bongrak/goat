@@ -187,11 +187,13 @@ enum LiveGoatCoreClientPairing {
         defer { bridge.pairClose(handleID: opened.handleID) }
 
         let safeName = sanitizedDeviceName(deviceName)
+        let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
+        // Exact `PairBody` contract (`crates/goat2-host-ws/src/phone_pairing.rs:193-209`):
+        // omit `signPub` unless accompanied by a valid `PhoneBindPairV1` `signPubProof`.
         let requestBody = LiveGoatCoreClientProjections.encodeJSON([
-            "deviceName": safeName,
+            "name": safeName,
             "platform": "ios",
-            "noisePub": phoneIdentity.noisePubB64,
-            "signPub": phoneIdentity.signPubB64,
+            "appVersion": appVersion,
         ])
         let postResp = try bridge.pairHttp(
             handleID: opened.handleID,
@@ -207,35 +209,42 @@ enum LiveGoatCoreClientPairing {
         }
 
         let postObj = LiveGoatCoreClientProjections.parseJSONObject(postResp.bodyText)
-        let ticketID = (postObj?["ticketId"] as? String) ?? (postObj?["id"] as? String)
-        let initialStatus = ((postObj?["status"] as? String) ?? "").lowercased()
-
-        var finalObj = postObj
-        if initialStatus != "approved" && initialStatus != "admitted" && initialStatus != "paired" {
-            let pollPath = ticketID.map { "/api/pen/pair/result?ticketId=\($0)" } ?? "/api/pen/pair/result"
+        var finalObj: [String: Any]?
+        if postResp.status == 200, let env = postObj?["environmentId"] as? String, !env.isEmpty {
+            finalObj = postObj
+        } else {
+            // Poll `GET /api/pen/pair/result` (bound to Pen stream; 204 = pending, 200 = approved, 409 = refused).
             var approved = false
             for _ in 0..<maxResultPollAttempts {
                 let pollResp = try bridge.pairHttp(
                     handleID: opened.handleID,
                     method: "GET",
-                    path: pollPath,
+                    path: "/api/pen/pair/result",
                     bodyText: nil,
                     timeoutMs: pairResultPollTimeoutMs
                 )
-                guard (200..<300).contains(pollResp.status) else {
+                if pollResp.status == 204 {
+                    continue
+                }
+                if pollResp.status == 409 {
+                    let errObj = LiveGoatCoreClientProjections.parseJSONObject(pollResp.bodyText)
+                    let reason = (errObj?["reason"] as? String) ?? "declined"
+                    throw GoatCoreError.rpcFailure(message: "Pairing request was \(reason) on the host.")
+                }
+                guard pollResp.status == 200 else {
                     throw GoatCoreError.rpcFailure(
                         message: "Pairing approval poll failed (HTTP \(pollResp.status))."
                     )
                 }
                 let pollObj = LiveGoatCoreClientProjections.parseJSONObject(pollResp.bodyText)
-                let status = ((pollObj?["status"] as? String) ?? "").lowercased()
-                if status == "approved" || status == "admitted" || status == "paired" {
+                if let env = pollObj?["environmentId"] as? String, !env.isEmpty {
                     finalObj = pollObj
                     approved = true
                     break
                 }
-                if status == "denied" || status == "rejected" || status == "expired" {
-                    throw GoatCoreError.rpcFailure(message: "Pairing request was \(status) on the host.")
+                let legacyStatus = ((pollObj?["status"] as? String) ?? "").lowercased()
+                if legacyStatus == "denied" || legacyStatus == "rejected" || legacyStatus == "expired" {
+                    throw GoatCoreError.rpcFailure(message: "Pairing request was \(legacyStatus) on the host.")
                 }
             }
             if !approved {
@@ -246,9 +255,9 @@ enum LiveGoatCoreClientPairing {
         let envID = (finalObj?["environmentId"] as? String)
             ?? (finalObj?["machineId"] as? String)
             ?? qr.nodeID
-        let displayName = (finalObj?["hostName"] as? String)
+        let displayName = (finalObj?["label"] as? String)
+            ?? (finalObj?["hostName"] as? String)
             ?? (finalObj?["machineName"] as? String)
-            ?? (finalObj?["label"] as? String)
             ?? "Host \(qr.nodeID.prefix(6))"
         let relays = (finalObj?["relays"] as? [String]).flatMap { $0.isEmpty ? nil : $0 } ?? qr.relays
         let direct = (finalObj?["direct"] as? [String]).flatMap { $0.isEmpty ? nil : $0 } ?? qr.direct

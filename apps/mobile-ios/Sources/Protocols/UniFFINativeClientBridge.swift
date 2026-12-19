@@ -142,9 +142,8 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
             wsPath: request.wsPath,
             timeoutMs: UInt64(request.timeoutMs)
         )
+        // Async dial: InternalPenSocketBridge::on_open attaches the live epoch and emits `.socketStateChanged(connected)`.
         try handle.openManagedSocket(environmentId: environmentID, options: options, nowMs: now)
-        let outcome = try handle.attachSocket(environmentId: environmentID, socketId: request.socketID, nowMs: now)
-        lock.withLock { attachmentEpochsBySocket[request.socketID] = outcome.attachmentEpoch }
     }
 
     public func closeManagedSocket(socketID: String, reason: String) {
@@ -161,6 +160,7 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         environmentID: String,
         method: String,
         paramsJSON: String,
+        clientRequestID: String?,
         timeoutMs: UInt64?
     ) throws -> String {
         let epoch = lock.withLock { attachmentEpochsBySocket[socketID] ?? 1 }
@@ -174,7 +174,7 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
             spec: spec,
             socketId: socketID,
             attachmentEpoch: epoch,
-            clientRequestId: nil,
+            clientRequestId: clientRequestID,
             sendViaPen: true,
             nowMs: Self.nowMs()
         )
@@ -182,14 +182,21 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         return outbound.requestId ?? UUID().uuidString
     }
 
-    public func subscribeTopic(socketID: String, environmentID: String, topic: String, cursor: String?) throws {
+    public func subscribeTopic(
+        socketID: String,
+        environmentID: String,
+        topic: String,
+        paramsJSON: String?,
+        cursor: String?
+    ) throws {
         let epoch = lock.withLock { attachmentEpochsBySocket[socketID] ?? 1 }
+        let scopeSuffix = paramsJSON ?? topic
         let outbound = try handle.rpc().subscribe(
-            scopeId: "\(environmentID):\(topic)",
+            scopeId: "\(environmentID):\(topic):\(scopeSuffix)",
             socketId: socketID,
             attachmentEpoch: epoch,
             topic: FfiStreamTopic(environmentId: environmentID, topic: topic, cursor: cursor),
-            paramsJson: nil
+            paramsJson: paramsJSON
         )
         try handle.penTransport().sendText(socketId: socketID, text: outbound.payloadJson)
     }
@@ -334,10 +341,23 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
     public func sendRawText(socketID: String, text: String) throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "sendRawText")
     }
-    public func sendRpcRequest(socketID: String, environmentID: String, method: String, paramsJSON: String, timeoutMs: UInt64?) throws -> String {
+    public func sendRpcRequest(
+        socketID: String,
+        environmentID: String,
+        method: String,
+        paramsJSON: String,
+        clientRequestID: String?,
+        timeoutMs: UInt64?
+    ) throws -> String {
         throw GoatCoreError.coreBindingNotAttached(operation: "sendRpcRequest(\(method))")
     }
-    public func subscribeTopic(socketID: String, environmentID: String, topic: String, cursor: String?) throws {
+    public func subscribeTopic(
+        socketID: String,
+        environmentID: String,
+        topic: String,
+        paramsJSON: String?,
+        cursor: String?
+    ) throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "subscribeTopic(\(topic))")
     }
     public func newPhoneIdentity() throws -> PenPhoneIdentityRecord {
