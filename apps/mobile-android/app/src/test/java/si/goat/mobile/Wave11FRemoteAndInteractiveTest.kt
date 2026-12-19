@@ -1,5 +1,6 @@
 package si.goat.mobile
 
+import si.goat.mobile.features.remotebrowser.*
 import java.io.File
 import java.util.Locale
 import kotlin.math.pow
@@ -2437,6 +2438,37 @@ class Wave11FRemoteAndInteractiveTest {
         assertFalse(vm.uiState.value.controlsVisible)
         vm.onStreamError("Disconnected")
         assertTrue(vm.uiState.value.controlsVisible)
+    }
+
+    @Test
+    fun t_AS_1_selection() {
+        val feed = listOf(AutomationFeedEntry(listOf(AutomationActivity("running", true, "Safari", "source", "item"), AutomationActivity("finished", true, "Other"))))
+        assertEquals(ActiveThreadAutomation(true, "Safari", "source"), findActiveThreadAutomation(feed))
+        assertFalse(findActiveThreadAutomation(listOf(AutomationFeedEntry(listOf(AutomationActivity("completed", true))))).active)
+        assertEquals("Computer use active", automationTitle(null))
+        assertEquals("Controlling Safari", automationTitle("Safari"))
+        assertEquals(RemoteMachineTarget("node:1", "node:1"), automationRemoteMachine(null, "goat2-remote:node%3A1:thread"))
+        assertNull(automationRemoteMachine(null, "goat2-remote:%ZZ:thread"))
+        assertEquals(ActiveThreadAutomation(true, null, "item"), findActiveThreadAutomation(listOf(AutomationFeedEntry(listOf(AutomationActivity("waiting", true, null, null, "item"))))))
+    }
+
+    @Test
+    fun t_AS_2_stopStates() = runTest {
+        var reason = ""
+        val vm = AutomationStripViewModel(ComputerUseStopClient { _, _, _, r -> reason = r })
+        vm.stop("env", null, null)
+        assertEquals(AutomationStopStatus.STOPPED, vm.state.value.status)
+        assertEquals("Emergency stop requested from mobile", reason)
+        val failure = AutomationStripViewModel(ComputerUseStopClient { _, _, _, _ -> throw IllegalStateException("  failed  ") })
+        failure.stop("env", null, null)
+        assertEquals("failed", failure.state.value.error)
+        val fallback = AutomationStripViewModel(ComputerUseStopClient { _, _, _, _ -> throw IllegalStateException(" ") })
+        fallback.stop("env", null, null)
+        assertEquals("Could not stop computer use.", fallback.state.value.error)
+        assertEquals("Emergency stop", automationStopLabel(false))
+        assertEquals("Stopping…", automationStopLabel(true))
+        assertEquals("Computer use stopped", AUTOMATION_STOPPED)
+        assertEquals("Resume on desktop", AUTOMATION_RESUME)
     }
 
 }
