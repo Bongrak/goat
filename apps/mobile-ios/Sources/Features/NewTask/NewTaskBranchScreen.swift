@@ -128,6 +128,12 @@ public struct NewTaskBranchScreen: View {
         } message: {
             Text(checkoutErrorAlert ?? "The branch could not be checked out.")
         }
+        // RN "{machine} stays on its branch" (NewTaskContextPickerScreens.tsx:402-418) and other flow alerts.
+        .alert(flow.alert?.title ?? "", isPresented: Binding(get: { flow.alert != nil }, set: { if !$0 { flow.alert = nil } })) {
+            Button("OK", role: .cancel) { flow.alert = nil }
+        } message: {
+            if let message = flow.alert?.message { Text(message) }
+        }
     }
 
     // MARK: - Search Field

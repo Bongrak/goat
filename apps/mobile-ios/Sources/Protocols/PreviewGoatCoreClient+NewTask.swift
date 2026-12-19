@@ -13,11 +13,22 @@ final class PreviewNewTaskBacking: @unchecked Sendable {
     var branchReads: [String] = []
     var contextLoadCount = 0
     var pageSize = 20
-    var projectsClient: (any ProjectsManagerClient)? = PreviewProjectsManagerClient()
+    /// Add project against the same machines as the new-task snapshot, so a created project shows up in it.
+    var projectsClient: (any ProjectsManagerClient)? = PreviewProjectsManagerClient(
+        projects: [],
+        environments: PreviewProjectsManagerClient.sampleEnvironments.prefix(1).map { environment in
+            var environment = environment
+            environment.id = "mac-studio"
+            environment.label = "mac-studio"
+            return environment
+        }
+    )
     /// Test control: the next enqueue commits, then reports a lost answer (a crash or timeout after the commit).
     var failNextEnqueueAfterCommit = false
     /// Test control: `newThreadEnqueueStatus` throws (the outbox cannot be asked).
     var enqueueStatusError: GoatCoreError?
+    /// Test control: only the new-task snapshot load fails.
+    var contextError: GoatCoreError?
 
     static var sampleContext: NewTaskContextSnapshot {
         let models = NewTaskEnvironmentModels(models: PreviewGoatCoreFixtures.sampleModels)
@@ -69,10 +80,24 @@ final class PreviewNewTaskBacking: @unchecked Sendable {
 extension PreviewGoatCoreClient {
     public func loadNewTaskContext() async throws -> NewTaskContextSnapshot {
         if let forcedError { throw forcedError }
-        return newTask.lock.withLock {
+        if let error = newTask.lock.withLock({ newTask.contextError }) { throw error }
+        var context = newTask.lock.withLock {
             newTask.contextLoadCount += 1
             return newTask.context
         }
+        // Projects made through Add project (one host catalog in the live core).
+        if let projectsClient = newTask.lock.withLock({ newTask.projectsClient }),
+           let groups = try? await projectsClient.loadProjects() {
+            let machines = Set(context.environments.map(\.id))
+            for member in groups.flatMap(\.members) where machines.contains(member.environmentId)
+                && !context.projects.contains(where: { $0.environmentId == member.environmentId && $0.id == member.projectId }) {
+                context.projects.append(NewTaskProjectOption(
+                    id: member.projectId, environmentId: member.environmentId, title: member.title,
+                    workspaceRoot: member.workspaceRoot, repositoryIdentity: member.repositoryCanonicalKey
+                ))
+            }
+        }
+        return context
     }
 
     public func openScratchLocation(environmentId: String) async throws -> NewTaskStartLocation {
@@ -191,5 +216,9 @@ extension PreviewGoatCoreClient {
 
     public func setNewThreadEnqueueStatusError(_ error: GoatCoreError?) {
         newTask.lock.withLock { newTask.enqueueStatusError = error }
+    }
+
+    public func setNewTaskContextLoadError(_ error: GoatCoreError?) {
+        newTask.lock.withLock { newTask.contextError = error }
     }
 }

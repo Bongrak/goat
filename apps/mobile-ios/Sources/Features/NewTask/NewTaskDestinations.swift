@@ -76,6 +76,10 @@ struct NewTaskDraftRouteView: View {
 @MainActor
 public enum NewTaskDestinations {
     /// The draft a picker route was pushed from: the Thread draft directly below it, or nil when the shell opened it.
+    static func pickerRetargetDraftId(defaultMachine: Bool, stack: [GoatRoute]) -> String? {
+        defaultMachine ? nil : precedingDraftId(before: .newTaskProject, in: stack)
+    }
+
     static func precedingDraftId(before name: GoatRouteName, in path: [GoatRoute]) -> String? {
         guard let index = path.lastIndex(where: { $0.name == name }), index > path.startIndex,
               case .thread(.draft(let draft)) = path[path.index(before: index)] else { return nil }
@@ -134,12 +138,14 @@ public enum NewTaskDestinations {
         }
         registry.register(.newTaskProject) { [weak navigator] route in
             if case .newTaskProject(let defaultMachine) = route {
-                // Only the draft this picker was pushed from is retargeted (RN NewTaskRouteScreen.tsx:475-514).
+                // Only the draft this picker was pushed from is retargeted (RN NewTaskRouteScreen.tsx:475-514). A picker
+                // opened by the shell or a link (defaultMachine) starts a new draft even when a draft sits below it
+                // (RN NewTaskRouteScreen.tsx:229-261).
                 let stack = navigator.map { nav in nav.presentations.last.map { [$0.root] + $0.path } ?? nav.path } ?? []
                 NewTaskProjectRouteView(
                     flow: flow,
                     defaultMachine: defaultMachine,
-                    retargetDraftId: precedingDraftId(before: .newTaskProject, in: stack),
+                    retargetDraftId: pickerRetargetDraftId(defaultMachine: defaultMachine, stack: stack),
                     projectsClient: client.projectsManagerClient,
                     onBack: goBack,
                     open: open
@@ -197,8 +203,10 @@ public enum NewTaskDestinations {
         } onChange: { [weak workspace, weak flow] in
             Task { @MainActor in
                 guard let workspace, let flow else { return }
-                await flow.loadContext()
+                // Re-arm first, so a change while the load runs is not missed, then read fresh (never join an
+                // older load that started before this change).
                 reloadOnWorkspaceChange(workspace, flow: flow)
+                _ = await flow.refreshContext()
             }
         }
     }

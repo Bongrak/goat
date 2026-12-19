@@ -121,7 +121,9 @@ public final class NewTaskDraftStore: @unchecked Sendable {
     private var deletedFolders: Set<String> = []
     private var attachmentError: String?
     private var error: String?
-    public let hydrationFailed: Bool
+    private var failedHydration = false
+    /// The draft file exists but could not be read; writes are refused until `retryHydration()` reads it.
+    public var hydrationFailed: Bool { lock.withLock { failedHydration } }
     public static let errorDidChangeNotification = Notification.Name("NewTaskDraftStoreErrorDidChange")
     public static let live = NewTaskDraftStore(fileURL: (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory).appendingPathComponent("new-task-drafts/drafts.json"))
     private var files: DraftAttachmentFiles { .init(attachmentsRoot: fileURL.deletingLastPathComponent().appendingPathComponent("attachments", isDirectory: true)) }
@@ -129,22 +131,53 @@ public final class NewTaskDraftStore: @unchecked Sendable {
     private static func encoder() -> JSONEncoder { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }
     public init(fileURL: URL, scheduler: @escaping ComposerDraftStore.Scheduler = ComposerDraftStore.dispatchScheduler, now: @escaping @Sendable () -> Date = Date.init) {
         self.fileURL = fileURL; self.scheduler = scheduler; self.now = now
-        var failed = false
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            do {
-                let shape = try Self.decoder().decode(FileShape.self, from: Data(contentsOf: fileURL))
-                guard shape.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
-                sticky = shape.sticky; project = shape.lastThreadProject; quarantine = shape.quarantine ?? [:]
-                for (id, raw) in shape.drafts {
-                    do {
-                        let record = try Self.decoder().decode(NewTaskDraftRecord.self, from: Self.encoder().encode(raw))
-                        guard record.draftId == id else { throw CocoaError(.fileReadCorruptFile) }
-                        drafts[id] = record
-                    } catch { quarantine[id] = raw }
-                }
-            } catch { failed = true; self.error = "New task drafts could not be read: \(error.localizedDescription)" }
+        do {
+            if let shape = try Self.readShape(fileURL) { apply(shape) }
+        } catch {
+            failedHydration = true
+            self.error = "New task drafts could not be read: \(error.localizedDescription)"
         }
-        hydrationFailed = failed
+    }
+
+    private static func readShape(_ fileURL: URL) throws -> FileShape? {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let shape = try decoder().decode(FileShape.self, from: Data(contentsOf: fileURL))
+        guard shape.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
+        return shape
+    }
+
+    /// Restores what the file holds; a record this store already has in memory (edited while the file was
+    /// unreadable) keeps the in-memory version.
+    private func apply(_ shape: FileShape) {
+        sticky = sticky ?? shape.sticky
+        project = project ?? shape.lastThreadProject
+        for (id, raw) in shape.quarantine ?? [:] where quarantine[id] == nil { quarantine[id] = raw }
+        for (id, raw) in shape.drafts where drafts[id] == nil {
+            do {
+                let record = try Self.decoder().decode(NewTaskDraftRecord.self, from: Self.encoder().encode(raw))
+                guard record.draftId == id else { throw CocoaError(.fileReadCorruptFile) }
+                drafts[id] = record
+            } catch { quarantine[id] = raw }
+        }
+    }
+
+    /// Reads the draft file again after it could not be read (the draft banner's Retry). On success writes are
+    /// allowed again and the merged drafts are saved.
+    public func retryHydration() {
+        let recovered: Bool = lock.withLock {
+            guard failedHydration else { return false }
+            do {
+                if let shape = try Self.readShape(fileURL) { apply(shape) }
+                failedHydration = false
+                error = nil
+                return true
+            } catch {
+                self.error = "New task drafts could not be read: \(error.localizedDescription)"
+                return false
+            }
+        }
+        if recovered { schedule() }
+        notify()
     }
     public var lastWriteError: String? { lock.withLock { error ?? attachmentError ?? (quarantine.isEmpty ? nil : "Some new task drafts could not be read and were quarantined.") } }
     public var quarantinedDraftIDs: [String] { lock.withLock { quarantine.keys.sorted() } }
@@ -178,22 +211,28 @@ public final class NewTaskDraftStore: @unchecked Sendable {
     public func beginSubmission(_ draftId: String, threadId: String, commandId: String, messageId: String, createdAt: Date) throws -> NewTaskPendingSubmission {
         let result: NewTaskPendingSubmission = try lock.withLock {
             guard var record = drafts[draftId] else { throw CocoaError(.fileNoSuchFile) }
+            let before = record
             let pending = NewTaskPendingSubmission(threadId: threadId, commandId: commandId, messageId: messageId, createdAt: createdAt, revision: record.revision)
             record.pendingSubmission = pending; drafts[draftId] = record
-            try writeLocked(); return pending
+            do { try writeLocked() } catch { drafts[draftId] = before; throw error }
+            return pending
         }
         notify(); return result
     }
-    public func completeSubmission(_ draftId: String, messageId: String) {
-        lock.withLock {
-            guard var record = drafts[draftId], let pending = record.pendingSubmission, pending.messageId == messageId else { return }
+    /// Marks a committed first message done: removes the draft when nothing changed since, else keeps the newer edits
+    /// and drops the pending submission. Returns false when that could not be saved (the submission stays pending).
+    @discardableResult
+    public func completeSubmission(_ draftId: String, messageId: String) -> Bool {
+        let saved: Bool = lock.withLock {
+            guard var record = drafts[draftId], let pending = record.pendingSubmission, pending.messageId == messageId else { return true }
             let old = record
             let remove = record.revision == pending.revision
             if remove { drafts.removeValue(forKey: draftId) } else { record.pendingSubmission = nil; drafts[draftId] = record }
-            do { try writeLocked(); if remove { files.removeAttachmentFolder(key: "draft-task:\(draftId)") } }
-            catch { drafts[draftId] = old }
+            do { try writeLocked(); if remove { files.removeAttachmentFolder(key: "draft-task:\(draftId)") }; return true }
+            catch { drafts[draftId] = old; return false }
         }
         notify()
+        return saved
     }
     public func remove(_ draftId: String) {
         lock.withLock {
@@ -208,7 +247,7 @@ public final class NewTaskDraftStore: @unchecked Sendable {
     private func writeLocked() throws {
         scheduled = false
         do {
-            guard !hydrationFailed else { throw CocoaError(.fileReadCorruptFile) }
+            guard !failedHydration else { throw CocoaError(.fileReadCorruptFile) }
             var raw: [String: DraftJSON] = [:]
             for (id, record) in drafts { raw[id] = try Self.decoder().decode(DraftJSON.self, from: Self.encoder().encode(record)) }
             let shape = FileShape(version: 1, drafts: raw, sticky: sticky, lastThreadProject: project, quarantine: quarantine.isEmpty ? nil : quarantine)

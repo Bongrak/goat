@@ -74,9 +74,24 @@ extension NewTaskDraftViewModel {
         var record = record
         if let previous = record.pendingSubmission {
             do {
-                if let committed = try await flow.client.newThreadEnqueueStatus(messageId: previous.messageId) {
+                let committed = try await flow.client.newThreadEnqueueStatus(messageId: previous.messageId)
+                // Read the draft again: it may have changed while the outbox answered.
+                guard let latest = flow.store.record(draftId) else {
+                    isSubmitting = false
+                    return nil
+                }
+                record = latest
+                if let committed {
                     let unchanged = record.revision == previous.revision
-                    flow.store.completeSubmission(draftId, messageId: previous.messageId)
+                    guard flow.store.completeSubmission(draftId, messageId: previous.messageId) else {
+                        // The finished message could not be cleared; sending again would reuse its id.
+                        isSubmitting = false
+                        alert = NewTaskDraftAlert(
+                            title: "Could not queue task",
+                            message: flow.store.lastWriteError ?? "The task could not be saved to the outbox."
+                        )
+                        return nil
+                    }
                     syncFromStore()
                     if unchanged {
                         isSubmitting = false

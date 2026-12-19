@@ -126,9 +126,12 @@ public final class NewTaskFlowStore {
     }
 
     /// A fresh snapshot: waits for a running load, then loads again so the answer is newer than any earlier request.
-    public func refreshContext() async {
+    /// Returns whether that fresh load succeeded.
+    @discardableResult
+    public func refreshContext() async -> Bool {
         if let inFlightLoad { await inFlightLoad.value }
         await loadContext()
+        return !needsContextReload && contextLoadError == nil
     }
 
     public var isAnyEnvironmentConnecting: Bool {
@@ -224,6 +227,8 @@ public final class NewTaskFlowStore {
             missingRepository = nil
             fill(draftId: draftId, environmentId: handoff.environmentID, request: request)
         }
+        // The project was just made on the host; read the catalog again so the draft can send to it.
+        Task { await self.refreshContext() }
         return route
     }
 
@@ -295,8 +300,8 @@ public final class NewTaskFlowStore {
                     workspaceMode: mode,
                     canWriteSourceControl: { @MainActor [weak self] in
                         guard let self else { return false }
-                        // RN reads the live scope; the snapshot is refreshed before the write.
-                        await self.refreshContext()
+                        // RN reads the live scope: a write needs a fresh snapshot that loaded, never the old one.
+                        guard await self.refreshContext() else { return false }
                         return self.canWriteSourceControl(environmentId)
                     },
                     client: client

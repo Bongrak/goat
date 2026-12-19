@@ -63,6 +63,19 @@ public struct NewTaskDraftScreen: View {
                 draftMainView
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // Shown over both layouts: a draft that was not saved, projects that did not load.
+            VStack(alignment: .leading, spacing: 4) {
+                if let persistenceError = viewModel.persistenceError {
+                    NewTaskDraftRetryBanner(message: persistenceError) { viewModel.retryPersistence() }
+                }
+                if let loadError = viewModel.flow.contextLoadError {
+                    NewTaskDraftRetryBanner(message: loadError) {
+                        Task { await viewModel.flow.refreshContext() }
+                    }
+                }
+            }
+        }
         .background(ThreadRNFeedStyle.threadCanvas(for: palette).color.ignoresSafeArea())
         .navigationTitle("New thread")
         #if os(iOS)
@@ -127,15 +140,6 @@ public struct NewTaskDraftScreen: View {
 
     private func bottomDock(placement: NewTaskDraftPresentation.ContextPlacement) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let persistenceError = viewModel.persistenceError {
-                NewTaskDraftRetryBanner(message: persistenceError) { viewModel.retryPersistence() }
-            }
-            if let loadError = viewModel.flow.contextLoadError {
-                NewTaskDraftRetryBanner(message: loadError) {
-                    Task { await viewModel.flow.refreshContext() }
-                }
-            }
-
             if let notice = viewModel.draftNotice {
                 NewTaskDraftNoticeBanner(notice: notice) {
                     viewModel.dismissNotice()
@@ -221,7 +225,8 @@ public struct NewTaskDraftScreen: View {
                 NewTaskDraftPresentation.noModelMessage(
                     isConnected: viewModel.isEnvironmentConnected,
                     hasCatalog: viewModel.environmentModels != nil,
-                    machineLabel: viewModel.resolvedMachineLabel
+                    machineLabel: viewModel.resolvedMachineLabel,
+                    isSaved: viewModel.persistenceError == nil
                 )
             )
             .font(GoatTokens.Typography.body)

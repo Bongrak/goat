@@ -263,6 +263,7 @@ public final class NewTaskDraftViewModel {
 
     /// Writes the drafts again after a failed save (the banner's Retry); the error stays until a write succeeds.
     public func retryPersistence() {
+        flow.store.retryHydration()
         flow.store.flush()
         syncFromStore()
     }

@@ -154,11 +154,13 @@ public enum NewTaskDraftPresentation: Sendable {
     }
 
     /// RN `newTaskModelUnavailableMessage` (`new-task-context-presentation.ts:187-191`).
-    public static func noModelMessage(isConnected: Bool, hasCatalog: Bool, machineLabel: String) -> String {
+    /// `isSaved` false drops "Your draft is saved on this device." while the draft file cannot be written.
+    public static func noModelMessage(isConnected: Bool, hasCatalog: Bool, machineLabel: String, isSaved: Bool = true) -> String {
+        let saved = isSaved ? "Your draft is saved on this device. " : ""
         if isConnected && hasCatalog {
-            return "Your draft is saved on this device. \(machineLabel) has no model available. Install or sign in to a provider there to choose one."
+            return "\(saved)\(machineLabel) has no model available. Install or sign in to a provider there to choose one."
         }
-        return "Your draft is saved on this device. Connect to an environment to choose its first model."
+        return "\(saved)Connect to an environment to choose its first model."
     }
 
     /// RN `ProjectCloneBanner.tsx:27,52`.
