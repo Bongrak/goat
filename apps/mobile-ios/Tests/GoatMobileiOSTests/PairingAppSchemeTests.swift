@@ -9,11 +9,13 @@ import XCTest
 final class PairingAppSchemeTests: XCTestCase {
     private let token = String(repeating: "B", count: 120)
 
-    private func makeVM(identity: GoatAppIdentity, pen: SpyPenPairingService) async -> PairingViewModel {
+    private func makeVM(
+        identity: GoatAppIdentity, pen: SpyPenPairingService, clipboard: SpyClipboard = SpyClipboard()
+    ) async -> PairingViewModel {
         let vm = PairingViewModel(
             client: SpyPairingClient(), identity: identity, route: AddEnvironmentRoute(),
             services: PairingServices(
-                pen: pen, approvalScan: { _ in .notApprovalQR }, camera: SpyCameraAccess(), clipboard: SpyClipboard(),
+                pen: pen, approvalScan: { _ in .notApprovalQR }, camera: SpyCameraAccess(), clipboard: clipboard,
                 hubStore: SpyHubStore(), isNetworkOffline: { false }
             )
         )
@@ -37,6 +39,38 @@ final class PairingAppSchemeTests: XCTestCase {
                                                                  currentChannel: .release), "xgoat2-native://pair?pen=\(token)")
         let pen = "goat2://pair?pen=\(token)"
         XCTAssertEqual(PairingInputClassifier.rewritingAppScheme(pen, appScheme: "goat2", currentChannel: .release), pen)
+    }
+
+    /// Only a whole own-scheme link is rewritten: the ruling covers "a full link", and text or another URL that merely
+    /// contains one stays what it was.
+    func testOnlyAWholeOwnSchemeLinkIsRewritten() async {
+        let link = "goat2-native://pair?pen=\(token)"
+        let untouched = [
+            "see \(link) now",
+            "https://hub.example.com/pair?next=\(link)",
+            "goat2-native-dev://pair?x=\(link)",
+            "goat2-approve:\(link)",
+            "goat2-native://approve?next=\(link)",
+            "\(link) \(link)",
+        ]
+        for raw in untouched {
+            XCTAssertEqual(PairingInputClassifier.rewritingAppScheme(raw, appScheme: "goat2-native", currentChannel: .release), raw, raw)
+            let pen = SpyPenPairingService()
+            let vm = await makeVM(identity: .preview, pen: pen)
+            await vm.handleScan(raw)
+            vm.penLinkChanged(raw)
+            vm.hostChanged(raw)
+            await vm.activePenTask?.value
+            XCTAssertEqual(pen.pairCalls, [], raw)
+        }
+    }
+
+    func testPastingAWholeOwnSchemeLinkPairs() async {
+        let pen = SpyPenPairingService()
+        let vm = await makeVM(identity: .preview, pen: pen, clipboard: SpyClipboard(result: .text(" goat2-native://pair?pen=\(token)\n")))
+        await vm.pastePairingLink()
+        await vm.activePenTask?.value
+        XCTAssertEqual(pen.pairCalls, ["goat2://pair?pen=\(token)"])
     }
 
     func testOwnSchemeLinkPairsFromScanPasteAndBothFields() async {
