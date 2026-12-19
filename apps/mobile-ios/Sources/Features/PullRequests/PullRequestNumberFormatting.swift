@@ -17,6 +17,14 @@ public enum PullRequestNumberFormatting {
         "#\(number) \(title ?? headBranch)"
     }
 
+    public static func stackLayerPrimaryTitle(title: String?, headBranch: String) -> String {
+        title ?? headBranch
+    }
+
+    public static func stackLayerDetail(number: Int, position: Int, total: Int) -> String {
+        "#\(number) \u{00B7} \(position) of \(total)"
+    }
+
     public static func lineRange(start: Int, end: Int) -> String {
         "\(start)\u{2013}\(end)"
     }
