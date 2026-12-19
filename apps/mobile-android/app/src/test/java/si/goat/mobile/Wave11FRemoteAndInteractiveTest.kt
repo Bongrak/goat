@@ -3383,7 +3383,9 @@ class Wave11FNavigatorRegistrationTest {
         }
         val device = object : si.goat.mobile.features.devicepreview.DevicePreviewSource {
             override val devices = kotlinx.coroutines.flow.MutableStateFlow<List<DevicePreview>?>(null)
+            override val loadError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
             override val client: DevicePreviewClient = Wave11FNavFakes.deviceClient
+            override fun retryLoad() = Unit
             override fun connect(threadId: String, viewModel: DevicePreviewViewModel) = AutoCloseable {}
         }
         val registry = registry(browser, device)

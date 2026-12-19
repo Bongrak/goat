@@ -6,7 +6,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -16,19 +15,15 @@ import kotlinx.coroutines.flow.StateFlow
  */
 interface DevicePreviewSource {
     val devices: StateFlow<List<DevicePreview>?>
+    /** The device-list load failure to show with Retry, or null. */
     val loadError: StateFlow<String?>
-        get() = NO_LOAD_ERROR
     val client: DevicePreviewClient
 
     /** Retries loading the host's device list after a [loadError] (RN `state.refresh`). */
-    fun retryLoad() {}
+    fun retryLoad()
 
     /** Starts streaming the selected device's frames into [viewModel]; closing the handle stops the stream. */
     fun connect(threadId: String, viewModel: DevicePreviewViewModel): AutoCloseable
-
-    companion object {
-        private val NO_LOAD_ERROR: StateFlow<String?> = MutableStateFlow(null)
-    }
 }
 
 /**

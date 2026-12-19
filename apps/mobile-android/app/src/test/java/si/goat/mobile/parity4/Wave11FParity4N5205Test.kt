@@ -159,7 +159,9 @@ class Wave11FParity4N5205Test {
         val devicesFlow = MutableStateFlow<List<DevicePreview>?>(listOf(sim, emulator))
         val source = object : DevicePreviewSource {
             override val devices = devicesFlow
+            override val loadError = MutableStateFlow<String?>(null)
             override val client = noopClient
+            override fun retryLoad() = Unit
             override fun connect(threadId: String, viewModel: DevicePreviewViewModel): AutoCloseable {
                 connectedVm = viewModel
                 // Prevent CircularProgressIndicator spin while proving selection and title.
@@ -224,6 +226,7 @@ class Wave11FParity4N5205Test {
             override val devices = MutableStateFlow<List<DevicePreview>?>(null)
             override val loadError = MutableStateFlow<String?>("Could not reach device host")
             override val client = noopClient
+            override fun retryLoad() = Unit
             override fun connect(threadId: String, viewModel: DevicePreviewViewModel): AutoCloseable {
                 connectedVm = viewModel
                 viewModel.setLiveAccess(DeviceLiveAccess.OFF)
