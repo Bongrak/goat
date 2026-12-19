@@ -359,28 +359,70 @@ enum ThreadMediaShare {
 /// A workspace path split the way RN's media and file menus need it (`shared/markdownImages.ts:26-31` joinWorkspacePath,
 /// `runtime/mediaReference.ts:33-58`, `features/threads/fileChipMenu.ts:28-47`): the full path is the root joined to the path as
 /// written, and the relative path exists only while the normalized full path stays inside the root. Without a root a relative
-/// path is all there is.
+/// path is all there is. A home path expands from the home folder the root lies in, and names nothing when the root is outside
+/// one; Windows drive and UNC paths are absolute, join with backslashes under a Windows root and compare without case
+/// (`features/files/filePath.ts:37-46,68-117`, `goat2-client mediaPath.ts:30-67`, `shared/path.ts:1-30,201-203`).
 enum ThreadWorkspacePath {
     static func resolve(_ path: String, root workspaceRoot: String?) -> (fullPath: String?, relativePath: String?) {
-        let root = workspaceRoot.map { $0.hasSuffix("/") && $0.count > 1 ? String($0.dropLast()) : $0 }.flatMap { $0.isEmpty ? nil : $0 }
+        let root = workspaceRoot.map(trimTrailingSeparators).flatMap { $0.isEmpty ? nil : $0 }
+        var path = path
+        if isHomeRelative(path) {
+            guard let expanded = expandHome(path, root: root) else { return (nil, nil) }
+            path = expanded
+        }
         let fullPath: String
-        if path.hasPrefix("/") {
+        if isAbsolute(path) {
             fullPath = path
         } else if let root {
-            fullPath = root + "/" + path
+            fullPath = isWindowsAbsolute(root)
+                ? root + "\\" + path.replacingOccurrences(of: "/", with: "\\")
+                : root + "/" + path
         } else {
             return (nil, path)
         }
-        guard let root, root.hasPrefix("/") else { return (fullPath, nil) }
-        let target = segments(fullPath), base = segments(root)
+        guard let root, isAbsolute(root) else { return (fullPath, nil) }
+        let caseInsensitive = isWindowsAbsolute(fullPath) || isWindowsAbsolute(root)
+        let target = segments(fullPath, caseInsensitive: caseInsensitive), base = segments(root, caseInsensitive: caseInsensitive)
         guard target.count > base.count, Array(target.prefix(base.count)) == base else { return (fullPath, nil) }
-        return (fullPath, target.dropFirst(base.count).joined(separator: "/"))
+        // The relative path keeps the case it was written in.
+        return (fullPath, segments(fullPath, caseInsensitive: false).dropFirst(base.count).joined(separator: "/"))
     }
 
-    private static func segments(_ path: String) -> [String] {
+    static func isHomeRelative(_ path: String) -> Bool {
+        path == "~" || path.hasPrefix("~/") || path.hasPrefix("~\\")
+    }
+
+    /// A drive path (C:\ or c:/) or a UNC path (\\server\share).
+    static func isWindowsAbsolute(_ path: String) -> Bool {
+        path.hasPrefix("\\\\") || path.range(of: #"^[A-Za-z]:([/\\]|$)"#, options: .regularExpression) != nil
+    }
+
+    static func isAbsolute(_ path: String) -> Bool { path.hasPrefix("/") || isWindowsAbsolute(path) }
+
+    private static func trimTrailingSeparators(_ path: String) -> String {
+        var path = path
+        while path.count > 1, let last = path.last, last == "/" || last == "\\" { path.removeLast() }
+        return path
+    }
+
+    /// RN `inferHomeFromCwd` and `expandHomeWithCwd`: the home is the user folder the root lies in.
+    private static func expandHome(_ path: String, root: String?) -> String? {
+        guard path.count > 2, let root else { return nil }
+        let patterns = [#"^/(Users|home)/[^/]+"#, #"^[A-Za-z]:[\\/][Uu][Ss][Ee][Rr][Ss][\\/][^\\/]+"#]
+        guard let match = patterns.lazy.compactMap({ root.range(of: $0, options: .regularExpression) }).first else { return nil }
+        let home = String(root[match])
+        var rest = String(path.dropFirst(2))
+        while rest.hasPrefix("/") || rest.hasPrefix("\\") { rest.removeFirst() }
+        return isWindowsAbsolute(home)
+            ? home + "\\" + rest.replacingOccurrences(of: "/", with: "\\")
+            : home + "/" + rest.replacingOccurrences(of: "\\", with: "/")
+    }
+
+    private static func segments(_ path: String, caseInsensitive: Bool) -> [String] {
         var segments: [String] = []
-        for segment in path.split(separator: "/", omittingEmptySubsequences: true) where segment != "." {
-            if segment == ".." { _ = segments.popLast() } else { segments.append(String(segment)) }
+        let normalized = isWindowsAbsolute(path) ? path.replacingOccurrences(of: "\\", with: "/") : path
+        for segment in normalized.split(separator: "/", omittingEmptySubsequences: true) where segment != "." {
+            if segment == ".." { _ = segments.popLast() } else { segments.append(caseInsensitive ? segment.lowercased() : String(segment)) }
         }
         return segments
     }
