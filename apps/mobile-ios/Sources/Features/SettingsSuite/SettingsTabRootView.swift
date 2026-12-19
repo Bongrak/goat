@@ -5,6 +5,7 @@ import SwiftUI
 /// account menu's Settings row selects in place (RN `selectTab("settings")`, AccountMenuPopover.tsx:206-212), and
 /// hosts it inside the shell's one NavigationStack (`embedsNavigationStack: false`): every page then opens through
 /// `onRoute` on the app navigator, which registers this lane's pages. Tests and previews embed their own stack.
+/// A row shows only when its route can open (`canOpenRoute`, default: the pages passed in), so no row is inert.
 public struct SettingsTabRootView: View {
     @State private var model: SettingsHubViewModel
     @State private var router: SettingsRouter
@@ -19,6 +20,7 @@ public struct SettingsTabRootView: View {
         destinations: SettingsPageDestinations? = nil,
         isOpen: Bool = true,
         embedsNavigationStack: Bool = true,
+        canOpenRoute: (@MainActor (SettingsRouteName) -> Bool)? = nil,
         onOpenFleet: @escaping @MainActor () -> Void = {},
         onRoute: @escaping @MainActor (SettingsRouteRequest) -> Void
     ) {
@@ -38,6 +40,7 @@ public struct SettingsTabRootView: View {
             preferences: preferences,
             capabilities: capabilities,
             permissionReader: SettingsTabRootView.permissionReader,
+            canOpen: canOpenRoute ?? { resolved.canOpen($0) },
             onOpen: { router.open($0) }
         )
         box.model = model

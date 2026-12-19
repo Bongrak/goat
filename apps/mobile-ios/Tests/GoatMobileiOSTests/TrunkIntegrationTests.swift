@@ -77,11 +77,11 @@ final class TrunkIntegrationTests: XCTestCase {
     func testExternalSettingsRoutesOpenOnlyWhenRegistered() {
         let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
         let navigator = workspace.navigator
-        GoatAppDestinations.openExternalSettingsRoute(SettingsRouteRequest(.settingsDecisionInbox), in: navigator)
+        GoatAppDestinations.openSettingsRoute(SettingsRouteRequest(.settingsDecisionInbox), in: navigator)
         XCTAssertTrue(navigator.path.isEmpty, "Unregistered Decision inbox does nothing")
 
         navigator.registry.register(.settingsDecisionInbox) { _ in Text("Decision inbox") }
-        GoatAppDestinations.openExternalSettingsRoute(SettingsRouteRequest(.settingsDecisionInbox), in: navigator)
+        GoatAppDestinations.openSettingsRoute(SettingsRouteRequest(.settingsDecisionInbox), in: navigator)
         XCTAssertEqual(navigator.path.last?.name, .settingsDecisionInbox)
     }
 

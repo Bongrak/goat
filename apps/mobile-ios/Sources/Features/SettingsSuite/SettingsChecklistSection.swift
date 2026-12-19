@@ -12,8 +12,15 @@ struct SettingsChecklistSection: View {
         Section {
             if !model.isChecklistCollapsed {
                 ForEach(checklist.items) { item in
-                    Button { model.open(item.request) } label: { stepRow(item) }
-                        .buttonStyle(.plain)
+                    Group {
+                        // A step whose destination is not registered stays readable but is not a button.
+                        if model.canOpen(item.request) {
+                            Button { model.open(item.request) } label: { stepRow(item) }
+                                .buttonStyle(.plain)
+                        } else {
+                            stepRow(item)
+                        }
+                    }
                         .listRowBackground(palette.groupedCard.color)
                         .accessibilityLabel("\(item.title), \(item.statusLabel)")
                         .accessibilityHint(item.description)
