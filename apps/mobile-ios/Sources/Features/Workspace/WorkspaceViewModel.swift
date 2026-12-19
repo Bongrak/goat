@@ -253,52 +253,6 @@ public final class WorkspaceViewModel {
         }
     }
 
-    /// No app caller: Settings › Machines reconnects through `SettingsMachinesViewModel`.
-    public func reconnectMachine(id: String) async {
-        do {
-            _ = try await client.reconnectMachine(id: id)
-            await refresh()
-        } catch {
-            reportFailure("reconnectMachine", error)
-        }
-    }
-
-    /// No app caller: pairing and Settings › Machines remove through their own view models.
-    public func removeMachine(id: String) async {
-        workspaceGeneration &+= 1
-        let requestGen = workspaceGeneration
-        let previousMachineID = snapshot?.activeMachine?.id
-        do {
-            let next = try await client.removeMachine(id: id)
-            guard requestGen == workspaceGeneration else { return }
-            detailViewModels = detailViewModels.filter { $0.key.machineID != id }
-            applySnapshot(next, previousMachineID: previousMachineID)
-        } catch {
-            guard requestGen == workspaceGeneration else { return }
-            reportFailure("removeMachine", error)
-        }
-    }
-
-    /// No app caller: the Inbox and the thread resolve through `InboxViewModel` and `ThreadDetailViewModel`.
-    public func resolveDecision(id: String, action: InboxDecisionAction) async {
-        guard snapshot?.inboxItems.contains(where: { $0.id == id }) == true else {
-            reportFailure("resolveDecision", GoatCoreError.rpcFailure(message: "Cannot resolve unknown decision \(id)."))
-            return
-        }
-        // Inbox approvals have no biometric prompt: the shipping RN app asks for Face ID only in the QR approval
-        // sheet, never for runtime approvals (audit U2-26, coordinator ruling 2026-12-19).
-        do {
-            try await client.resolveDecision(decisionID: id, action: action)
-            await refresh()
-        } catch {
-            if snapshot != nil {
-                reportFailure("resolveDecision", error)
-            } else {
-                loadState = .failed(error.localizedDescription)
-            }
-        }
-    }
-
     /// Resolves the canonical machine ID for a bot or thread:
     /// 1) Exact `(botHost, threadID)` match (disambiguates duplicate thread IDs across hosts).
     /// 2) Unique known thread owner in `snapshot.threads` (e.g. a bot linking to a unique thread on another host).
