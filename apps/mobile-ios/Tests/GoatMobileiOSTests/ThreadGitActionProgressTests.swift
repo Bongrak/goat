@@ -254,7 +254,7 @@ final class ThreadGitActionProgressTests: XCTestCase {
         store.dismiss(for: threadA)
         let branchesVM = GitBranchesViewModel(thread: threadA, client: previewClient, feedbackStore: store)
         await branchesVM.load()
-        let targetBranch = try XCTUnwrap(branchesVM.branches.first(where: { !$0.isCurrent }))
+        let targetBranch = try XCTUnwrap(branchesVM.branches.first(where: { !branchesVM.isBranchDisabled($0) }))
         let switched = await branchesVM.checkoutBranch(targetBranch)
         XCTAssertTrue(switched)
         XCTAssertEqual(store.progress(for: threadA), .idle)
