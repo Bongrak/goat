@@ -65,7 +65,7 @@ func pooledUsageAccounts(_ environments: [UsageEnvironmentRecord], now: Date = D
         guard let index = accounts.firstIndex(where: { $0.id == account.id }) else {
             accounts.append(account)
             if account.resetCredits != nil { creditCheckedAt[account.id] = .some(account.checkedAt) }
-            if account.plan != nil { planCheckedAt[account.id] = .some(account.checkedAt) }
+            if account.plan?.isEmpty == false { planCheckedAt[account.id] = .some(account.checkedAt) }
             continue
         }
         if let credits = account.resetCredits {
@@ -77,7 +77,7 @@ func pooledUsageAccounts(_ environments: [UsageEnvironmentRecord], now: Date = D
             }
             accounts[index].resetCredits?.canManage = canManage
         }
-        if let plan = account.plan, isNewer(account.checkedAt, than: planCheckedAt[account.id]) {
+        if let plan = account.plan, !plan.isEmpty, isNewer(account.checkedAt, than: planCheckedAt[account.id]) {
             accounts[index].plan = plan
             planCheckedAt[account.id] = .some(account.checkedAt)
         }

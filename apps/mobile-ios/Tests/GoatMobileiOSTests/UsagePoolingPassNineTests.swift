@@ -41,5 +41,9 @@ struct UsagePoolingPassNineTests {
         let newer = UsageLimitAccount(id: "a", provider: .codex, name: "A", checkedAt: now)
         let pooled = try #require(pooledUsageAccounts([environment("one", older), environment("two", newer)], now: now).first)
         #expect(pooled.plan == "Plus")
+        // An empty plan names nothing (usageLimits.ts:197-203).
+        let blank = UsageLimitAccount(id: "a", provider: .codex, name: "A", plan: "", checkedAt: now.addingTimeInterval(30))
+        let kept = try #require(pooledUsageAccounts([environment("one", older), environment("two", blank)], now: now).first)
+        #expect(kept.plan == "Plus")
     }
 }
