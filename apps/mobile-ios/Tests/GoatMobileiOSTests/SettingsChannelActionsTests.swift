@@ -329,3 +329,16 @@ extension SettingsChannelActionsTests {
         #expect(sent.count == 1)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func channelFeedbackStaysWithItsConnection() async {
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { operation in
+            if case let .testPing(_, id) = operation { return .message("Done " + id) }
+            throw GoatCoreError.rpcFailure(message: "Unexpected")
+        })
+        await model.run(.testPing(platform: .slack, connectionID: "one"))
+        await model.run(.testPing(platform: .discord, connectionID: "two"))
+        #expect(model.feedback(platform: .slack, connectionID: "one") == "Done one")
+        #expect(model.feedback(platform: .discord, connectionID: "two") == "Done two")
+    }
+}
