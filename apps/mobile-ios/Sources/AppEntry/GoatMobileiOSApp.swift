@@ -31,7 +31,7 @@ struct GoatMobileiOSApp: App {
     #if canImport(UIKit)
     private var liveRootView: GoatAppRootView {
         GoatAppRootView(
-            client: UnconfiguredGoatCoreClient(),
+            client: appDelegate.bootstrap.coreClient,
             identity: appDelegate.bootstrap.identity,
             protectedDataGate: appDelegate.bootstrap.protectedDataGate,
             cutoverGate: appDelegate.bootstrap.cutoverGate

@@ -1,0 +1,360 @@
+import Foundation
+
+/// Transport, RPC continuation lifecycle, zero-ping-pong wake/drain loop, and snapshot helpers
+/// for `LiveGoatCoreClient`.
+extension LiveGoatCoreClient {
+    func performCanonicalRPC(
+        environmentID: String,
+        method: String,
+        paramsJSON: String,
+        timeoutMs: UInt64 = LiveGoatCoreClient.defaultRpcTimeoutMs
+    ) async throws -> String? {
+        let socketID = try requireAttachedSocket(for: environmentID)
+        let requestID = try bridge.sendRpcRequest(
+            socketID: socketID,
+            environmentID: environmentID,
+            method: method,
+            paramsJSON: paramsJSON,
+            timeoutMs: timeoutMs
+        )
+
+        let timeoutTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: timeoutMs * 1_000_000)
+            self?.completePendingRPC(
+                requestID: requestID,
+                result: .failure(GoatCoreError.rpcFailure(message: "RPC '\(method)' timed out after \(timeoutMs)ms."))
+            )
+        }
+        defer { timeoutTask.cancel() }
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                enum RegistrationAction {
+                    case immediate(Result<String?, any Error>)
+                    case registered
+                }
+                let action: RegistrationAction = lock.withLock {
+                    if let early = earlyRPCResponses.removeValue(forKey: requestID) {
+                        earlyRPCOrder.removeAll { $0 == requestID }
+                        return .immediate(early)
+                    }
+                    if Task.isCancelled {
+                        return .immediate(.failure(CancellationError()))
+                    }
+                    pendingRPCs[requestID] = (environmentID: environmentID, continuation: continuation)
+                    return .registered
+                }
+                if case .immediate(let result) = action {
+                    continuation.resume(with: result)
+                }
+            }
+        } onCancel: { [weak self] in
+            self?.completePendingRPC(requestID: requestID, result: .failure(CancellationError()))
+        }
+    }
+
+    func sendFireAndForgetFrame(environmentID: String, frameJSON: String) throws {
+        let socketID = try requireAttachedSocket(for: environmentID)
+        try bridge.sendRawText(socketID: socketID, text: frameJSON)
+    }
+
+    func requireAttachedSocket(for environmentID: String) throws -> String {
+        // Strict host isolation: NEVER fall back to another connected machine.
+        guard let socketID = lock.withLock({ socketIDByEnv[environmentID] }) else {
+            throw GoatCoreError.environmentOffline(environmentID: environmentID)
+        }
+        return socketID
+    }
+
+    func connectMachineSocket(_ machine: PersistedPairedMachineRecord) throws {
+        let phoneIdentity = try LiveGoatCoreClientPairing.loadOrCreatePhoneIdentity(
+            bridge: bridge,
+            store: machineStore
+        )
+        let gen = lock.withLock { () -> UInt64 in
+            let next = (socketGenerationByEnv[machine.environmentID] ?? 0) + 1
+            socketGenerationByEnv[machine.environmentID] = next
+            return next
+        }
+        let req = LiveGoatCoreClientPairing.openSocketRequest(
+            for: machine,
+            generation: gen,
+            localNoiseKeyB64: phoneIdentity.noiseKeyB64
+        )
+        try bridge.openManagedSocket(environmentID: machine.environmentID, request: req)
+        lock.withLock {
+            socketIDByEnv[machine.environmentID] = req.socketID
+            connectionStatusByEnv[machine.environmentID] = .online
+            subscribedThreadsByEnv.removeValue(forKey: machine.environmentID)
+        }
+        for topic in ["cards", "inbox", "fleet", "host_status"] {
+            try? bridge.subscribeTopic(socketID: req.socketID, environmentID: machine.environmentID, topic: topic, cursor: nil)
+        }
+    }
+
+    func ensureThreadSubscribed(environmentID: String, rawThreadID: String) {
+        let socketID: String? = lock.withLock {
+            guard let sock = socketIDByEnv[environmentID] else { return nil }
+            var set = subscribedThreadsByEnv[environmentID] ?? []
+            guard set.insert(rawThreadID).inserted else { return nil }
+            subscribedThreadsByEnv[environmentID] = set
+            return sock
+        }
+        if let socketID {
+            try? bridge.subscribeTopic(
+                socketID: socketID,
+                environmentID: environmentID,
+                topic: "thread:\(rawThreadID)",
+                cursor: nil
+            )
+        }
+    }
+
+    func scheduleDrain() {
+        let shouldStart = lock.withLock { () -> Bool in
+            drainPending = true
+            guard !isDraining else { return false }
+            isDraining = true
+            return true
+        }
+        guard shouldStart else { return }
+        drainQueue.async { [weak self] in
+            self?.runDrainLoop()
+        }
+    }
+
+    /// Waits for all queued wake/drain work currently scheduled on `drainQueue` to finish (used by deterministic tests).
+    func waitForDrainIdle() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            drainQueue.async {
+                continuation.resume()
+            }
+        }
+    }
+
+    private func runDrainLoop() {
+        while true {
+            lock.withLock { drainPending = false }
+            var remainingMore = false
+            for _ in 0..<Self.maxDrainBatchesPerPass {
+                let batch = bridge.drainChanges(maxItems: 64)
+                for change in batch.changes {
+                    handleChange(change)
+                }
+                remainingMore = batch.hasMore
+                if !remainingMore { break }
+            }
+            if remainingMore {
+                lock.withLock { drainPending = true }
+            }
+            let keepGoing = lock.withLock { () -> Bool in
+                if drainPending { return true }
+                isDraining = false
+                return false
+            }
+            if !keepGoing { return }
+        }
+    }
+
+    private func handleChange(_ change: NativeClientChange) {
+        switch change {
+        case .rpcResponseReceived(_, let requestID, let ok, let resultJSON, _, let errorMessage):
+            if ok {
+                completePendingRPC(requestID: requestID, result: .success(resultJSON))
+            } else {
+                completePendingRPC(
+                    requestID: requestID,
+                    result: .failure(GoatCoreError.rpcFailure(message: errorMessage ?? "Host RPC failed."))
+                )
+            }
+        case .socketStateChanged(let envID, let state, _):
+            let lower = state.lowercased()
+            if lower == "connected" || lower == "open" {
+                lock.withLock { connectionStatusByEnv[envID] = .online }
+            } else {
+                lock.withLock {
+                    connectionStatusByEnv[envID] = .offline
+                    socketIDByEnv.removeValue(forKey: envID)
+                    subscribedThreadsByEnv.removeValue(forKey: envID)
+                }
+                failPendingRPCs(for: envID, error: GoatCoreError.environmentOffline(environmentID: envID))
+            }
+        case .workspaceSnapshotChanged, .threadDeltaAvailable, .inboxSummaryUpdated, .outboxChanged, .hostFrameText, .unknown:
+            break
+        }
+    }
+
+    func completePendingRPC(requestID: String, result: Result<String?, any Error>) {
+        let continuation: CheckedContinuation<String?, any Error>? = lock.withLock {
+            if let entry = pendingRPCs.removeValue(forKey: requestID) {
+                return entry.continuation
+            }
+            if earlyRPCResponses[requestID] == nil {
+                earlyRPCOrder.append(requestID)
+                if earlyRPCOrder.count > Self.maxEarlyResponses, let oldest = earlyRPCOrder.first {
+                    earlyRPCOrder.removeFirst()
+                    earlyRPCResponses.removeValue(forKey: oldest)
+                }
+            }
+            earlyRPCResponses[requestID] = result
+            return nil
+        }
+        continuation?.resume(with: result)
+    }
+
+    func failPendingRPCs(for environmentID: String, error: any Error) {
+        let toFail: [CheckedContinuation<String?, any Error>] = lock.withLock {
+            var matched: [CheckedContinuation<String?, any Error>] = []
+            for (reqID, entry) in pendingRPCs where entry.environmentID == environmentID {
+                matched.append(entry.continuation)
+                pendingRPCs.removeValue(forKey: reqID)
+            }
+            return matched
+        }
+        for cont in toFail {
+            cont.resume(throwing: error)
+        }
+    }
+
+    func resolveEnvironmentID(explicit: String?) throws -> String {
+        if let explicit, !explicit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return explicit.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let active = lock.withLock({ activeMachineID ?? machineOrder.first }) {
+            return active
+        }
+        throw GoatCoreError.environmentOffline(environmentID: "none")
+    }
+
+    func resolveEnvironmentAndThread(scopedOrRawThreadID: String?) throws -> (environmentID: String, threadID: String) {
+        if let value = scopedOrRawThreadID, let parsed = HostScopedThreadID.parse(value) {
+            return (parsed.environmentID, parsed.threadID)
+        }
+        let envID = try resolveEnvironmentID(explicit: nil)
+        let raw = scopedOrRawThreadID.map(HostScopedThreadID.rawThreadID(from:)) ?? ""
+        return (envID, raw)
+    }
+
+    func resolveDecisionTarget(decisionID: String) throws -> (environmentID: String, threadID: String) {
+        if let parsed = HostScopedThreadID.parse(decisionID) {
+            return (parsed.environmentID, parsed.threadID)
+        }
+        if let items = try? bridge.listActivityItems(environmentID: nil),
+           let match = items.first(where: { $0.id == decisionID || $0.threadID == decisionID }) {
+            return (match.environmentID, match.threadID)
+        }
+        throw GoatCoreError.rpcFailure(message: "Unable to resolve host thread for inbox item '\(decisionID)'.")
+    }
+
+    func fetchThreadSummary(
+        environmentID: String,
+        rawThreadID: String,
+        fallbackPinned: Bool?,
+        fallbackArchived: Bool?
+    ) async throws -> ThreadSummary {
+        let cards = (try? bridge.queryShellCards(environmentID: environmentID, limit: 200)) ?? []
+        if let card = cards.first(where: { $0.threadID == rawThreadID }) {
+            let base = LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
+            return ThreadSummary(
+                id: base.id, title: base.title, projectName: base.projectName, machineName: base.machineName,
+                previewText: base.previewText, updatedRelativeLabel: base.updatedRelativeLabel, runState: base.runState,
+                unreadCount: base.unreadCount, isPinned: fallbackPinned ?? base.isPinned,
+                isArchived: fallbackArchived ?? base.isArchived, isOwnedAgent: base.isOwnedAgent, machineID: base.machineID
+            )
+        }
+        return ThreadSummary(
+            id: HostScopedThreadID.format(environmentID: environmentID, threadID: rawThreadID),
+            title: rawThreadID, projectName: "workspace", machineName: machineDisplayName(for: environmentID),
+            previewText: "", updatedRelativeLabel: "Now", runState: .idle, unreadCount: 0,
+            isPinned: fallbackPinned ?? false, isArchived: fallbackArchived ?? false, isOwnedAgent: true, machineID: environmentID
+        )
+    }
+
+    func buildWorkspaceSnapshot(
+        shellCards: [NativeShellCardRecord],
+        activityItems: [NativeActivityItemRecord]
+    ) -> WorkspaceSnapshot {
+        let threads = shellCards.map { card in
+            LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
+        }
+        let inbox = activityItems.map { item in
+            LiveGoatCoreClientProjections.projectInboxItem(from: item, machineNameLookup: machineDisplayName(for:))
+        }
+        let (machines, activeMachine, bots) = lock.withLock { () -> ([MachineSummary], MachineSummary?, [BotRosterItem]) in
+            let list = machineOrder.compactMap { envID -> MachineSummary? in
+                guard let rec = pairedMachines[envID] else { return nil }
+                let status = connectionStatusByEnv[envID] ?? .offline
+                let count = threads.filter { $0.machineID == envID }.count
+                return rec.toMachineSummary(status: status, activeThreadCount: count)
+            }
+            let active = activeMachineID.flatMap { id in list.first(where: { $0.id == id }) } ?? list.first
+            return (list, active, machineOrder.flatMap { cachedBotsByEnv[$0] ?? [] })
+        }
+        return WorkspaceSnapshot(
+            accountInitials: "G2", activeMachine: activeMachine, machines: machines, bots: bots,
+            threads: threads, inboxItems: inbox,
+            librarySections: LiveGoatCoreClientProjections.defaultLibrarySections(threadCount: threads.count, machineCount: machines.count)
+        )
+    }
+
+    func machineDisplayName(for environmentID: String) -> String {
+        lock.withLock { pairedMachines[environmentID]?.displayName } ?? environmentID
+    }
+
+    func persistMachinesSnapshot() {
+        let snapshot = lock.withLock { machineOrder.compactMap { pairedMachines[$0] } }
+        machineStore.savePairedMachines(snapshot)
+    }
+
+    func toggleReviewedDiffFileState(key: String) -> Bool {
+        lock.withLock {
+            if reviewedDiffKeys.contains(key) { reviewedDiffKeys.remove(key); return false }
+            reviewedDiffKeys.insert(key); return true
+        }
+    }
+
+    func rememberTerminalSessions(_ sessions: [TerminalSessionItem]) {
+        lock.withLock { for s in sessions { cachedTerminals[s.sessionID] = s } }
+    }
+
+    func cachedTerminalSession(id: String) -> TerminalSessionItem? {
+        lock.withLock { cachedTerminals[id] }
+    }
+
+    func removeCachedTerminalSession(id: String) {
+        lock.withLock { _ = cachedTerminals.removeValue(forKey: id) }
+    }
+
+    func allCachedTerminalSessions() -> [TerminalSessionItem] {
+        lock.withLock { Array(cachedTerminals.values) }
+    }
+
+    func rememberPullRequests(_ items: [PrSummaryItem]) {
+        lock.withLock { for item in items { cachedPullRequests[item.prID] = item } }
+    }
+
+    func cachedPullRequest(id: String) -> PrSummaryItem? {
+        lock.withLock { cachedPullRequests[id] }
+    }
+
+    func cachedReviewComments(forPath path: String) -> [PrReviewCommentItem] {
+        lock.withLock { cachedReviewCommentsList.filter { $0.path == path } }
+    }
+
+    func firstKnownPullRequestRef() -> [String: Any]? {
+        lock.withLock {
+            guard let pr = cachedPullRequests.values.first else { return nil }
+            return ["host": "github.com", "repository": pr.repo, "number": pr.number]
+        }
+    }
+
+    func pullRequestWireRef(for prID: String) -> [String: Any] {
+        if let pr = cachedPullRequest(id: prID) {
+            return ["host": "github.com", "repository": pr.repo, "number": pr.number]
+        }
+        let parts = prID.split(separator: "#", maxSplits: 1)
+        let repo = parts.count == 2 ? String(parts[0]) : prID
+        let number = parts.count == 2 ? (UInt64(parts[1]) ?? 0) : 0
+        return ["host": "github.com", "repository": repo, "number": number]
+    }
+}

@@ -34,9 +34,17 @@ public struct GoatAppRootView: View {
             .preferredColorScheme(appearance.colorScheme)
             .settingsTextSize(appearance.dynamicTypeSize)
             .tint(palette.focus.color)
-            // RN app links (`App.tsx:231-257`): goat2://inbox, goat2://threads/<machine>/<thread>, settings/...
+            // RN app links (`App.tsx:231-257`): goat2://inbox, goat2://threads/<machine>/<thread>, settings/...,
+            // plus Pen pairing links (`goat2://pair?pen=...`, `goat2-native://pair?...`).
             .onOpenURL { url in
-                workspaceViewModel.navigator.open(url: url)
+                if !workspaceViewModel.navigator.open(url: url),
+                   PairingLinkParser.tryParse(url.absoluteString) != nil {
+                    workspaceViewModel.presentPairing()
+                    if let pairingVM = workspaceViewModel.activePairingViewModel {
+                        pairingVM.selectedInputTab = .pairingLink
+                        pairingVM.pairingLinkText = url.absoluteString
+                    }
+                }
             }
     }
 }
