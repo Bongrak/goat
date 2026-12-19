@@ -13,7 +13,8 @@ public enum WorkspaceSlot: Hashable, Sendable {
 /// stack, the way react-native-screens nests pushes inside a presented modal.
 public struct GoatPresentedLayer: Identifiable, Hashable, Sendable {
     public let id: UUID
-    public let root: GoatRoute
+    /// Replaced in place when a link refills the open form (RN `REPLACE_PARAMS`), so the sheet stays presented.
+    public internal(set) var root: GoatRoute
     public var path: [GoatRoute]
 
     init(root: GoatRoute) {
