@@ -2,6 +2,37 @@ import Foundation
 import XCTest
 @testable import GoatMobileiOSCore
 
+/// Counts reloads from a closure the view model holds.
+@MainActor
+private final class ReloadCounter {
+    var count = 0
+}
+
+/// A reload that waits until the test lets it go; every caller waits.
+@MainActor
+private final class HeldReload {
+    private var arrived = false
+    private var arrival: CheckedContinuation<Void, Never>?
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func enter() async {
+        arrived = true
+        arrival?.resume()
+        arrival = nil
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func waitForArrival() async {
+        if arrived { return }
+        await withCheckedContinuation { arrival = $0 }
+    }
+
+    func finishAll() {
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+}
+
 /// Pass 8 review round 1 findings.
 @MainActor
 final class ParityPassEightReviewTests: XCTestCase {
@@ -101,6 +132,38 @@ final class ParityPassEightReviewTests: XCTestCase {
         for _ in 0..<10 { await scheduler.fireAll() }
         XCTAssertFalse(stuck.inFlightItemIDs.contains(item.id), "the hold ends after the last reload")
         XCTAssertEqual(stuckReloads, 4, "the first reload and three more, then it stops")
+    }
+
+    /// Fix-check: a reload that never returns cannot stall the hold; the beats count on their own and end it.
+    func testAHangingReloadDoesNotHoldTheRequestForever() async {
+        let scheduler = ManualInboxUndoScheduler()
+        let model = InboxViewModel(scheduler: scheduler)
+        let item = ask()
+        model.questionSelections[InboxViewModel.draftKey(itemID: item.id, questionID: "q")] = ["A"]
+        let hanging = HeldReload()
+        let submit = Task { await model.submitAnswers(item: item, routes: routes { _, _ in }, onAnswered: { await hanging.enter() }) }
+        await hanging.waitForArrival()
+        for _ in 0..<10 { await scheduler.fireAll() }
+        XCTAssertFalse(model.inFlightItemIDs.contains(item.id), "the hold ends although the reload never returned")
+        hanging.finishAll()
+        _ = await submit.value
+    }
+
+    /// Fix-check: a send the host refuses (for example, a request already settled elsewhere) reloads the queue, so a
+    /// stale card can leave (RN frees a request closed elsewhere and the projection drops it).
+    func testARefusedSendReloadsTheQueue() async {
+        let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
+        let item = ask()
+        model.questionSelections[InboxViewModel.draftKey(itemID: item.id, questionID: "q")] = ["A"]
+        let reloads = ReloadCounter()
+        let sent = await model.submitAnswers(
+            item: item,
+            routes: routes { _, _ in throw GoatCoreError.rpcFailure(message: "That request is no longer pending.") },
+            onAnswered: { reloads.count += 1 }
+        )
+        XCTAssertFalse(sent)
+        XCTAssertFalse(model.inFlightItemIDs.contains(item.id))
+        XCTAssertEqual(reloads.count, 1)
     }
 
     /// Finding 3: a request opens its thread on its own machine, even when that machine is not in the machine list and
