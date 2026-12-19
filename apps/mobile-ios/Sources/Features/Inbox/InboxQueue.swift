@@ -28,7 +28,8 @@ public func inboxQuestionControlsDisabled(item: InboxDecisionItem, inFlight: Boo
     !item.canOperate || item.isPaused || inFlight
 }
 
-/// The name the Inbox machine pill shows for the machine filter.
+/// The name the Inbox machine pill shows for the machine filter: the machine's name, or its id when it has left the
+/// list (RN resolveMachineLabel, InboxTabScreen.tsx:601-608,781-785,906-913), as the Bots pill does.
 public func inboxMachinePillName(filter: String?, machines: [MachineSummary]) -> String? {
-    filter.flatMap { id in machines.first { $0.id == id }?.name }
+    MachinePillSelection.name(selectedID: filter, machines: machines)
 }
