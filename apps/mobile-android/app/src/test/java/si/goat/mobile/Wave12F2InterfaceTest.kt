@@ -17,6 +17,8 @@ import org.junit.Test
 import si.goat.mobile.features.settings.M4CResult
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsActionEffect
+import si.goat.mobile.features.settingssuite.SettingsAppearanceModel
+import si.goat.mobile.features.settingssuite.SettingsAppearancePrefs
 import si.goat.mobile.features.settingssuite.SettingsControl
 import si.goat.mobile.features.settingssuite.SettingsControlIds
 import si.goat.mobile.features.settingssuite.SettingsDecisionItem
@@ -30,6 +32,7 @@ import si.goat.mobile.features.settingssuite.SettingsPages
 import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsScope
 import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
+import si.goat.mobile.features.settingssuite.SettingsSuiteLoadState
 import si.goat.mobile.features.settingssuite.SettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsSuiteSnapshot
 import si.goat.mobile.features.settingssuite.SettingsSuiteViewModel
@@ -158,5 +161,69 @@ class Wave12F2InterfaceTest {
         vm.apply(SettingsMutation.Act(SettingsControlIds.DECISIONS_REFRESH))
         advanceUntilIdle()
         assertEquals(listOf(true), refreshCalls)
+    }
+
+    @Test
+    fun n316U722U405AppearanceSectionsPerAppearanceThemesMaterialYouAndAgentReset() = runTest(dispatcher) {
+        val noDynamic = SettingsSuiteFixtures.snapshot().copy(dynamicColorAvailable = false)
+        val noDynamicPage = SettingsPages.build(SettingsRoute.APPEARANCE, noDynamic, SettingsPageUi())
+        assertEquals(
+            listOf("Theme", "Computer theme", "Text", "Terminal", "Code & Diffs"),
+            noDynamicPage.sections.map { it.title },
+        )
+        val noDynamicControls = noDynamicPage.sections.flatMap { it.controls }
+        assertFalse(noDynamicControls.any { it is SettingsControl.Toggle && it.id == SettingsControlIds.APPEARANCE_MATERIAL_YOU })
+        val lightWithoutDynamic = noDynamicControls.filterIsInstance<SettingsControl.Choice>()
+            .first { it.id == SettingsControlIds.APPEARANCE_LIGHT_THEME }
+        assertFalse(lightWithoutDynamic.options.contains("Material You"))
+        assertFalse(noDynamicControls.any { it.id == SettingsControlIds.APPEARANCE_AGENT_RESET })
+
+        // Dynamic color adds Material You as a theme option (not a toggle), and hostThemeCustomized shows Agent theme reset
+        val withDynamicAndAgent = noDynamic.copy(
+            dynamicColorAvailable = true,
+            appearance = SettingsAppearancePrefs(
+                hostThemeCustomized = true,
+                terminalCustomFont = true,
+                codeCustomFont = true,
+            ),
+        )
+        val fullPage = SettingsPages.build(SettingsRoute.APPEARANCE, withDynamicAndAgent, SettingsPageUi())
+        assertEquals(
+            listOf("Theme", "Computer theme", "Agent theme", "Text", "Terminal", "Code & Diffs"),
+            fullPage.sections.map { it.title },
+        )
+        val fullControls = fullPage.sections.flatMap { it.controls }
+        assertFalse(fullControls.any { it is SettingsControl.Toggle && it.id == SettingsControlIds.APPEARANCE_MATERIAL_YOU })
+        val lightChoice = fullControls.filterIsInstance<SettingsControl.Choice>()
+            .first { it.id == SettingsControlIds.APPEARANCE_LIGHT_THEME }
+        val darkChoice = fullControls.filterIsInstance<SettingsControl.Choice>()
+            .first { it.id == SettingsControlIds.APPEARANCE_DARK_THEME }
+        assertTrue(lightChoice.options.contains("Material You"))
+        assertTrue(darkChoice.options.contains("Material You"))
+        assertEquals("Material You", lightChoice.options[1])
+
+        val textStepper = fullControls.filterIsInstance<SettingsControl.Stepper>()
+            .first { it.id == SettingsControlIds.APPEARANCE_TEXT_SIZE }
+        assertEquals(11..22, textStepper.range)
+        val codeStepper = fullControls.filterIsInstance<SettingsControl.Stepper>()
+            .first { it.id == SettingsControlIds.APPEARANCE_CODE_SIZE }
+        assertEquals(8..18, codeStepper.range)
+
+        // Separate light & dark theme selection + agent reset host call
+        assertTrue(UnconfiguredSettingsSuiteService().resetHostAppearance() is M4CResult.Failure)
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(withDynamicAndAgent))
+        vm.load()
+        advanceUntilIdle()
+        vm.apply(SettingsMutation.Choose(SettingsControlIds.APPEARANCE_LIGHT_THEME, 1)) // Material You
+        vm.apply(SettingsMutation.Choose(SettingsControlIds.APPEARANCE_DARK_THEME, 3)) // Grove
+        advanceUntilIdle()
+        val afterThemes = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.appearance
+        assertEquals(SettingsAppearanceModel.MATERIAL_YOU_ID, afterThemes.lightThemeId)
+        assertEquals("grove", afterThemes.darkThemeId)
+
+        vm.apply(SettingsMutation.Act(SettingsControlIds.APPEARANCE_AGENT_RESET))
+        advanceUntilIdle()
+        val afterReset = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.appearance
+        assertFalse(afterReset.hostThemeCustomized)
     }
 }

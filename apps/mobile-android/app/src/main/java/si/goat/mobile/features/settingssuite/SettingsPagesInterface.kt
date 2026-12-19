@@ -30,24 +30,116 @@ title = "Desktop grace before phone alert"
     )
 }
 
+/**
+ * Appearance page split into RN sections (RN SettingsAppearanceRouteScreen.tsx:16-29,
+ * appearance/sections/ThemeAppearanceSection.tsx:333-396, TextAppearanceSection.tsx:22-43,
+ * TerminalAppearanceSection.tsx:37-60, CodeAppearanceSection.tsx:31-64).
+ */
 internal fun appearance(snapshot: SettingsSuiteSnapshot): SettingsPage {
     val prefs = snapshot.appearance
-    val controls = buildList {
-        add(choice(SettingsControlIds.APPEARANCE_SCHEME, "Color scheme", SettingsColorScheme.entries.map { it.label }, selected(SettingsColorScheme.entries, prefs.colorScheme)))
-        add(choice(SettingsControlIds.APPEARANCE_PALETTE, "Theme", SettingsThemePalette.entries.map { it.label }, selected(SettingsThemePalette.entries, prefs.palette)))
-        if (snapshot.dynamicColorAvailable) add(toggle(SettingsControlIds.APPEARANCE_MATERIAL_YOU, "Material You", prefs.useMaterialYou))
-        add(toggle(SettingsControlIds.APPEARANCE_SYNC_COMPUTER, "Sync computer theme", prefs.syncComputerTheme, "Use custom colors and layout set on your connected computer."))
-        add(SettingsControl.Stepper(SettingsControlIds.APPEARANCE_TEXT_SIZE, "Text size", prefs.textSizePt, 11..22))
-        add(toggle(SettingsControlIds.APPEARANCE_RENDER_MATH, "Render math", prefs.renderMath))
+    val themeOptions = SettingsAppearanceModel.availableThemeOptions(snapshot.dynamicColorAvailable)
+    val themeLabels = themeOptions.map { it.label }
+    val terminalControls = buildList {
         add(toggle(SettingsControlIds.APPEARANCE_TERMINAL_CUSTOM, "Custom font size", prefs.terminalCustomFont))
-        if (prefs.terminalCustomFont) add(SettingsControl.Stepper(SettingsControlIds.APPEARANCE_TERMINAL_SIZE, "Font size", prefs.terminalFontPt.toInt(), 8..24))
+        if (prefs.terminalCustomFont) {
+            val size = kotlin.math.round(prefs.terminalFontPt).toInt().coerceIn(
+                SettingsAppearanceModel.TERMINAL_SIZE_RANGE.first,
+                SettingsAppearanceModel.TERMINAL_SIZE_RANGE.last,
+            )
+            add(
+                SettingsControl.Stepper(
+                    SettingsControlIds.APPEARANCE_TERMINAL_SIZE,
+                    "Font size",
+                    size,
+                    SettingsAppearanceModel.TERMINAL_SIZE_RANGE,
+                ),
+            )
+        }
+    }
+    val codeControls = buildList {
         add(toggle(SettingsControlIds.APPEARANCE_CODE_CUSTOM, "Custom font size", prefs.codeCustomFont))
-        if (prefs.codeCustomFont) add(SettingsControl.Stepper(SettingsControlIds.APPEARANCE_CODE_SIZE, "Font size", prefs.codeFontPt, 8..18))
+        if (prefs.codeCustomFont) {
+            add(
+                SettingsControl.Stepper(
+                    SettingsControlIds.APPEARANCE_CODE_SIZE,
+                    "Font size",
+                    prefs.codeFontPt.coerceIn(
+                        SettingsAppearanceModel.CODE_SIZE_RANGE.first,
+                        SettingsAppearanceModel.CODE_SIZE_RANGE.last,
+                    ),
+                    SettingsAppearanceModel.CODE_SIZE_RANGE,
+                ),
+            )
+        }
         add(toggle(SettingsControlIds.APPEARANCE_WORD_BREAK, "Word break", prefs.codeWordBreak))
     }
-    return page(SettingsRoute.APPEARANCE, listOf(section(
-*controls.toTypedArray()
-)))
+    val sections = buildList {
+        add(
+            section(
+                choice(
+                    SettingsControlIds.APPEARANCE_SCHEME,
+                    "Color scheme",
+                    SettingsColorScheme.entries.map { it.label },
+                    selected(SettingsColorScheme.entries, prefs.colorScheme),
+                ),
+                choice(
+                    SettingsControlIds.APPEARANCE_LIGHT_THEME,
+                    "Themes (Light)",
+                    themeLabels,
+                    SettingsAppearanceModel.selectedThemeIndex(themeOptions, prefs.lightThemeId),
+                ),
+                choice(
+                    SettingsControlIds.APPEARANCE_DARK_THEME,
+                    "Themes (Dark)",
+                    themeLabels,
+                    SettingsAppearanceModel.selectedThemeIndex(themeOptions, prefs.darkThemeId),
+                ),
+                title = SettingsAppearanceModel.SECTION_THEME,
+            ),
+        )
+        add(
+            section(
+                toggle(
+                    SettingsControlIds.APPEARANCE_SYNC_COMPUTER,
+                    "Sync computer theme",
+                    prefs.syncComputerTheme,
+                    "Use custom colors and layout set on your connected computer.",
+                ),
+                title = SettingsAppearanceModel.SECTION_COMPUTER_THEME,
+            ),
+        )
+        if (prefs.hostThemeCustomized) {
+            add(
+                section(
+                    SettingsControl.Action(
+                        id = SettingsControlIds.APPEARANCE_AGENT_RESET,
+                        label = SettingsAppearanceModel.AGENT_RESET_LABEL,
+                        subtitle = SettingsAppearanceModel.AGENT_RESET_SUBTITLE,
+                        effect = SettingsActionEffect.Mutate,
+                    ),
+                    title = SettingsAppearanceModel.SECTION_AGENT_THEME,
+                ),
+            )
+        }
+        add(
+            section(
+                SettingsControl.Stepper(
+                    SettingsControlIds.APPEARANCE_TEXT_SIZE,
+                    "Text size",
+                    prefs.textSizePt.coerceIn(
+                        SettingsAppearanceModel.TEXT_SIZE_RANGE.first,
+                        SettingsAppearanceModel.TEXT_SIZE_RANGE.last,
+                    ),
+                    SettingsAppearanceModel.TEXT_SIZE_RANGE,
+                ),
+                toggle(SettingsControlIds.APPEARANCE_RENDER_MATH, "Render math", prefs.renderMath),
+                title = SettingsAppearanceModel.SECTION_TEXT,
+            ),
+        )
+        add(section(*terminalControls.toTypedArray(), title = SettingsAppearanceModel.SECTION_TERMINAL))
+        add(section(*codeControls.toTypedArray(), title = SettingsAppearanceModel.SECTION_CODE_DIFFS))
+    }
+    return page(SettingsRoute.APPEARANCE, sections)
 }
 
 internal fun language(snapshot: SettingsSuiteSnapshot) = page(

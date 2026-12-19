@@ -165,6 +165,25 @@ class SettingsSuiteViewModel(
         }
     }
 
+    fun resetHostAppearance() {
+        state.update { it.copy(activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.resetHostAppearance()) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            state.update { it.copy(loadState = SettingsSuiteLoadState.Loaded(result.value), actionErrorMessage = null) }
+                        }
+                        is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
+
     fun request(confirmation: SettingsConfirmation) = state.update { it.copy(pendingConfirmation = confirmation) }
 
     fun cancelConfirmation() = state.update { it.copy(pendingConfirmation = null) }
@@ -186,6 +205,10 @@ class SettingsSuiteViewModel(
         }
         if (mutation is SettingsMutation.Act && mutation.id == SettingsControlIds.DECISIONS_REFRESH) {
             refreshDecisions()
+            return
+        }
+        if (mutation is SettingsMutation.Act && mutation.id == SettingsControlIds.APPEARANCE_AGENT_RESET) {
+            resetHostAppearance()
             return
         }
         val busyAction = when ((mutation as? SettingsMutation.RunConfirmed)?.confirmation) {

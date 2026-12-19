@@ -31,6 +31,9 @@ interface SettingsSuiteService {
     /** Refresh decision inbox items (RN SettingsDecisionInboxRouteScreen.tsx:131-140, serverEnvironment.decisionItems). */
     suspend fun refreshDecisions(includeClosed: Boolean): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("refreshDecisions"))
+    /** Reset agent theme and layout on host (RN ThemeAppearanceSection.tsx:387, hostAppearanceAction resetToDefault). */
+    suspend fun resetHostAppearance(): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("resetHostAppearance"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -66,6 +69,9 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun refreshDecisions(includeClosed: Boolean): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("refreshDecisions"))
+
+    override suspend fun resetHostAppearance(): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("resetHostAppearance"))
 }
 
 class PreviewSettingsSuiteService(
@@ -174,6 +180,11 @@ class PreviewSettingsSuiteService(
 
     override suspend fun refreshDecisions(includeClosed: Boolean): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Success(current)
+
+    override suspend fun resetHostAppearance(): M4CResult<SettingsSuiteSnapshot> {
+        current = current.copy(appearance = current.appearance.copy(hostThemeCustomized = false))
+        return M4CResult.Success(current)
+    }
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =
@@ -528,4 +539,5 @@ object SettingsSuiteFixtures {
  */
 internal val PREVIEW_AREA_MUTATIONS: List<(SettingsSuiteSnapshot, SettingsMutation) -> M4CResult<SettingsSuiteSnapshot>?> = listOf(
     ::handleAccountAreaMutation,
+    ::applyAppearancePreviewMutation,
 )

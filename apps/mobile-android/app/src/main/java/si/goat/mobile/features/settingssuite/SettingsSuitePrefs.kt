@@ -59,6 +59,9 @@ data class SettingsAppearancePrefs(
     val codeCustomFont: Boolean = false,
     val codeFontPt: Int = 12,
     val codeWordBreak: Boolean = false,
+    val lightThemeId: String = SettingsThemePalette.GOAT.id,
+    val darkThemeId: String = SettingsThemePalette.GOAT.id,
+    val hostThemeCustomized: Boolean = false,
 )
 
 enum class SettingsLocale(val code: String, val nativeName: String) {
