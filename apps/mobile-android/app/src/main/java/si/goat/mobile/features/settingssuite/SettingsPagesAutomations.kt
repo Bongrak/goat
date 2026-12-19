@@ -409,8 +409,7 @@ internal fun connectors(snapshot: SettingsSuiteSnapshot): SettingsPage {
  */
 internal fun scheduled(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi = SettingsPageUi()): SettingsPage {
     val availableTargets = snapshot.environments.filter { it.connected }
-    val selectedIds = ui.scope.selectedEnvironmentIds
-    val visibleEnvironments = availableTargets.filter { selectedIds == null || it.id in selectedIds }
+    val visibleEnvironments = scheduledTaskTargets(snapshot, ui.scope)
     if (availableTargets.isEmpty()) {
         return page(
             SettingsRoute.SCHEDULED_TASKS,
@@ -425,9 +424,15 @@ internal fun scheduled(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi = Set
             emptyTitle = "No environments match these filters. Change the filter above.",
         )
     }
+    // A task row opens its editor (RN onEdit, SettingsScheduledTasksRouteScreen.tsx:290-301).
     val rows = snapshot.scheduledTasks.map { task ->
         val status = if (task.enabled) task.scheduleLabel else "${task.scheduleLabel} \u00b7 Paused"
-        info("task." + task.id, task.title, status)
+        SettingsControl.Action(
+            id = "task." + task.id,
+            label = task.title,
+            subtitle = status,
+            effect = SettingsActionEffect.External(ScheduledTaskControlIds.editTaskKey(task.id)),
+        )
     }
     if (rows.isEmpty()) {
         val emptyCopy = if (ui.scope.selectedProjectKey != null) {
@@ -442,4 +447,13 @@ internal fun scheduled(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi = Set
         )
     }
     return page(SettingsRoute.SCHEDULED_TASKS, listOf(section(*rows.toTypedArray())))
+}
+
+/**
+ * The connected environments the Scheduled tasks page lists and New task can target, after the scope filter
+ * (RN visibleEnvironments, SettingsScheduledTasksRouteScreen.tsx:248-259).
+ */
+internal fun scheduledTaskTargets(snapshot: SettingsSuiteSnapshot, scope: SettingsScope): List<SettingsEnvironment> {
+    val selectedIds = scope.selectedEnvironmentIds
+    return snapshot.environments.filter { it.connected && (selectedIds == null || it.id in selectedIds) }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -64,6 +65,14 @@ fun SettingsSubScreen(
                 null
             }
             trailing?.invoke()
+            if (route == SettingsRoute.SCHEDULED_TASKS && actions.canOpen(SettingsTarget.ScheduledTaskNew)) {
+                // RN header + (SettingsScheduledTasksRouteScreen.tsx:248-259): disabled with no environment to target.
+                val snapshot = (state.loadState as? SettingsSuiteLoadState.Loaded)?.snapshot
+                IconButton(
+                    onClick = { actions.open(SettingsTarget.ScheduledTaskNew) },
+                    enabled = snapshot != null && scheduledTaskTargets(snapshot, state.scope).isNotEmpty(),
+                ) { Icon(Icons.Rounded.Add, contentDescription = "New task") }
+            }
         }
         SettingsScopeSubHeaderHint(route, state)
         state.actionErrorMessage?.let { message ->
