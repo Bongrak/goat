@@ -239,7 +239,8 @@ public final class InboxViewModel {
 
     public func submitAnswers(
         item: InboxDecisionItem,
-        routes: InboxRoutes
+        routes: InboxRoutes,
+        onAnswered: @MainActor () async -> Void = {}
     ) async -> Bool {
         guard let answers = inboxAnswerPayload(for: item, selections: questionSelections, customAnswers: customAnswers) else {
             itemErrors[item.id] = "Choose or type an answer before submitting."

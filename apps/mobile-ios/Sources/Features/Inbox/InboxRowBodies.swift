@@ -421,7 +421,7 @@ struct InboxExpandedBody: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(!item.canOperate || item.isPaused)
+        .disabled(inboxQuestionControlsDisabled(item: item, inFlight: viewModel.inFlightItemIDs.contains(item.id)))
     }
 
     @ViewBuilder

@@ -154,6 +154,8 @@ public final class GoatBotFullViewModel {
     public var requestedBotID: String?
     /// The machine the roster named for that bot (RN `rosterEnvironmentId`, as its machine name).
     public var requestedMachineName: String?
+    /// The machine id the roster named for that bot (RN `rosterEnvironmentId`).
+    public var requestedMachineID: String?
 
     /// P6G3-05: the route named a bot the loaded list does not have (RN "This bot isn't available.").
     public var botUnavailable: Bool {

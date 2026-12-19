@@ -25,11 +25,14 @@ public struct GoatBotTriggerThread: Sendable, Equatable {
     public let title: String
     /// The machine holding it when it is not the bot's own; nil on the bot's machine.
     public let machine: String?
+    /// The id of the machine holding it.
+    public let machineID: String?
 
-    public init(id: String, title: String, machine: String?) {
+    public init(id: String, title: String, machine: String?, machineID: String? = nil) {
         self.id = id
         self.title = title
         self.machine = machine
+        self.machineID = machineID
     }
 }
 

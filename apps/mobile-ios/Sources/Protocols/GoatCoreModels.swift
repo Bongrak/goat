@@ -134,6 +134,14 @@ public struct BotRosterItem: Identifiable, Sendable, Equatable, Hashable {
     public let isOwnedAgent: Bool
     public let defaultModelLabel: String
     public let scheduleSummary: BotScheduleSummary?
+    /// The machine the bot lives on (RN roster `environmentId`); the view names it from the workspace's machines.
+    public let machineID: String
+    /// Asks the bot owns that wait on the person (RN `countBotOwnedAsks`, BotsTabScreen.tsx:485-492).
+    public let ownedAskCount: Int
+    /// When the bot's current run started (RN `resolveWorkingStartedAtMs`, BotsTabScreen.rosterStatus.ts:40-65).
+    public let workingStartedAt: Date?
+    /// The latest answer in the bot's conversation, as markdown (RN `source.latestAnswerExcerpt`).
+    public let latestAnswerExcerpt: String?
 
     public init(
         id: String,
@@ -146,7 +154,11 @@ public struct BotRosterItem: Identifiable, Sendable, Equatable, Hashable {
         activeThreadID: String?,
         isOwnedAgent: Bool = true,
         defaultModelLabel: String = "Default",
-        scheduleSummary: BotScheduleSummary? = nil
+        scheduleSummary: BotScheduleSummary? = nil,
+        machineID: String = "",
+        ownedAskCount: Int = 0,
+        workingStartedAt: Date? = nil,
+        latestAnswerExcerpt: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -159,6 +171,10 @@ public struct BotRosterItem: Identifiable, Sendable, Equatable, Hashable {
         self.isOwnedAgent = isOwnedAgent
         self.defaultModelLabel = defaultModelLabel
         self.scheduleSummary = scheduleSummary
+        self.machineID = machineID
+        self.ownedAskCount = ownedAskCount
+        self.workingStartedAt = workingStartedAt
+        self.latestAnswerExcerpt = latestAnswerExcerpt
     }
 }
 
@@ -247,6 +263,8 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
     public let canOperate: Bool
     /// RN `isItemPaused`: the request is being re-checked before it can be answered (InboxTabScreen.tsx:1306).
     public let isPaused: Bool
+    /// When the request opened (RN `DecisionItem.createdAt`); the queue is ordered by it.
+    public let createdAt: Date?
 
     public init(
         id: String,
@@ -268,7 +286,8 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         handoff: InboxHandoffRequest? = nil,
         secret: InboxSecretRequest? = nil,
         canOperate: Bool = true,
-        isPaused: Bool = false
+        isPaused: Bool = false,
+        createdAt: Date? = nil
     ) {
         self.id = id
         self.threadID = threadID
@@ -290,6 +309,7 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         self.secret = secret
         self.canOperate = canOperate
         self.isPaused = isPaused
+        self.createdAt = createdAt
     }
 }
 

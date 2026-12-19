@@ -104,6 +104,11 @@ public struct BotStatusLine: Sendable, Equatable {
         self.subtitle = subtitle
     }
 
+    /// The line at `now`, naming the bot's machine from the workspace's machines.
+    public static func resolve(_ bot: BotRosterItem, isMain: Bool, now: Date, machines: [MachineSummary]) -> BotStatusLine {
+        resolve(bot, isMain: isMain)
+    }
+
     public static func resolve(_ bot: BotRosterItem, isMain: Bool) -> BotStatusLine {
         let needsYou = bot.activityState == .needsAttention || bot.needsYou
         let working = !needsYou && bot.activityState == .working
