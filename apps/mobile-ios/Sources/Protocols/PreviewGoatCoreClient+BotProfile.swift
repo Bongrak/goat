@@ -5,7 +5,7 @@ extension PreviewGoatCoreClient {
         try checkForcedError()
         return lock.withLock {
             .init(environmentID: environmentID, connected: true, writable: true, supportsProfileEditing: true, canManage: true,
-                  supportsMemoryIsolation: true, supportsAvatarUpload: true, supportsColor: true, supportsInstructions: true, bots: previewBotProfiles)
+                  supportsMemoryIsolation: true, supportsAvatarUpload: true, supportsColor: true, supportsInstructions: true, supportsTools: true, bots: previewBotProfiles)
         }
     }
     public func renameBotProfile(environmentID: String, botID: String, name: String) async throws {
@@ -15,7 +15,7 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: bot.avatarImageURL, color: bot.color, purpose: bot.purpose, runtimeMode: bot.runtimeMode, finalConfirm: bot.finalConfirm, instructions: bot.instructions, avatar: bot.avatar, avatarCrop: bot.avatarCrop)
+            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: bot.avatarImageURL, color: bot.color, purpose: bot.purpose, runtimeMode: bot.runtimeMode, finalConfirm: bot.finalConfirm, instructions: bot.instructions, avatar: bot.avatar, avatarCrop: bot.avatarCrop, tools: bot.tools)
         }
     }
     public func setBotProfileArchived(environmentID: String, botID: String, archived: Bool) async throws {
@@ -25,7 +25,7 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview member bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: bot.avatarImageURL, color: bot.color, purpose: bot.purpose, runtimeMode: bot.runtimeMode, finalConfirm: bot.finalConfirm, instructions: bot.instructions, avatar: bot.avatar, avatarCrop: bot.avatarCrop)
+            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: bot.avatarImageURL, color: bot.color, purpose: bot.purpose, runtimeMode: bot.runtimeMode, finalConfirm: bot.finalConfirm, instructions: bot.instructions, avatar: bot.avatar, avatarCrop: bot.avatarCrop, tools: bot.tools)
         }
     }
     public func setSettingsBotMemoryIsolation(environmentID: String, botID: String, excluded: Bool) async throws {
@@ -36,7 +36,7 @@ extension PreviewGoatCoreClient {
             }
             let bot = previewBotProfiles[index]
             previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: bot.isMain,
-                archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: excluded, avatarImageURL: bot.avatarImageURL, color: bot.color, purpose: bot.purpose, runtimeMode: bot.runtimeMode, finalConfirm: bot.finalConfirm, instructions: bot.instructions, avatar: bot.avatar, avatarCrop: bot.avatarCrop)
+                archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: excluded, avatarImageURL: bot.avatarImageURL, color: bot.color, purpose: bot.purpose, runtimeMode: bot.runtimeMode, finalConfirm: bot.finalConfirm, instructions: bot.instructions, avatar: bot.avatar, avatarCrop: bot.avatarCrop, tools: bot.tools)
         }
     }
     public func uploadSettingsBotAvatar(environmentID: String, data: Data, mimeType: String) async throws -> String {
@@ -51,7 +51,7 @@ extension PreviewGoatCoreClient {
             }
             let bot = previewBotProfiles[index]
             previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived,
-                sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: avatarImageURL, color: bot.color, purpose: bot.purpose, runtimeMode: bot.runtimeMode, finalConfirm: bot.finalConfirm, instructions: bot.instructions, avatar: bot.avatar, avatarCrop: bot.avatarCrop)
+                sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory, avatarImageURL: avatarImageURL, color: bot.color, purpose: bot.purpose, runtimeMode: bot.runtimeMode, finalConfirm: bot.finalConfirm, instructions: bot.instructions, avatar: bot.avatar, avatarCrop: bot.avatarCrop, tools: bot.tools)
         }
     }
     public func saveSettingsBotProfile(environmentID: String, botID: String, update: SettingsBotProfileUpdate) async throws {
@@ -61,12 +61,12 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: update.name, isMain: bot.isMain, archived: bot.archived,
+            previewBotProfiles[index] = .init(id: bot.id, name: update.name ?? bot.name, isMain: bot.isMain, archived: bot.archived,
                 sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory,
                 avatarImageURL: update.avatarImageChanged ? update.avatarImageURL : bot.avatarImageURL, color: update.colorChanged ? update.color : bot.color,
                 purpose: update.purpose ?? bot.purpose, runtimeMode: update.runtimeMode ?? bot.runtimeMode,
                 finalConfirm: update.finalConfirm ?? bot.finalConfirm, instructions: update.instructions ?? bot.instructions,
-                avatar: update.avatar ?? bot.avatar, avatarCrop: update.avatarCrop ?? bot.avatarCrop)
+                avatar: update.avatar ?? bot.avatar, avatarCrop: update.avatarCrop ?? bot.avatarCrop, tools: bot.tools)
         }
     }
     public func loadSettingsBotAvatar(environmentID: String, path: String) async throws -> Data {

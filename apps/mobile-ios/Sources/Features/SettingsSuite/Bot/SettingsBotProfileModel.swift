@@ -67,7 +67,8 @@ final class SettingsBotProfileModel {
                                  supportsProfileEditing: previous.supportsProfileEditing,
                                  canManage: previous.canManage, supportsMemoryIsolation: previous.supportsMemoryIsolation,
                                  supportsAvatarUpload: previous.supportsAvatarUpload, supportsColor: previous.supportsColor,
-                                 supportsInstructions: previous.supportsInstructions, imageModels: previous.imageModels, bots: previous.bots)
+                                 supportsInstructions: previous.supportsInstructions, supportsTools: previous.supportsTools,
+                                 imageModels: previous.imageModels, bots: previous.bots)
             } else { snapshot = nil; savedIsolation = [:] }
             self.error = "Couldn't load bot profile. Try again."
         }
@@ -133,6 +134,7 @@ final class SettingsBotProfileModel {
         catch { self.error = "Couldn't upload image. Try again."; return nil }
     }
     func photoReadFailed() { error = "Could not read the selected photo." }
+    func beginEditing() { error = nil }
     func loadAvatar(path: String) async throws -> Data {
         guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected else {
             throw GoatCoreError.coreBindingNotAttached(operation: "loadSettingsBotAvatar")
@@ -140,8 +142,9 @@ final class SettingsBotProfileModel {
         return try await readAvatar(snapshot.environmentID, path)
     }
     func saveProfile(botID: String, update: SettingsBotProfileUpdate) async {
-        let name = update.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,
+        let name = update.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, !busy,
+              name?.isEmpty != true,
               (!update.colorChanged || snapshot.supportsColor), (update.instructions == nil || snapshot.supportsInstructions),
               snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
         busy = true
