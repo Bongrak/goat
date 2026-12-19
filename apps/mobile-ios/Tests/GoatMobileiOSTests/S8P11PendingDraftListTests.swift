@@ -89,6 +89,29 @@ final class S8P11PendingDraftListTests: XCTestCase {
         XCTAssertNil(store.record("draft-b"))
     }
 
+    /// Review of ea1fee4978 (P1): a send whose outbox answer never came (or failed after the draft was marked) leaves
+    /// the pending submission on the record. RN keeps such a task listed (\`pending-new-tasks-model.ts:120-137\`, "Sends
+    /// on reconnect"). It stays listed here, opens its draft so the next send reuses the same ids, and offers no
+    /// Discard: its saved attachments may still belong to the outbox.
+    func testADraftWhoseSendDidNotResolveStaysListedWithoutDiscard() async throws {
+        let before = makeStore()
+        before.update("draft-c") {
+            $0.environmentId = "mac-studio"
+            $0.projectId = "proj-goat"
+            $0.text = "Ship the hotfix"
+        }
+        _ = try before.beginSubmission("draft-c", threadId: "t-1", commandId: "c-1", messageId: "m-1", createdAt: Date())
+
+        let (workspace, _) = await makeWorkspace(store: makeStore())
+        let list = try XCTUnwrap(workspace.pendingNewTaskDrafts)
+        let draft = try XCTUnwrap(list.drafts.first, "the unresolved send is still listed")
+        XCTAssertEqual(draft.draftId, "draft-c")
+        XCTAssertTrue(draft.isSending)
+        XCTAssertFalse(draft.canDiscard)
+        list.discard(draft)
+        XCTAssertNotNil(list.drafts.first, "Discard does nothing while the send is unresolved")
+    }
+
     func testFiltersFollowTheThreadsListAndPlacementFollowsRN() {
         let a = NewTaskPendingDraft(draftId: "a", environmentId: "mac-studio", projectId: "p1", title: "Ship the fix",
                                     branch: "main", updatedAt: Date(timeIntervalSince1970: 2))
