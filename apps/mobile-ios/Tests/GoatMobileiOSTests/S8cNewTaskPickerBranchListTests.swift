@@ -82,6 +82,18 @@ final class S8cNewTaskPickerBranchListTests: XCTestCase {
         await model.refresh()
         XCTAssertEqual(model.branches.map(\.name), ["main", "goat2"])
         XCTAssertEqual(client.newTaskBranchReads.last, "\(cwd)||local|-|true")
+
+        // Page 2 error keeps page 1 visible and allows retrying page 2 cleanly.
+        client.forcedError = .rpcFailure(message: "Temporary timeout")
+        await model.loadNextPage()
+        XCTAssertEqual(model.branches.map(\.name), ["main", "goat2"])
+        XCTAssertEqual(model.errorMessage, "Temporary timeout")
+        XCTAssertEqual(model.nextCursor, 2)
+
+        client.forcedError = nil
+        await model.loadNextPage()
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(model.branches.map(\.name), ["main", "goat2", "feature/a", "feature/b"])
     }
 
     // MARK: - Search Debounce Coalescing
