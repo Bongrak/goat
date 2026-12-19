@@ -14,6 +14,20 @@ struct UsageAccountRouteTests {
         #expect(usageAccountRequest(account: account, environmentIDs: nil, canOpen: false) == nil)
     }
 
+    @Test func remainingRowInvokesOnlyAnAvailableAccountRoute() throws {
+        let account = UsageLimitAccount(id: "account", provider: .codex, name: "Codex",
+            windows: [.init(id: "week", label: "Week", usedPercent: 30, kind: "rolling")])
+        var opened: SettingsRouteRequest?
+        let action = try #require(usageAccountAction(account: account, environmentIDs: ["a", "b"], canOpen: true) { opened = $0 })
+        action()
+        #expect(opened == SettingsRouteRequest(.settingsUsageAccount, params: [
+            "accountKey": "account", "windowId": "week", "windowKind": "rolling", "environmentIds": "a,b",
+        ]))
+        opened = nil
+        #expect(usageAccountAction(account: account, environmentIDs: nil, canOpen: false) { opened = $0 } == nil)
+        #expect(opened == nil)
+    }
+
     @Test func accountDetailUsesSelectedEnvironmentsAndWindow() {
         let account = UsageLimitAccount(id: "account", provider: .codex, name: "Codex",
             windows: [.init(id: "week", label: "Week", usedPercent: 30, kind: "rolling")])

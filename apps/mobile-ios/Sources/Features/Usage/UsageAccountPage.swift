@@ -14,6 +14,14 @@ func usageAccountRequest(account: UsageLimitAccount, environmentIDs: [String]?, 
     return SettingsRouteRequest(.settingsUsageAccount, params: params)
 }
 
+/// A row is interactive only when the account route is available.
+@MainActor
+func usageAccountAction(account: UsageLimitAccount, environmentIDs: [String]?, canOpen: Bool,
+                        onOpen: @escaping (SettingsRouteRequest) -> Void) -> (() -> Void)? {
+    guard let request = usageAccountRequest(account: account, environmentIDs: environmentIDs, canOpen: canOpen) else { return nil }
+    return { onOpen(request) }
+}
+
 /// Pools same-key accounts for the Remaining board and its account route.
 func pooledUsageAccounts(_ environments: [UsageEnvironmentRecord]) -> [UsageLimitAccount] {
     var accounts: [UsageLimitAccount] = []

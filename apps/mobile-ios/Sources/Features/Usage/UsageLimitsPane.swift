@@ -31,8 +31,8 @@ struct UsageLimitsPane: View {
                     }
                     ForEach(accounts) { account in
                         Section(account.provider.label) {
-                            if let request = usageAccountRequest(account: account, environmentIDs: viewModel.selectedEnvironmentIDs.map { $0.sorted() }, canOpen: canOpenUsageAccount()) {
-                                Button { onOpenUsageAccount(request) } label: {
+                            if let action = usageAccountAction(account: account, environmentIDs: viewModel.selectedEnvironmentIDs.map { $0.sorted() }, canOpen: canOpenUsageAccount(), onOpen: onOpenUsageAccount) {
+                                Button(action: action) {
                                     limitRow(account)
                                 }
                                 .buttonStyle(.plain)
