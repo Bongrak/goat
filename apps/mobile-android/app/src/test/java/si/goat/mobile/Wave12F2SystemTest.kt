@@ -18,10 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import si.goat.mobile.core.PreviewGoatCoreClient
-import si.goat.mobile.features.settings.M4CResult
-import si.goat.mobile.features.settings.M4CServiceError
 import si.goat.mobile.features.settingssuite.LegalDocumentUrl
-import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsActionEffect
 import si.goat.mobile.features.settingssuite.SettingsControl
 import si.goat.mobile.features.settingssuite.SettingsControlIds
@@ -40,6 +37,8 @@ import si.goat.mobile.features.settingssuite.SettingsLegalUiState
 import si.goat.mobile.features.settingssuite.SettingsLicense
 import si.goat.mobile.features.settingssuite.SettingsLicenseCatalog
 import si.goat.mobile.features.settingssuite.SettingsLicenseCopy
+import si.goat.mobile.features.settingssuite.SettingsLicenseEntry
+import si.goat.mobile.features.settingssuite.SettingsLicenseManifestSource
 import si.goat.mobile.features.settingssuite.SettingsLicensesLoadState
 import si.goat.mobile.features.settingssuite.SettingsLicensesViewModel
 import si.goat.mobile.features.settingssuite.SettingsPageUi
@@ -48,9 +47,7 @@ import si.goat.mobile.features.settingssuite.SettingsProviderAccount
 import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsStartupCrashLogStatus
 import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
-import si.goat.mobile.features.settingssuite.SettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsTarget
-import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 import si.goat.mobile.features.settingssuite.registerSettingsSuite
 import si.goat.mobile.features.settingssuite.settingsActions
 import si.goat.mobile.navigation.GoatDestinationRegistry
@@ -291,57 +288,65 @@ class Wave12F2SystemTest {
     }
 
     @Test
-    fun n311LicenseRoutesRegisteredSearchGroupingAndDetailLookupMatchRn() = runTest(dispatcher) {
+    fun n311LicenseRoutesRegisteredFlatSearchAndDetailLookupMatchRn() = runTest(dispatcher) {
         val registry = GoatDestinationRegistry().apply { registerSettingsSuite(PreviewGoatCoreClient()) }
         assertTrue(registry.isRegistered(GoatRouteName.SettingsOpenSourceLicenses))
         assertTrue(registry.isRegistered(GoatRouteName.SettingsOpenSourceLicense))
 
         val navigator = GoatNavigator(GoatNavigationState(), registry, onUnregisteredRoute = {})
         val actions = settingsActions(navigator) {}
-        val demoEntries = SettingsSuiteFixtures.licenses()
-        assertTrue(demoEntries.any { it.name.contains("androidx") })
-        assertTrue(demoEntries.any { it.name.contains("compose") })
-        assertTrue(demoEntries.any { it.name.contains("kotlin-stdlib") })
-        assertTrue(demoEntries.any { it.name.contains("kotlinx-coroutines") })
-        assertTrue(demoEntries.any { it.name.contains("jna") && it.license.contains("LGPL") })
+        val sampleEntries = listOf(
+            SettingsLicenseEntry(
+                entryKey = SettingsLicenseCatalog.entryKey("package", "androidx.core:core-ktx", "1.15.0"),
+                name = "androidx.core:core-ktx",
+                version = "1.15.0",
+                license = "Apache-2.0",
+                bundles = listOf("android"),
+                noticeText = "Apache License, Version 2.0",
+                sourceUrl = "https://cs.android.com/androidx/platform/frameworks/support",
+            ),
+            SettingsLicenseEntry(
+                entryKey = SettingsLicenseCatalog.entryKey("package", "org.jetbrains.kotlinx:kotlinx-coroutines-android", "1.9.0"),
+                name = "org.jetbrains.kotlinx:kotlinx-coroutines-android",
+                version = "1.9.0",
+                license = "Apache-2.0",
+                bundles = listOf("android"),
+                noticeText = "Apache License, Version 2.0",
+                sourceUrl = "https://github.com/Kotlin/kotlinx.coroutines",
+            ),
+        )
 
-        val targetKey = demoEntries.first().entryKey
+        val targetKey = sampleEntries.first().entryKey
         assertTrue(actions.canOpen(SettingsTarget.License(targetKey)))
         actions.open(SettingsTarget.License(targetKey))
         advanceUntilIdle()
         assertEquals(listOf(GoatRoute.SettingsOpenSourceLicense(targetKey)), navigator.stack.map { it.route })
 
-        // Unconfigured service fails as not attached -> unavailable state
-        val unconfigured = UnconfiguredSettingsSuiteService()
-        val raw = unconfigured.loadLicenses()
-        assertTrue(raw is M4CResult.Failure)
-        assertTrue((raw as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
-
-        val unconfiguredVm = SettingsLicensesViewModel(unconfigured)
-        unconfiguredVm.load()
+        // Unavailable manifest source -> unavailable state
+        val unavailableVm = SettingsLicensesViewModel(SettingsLicenseManifestSource { null })
+        unavailableVm.load()
         advanceUntilIdle()
-        assertEquals(SettingsLicensesLoadState.Unavailable, unconfiguredVm.uiState.value.loadState)
-        assertEquals(null, unconfiguredVm.uiState.value.entryFor(targetKey))
+        assertEquals(SettingsLicensesLoadState.Unavailable, unavailableVm.uiState.value.loadState)
+        assertEquals(null, unavailableVm.uiState.value.entryFor(targetKey))
 
-        // Preview service loads entries, filters by multi-term query, groups, and resolves detail
-        val vm = SettingsLicensesViewModel(PreviewSettingsSuiteService())
+        // Real manifest source loads flat entries, filters by multi-term query, and resolves detail
+        val vm = SettingsLicensesViewModel(SettingsLicenseManifestSource { sampleEntries })
         vm.load()
         advanceUntilIdle()
         assertTrue(vm.uiState.value.loadState is SettingsLicensesLoadState.Loaded)
-        assertEquals(listOf("AndroidX", "Jetpack Compose", "Kotlin", "Native"), vm.uiState.value.groupedEntries.map { it.first })
+        assertEquals(sampleEntries.map { it.name }, vm.uiState.value.filteredEntries.map { it.name })
 
         vm.setQuery("kotlin coroutines")
         assertEquals(listOf("org.jetbrains.kotlinx:kotlinx-coroutines-android"), vm.uiState.value.filteredEntries.map { it.name })
 
         vm.setQuery("no-such-package")
         assertTrue(vm.uiState.value.filteredEntries.isEmpty())
-        assertTrue(vm.uiState.value.groupedEntries.isEmpty())
 
         vm.setQuery("")
         val found = vm.uiState.value.entryFor(targetKey)
-        assertEquals(demoEntries.first(), found)
+        assertEquals(sampleEntries.first(), found)
         assertEquals("1.15.0 \u00B7 Apache-2.0 \u00B7 Android", found!!.detailSubtitle)
-        assertEquals("https://developer.android.com/jetpack/androidx/releases/core", found.safeSourceUrl)
+        assertEquals("https://cs.android.com/androidx/platform/frameworks/support", found.safeSourceUrl)
         assertEquals(null, vm.uiState.value.entryFor("missing-entry-key"))
 
         assertEquals("Search packages", SettingsLicenseCopy.SEARCH_PLACEHOLDER)

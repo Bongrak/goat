@@ -2,12 +2,14 @@ package si.goat.mobile.features.settingssuite
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import si.goat.mobile.features.settings.M4CResult
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -22,7 +24,6 @@ data class SettingsLicenseEntry(
     val name: String,
     val version: String? = null,
     val license: String,
-    val group: String,
     val bundles: List<String> = listOf("android"),
     val noticeText: String,
     val sourceUrl: String? = null,
@@ -67,7 +68,7 @@ object SettingsLicenseCopy {
 }
 
 /**
- * Pure filtering, grouping, bundle localization and entry-key helpers matching
+ * Pure filtering, bundle localization and entry-key helpers matching
  * RN thirdPartyLicenses.ts:82-129 and SettingsOpenSourceLicensesRouteScreen.tsx:32-57.
  */
 object SettingsLicenseCatalog {
@@ -94,7 +95,7 @@ object SettingsLicenseCatalog {
     fun formatBundles(bundles: List<String>): String =
         bundles.map(::localizedBundle).joinToString(", ")
 
-    /** RN thirdPartyLicenses.ts:82-99: whitespace-split terms must all appear in name/version/license/bundles/group. */
+    /** RN thirdPartyLicenses.ts:82-99: whitespace-split terms must all appear in name/version/license/bundles. */
     fun filter(entries: List<SettingsLicenseEntry>, query: String): List<SettingsLicenseEntry> {
         val terms = query.trim().lowercase(Locale.ROOT).split(WHITESPACE).filter { it.isNotEmpty() }
         if (terms.isEmpty()) return entries
@@ -103,22 +104,11 @@ object SettingsLicenseCatalog {
                 add(entry.name)
                 entry.version?.let(::add)
                 add(entry.license)
-                add(entry.group)
                 addAll(entry.bundles)
                 entry.bundles.forEach { add(localizedBundle(it)) }
             }.joinToString(" ").lowercase(Locale.ROOT)
             terms.all { term -> searchable.contains(term) }
         }
-    }
-
-    /** Preserves insertion order of groups while partitioning filtered entries. */
-    fun groupEntries(entries: List<SettingsLicenseEntry>): List<Pair<String, List<SettingsLicenseEntry>>> {
-        val buckets = LinkedHashMap<String, MutableList<SettingsLicenseEntry>>()
-        entries.forEach { entry ->
-            val key = entry.group.trim().ifEmpty { formatBundles(entry.bundles).ifEmpty { "Packages" } }
-            buckets.getOrPut(key) { mutableListOf() }.add(entry)
-        }
-        return buckets.entries.map { it.key to it.value }
     }
 
     fun findEntry(entries: List<SettingsLicenseEntry>, entryKey: String): SettingsLicenseEntry? {
@@ -151,43 +141,50 @@ data class SettingsLicensesUiState(
     val filteredEntries: List<SettingsLicenseEntry>
         get() = SettingsLicenseCatalog.filter(entries, query)
 
-    val groupedEntries: List<Pair<String, List<SettingsLicenseEntry>>>
-        get() = SettingsLicenseCatalog.groupEntries(filteredEntries)
-
     fun entryFor(entryKey: String): SettingsLicenseEntry? =
         SettingsLicenseCatalog.findEntry(entries, entryKey)
 }
 
 /**
- * Loads third-party license notices from [SettingsSuiteService.loadLicenses] and manages
- * package search state (RN SettingsOpenSourceLicensesRouteScreen.tsx:84-274).
+ * Loads third-party license notices from a local [SettingsLicenseManifestSource] and manages
+ * flat package search state (RN SettingsOpenSourceLicensesRouteScreen.tsx:84-274).
  */
 class SettingsLicensesViewModel(
-    private val service: SettingsSuiteService = UnconfiguredSettingsSuiteService(),
+    private val manifestSource: SettingsLicenseManifestSource? = null,
+    private val loadDispatcher: CoroutineDispatcher? = null,
 ) : ViewModel() {
     private val state = MutableStateFlow(SettingsLicensesUiState())
     val uiState: StateFlow<SettingsLicensesUiState> = state.asStateFlow()
     private var loadGeneration = 0
 
     fun load() {
+        val source = manifestSource
+        if (source == null) {
+            ++loadGeneration
+            state.update { it.copy(loadState = SettingsLicensesLoadState.Unavailable) }
+            return
+        }
         val generation = ++loadGeneration
         state.update { it.copy(loadState = SettingsLicensesLoadState.Loading) }
         viewModelScope.launch {
-            when (val result = service.loadLicenses()) {
-                is M4CResult.Success -> {
-                    if (generation != loadGeneration) return@launch
-                    val next = if (result.value.isEmpty()) {
-                        SettingsLicensesLoadState.Unavailable
-                    } else {
-                        SettingsLicensesLoadState.Loaded(result.value)
-                    }
-                    state.update { it.copy(loadState = next) }
+            val entries = try {
+                if (loadDispatcher != null) {
+                    withContext(loadDispatcher) { source.load() }
+                } else {
+                    source.load()
                 }
-                is M4CResult.Failure -> {
-                    if (generation != loadGeneration) return@launch
-                    state.update { it.copy(loadState = SettingsLicensesLoadState.Unavailable) }
-                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
             }
+            if (generation != loadGeneration) return@launch
+            val next = if (entries == null) {
+                SettingsLicensesLoadState.Unavailable
+            } else {
+                SettingsLicensesLoadState.Loaded(entries)
+            }
+            state.update { it.copy(loadState = next) }
         }
     }
 

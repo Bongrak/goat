@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -53,16 +54,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
 /**
- * Open source licenses list screen with package search, grouped notices, and detail push
- * (RN features/settings/SettingsOpenSourceLicensesRouteScreen.tsx:84-205).
+ * Open source licenses list screen with package search, flat manifest-ordered package list,
+ * and detail push (RN features/settings/SettingsOpenSourceLicensesRouteScreen.tsx:84-205).
  */
 @Composable
 fun SettingsOpenSourceLicensesScreen(
-    service: SettingsSuiteService,
+    manifestSource: SettingsLicenseManifestSource,
     actions: SettingsActions,
     modifier: Modifier = Modifier,
 ) {
@@ -70,7 +72,7 @@ fun SettingsOpenSourceLicensesScreen(
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                SettingsLicensesViewModel(service) as T
+                SettingsLicensesViewModel(manifestSource, Dispatchers.IO) as T
         },
     )
     SettingsOpenSourceLicensesScreen(viewModel = vm, actions = actions, modifier = modifier)
@@ -125,19 +127,20 @@ fun SettingsOpenSourceLicensesScreen(
                 }
             }
             is SettingsLicensesLoadState.Loaded -> {
-                val groups = state.groupedEntries
+                val entries = state.filteredEntries
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(bottom = 18.dp),
                 ) {
                     item(key = "license-search") {
-                        LicenseSearchField(
-                            query = state.query,
-                            onQueryChange = viewModel::setQuery,
-                        )
+                        Box(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                            LicenseSearchField(
+                                query = state.query,
+                                onQueryChange = viewModel::setQuery,
+                            )
+                        }
                     }
-                    if (groups.isEmpty()) {
+                    if (entries.isEmpty()) {
                         item(key = "license-no-match") {
                             Box(
                                 modifier = Modifier
@@ -154,34 +157,16 @@ fun SettingsOpenSourceLicensesScreen(
                             }
                         }
                     } else {
-                        groups.forEach { (groupName, groupItems) ->
-                            item(key = "group-$groupName") {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = groupName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = colors.foregroundMuted,
-                                        modifier = Modifier.padding(horizontal = 4.dp),
-                                    )
-                                    Surface(
-                                        color = colors.card,
-                                        shape = RoundedCornerShape(GoatTokens.SheetRadius),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column {
-                                            groupItems.forEachIndexed { index, entry ->
-                                                if (index > 0) HorizontalDivider(color = colors.divider)
-                                                val target = SettingsTarget.License(entry.entryKey)
-                                                val canOpen = actions.canOpen(target)
-                                                LicensePackageRow(
-                                                    entry = entry,
-                                                    clickable = canOpen,
-                                                    onClick = { if (canOpen) actions.open(target) },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                        items(entries, key = { it.entryKey }) { entry ->
+                            val target = SettingsTarget.License(entry.entryKey)
+                            val canOpen = actions.canOpen(target)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                LicensePackageRow(
+                                    entry = entry,
+                                    clickable = canOpen,
+                                    onClick = { if (canOpen) actions.open(target) },
+                                )
+                                HorizontalDivider(color = colors.divider)
                             }
                         }
                     }
@@ -198,7 +183,7 @@ fun SettingsOpenSourceLicensesScreen(
 @Composable
 fun SettingsLicenseScreen(
     entryKey: String,
-    service: SettingsSuiteService,
+    manifestSource: SettingsLicenseManifestSource,
     actions: SettingsActions,
     modifier: Modifier = Modifier,
 ) {
@@ -207,7 +192,7 @@ fun SettingsLicenseScreen(
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                SettingsLicensesViewModel(service) as T
+                SettingsLicensesViewModel(manifestSource, Dispatchers.IO) as T
         },
     )
     SettingsLicenseScreen(entryKey = entryKey, viewModel = vm, actions = actions, modifier = modifier)
@@ -429,12 +414,18 @@ private fun LicensePackageRow(
     onClick: () -> Unit,
 ) {
     val colors = GoatTheme.colors
+    val rowA11y = if (entry.rowDescription.isNotEmpty()) {
+        "${entry.name}, ${entry.rowDescription}"
+    } else {
+        entry.name
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = GoatTokens.MinTouchTarget)
+            .semantics(mergeDescendants = true) { contentDescription = rowA11y }
             .then(if (clickable) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

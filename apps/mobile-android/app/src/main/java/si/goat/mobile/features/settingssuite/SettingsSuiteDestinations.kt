@@ -59,16 +59,18 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
         SettingsLegalScreen(actions = rememberSettingsActions())
     }
     register(GoatRouteName.SettingsOpenSourceLicenses) {
+        val context = LocalContext.current
         SettingsOpenSourceLicensesScreen(
-            service = coreClient.settingsSuite,
+            manifestSource = remember(context) { AssetLicenseManifestSource(context.applicationContext) },
             actions = rememberSettingsActions(),
         )
     }
     register(GoatRouteName.SettingsOpenSourceLicense) { route ->
+        val context = LocalContext.current
         val entryKey = (route as GoatRoute.SettingsOpenSourceLicense).entryKey
         SettingsLicenseScreen(
             entryKey = entryKey,
-            service = coreClient.settingsSuite,
+            manifestSource = remember(context) { AssetLicenseManifestSource(context.applicationContext) },
             actions = rememberSettingsActions(),
         )
     }
