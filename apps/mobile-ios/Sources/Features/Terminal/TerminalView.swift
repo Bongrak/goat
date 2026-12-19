@@ -143,15 +143,6 @@ public struct TerminalView: View {
                 Text(message).font(.caption).foregroundStyle(palette.foregroundMuted.color)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
             }
-            if viewModel.showsDisconnectedBanner || viewModel.isReconnecting || viewModel.queuedReconnectInputCount > 0 {
-                HStack {
-                    let count = viewModel.queuedReconnectInputCount
-                    Text(count > 0 ? "Reconnecting… (\(count) queued)" : "Connection interrupted")
-                    Spacer()
-                    Button("Reconnect") { Task { await viewModel.reconnectActiveSession() } }
-                        .disabled(viewModel.isReconnecting || !viewModel.access.canOperate)
-                }.padding(8).terminalGlass(palette: palette)
-            }
             HStack {
                 Spacer()
                 if let grid = localGrid, session.dimensions != grid, viewModel.access.canOperate {
@@ -160,6 +151,7 @@ public struct TerminalView: View {
                     }.padding(8).terminalGlass(palette: palette)
                 }
             }.frame(height: 44)
+            ZStack(alignment: .topLeading) {
             #if canImport(UIKit) && canImport(GhosttyKit)
             if terminalVisible {
                 TerminalGhosttySurface(sessionID: session.sessionID, client: viewModel.client,
@@ -176,6 +168,12 @@ public struct TerminalView: View {
             Text("Terminal rendering is available on iOS.")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             #endif
+                if session.status == .reconnecting || viewModel.isReconnecting || viewModel.queuedReconnectInputCount > 0 {
+                    let count = viewModel.queuedReconnectInputCount
+                    Label(count > 0 ? "Reconnecting… (\(count) queued)" : "Reconnecting…", systemImage: "arrow.clockwise")
+                        .font(.caption).padding(8).terminalGlass(palette: palette).padding(8)
+                }
+            }
             if viewModel.browseMode {
                 HStack {
                     Text("Browse mode"); Spacer()
@@ -183,6 +181,9 @@ public struct TerminalView: View {
                     Button("Type") { viewModel.browseMode = false; focusRequest += 1 }
                 }.padding().terminalGlass(palette: palette)
             } else {
+                if !keyboardVisible && viewModel.access.canOperate && session.status.isInteractive {
+                    Button("Compose", systemImage: "square.and.pencil") { showCompose = true }
+                }
                 TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose)
                 Button("Show keyboard") { focusRequest += 1 }
                     .disabled(!viewModel.access.canOperate)
