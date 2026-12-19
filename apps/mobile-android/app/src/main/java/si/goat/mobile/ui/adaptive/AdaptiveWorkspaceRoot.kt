@@ -13,12 +13,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.core.util.Consumer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import si.goat.mobile.core.CoreConnectionState
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.navigation.GoatNavigator
+import si.goat.mobile.navigation.GoatThreadRef
 import si.goat.mobile.ui.adaptive.keyboard.HardwareKeyboardCommand
 import si.goat.mobile.ui.adaptive.keyboard.HardwareKeyboardCommandEffect
 import si.goat.mobile.ui.adaptive.keyboard.HardwareKeyboardCommandHost
@@ -57,13 +60,21 @@ fun AdaptiveWorkspaceRoot(
     val controller = rememberAdaptiveWorkspaceController()
     val registry = remember { HardwareKeyboardCommandRegistry() }
     var paletteOpen by rememberSaveable { mutableStateOf(false) }
+    var copyFeedback by remember { mutableStateOf<CopyFeedback?>(null) }
+    val clipboard = LocalClipboardManager.current
+    // RN onCommand "copyThreadReference" (HardwareKeyboardCommandProvider.tsx:175-199): the open thread as a chip.
+    val copyThreadReference: (GoatThreadRef) -> Unit = { ref ->
+        val title = snapshot.threads.firstOrNull { it.id == ref.threadId && it.environmentId == ref.environmentId }?.title ?: "Thread"
+        val chip = threadChipReference(ref, title)
+        val copied = runCatching { clipboard.setText(AnnotatedString(chip)) }.isSuccess
+        copyFeedback = CopyFeedback(copied, chip, System.nanoTime())
+    }
     HardwareKeyboardCommandHost(
         navigator = navigator,
         registry = registry,
         onNewTask = onStartNewTask,
         onOpenPalette = { paletteOpen = true },
-        // RN copies a composer-context thread chip here (threadReference.ts); that format is not native yet.
-        onCopyThreadReference = null,
+        onCopyThreadReference = copyThreadReference,
         modifier = modifier,
     ) {
         // RN registers the sidebar toggle while the list is not pinned (AdaptiveWorkspaceLayout.tsx:419-423).
@@ -82,9 +93,16 @@ fun AdaptiveWorkspaceRoot(
             homeContent = homeContent,
             compactContent = compactContent,
         )
+        CopyFeedbackToast(copyFeedback) { copyFeedback = null }
     }
     if (paletteOpen) {
-        CommandPalette(navigator = navigator, coreClient = coreClient, onNewTask = onStartNewTask, onCopyThreadReference = null, onClose = { paletteOpen = false })
+        CommandPalette(
+            navigator = navigator,
+            coreClient = coreClient,
+            onNewTask = onStartNewTask,
+            onCopyThreadReference = copyThreadReference,
+            onClose = { paletteOpen = false },
+        )
     }
     val context = LocalContext.current
     val store = remember(context) { SharedPreferencesRecentThreadShortcutStore(context.applicationContext) }

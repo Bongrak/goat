@@ -1,6 +1,7 @@
 package si.goat.mobile.ui.adaptive.keyboard
 
 import android.app.Activity
+import androidx.activity.ComponentActivity
 import android.content.Context
 import android.content.ContextWrapper
 import android.view.KeyEvent
@@ -174,6 +175,8 @@ fun handleHardwareKeyChord(
     onNewTask: (() -> Unit)?,
     onOpenPalette: () -> Unit,
     onCopyThreadReference: ((GoatThreadRef) -> Unit)?,
+    /** The system Back (the activity's OnBackPressedDispatcher), so Ctrl+[ honours every Back handler. */
+    onGoBack: () -> Unit,
 ): Boolean {
     if (registry.terminalFocused) return false
     val canOpenReview = navigator.canOpen(GoatRouteName.ThreadReview)
@@ -206,7 +209,7 @@ fun handleHardwareKeyChord(
         HardwareKeyboardAction.OpenPalette -> onOpenPalette()
         HardwareKeyboardAction.HandledByRegistry -> Unit
         HardwareKeyboardAction.NewTask -> onNewTask?.invoke()
-        HardwareKeyboardAction.GoBack -> navigator.goBack()
+        HardwareKeyboardAction.GoBack -> onGoBack()
         is HardwareKeyboardAction.Navigate -> navigator.navigate(action.route)
         is HardwareKeyboardAction.CopyThreadReference -> onCopyThreadReference?.invoke(action.ref)
         HardwareKeyboardAction.None -> Unit
@@ -237,8 +240,12 @@ fun HardwareKeyboardCommandHost(
     val currentOnNewTask by rememberUpdatedState(onNewTask)
     val currentOnOpenPalette by rememberUpdatedState(onOpenPalette)
     val currentOnCopyThreadReference by rememberUpdatedState(onCopyThreadReference)
-    val window = LocalContext.current.findActivity()?.window
+    val activity = LocalContext.current.findActivity()
+    val window = activity?.window
     DisposableEffect(window, navigator, registry) {
+        // Ctrl+[ is the system Back (pass-4 N5-109): the open rail menu, a sheet, a page's own handlers and the
+        // thread-copy rule all apply, as they do for the Back gesture.
+        val back = (activity as? ComponentActivity)?.onBackPressedDispatcher
         val original = window?.callback
         val wrapper = original?.let { delegate ->
             KeyInterceptingWindowCallback(delegate) { event ->
@@ -249,6 +256,7 @@ fun HardwareKeyboardCommandHost(
                     onNewTask = currentOnNewTask,
                     onOpenPalette = currentOnOpenPalette,
                     onCopyThreadReference = currentOnCopyThreadReference,
+                    onGoBack = { if (back != null) back.onBackPressed() else navigator.goBack() },
                 )
             }
         }
