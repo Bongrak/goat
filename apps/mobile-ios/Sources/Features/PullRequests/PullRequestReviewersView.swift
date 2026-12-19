@@ -89,6 +89,18 @@ public struct PullRequestReviewersView: View {
         #endif
         .modifier(ConditionalSearchableModifier(enabled: listCandidatesEnabled, text: $query, prompt: "Search reviewers"))
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text("Request review")
+                        .font(GoatTokens.Typography.rowTitle)
+                        .foregroundStyle(palette.foreground.color)
+                    Text("#\(target.number) \u{00B7} \(target.repository)")
+                        .font(GoatTokens.Typography.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .lineLimit(1)
+                        .goatTabularDigits()
+                }
+            }
             ToolbarItem(placement: .cancellationAction) {
                 Button { closeSheet() } label: {
                     Image(systemName: "xmark")
