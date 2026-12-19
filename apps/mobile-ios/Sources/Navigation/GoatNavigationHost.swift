@@ -60,7 +60,7 @@ struct GoatPresentationModifier: ViewModifier {
         content
             .sheet(item: layer { $0.isModal && $0 != .fullScreenModal }) { layer in
                 GoatPresentedLayerView(navigator: navigator, level: level)
-                    .goatSheetPresentation(layer.root.presentation)
+                    .goatSheetPresentation(layer.root.presentation, sizing: GoatSheetSizing.sizing(for: layer.root.name))
                     .interactiveDismissDisabled(navigator.presentationHoldsGuardedRoute)
             }
             .fullScreenCover(item: layer { $0 == .fullScreenModal }) { _ in
@@ -70,7 +70,7 @@ struct GoatPresentationModifier: ViewModifier {
         content
             .sheet(item: layer { $0.isModal }) { layer in
                 GoatPresentedLayerView(navigator: navigator, level: level)
-                    .goatSheetPresentation(layer.root.presentation)
+                    .goatSheetPresentation(layer.root.presentation, sizing: GoatSheetSizing.sizing(for: layer.root.name))
                     .interactiveDismissDisabled(navigator.presentationHoldsGuardedRoute)
             }
         #endif
@@ -109,9 +109,12 @@ struct GoatPresentedLayerView: View {
 extension View {
     /// RN `sheetAllowedDetents` and `sheetGrabberVisible` as SwiftUI presentation detents.
     @ViewBuilder
-    func goatSheetPresentation(_ presentation: GoatRoutePresentation) -> some View {
+    func goatSheetPresentation(_ presentation: GoatRoutePresentation, sizing: GoatSheetSizing = .host) -> some View {
         if case .formSheet(let detents, let grabberVisible) = presentation {
-            if detents == [.fitToContents] {
+            if sizing == .content {
+                // The route's own view sets its detents (see GoatSheetSizing).
+                self.presentationDragIndicator(grabberVisible ? .visible : .hidden)
+            } else if detents == [.fitToContents] {
                 self.modifier(GoatFitToContentsSheet())
                     .presentationDragIndicator(grabberVisible ? .visible : .hidden)
             } else {
@@ -120,6 +123,22 @@ extension View {
             }
         } else {
             self
+        }
+    }
+}
+
+/// Who sizes a presented sheet. Most routes take the host's detents from the route table. The model and settings
+/// pickers are `ComposerModelPickerSheet`, which sizes its own sheet as RN's settings sheet does (the compact effort
+/// height, then large for the models, ThreadSettingsStages.tsx:45-49); the host's fit-to-contents sizing would pin
+/// the presented NavigationStack to an ideal height UIKit's stack does not have, and the sheet drew blank.
+public enum GoatSheetSizing: Sendable, Equatable {
+    case host
+    case content
+
+    public static func sizing(for name: GoatRouteName) -> GoatSheetSizing {
+        switch name {
+        case .threadSettingsSheet, .threadModelPicker, .newTaskThreadSettings, .newTaskModelPicker: return .content
+        default: return .host
         }
     }
 }
