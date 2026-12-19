@@ -87,6 +87,10 @@ public struct TerminalView: View {
             .onChange(of: viewModel.browseMode) { _, browsing in
                 if browsing { keyboardVisible = false }
             }
+            // RN `useTerminalExitNavigation`: no live terminal left, so the screen goes back to the thread.
+            .onChange(of: viewModel.exitRequested) { _, exit in
+                if exit { dismiss() }
+            }
     }
 
     private func dismissKeyboard() {
@@ -153,7 +157,8 @@ public struct TerminalView: View {
             if let session = viewModel.activeSession {
                 terminal(session)
             } else {
-                GoatEmptyStateView(symbolName: "terminal", title: "No terminal", subtitle: "Open a terminal to start a shell.")
+                // RN never shows an empty terminal screen; it leaves (P6G2-01).
+                Color.clear.onAppear { viewModel.requestExit() }
             }
         }
     }
@@ -224,3 +229,5 @@ public struct TerminalView: View {
         }
     }
 }
+            // RN `onExit: exitNavigation.exited` (ThreadTerminalRouteScreen.tsx:276).
+            if status == .exited { Task { await viewModel.activeSessionExited() } }
