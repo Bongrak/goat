@@ -1,5 +1,10 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// State and attachment validation for `ThreadReviewCommentSheet`
 /// (RN `ReviewCommentComposerSheet.tsx:98-221`).
@@ -50,18 +55,28 @@ public final class ThreadReviewCommentViewModel {
     }
 
     public func pasteImages(_ imageDatas: [Data]) {
-        guard !imageDatas.isEmpty else { return }
-        let built = imageDatas.enumerated().compactMap { index, data -> ThreadReviewCommentImageAttachment? in
-            guard !data.isEmpty else { return nil }
-            let (mime, ext) = Self.detectImageFormat(data)
-            return ThreadReviewCommentImageAttachment(
-                filename: "pasted-image-\(attachments.count + index + 1).\(ext)",
-                mimeType: mime,
-                data: data
+        guard !imageDatas.isEmpty else {
+            errorMessage = "Could not paste image"
+            return
+        }
+        var built: [ThreadReviewCommentImageAttachment] = []
+        var skippedUnsupported = false
+        for (index, data) in imageDatas.enumerated() {
+            guard !data.isEmpty else { continue }
+            guard let normalized = Self.normalizeImageData(data) else {
+                skippedUnsupported = true
+                continue
+            }
+            built.append(
+                ThreadReviewCommentImageAttachment(
+                    filename: "pasted-image-\(attachments.count + index + 1).\(normalized.fileExtension)",
+                    mimeType: normalized.mimeType,
+                    data: normalized.data
+                )
             )
         }
         guard !built.isEmpty else {
-            errorMessage = "Could not paste image"
+            errorMessage = skippedUnsupported ? "Unsupported image format." : "Could not paste image"
             return
         }
         addImages(built)
@@ -97,7 +112,8 @@ public final class ThreadReviewCommentViewModel {
         }
     }
 
-    static func detectImageFormat(_ data: Data) -> (mimeType: String, fileExtension: String) {
+    /// Detects native web-safe raster formats directly from magic bytes (`nil` for HEIC/HEIF/TIFF/unknown).
+    public static func detectImageFormat(_ data: Data) -> (mimeType: String, fileExtension: String)? {
         let bytes = [UInt8](data.prefix(12))
         if bytes.count >= 4, bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47 {
             return ("image/png", "png")
@@ -113,6 +129,26 @@ public final class ThreadReviewCommentViewModel {
            bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 {
             return ("image/webp", "webp")
         }
-        return ("image/png", "png")
+        return nil
+    }
+
+    /// Preserves native PNG/JPEG/GIF/WebP bytes verbatim; transcodes HEIC/HEIF/other image formats to JPEG
+    /// so raw HEIC bytes are never mislabeled as `image/png`.
+    public static func normalizeImageData(_ data: Data) -> (data: Data, mimeType: String, fileExtension: String)? {
+        guard !data.isEmpty else { return nil }
+        if let detected = detectImageFormat(data) {
+            return (data, detected.mimeType, detected.fileExtension)
+        }
+        #if canImport(UIKit)
+        if let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.85) {
+            return (jpeg, "image/jpeg", "jpg")
+        }
+        #elseif canImport(AppKit)
+        if let bitmap = NSBitmapImageRep(data: data),
+           let jpeg = bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.85]) {
+            return (jpeg, "image/jpeg", "jpg")
+        }
+        #endif
+        return nil
     }
 }

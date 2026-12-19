@@ -1,10 +1,12 @@
 import SwiftUI
-#if canImport(PhotosUI) && os(iOS)
+import UniformTypeIdentifiers
+#if canImport(PhotosUI)
 import PhotosUI
+#endif
+#if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
 import AppKit
-import UniformTypeIdentifiers
 #endif
 
 /// Native iOS port of RN `ReviewCommentComposerSheet` (`apps/mobile/src/features/review/ReviewCommentComposerSheet.tsx`).
@@ -23,7 +25,7 @@ public struct ThreadReviewCommentSheet: View {
 
     @State private var viewModel: ThreadReviewCommentViewModel
     @FocusState private var isCommentFocused: Bool
-    #if canImport(PhotosUI) && os(iOS)
+    #if canImport(PhotosUI)
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
     #endif
 
@@ -75,7 +77,7 @@ public struct ThreadReviewCommentSheet: View {
                 isCommentFocused = true
             }
         }
-        #if canImport(PhotosUI) && os(iOS)
+        #if canImport(PhotosUI)
         .onChange(of: selectedPhotoItems) { _, items in
             guard !items.isEmpty else { return }
             let picked = items
@@ -175,6 +177,21 @@ public struct ThreadReviewCommentSheet: View {
                                 .allowsHitTesting(false)
                         }
 
+                        #if canImport(UIKit)
+                        ReviewCommentPasteTextView(
+                            text: $bindableModel.commentText,
+                            foregroundColor: UIColor(palette.foreground.color),
+                            tintColor: UIColor(palette.focus.color),
+                            autoFocus: true,
+                            onPasteImages: { datas in
+                                viewModel.pasteImages(datas)
+                            }
+                        )
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 132, maxHeight: .infinity)
+                        .accessibilityLabel("Comment text")
+                        #else
                         TextEditor(text: $bindableModel.commentText)
                             .font(GoatTokens.Typography.body)
                             .foregroundStyle(palette.foreground.color)
@@ -185,6 +202,7 @@ public struct ThreadReviewCommentSheet: View {
                             .tint(palette.focus.color)
                             .focused($isCommentFocused)
                             .accessibilityLabel("Comment text")
+                        #endif
                     }
 
                     if !viewModel.attachments.isEmpty {
@@ -330,9 +348,32 @@ public struct ThreadReviewCommentSheet: View {
     // MARK: - Bottom Bar (RN ReviewCommentComposerSheet.tsx:351-368)
 
     private func bottomBar(for target: ReviewCommentTarget) -> some View {
-        HStack(spacing: 12) {
-            addImageControl
+        let iconColor = palette.icon.color
+        let pillFill = palette.groupedCard.color
+        let pillBorder = palette.border.color
+        return HStack(spacing: 12) {
+            #if canImport(PhotosUI)
+            PhotosPicker(
+                selection: $selectedPhotoItems,
+                maxSelectionCount: max(1, viewModel.remainingAttachmentSlots),
+                matching: .images
+            ) {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(iconColor)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(pillFill))
+                    .overlay(
+                        Circle().strokeBorder(pillBorder, lineWidth: GoatTokens.Layout.hairlineWidth)
+                    )
+                    .contentShape(Circle())
+            }
+            .disabled(viewModel.remainingAttachmentSlots == 0)
+            .accessibilityLabel("Add image")
+            #endif
+
             Spacer()
+
             GoatPrimaryButton(
                 "Comment",
                 systemImage: "arrow.up",
@@ -355,81 +396,37 @@ public struct ThreadReviewCommentSheet: View {
         }
     }
 
-    @ViewBuilder
-    private var addImageControl: some View {
-        #if canImport(PhotosUI) && os(iOS)
-        HStack(spacing: 8) {
-            PhotosPicker(
-                selection: $selectedPhotoItems,
-                maxSelectionCount: max(1, viewModel.remainingAttachmentSlots),
-                matching: .images
-            ) {
-                addImagePillLabel
-            }
-            .disabled(viewModel.remainingAttachmentSlots == 0)
-            .accessibilityLabel("Add image")
-
-            if UIPasteboard.general.hasImages {
-                Button(action: pasteFromIOSPasteboard) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.icon.color)
-                        .frame(width: 44, height: 44)
-                        .background(Circle().fill(palette.groupedCard.color))
-                        .overlay(
-                            Circle().strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
-                        )
-                        .contentShape(Circle())
-                }
-                .buttonStyle(GoatPlainChromeButtonStyle())
-                .accessibilityLabel("Paste image")
-            }
-        }
-        #else
-        Button(action: {}) {
-            addImagePillLabel
-        }
-        .buttonStyle(GoatPlainChromeButtonStyle())
-        .accessibilityLabel("Add image")
-        #endif
-    }
-
-    private var addImagePillLabel: some View {
-        Image(systemName: "plus")
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(palette.icon.color)
-            .frame(width: 44, height: 44)
-            .background(Circle().fill(palette.groupedCard.color))
-            .overlay(
-                Circle().strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
-            )
-            .contentShape(Circle())
-    }
-
     // MARK: - Actions
 
-    #if canImport(PhotosUI) && os(iOS)
+    #if canImport(PhotosUI)
     private func loadPickedPhotos(_ items: [PhotosPickerItem]) async {
         var loaded: [ThreadReviewCommentImageAttachment] = []
+        var loadFailed = false
         for (index, item) in items.enumerated() {
-            if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
-                let (mime, ext) = ThreadReviewCommentViewModel.detectImageFormat(data)
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self),
+                      let normalized = ThreadReviewCommentViewModel.normalizeImageData(data)
+                else {
+                    loadFailed = true
+                    continue
+                }
                 loaded.append(
                     ThreadReviewCommentImageAttachment(
-                        filename: "photo-\(viewModel.attachments.count + index + 1).\(ext)",
-                        mimeType: mime,
-                        data: data
+                        filename: "photo-\(viewModel.attachments.count + index + 1).\(normalized.fileExtension)",
+                        mimeType: normalized.mimeType,
+                        data: normalized.data
                     )
                 )
+            } catch {
+                loadFailed = true
             }
         }
-        viewModel.addImages(loaded)
-    }
-
-    private func pasteFromIOSPasteboard() {
-        let images = UIPasteboard.general.images ?? (UIPasteboard.general.image.map { [$0] } ?? [])
-        let datas = images.compactMap { $0.pngData() ?? $0.jpegData(compressionQuality: 0.9) }
-        viewModel.pasteImages(datas)
+        if !loaded.isEmpty {
+            viewModel.addImages(loaded)
+        }
+        if loadFailed && viewModel.errorMessage == nil {
+            viewModel.errorMessage = "Could not load selected image."
+        }
     }
     #endif
 
@@ -471,3 +468,98 @@ public struct ThreadReviewCommentSheet: View {
         }
     }
 }
+
+#if canImport(UIKit)
+/// Native `UITextView` wrapper that intercepts image paste (Paste menu & ⌘V) without an extra button,
+/// preserving JPEG/PNG/GIF/WebP bytes or JPEG-encoding UIImages (RN `TextInputWrapper` parity).
+private struct ReviewCommentPasteTextView: UIViewRepresentable {
+    @Binding var text: String
+    let foregroundColor: UIColor
+    let tintColor: UIColor
+    let autoFocus: Bool
+    let onPasteImages: ([Data]) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(text: $text, onPasteImages: onPasteImages)
+    }
+
+    func makeUIView(context: Context) -> ImagePasteTextView {
+        let view = ImagePasteTextView()
+        view.backgroundColor = .clear
+        view.font = UIFont.preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = foregroundColor
+        view.tintColor = tintColor
+        view.delegate = context.coordinator
+        view.onPasteImages = context.coordinator.handlePasteImages
+        view.text = text
+        if autoFocus {
+            DispatchQueue.main.async {
+                if view.window != nil && !view.isFirstResponder {
+                    view.becomeFirstResponder()
+                }
+            }
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: ImagePasteTextView, context: Context) {
+        if uiView.text != text {
+            uiView.text = text
+        }
+        uiView.textColor = foregroundColor
+        uiView.tintColor = tintColor
+        uiView.onPasteImages = context.coordinator.handlePasteImages
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        @Binding var text: String
+        let onPasteImages: ([Data]) -> Void
+
+        init(text: Binding<String>, onPasteImages: @escaping ([Data]) -> Void) {
+            _text = text
+            self.onPasteImages = onPasteImages
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            text = textView.text
+        }
+
+        func handlePasteImages(_ datas: [Data]) {
+            onPasteImages(datas)
+        }
+    }
+}
+
+private final class ImagePasteTextView: UITextView {
+    var onPasteImages: (([Data]) -> Void)?
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(UIResponderStandardEditActions.paste(_:)),
+           UIPasteboard.general.hasImages {
+            return true
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        let board = UIPasteboard.general
+        if board.hasImages {
+            var datas: [Data] = []
+            for utType in [UTType.jpeg, UTType.png, UTType.gif, UTType.webP] {
+                if let raw = board.data(forPasteboardType: utType.identifier), !raw.isEmpty {
+                    datas.append(raw)
+                    break
+                }
+            }
+            if datas.isEmpty {
+                let imgs = board.images ?? (board.image.map { [$0] } ?? [])
+                datas = imgs.compactMap { $0.jpegData(compressionQuality: 0.85) ?? $0.pngData() }
+            }
+            onPasteImages?(datas)
+            return
+        }
+        super.paste(sender)
+    }
+}
+#endif

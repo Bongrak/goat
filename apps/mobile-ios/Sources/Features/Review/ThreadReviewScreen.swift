@@ -30,12 +30,14 @@ public struct ThreadReviewScreen: View {
         _viewModel = State(initialValue: viewModel)
     }
 
-    private var isRegularWidth: Bool {
-        horizontalSizeClass == .regular
-    }
-
     private var isSplitView: Bool {
         threadHeaderLayout?.usesSplitView ?? (navigator?.usesColumns == true)
+    }
+
+    /// Matches RN `lib/layout.ts:330,380-381`: auxiliary Changed files pane only exists in split-view
+    /// wide layouts (never compact iPhone or iPhone Plus/Max landscape).
+    private var supportsAuxiliaryPane: Bool {
+        isSplitView && horizontalSizeClass == .regular
     }
 
     public var body: some View {
@@ -43,7 +45,7 @@ public struct ThreadReviewScreen: View {
             mainPane
 
             if viewModel.isChangedFilesPresented,
-               viewModel.showsChangedFilesToggle(supportsAuxiliaryPane: isRegularWidth) {
+               viewModel.showsChangedFilesToggle(supportsAuxiliaryPane: supportsAuxiliaryPane) {
                 Rectangle()
                     .fill(palette.hairlineColor)
                     .frame(width: GoatTokens.Layout.hairlineWidth)
@@ -293,7 +295,7 @@ public struct ThreadReviewScreen: View {
             }
         }
 
-        if viewModel.showsChangedFilesToggle(supportsAuxiliaryPane: isRegularWidth) {
+        if viewModel.showsChangedFilesToggle(supportsAuxiliaryPane: supportsAuxiliaryPane) {
             ToolbarItem(placement: trailingToolbarPlacement) {
                 Button {
                     viewModel.isChangedFilesPresented.toggle()
@@ -315,10 +317,14 @@ public struct ThreadReviewScreen: View {
             route: viewModel.openPullRequestRoute,
             navigator: navigator
         )
+        let canOpenConfirm = navigator?.canOpen(.gitConfirm) == true
         return ThreadGitChromeBridge.hasActionableGitMenuEntry(
             isRepo: viewModel.isGitRepo,
             quickActionDisabled: viewModel.quickGitAction.disabled,
-            canOpenQuickAction: viewModel.showsQuickGitAction(canOpenPullRequest: canOpenPR),
+            canOpenQuickAction: viewModel.showsQuickGitAction(
+                canOpenPullRequest: canOpenPR,
+                canOpenGitConfirm: canOpenConfirm
+            ),
             canOpenReview: true,
             canOpenGitOverview: navigator?.canOpen(.gitOverview) == true,
             mergeBackAvailable: false,
@@ -339,7 +345,11 @@ public struct ThreadReviewScreen: View {
                 route: viewModel.openPullRequestRoute,
                 navigator: navigator
             )
-            if viewModel.showsQuickGitAction(canOpenPullRequest: canOpenPR) {
+            let canOpenConfirm = navigator?.canOpen(.gitConfirm) == true
+            if viewModel.showsQuickGitAction(
+                canOpenPullRequest: canOpenPR,
+                canOpenGitConfirm: canOpenConfirm
+            ) {
                 Button {
                     Task { await viewModel.runQuickGitAction(navigator: navigator) }
                 } label: {

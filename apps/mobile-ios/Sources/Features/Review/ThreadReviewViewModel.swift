@@ -233,10 +233,22 @@ public final class ThreadReviewViewModel {
         ThreadGitPullRequestRouting.route(thread: thread, status: gitStatus)
     }
 
-    /// Hides the `View PR` quick action until the in-app `.pullRequest` route is registered (P7T2a-02).
-    public func showsQuickGitAction(canOpenPullRequest: Bool) -> Bool {
-        if quickGitAction.kind == .openPR {
+    /// Hides the `View PR` quick action until `.pullRequest` is registered (P7T2a-02), and hides
+    /// default-branch confirm actions when `.gitConfirm` is unregistered so no enabled row no-ops (P7T2a-06).
+    public func showsQuickGitAction(
+        canOpenPullRequest: Bool,
+        canOpenGitConfirm: Bool = true
+    ) -> Bool {
+        let quick = quickGitAction
+        if quick.kind == .openPR {
             return canOpenPullRequest && openPullRequestRoute != nil
+        }
+        if !quick.disabled,
+           quick.kind == .runAction,
+           let action = quick.action,
+           let isDefault = gitStatus?.isDefaultRef,
+           ThreadGitActionsLogic.requiresDefaultBranchConfirmation(action: action, isDefaultBranch: isDefault) {
+            return canOpenGitConfirm
         }
         return true
     }
@@ -327,22 +339,22 @@ public final class ThreadReviewViewModel {
 
     public func isFileExpanded(_ fileID: String) -> Bool {
         guard let sectionID = selectedSection?.id else { return true }
-        return !selectionStore.isFileCollapsed(fileID, sectionID: sectionID)
+        return !selectionStore.isFileCollapsed(fileID, thread: thread, sectionID: sectionID)
     }
 
     public func toggleFileExpanded(_ fileID: String) {
         guard let sectionID = selectedSection?.id else { return }
-        selectionStore.toggleFileCollapsed(fileID, sectionID: sectionID)
+        selectionStore.toggleFileCollapsed(fileID, thread: thread, sectionID: sectionID)
     }
 
     public func isFileViewed(_ fileID: String) -> Bool {
         guard let sectionID = selectedSection?.id else { return false }
-        return selectionStore.isFileViewed(fileID, sectionID: sectionID)
+        return selectionStore.isFileViewed(fileID, thread: thread, sectionID: sectionID)
     }
 
     public func toggleFileViewed(_ fileID: String) {
         guard let sectionID = selectedSection?.id else { return }
-        selectionStore.toggleFileViewed(fileID, sectionID: sectionID)
+        selectionStore.toggleFileViewed(fileID, thread: thread, sectionID: sectionID)
     }
 
     /// RN `handleReturnToThread` (`ReviewSheet.tsx:686-695`): pops when a route sits underneath,
@@ -379,8 +391,8 @@ public final class ThreadReviewViewModel {
         }
         selectedFileID = fileID
         if let sectionID = selectedSection?.id,
-           selectionStore.isFileCollapsed(fileID, sectionID: sectionID) {
-            selectionStore.setFileCollapsed(fileID, collapsed: false, sectionID: sectionID)
+           selectionStore.isFileCollapsed(fileID, thread: thread, sectionID: sectionID) {
+            selectionStore.setFileCollapsed(fileID, collapsed: false, thread: thread, sectionID: sectionID)
         }
     }
 

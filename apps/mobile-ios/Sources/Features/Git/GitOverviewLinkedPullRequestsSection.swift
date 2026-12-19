@@ -42,78 +42,18 @@ struct GitOverviewLinkedPullRequestsSection: View {
 
     private func rowView(_ link: ThreadGitLinkedPullRequest, showSeparator: Bool) -> some View {
         let openable = canOpenLink(link)
-        return Button {
-            guard openable else { return }
-            onOpen(link)
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: statusSymbol(for: link))
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(statusColor(for: link))
-                    .frame(width: 22, height: 22)
-                    .padding(.top, 2)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(link.repository)
-                            .font(.caption)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .lineLimit(1)
-                        Text("#\(link.number)")
-                            .font(.caption)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .goatTabularDigits()
-                        Spacer(minLength: 4)
-                        if let stackSize = link.stackSize, stackSize > 1 {
-                            HStack(spacing: 2) {
-                                Image(systemName: "square.stack.3d.up")
-                                    .font(.system(size: 11))
-                                Text("\(stackSize)")
-                                    .font(.caption2)
-                                    .goatTabularDigits()
-                            }
-                            .foregroundStyle(palette.foregroundMuted.color)
-                        }
-                        if link.isOpen && link.isWatching {
-                            Image(systemName: "eye")
-                                .font(.system(size: 12))
-                                .foregroundStyle(palette.foregroundMuted.color)
-                        }
-                        if link.additions + link.deletions > 0 {
-                            HStack(spacing: 4) {
-                                Text("+\(link.additions)")
-                                    .foregroundStyle(palette.diffAddForeground.color)
-                                Text("-\(link.deletions)")
-                                    .foregroundStyle(palette.diffRemoveForeground.color)
-                            }
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .goatTabularDigits()
-                        }
-                    }
-
-                    Text(link.title ?? "Waiting for host state")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(palette.foreground.color)
-                        .lineLimit(2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+        return Group {
+            if openable {
+                Button {
+                    onOpen(link)
+                } label: {
+                    rowContent(link, showSeparator: showSeparator)
                 }
-            }
-            .padding(.leading, 16 + CGFloat(min(link.depth, 3)) * 16)
-            .padding(.trailing, 16)
-            .padding(.vertical, 12)
-            .frame(minHeight: GoatTokens.Layout.minTouchTarget, alignment: .leading)
-            .contentShape(Rectangle())
-            .overlay(alignment: .bottom) {
-                if showSeparator {
-                    Rectangle()
-                        .fill(palette.hairlineColor)
-                        .frame(height: GoatTokens.Layout.hairlineWidth)
-                        .padding(.leading, 50)
-                }
+                .buttonStyle(GoatPlainChromeButtonStyle())
+            } else {
+                rowContent(link, showSeparator: showSeparator)
             }
         }
-        .buttonStyle(GoatPlainChromeButtonStyle())
-        .disabled(!openable)
         .contextMenu {
             Button {
                 copyLink(link.url)
@@ -141,6 +81,74 @@ struct GitOverviewLinkedPullRequestsSection: View {
                         systemImage: "xmark"
                     )
                 }
+            }
+        }
+    }
+
+    private func rowContent(_ link: ThreadGitLinkedPullRequest, showSeparator: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: statusSymbol(for: link))
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(statusColor(for: link))
+                .frame(width: 22, height: 22)
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(link.repository)
+                        .font(.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .lineLimit(1)
+                    Text("#\(link.number)")
+                        .font(.caption)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .goatTabularDigits()
+                    Spacer(minLength: 4)
+                    if let stackSize = link.stackSize, stackSize > 1 {
+                        HStack(spacing: 2) {
+                            Image(systemName: "square.stack.3d.up")
+                                .font(.system(size: 11))
+                            Text("\(stackSize)")
+                                .font(.caption2)
+                                .goatTabularDigits()
+                        }
+                        .foregroundStyle(palette.foregroundMuted.color)
+                    }
+                    if link.isOpen && link.isWatching {
+                        Image(systemName: "eye")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.foregroundMuted.color)
+                    }
+                    if link.additions + link.deletions > 0 {
+                        HStack(spacing: 4) {
+                            Text("+\(link.additions)")
+                                .foregroundStyle(palette.diffAddForeground.color)
+                            Text("-\(link.deletions)")
+                                .foregroundStyle(palette.diffRemoveForeground.color)
+                        }
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .goatTabularDigits()
+                    }
+                }
+
+                Text(link.title ?? "Waiting for host state")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(palette.foreground.color)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(.leading, 16 + CGFloat(min(link.depth, 3)) * 16)
+        .padding(.trailing, 16)
+        .padding(.vertical, 12)
+        .frame(minHeight: GoatTokens.Layout.minTouchTarget, alignment: .leading)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if showSeparator {
+                Rectangle()
+                    .fill(palette.hairlineColor)
+                    .frame(height: GoatTokens.Layout.hairlineWidth)
+                    .padding(.leading, 50)
             }
         }
     }

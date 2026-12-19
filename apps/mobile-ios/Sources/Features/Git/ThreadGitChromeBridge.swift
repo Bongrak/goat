@@ -115,6 +115,7 @@ public enum ThreadGitChromeBridge {
     /// Returns `true` iff at least one menu entry in the Git toolbar menu is enabled and wired (P7T1b-05).
     public static func hasActionableGitMenuEntry(
         isRepo: Bool,
+        hasThread: Bool = true,
         quickActionDisabled: Bool,
         canOpenQuickAction: Bool,
         canOpenReview: Bool,
@@ -123,8 +124,8 @@ public enum ThreadGitChromeBridge {
         canMergeBack: Bool
     ) -> Bool {
         if !quickActionDisabled && canOpenQuickAction { return true }
-        if isRepo && canOpenReview { return true }
-        if canOpenGitOverview { return true }
+        if isRepo && hasThread && canOpenReview { return true }
+        if hasThread && canOpenGitOverview { return true }
         if mergeBackAvailable && canMergeBack { return true }
         return false
     }

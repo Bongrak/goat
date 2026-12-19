@@ -227,4 +227,37 @@ final class ThreadGitPass7Tests: XCTestCase {
         )
         XCTAssertFalse(commitSource.contains("leadingCancelTitle"))
     }
+
+    func testRefreshSuppressesRetryWhenUnattachedHasThreadGateAndProviderURLParsing() async {
+        let unattached = UnconfiguredGoatCoreClient()
+        let overview = GitOverviewViewModel(thread: thread, client: unattached, feedbackStore: ThreadGitActionFeedbackStore())
+        await overview.refresh()
+        XCTAssertFalse(overview.allowsLoadRetry)
+
+        XCTAssertFalse(
+            ThreadGitChromeBridge.hasActionableGitMenuEntry(
+                isRepo: true,
+                hasThread: false,
+                quickActionDisabled: true,
+                canOpenQuickAction: false,
+                canOpenReview: true,
+                canOpenGitOverview: true,
+                mergeBackAvailable: false,
+                canMergeBack: false
+            )
+        )
+
+        XCTAssertEqual(
+            ThreadGitPullRequestRouting.parseChangeRequestURL("https://github.com/goat-si/goat/pull/42/files"),
+            .init(repository: "goat-si/goat", number: 42)
+        )
+        XCTAssertEqual(
+            ThreadGitPullRequestRouting.parseChangeRequestURL("https://gitlab.example.com/org/sub/repo/-/merge_requests/15/diffs"),
+            .init(repository: "org/sub/repo", number: 15)
+        )
+        XCTAssertEqual(
+            ThreadGitPullRequestRouting.parseChangeRequestURL("https://bitbucket.org/ws/repo/pull-requests/7"),
+            .init(repository: "ws/repo", number: 7)
+        )
+    }
 }

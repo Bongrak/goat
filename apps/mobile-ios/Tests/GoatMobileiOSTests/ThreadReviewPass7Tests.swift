@@ -178,5 +178,64 @@ final class ThreadReviewPass7Tests: XCTestCase {
         let source = try String(contentsOf: sheetURL, encoding: .utf8)
         XCTAssertTrue(source.contains("@FocusState"))
         XCTAssertTrue(source.contains("Add image"))
+
+        // Empty explicit paste sets error instead of silently ignoring.
+        vm.pasteImages([])
+        XCTAssertEqual(vm.errorMessage, "Could not paste image")
+
+        // Unknown / HEIC magic bytes are not mislabeled as image/png.
+        let fakeHeic = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63])
+        XCTAssertNil(ThreadReviewCommentViewModel.detectImageFormat(fakeHeic))
+    }
+
+    func testViewedAndCollapsedFileStateIsIsolatedPerThreadAndConfirmActionGated() async throws {
+        let client = PreviewGoatCoreClient()
+        let sharedStore = ThreadReviewSelectionStore()
+        let threadA = GoatThreadRef(environmentId: "env-local", threadId: "thr-a")
+        let threadB = GoatThreadRef(environmentId: "env-local", threadId: "thr-b")
+        let vmA = ThreadReviewViewModel(
+            thread: threadA,
+            client: client,
+            preferences: makePreferences(),
+            reviewSelection: ThreadReviewSelection(),
+            selectionStore: sharedStore,
+            commentStore: ThreadReviewCommentSelectionStore(),
+            feedbackStore: ThreadGitActionFeedbackStore()
+        )
+        let vmB = ThreadReviewViewModel(
+            thread: threadB,
+            client: client,
+            preferences: makePreferences(),
+            reviewSelection: ThreadReviewSelection(),
+            selectionStore: sharedStore,
+            commentStore: ThreadReviewCommentSelectionStore(),
+            feedbackStore: ThreadGitActionFeedbackStore()
+        )
+        await vmA.load()
+        await vmB.load()
+        let fileA = try XCTUnwrap(vmA.visibleFiles.first)
+        let fileB = try XCTUnwrap(vmB.visibleFiles.first)
+        XCTAssertEqual(fileA.id, fileB.id)
+
+        vmA.toggleFileViewed(fileA.id)
+        XCTAssertTrue(vmA.isFileViewed(fileA.id))
+        XCTAssertFalse(vmA.isFileExpanded(fileA.id))
+        XCTAssertFalse(vmB.isFileViewed(fileB.id))
+        XCTAssertTrue(vmB.isFileExpanded(fileB.id))
+
+        // Default-branch push quick action is hidden if `.gitConfirm` is unregistered.
+        client.configurePreviewGitStatus(
+            ThreadGitStatusSnapshot(
+                isRepo: true,
+                refName: "main",
+                isDefaultRef: true,
+                hasPrimaryRemote: true,
+                aheadCount: 2
+            ),
+            for: threadA.threadId
+        )
+        await vmA.refresh()
+        XCTAssertFalse(vmA.showsQuickGitAction(canOpenPullRequest: false, canOpenGitConfirm: false))
+        XCTAssertTrue(vmA.showsQuickGitAction(canOpenPullRequest: false, canOpenGitConfirm: true))
     }
 }
