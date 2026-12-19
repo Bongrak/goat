@@ -94,7 +94,16 @@ public enum ComposerAttachmentMenuModel {
 
     /// Decision when opening Photo Library (`use-composer-attachment-actions.ts:65-89`, `composerImages.ts:1039-1046`).
     public static func photoLibraryPresentation(staged: Int) -> ComposerPhotoLibraryPresentation {
-        .present(maxSelectionCount: remainingSlots(staged: staged))
+        let remaining = remainingSlots(staged: staged)
+        guard remaining > 0 else {
+            return .atLimit(
+                ComposerAlert(
+                    title: photoLibraryLimitAlertTitle,
+                    message: attachmentLimitMessage()
+                )
+            )
+        }
+        return .present(maxSelectionCount: remaining)
     }
 
     /// Flips the model's `persistenceMode` selection (`threadPersistence.ts:8-39`).

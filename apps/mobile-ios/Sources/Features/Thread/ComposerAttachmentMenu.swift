@@ -58,16 +58,29 @@ struct ComposerAttachmentPickers: ViewModifier {
     static func photosPickerSelectionLimit(staged: Int) -> Int {
         switch ComposerAttachmentMenuModel.photoLibraryPresentation(staged: staged) {
         case .present(let count):
-            return count
+            return max(1, count)
         case .atLimit:
             return 1
         }
     }
 
+    private var effectivePhotoPickerPresented: Binding<Bool> {
+        Binding(
+            get: {
+                guard isPhotoPickerPresented else { return false }
+                if case .present = ComposerAttachmentMenuModel.photoLibraryPresentation(staged: viewModel.stagedAttachments.count) {
+                    return true
+                }
+                return false
+            },
+            set: { isPhotoPickerPresented = $0 }
+        )
+    }
+
     func body(content: Content) -> some View {
         content
             .photosPicker(
-                isPresented: $isPhotoPickerPresented,
+                isPresented: effectivePhotoPickerPresented,
                 selection: $photoSelection,
                 maxSelectionCount: Self.photosPickerSelectionLimit(staged: viewModel.stagedAttachments.count),
                 matching: ComposerAttachmentMenuModel.includesVideos(viewModel.attachmentCapabilities)
@@ -127,7 +140,22 @@ struct ComposerAttachmentPickers: ViewModifier {
     }
 
     private func stagePhotos(_ items: [PhotosPickerItem]) async {
-        for item in items {
+        let allowed = ComposerAttachmentMenuModel.remainingSlots(staged: viewModel.stagedAttachments.count)
+        guard allowed > 0 else {
+            attachmentLimitAlert = ComposerAlert(
+                title: ComposerAttachmentMenuModel.photoLibraryLimitAlertTitle,
+                message: ComposerAttachmentMenuModel.attachmentLimitMessage()
+            )
+            return
+        }
+        let capped = Array(items.prefix(allowed))
+        if items.count > allowed {
+            attachmentLimitAlert = ComposerAlert(
+                title: ComposerAttachmentMenuModel.photoLibraryLimitAlertTitle,
+                message: ComposerAttachmentMenuModel.attachmentLimitMessage()
+            )
+        }
+        for item in capped {
             do {
                 guard let data = try await item.loadTransferable(type: Data.self) else { continue }
                 let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
