@@ -1,12 +1,5 @@
 package si.goat.mobile.contactsheet
 
-import androidx.activity.compose.setContent
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import org.junit.After
@@ -19,12 +12,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import si.goat.mobile.core.PreviewGoatCoreClient
-import si.goat.mobile.ui.adaptive.AdaptiveWorkspaceController
 import si.goat.mobile.ui.adaptive.FoldAxis
 import si.goat.mobile.ui.adaptive.FoldRect
-import si.goat.mobile.ui.adaptive.LocalAdaptiveWorkspace
 import si.goat.mobile.ui.adaptive.WindowFold
-import si.goat.mobile.ui.adaptive.adaptiveComposerInput
 import si.goat.mobile.ui.workspace.WorkspaceTab
 
 /**
@@ -72,29 +62,23 @@ class AdaptiveFoldBandRobolectricTest {
 
         // Focus on a control in the thread that is not the composer is not composer editing.
         val medium = AdaptiveWorkspaceHarness(PreviewGoatCoreClient(), DpSize(700.dp, 800.dp))
-        support.launch(medium)
+        val mediumActivity = support.launch(medium)
         medium.openThread()
         support.ui.settle()
         support.focus("Custom answer")
-        assertFalse(checkNotNull(medium.controller).composerEditing)
+        val controller = checkNotNull(medium.controller)
+        assertFalse(controller.composerEditing)
 
-        // The composer marks itself with adaptiveComposerInput, and its focus is composer editing.
-        val controller = AdaptiveWorkspaceController()
-        val activity = support.launch(AdaptiveWorkspaceHarness(PreviewGoatCoreClient(), DpSize(700.dp, 800.dp)))
-        activity.setContent {
-            CompositionLocalProvider(LocalAdaptiveWorkspace provides remember { controller }) {
-                BasicTextField(
-                    value = "",
-                    onValueChange = {},
-                    modifier = Modifier.adaptiveComposerInput().semantics { contentDescription = "composer" },
-                )
-            }
-        }
-        support.ui.settle()
-        support.focus("composer")
+        // The thread's own composer field (ThreadComposerBar) marks itself, so its focus is composer editing.
+        support.focus(COMPOSER_PLACEHOLDER)
         assertTrue(controller.composerEditing)
-        activity.window.decorView.findFocus()?.clearFocus()
+        mediumActivity.window.decorView.findFocus()?.clearFocus()
         support.ui.settle()
         assertFalse(controller.composerEditing)
+    }
+
+    private companion object {
+        /** ThreadComposerBar's placeholder while a connected thread is open. */
+        const val COMPOSER_PLACEHOLDER = "Message GOAT 2 (@mention, /slash)"
     }
 }
