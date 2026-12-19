@@ -40,6 +40,18 @@ final class UsageSnapshotTests: XCTestCase {
                            to: directory.appendingPathComponent("\(name)-\(suffix).png"))
             }
         }
+        for name in ["usage-account", "usage-account-missing"] {
+            for scheme in [ColorScheme.light, .dark] {
+                let palette = GoatColorPalette.resolved(for: scheme)
+                let account = snapshot.environments.first?.limits.first
+                let params = ["accountKey": name == "usage-account" ? (account?.id ?? "") : "missing", "environmentIds": "studio"]
+                let model = UsageAccountViewModel(request: .init(.settingsUsageAccount, params: params), initialSnapshot: snapshot)
+                let view = NavigationStack { UsageAccountPage(model: model) }.environment(\.goatPalette, palette)
+                let suffix = scheme == .dark ? "dark" : "light"
+                try render(view, size: CGSize(width: 402, height: 1500), scheme: scheme,
+                           to: directory.appendingPathComponent("\(name)-\(suffix).png"))
+            }
+        }
         #else
         throw XCTSkip("Snapshot rendering needs a Debug iOS Simulator build")
         #endif

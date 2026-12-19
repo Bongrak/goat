@@ -3,7 +3,8 @@ import SwiftUI
 struct UsageLimitsPane: View {
     @Environment(\.goatPalette) private var palette
     @Bindable var viewModel: UsageViewModel
-    var onOpenUsageAccount: (String) -> Void
+    var onOpenUsageAccount: (SettingsRouteRequest) -> Void
+    var canOpenUsageAccount: () -> Bool
     @State private var pendingCredit: UsageLimitAccount?
 
     var body: some View {
@@ -20,14 +21,14 @@ struct UsageLimitsPane: View {
                 List {
                     ForEach(accounts) { account in
                         Section(account.provider.label) {
-                            NavigationLink {
-                                UsageAccountDetail(account: account, now: viewModel.now)
-                            } label: {
+                            if let request = usageAccountRequest(account: account, environmentIDs: viewModel.selectedEnvironmentIDs.map { $0.sorted() }, canOpen: canOpenUsageAccount()) {
+                                Button { onOpenUsageAccount(request) } label: {
+                                    limitRow(account)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
                                 limitRow(account)
                             }
-                            .simultaneousGesture(TapGesture().onEnded {
-                                onOpenUsageAccount(account.id)
-                            })
                             if let credits = account.resetCredits {
                                 resetCredits(account, credits)
                             }
@@ -174,7 +175,12 @@ struct UsageAccountDetail: View {
     @Environment(\.goatPalette) private var palette
     var account: UsageLimitAccount
     var now: Date
+    var selectedWindow: UsageLimitWindow?
+    var creditStatus: String?
+    var redeeming: Bool
+    var onRedeem: () -> Void
     @State private var revealed = false
+    @State private var confirmingCredit = false
 
     var body: some View {
         List {
@@ -196,7 +202,7 @@ struct UsageAccountDetail: View {
                         .foregroundStyle(palette.foregroundMuted.color)
                 }
             }
-            if let window = account.windows.first {
+            if let window = selectedWindow {
                 Section {
                     Text(window.label)
                     Text(UsageFormatting.percentLeftLabel(UsageFormatting.percentLeft(usedPercent: window.usedPercent)))
@@ -220,6 +226,17 @@ struct UsageAccountDetail: View {
                     }
                 }
             }
+            if let credits = account.resetCredits {
+                Section("Reset credits") {
+                    let choice = UsageResetCreditChoice.banked(count: credits.availableCount, expiresIn: credits.expiresIn)
+                    Text(choice.summary)
+                    if credits.availableCount > 0 {
+                        Button(redeeming ? "Using…" : choice.actionLabel) { confirmingCredit = true }
+                            .disabled(!credits.canManage || redeeming)
+                    }
+                    if let creditStatus { Text(creditStatus) }
+                }
+            }
         }
         .navigationTitle("Account")
         #if os(iOS)
@@ -227,5 +244,9 @@ struct UsageAccountDetail: View {
         #endif
         .scrollContentBackground(.hidden)
         .background(palette.screen.color)
+        .confirmationDialog("Use a reset credit?", isPresented: $confirmingCredit, titleVisibility: .visible) {
+            Button("Use credit", action: onRedeem)
+            Button("Cancel", role: .cancel) {}
+        }
     }
 }

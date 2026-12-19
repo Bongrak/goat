@@ -7,7 +7,8 @@ public struct UsageScreenView: View {
     @Bindable public var viewModel: UsageViewModel
     private let onOpenConnections: () -> Void
     private let onStartThread: () -> Void
-    private let onOpenUsageAccount: (String) -> Void
+    private let onOpenUsageAccount: (SettingsRouteRequest) -> Void
+    private let canOpenUsageAccount: () -> Bool
     private let onSelectMachine: (UsageMachineLedgerRow) -> Void
     private let onManageChatGPTUsage: () -> Void
 
@@ -15,7 +16,8 @@ public struct UsageScreenView: View {
         viewModel: UsageViewModel,
         onOpenConnections: @escaping () -> Void = {},
         onStartThread: @escaping () -> Void = {},
-        onOpenUsageAccount: @escaping (String) -> Void = { _ in },
+        onOpenUsageAccount: @escaping (SettingsRouteRequest) -> Void = { _ in },
+        canOpenUsageAccount: @escaping () -> Bool = { false },
         onSelectMachine: @escaping (UsageMachineLedgerRow) -> Void,
         onManageChatGPTUsage: @escaping () -> Void
     ) {
@@ -23,6 +25,7 @@ public struct UsageScreenView: View {
         self.onOpenConnections = onOpenConnections
         self.onStartThread = onStartThread
         self.onOpenUsageAccount = onOpenUsageAccount
+        self.canOpenUsageAccount = canOpenUsageAccount
         self.onSelectMachine = onSelectMachine
         self.onManageChatGPTUsage = onManageChatGPTUsage
     }
@@ -50,7 +53,7 @@ public struct UsageScreenView: View {
                     onStartThread: onStartThread
                 )
             case .limits:
-                UsageLimitsPane(viewModel: viewModel, onOpenUsageAccount: onOpenUsageAccount)
+                UsageLimitsPane(viewModel: viewModel, onOpenUsageAccount: onOpenUsageAccount, canOpenUsageAccount: canOpenUsageAccount)
             case .usage:
                 UsageTokensPane(viewModel: viewModel, onSelectMachine: onSelectMachine, onManageChatGPTUsage: onManageChatGPTUsage)
             }

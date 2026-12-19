@@ -168,13 +168,15 @@ public struct UsageLimitWindow: Sendable, Equatable, Identifiable {
     public var usedPercent: Double
     public var resetsAt: Date?
     public var windowDurationMins: Double?
+    public var kind: String?
 
-    public init(id: String, label: String, usedPercent: Double, resetsAt: Date? = nil, windowDurationMins: Double? = nil) {
+    public init(id: String, label: String, usedPercent: Double, resetsAt: Date? = nil, windowDurationMins: Double? = nil, kind: String? = nil) {
         self.id = id
         self.label = label
         self.usedPercent = usedPercent
         self.resetsAt = resetsAt
         self.windowDurationMins = windowDurationMins
+        self.kind = kind
     }
 
     /// `packages/shared/src/usageLimits.ts:640-655`.

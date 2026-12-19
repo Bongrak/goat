@@ -25,9 +25,34 @@ struct UsageAccountRouteTests {
         ]), initialSnapshot: snapshot)
         #expect(model.account == account)
         #expect(model.window?.id == "week")
+        let differentWindow = UsageAccountViewModel(request: .init(.settingsUsageAccount, params: [
+            "accountKey": "account", "windowId": "week", "windowKind": "fixed",
+        ]), initialSnapshot: snapshot)
+        #expect(differentWindow.window == nil)
         let missing = UsageAccountViewModel(request: .init(.settingsUsageAccount, params: [
             "accountKey": "account", "environmentIds": "b",
         ]), initialSnapshot: snapshot)
         #expect(missing.account == nil)
     }
+
+    @Test func redeemUsesTheSelectedAccountAndRefreshes() async {
+        let account = UsageLimitAccount(id: "account", provider: .codex, name: "Codex")
+        let snapshot = UsageSnapshot(environments: [.init(id: "a", label: "A", enabled: true, connected: true, limits: [account])])
+        let service = AccountCreditService(snapshot: snapshot)
+        let model = UsageAccountViewModel(request: .init(.settingsUsageAccount, params: ["accountKey": "account"]),
+                                          service: service, initialSnapshot: snapshot)
+        await model.redeemCredit()
+        #expect(await service.redeemed == "account")
+        #expect(await service.loadCount == 1)
+        #expect(model.creditStatus == UsageFormatting.resetCreditOutcome(.reset))
+    }
+}
+
+private actor AccountCreditService: UsageServiceProtocol {
+    let snapshot: UsageSnapshot
+    var redeemed: String?
+    var loadCount = 0
+    init(snapshot: UsageSnapshot) { self.snapshot = snapshot }
+    func loadUsage(window: UsageWindow) async throws -> UsageSnapshot { loadCount += 1; return snapshot }
+    func consumeResetCredit(accountID: String) async throws -> UsageResetCreditOutcome { redeemed = accountID; return .reset }
 }
