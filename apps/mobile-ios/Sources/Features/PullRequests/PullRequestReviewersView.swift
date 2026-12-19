@@ -79,16 +79,24 @@ public struct PullRequestReviewersView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            if listCandidatesEnabled {
-                GoatSearchField("Search reviewers", text: $query)
-                    .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-                    .padding(.bottom, 10)
-            }
-            Rectangle().fill(palette.hairlineColor).frame(height: GoatTokens.Layout.hairlineWidth)
             contentBody
         }
         .background(palette.sheet.color.ignoresSafeArea())
+        .navigationTitle("Request review")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .modifier(ConditionalSearchableModifier(enabled: listCandidatesEnabled, text: $query, prompt: "Search reviewers"))
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { closeSheet() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(palette.icon.color)
+                }
+                .accessibilityLabel("Close reviewers")
+            }
+        }
         .presentationDetents([.fraction(0.75), .large])
         .task(id: target.storageKey) {
             if detail == nil || (listCandidatesEnabled && candidates.isEmpty) {
@@ -98,26 +106,6 @@ public struct PullRequestReviewersView: View {
         .task(id: query) {
             await performDebouncedSearch()
         }
-    }
-
-    private var headerBar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Request review")
-                    .font(GoatTokens.Typography.headerTitle)
-                    .foregroundStyle(palette.foreground.color)
-                Text("#\(target.number) · \(target.repository)")
-                    .font(GoatTokens.Typography.caption)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            GoatIconButton(systemImage: "xmark", accessibilityLabel: "Close reviewers") {
-                closeSheet()
-            }
-        }
-        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .padding(.vertical, 12)
     }
 
     @ViewBuilder
@@ -410,5 +398,20 @@ public struct PullRequestReviewersView: View {
         let raw = ((error as? any LocalizedError)?.errorDescription ?? error.localizedDescription)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return raw.isEmpty ? fallback : raw
+    }
+}
+
+private struct ConditionalSearchableModifier: ViewModifier {
+    let enabled: Bool
+    @Binding var text: String
+    let prompt: String
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.searchable(text: $text, prompt: prompt)
+        } else {
+            content
+        }
     }
 }

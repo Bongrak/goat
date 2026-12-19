@@ -4,7 +4,8 @@ extension PreviewGoatCoreClient {
     public func runPullRequestAction(target: GoatPullRequestTarget, action: PullRequestMutationAction) async throws -> PullRequestDetailRecord {
         try checkForcedError()
         return try lock.withLock {
-            guard let detail = prV2State.detailsByKey[target.storageKey] else {
+            let key = prV2State.canonicalKey(for: target)
+            guard let detail = prV2State.detailsByKey[key] else {
                 throw GoatCoreError.rpcFailure(message: "Pull request #\(target.number) not found.")
             }
             let e = detail.entry
@@ -38,8 +39,8 @@ extension PreviewGoatCoreClient {
                 autoMergeMethod: nextAuto, mergeBlockedReason: detail.mergeBlockedReason,
                 behindBy: detail.behindBy, reactions: detail.reactions, capabilities: detail.capabilities, isConnected: detail.isConnected
             )
-            prV2State.detailsByKey[target.storageKey] = updated
-            if let idx = prV2State.entries.firstIndex(where: { $0.target.storageKey == target.storageKey }) {
+            prV2State.detailsByKey[key] = updated
+            if let idx = prV2State.entries.firstIndex(where: { $0.target.storageKey == key }) {
                 prV2State.entries[idx] = updatedEntry
             }
             return updated
@@ -70,8 +71,8 @@ extension PreviewGoatCoreClient {
                 autoMergeMethod: detail.autoMergeMethod, mergeBlockedReason: detail.mergeBlockedReason,
                 behindBy: detail.behindBy, reactions: detail.reactions, capabilities: detail.capabilities, isConnected: detail.isConnected
             )
-            prV2State.detailsByKey[target.storageKey] = updated
-            if let idx = prV2State.entries.firstIndex(where: { $0.target.storageKey == target.storageKey }) {
+            prV2State.detailsByKey[key] = updated
+            if let idx = prV2State.entries.firstIndex(where: { $0.target.storageKey == key }) {
                 prV2State.entries[idx] = updatedEntry
             }
             return updated
@@ -330,9 +331,13 @@ extension PreviewGoatCoreClient {
     public func loadThreadLinkedPullRequests(thread: GoatThreadRef) async throws -> [ThreadLinkedPullRequestRecord] {
         try checkForcedError()
         return lock.withLock {
-            prV2State.threadLinksByThread["\(thread.environmentId)|\(thread.threadId)"]
-                ?? prV2State.threadLinksByThread.values.first
-                ?? []
+            if let exact = prV2State.threadLinksByThread["\(thread.environmentId)|\(thread.threadId)"] {
+                return exact
+            }
+            if let byThreadID = prV2State.threadLinksByThread.first(where: { $0.key.hasSuffix("|\(thread.threadId)") }) {
+                return byThreadID.value
+            }
+            return []
         }
     }
 

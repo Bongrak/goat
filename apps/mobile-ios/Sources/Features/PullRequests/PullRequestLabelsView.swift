@@ -62,40 +62,30 @@ public struct PullRequestLabelsView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            GoatSearchField("Search labels", text: $query)
-                .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-                .padding(.bottom, 10)
-            Rectangle().fill(palette.hairlineColor).frame(height: GoatTokens.Layout.hairlineWidth)
             contentBody
         }
         .background(palette.sheet.color.ignoresSafeArea())
+        .navigationTitle("Labels")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .searchable(text: $query, prompt: "Search labels")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button { closeSheet() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(palette.icon.color)
+                }
+                .accessibilityLabel("Close labels")
+            }
+        }
         .presentationDetents([.fraction(0.75), .large])
         .task(id: target.storageKey) {
             if candidates.isEmpty || detail == nil {
                 await load()
             }
         }
-    }
-
-    private var headerBar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Labels")
-                    .font(GoatTokens.Typography.headerTitle)
-                    .foregroundStyle(palette.foreground.color)
-                Text("#\(target.number) · \(target.repository)")
-                    .font(GoatTokens.Typography.caption)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            GoatIconButton(systemImage: "xmark", accessibilityLabel: "Close labels") {
-                closeSheet()
-            }
-        }
-        .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-        .padding(.vertical, 12)
     }
 
     @ViewBuilder

@@ -39,9 +39,18 @@ final class S12PullRequestsSnapshotTests: XCTestCase {
         let listVM = PullRequestsViewModel(coordinator: coordinator)
         await listVM.load()
 
-        // 2. PR Detail (Overview, Guide, Activity)
+        // 2. PR Detail (Overview with ready 2-layer stacked merge, Guide, Activity) + Draft-in-stack PR (#6540)
         let detailVM = PullRequestDetailViewModel(target: target, coordinator: coordinator)
         await detailVM.loadAll()
+
+        let draftTarget = GoatPullRequestTarget(
+            environmentId: "cc-linux-01",
+            projectId: "proj-pen",
+            repository: "goat-si/pen",
+            number: 6540
+        )
+        let draftDetailVM = PullRequestDetailViewModel(target: draftTarget, coordinator: coordinator)
+        await draftDetailVM.loadAll()
 
         // 3. Guide stop + diff
         let guideEnvelope = try await client.loadPullRequestReviewGuide(target: target)
@@ -86,6 +95,7 @@ final class S12PullRequestsSnapshotTests: XCTestCase {
                 ))),
                 ("s12-thread-pull-requests", AnyView(ThreadPullRequestsContentView(links: threadLinks))),
                 ("s12-pr-overview", AnyView(PullRequestOverviewContentView(viewModel: detailVM))),
+                ("s12-pr-draft-stack-overview", AnyView(PullRequestOverviewContentView(viewModel: draftDetailVM))),
                 ("s12-pr-activity", AnyView(PullRequestActivityContentView(viewModel: detailVM))),
                 ("s12-pr-guide-outline", AnyView(PullRequestGuideTabContentView(
                     target: target,
@@ -163,7 +173,7 @@ final class S12PullRequestsSnapshotTests: XCTestCase {
                 written.append(file.lastPathComponent)
             }
         }
-        XCTAssertEqual(written.count, 24)
+        XCTAssertEqual(written.count, 26)
     }
 
     private func write<V: View>(_ view: V, to url: URL) throws {

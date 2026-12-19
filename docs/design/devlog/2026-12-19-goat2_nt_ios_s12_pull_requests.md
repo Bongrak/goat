@@ -53,6 +53,15 @@
    `openChangeRequest: navigator.canOpen(.pullRequest) ? { url in guard let route = PullRequestLinkParser.route(fromURL: url, environmentId: ref.environmentId, projectId: "", threadId: ref.threadId) else { return false }; return navigator.navigate(route) } : nil`
 3. **Thread rows PR badge (Threads lane — `Features/Threads/ThreadsDestinations.swift` + `ThreadRowView.swift`):** Add `openPullRequests: (@MainActor (ThreadSummary) -> Void)?` gated on `navigator.canOpen(.pullRequest)` / `navigator.canOpen(.threadPullRequests)` routing single PR to `.pullRequest(...)` and stacked/multiple PRs to `.threadPullRequests(ref)`.
 
+## Follow-up PR (`goat2_nt_ios_s12_pr_followup`, cut from `49640fb07a`)
+
+- **Preview demo data (no live calls):**
+  - `thr-keychain` (`mac-studio`): seeded branch `goat2_nt_ios_s12_pull_requests` with open PR `#6528` (`https://github.com/goat-si/goat/pull/6528`) in `PreviewReviewAndGitBacking`, `PreviewGoatCoreClient+ThreadChrome`, and `PreviewPullRequestV2Backing.threadLinksByThread`, plus a ready 2-open-layer stack (`#6524`, `#6528`) so Git sheet shows `View PR` and PR detail exercises stacked Merge (`Squash stack (2)`).
+  - `thr-ci-nightly` (`cc-linux-01`): seeded branch `feat/cellular-backoff` with draft stacked PR `#6540` (`https://github.com/goat-si/pen/pull/6540`, stack layer 2 of 2 atop `#6538`) across Git status, Thread Chrome, and thread PR links.
+  - Added `PreviewPullRequestV2Backing.canonicalKey(for:)` so PR URL navigation with empty `projectId` (`useOpenPullRequest.ts:26-42` / `PullRequestLinkParser.route(fromURL:)`) resolves detail, stack, guide, diff, and mutations cleanly.
+- **`P6G4-14` closed:** Replaced inline `GoatSearchField` with native `.searchable(...)` across `PullRequestsView`, `PullRequestReviewersView`, `PullRequestLabelsView`, and `PullRequestFilterSearchView`.
+- **`P6G4-15`:** Added `s12-pr-draft-stack-overview` (Light & Dark) to `S12PullRequestsSnapshotTests` (26 2x PNGs total).
+
 ## Verification & `NOT RUN:`
 
 - `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
