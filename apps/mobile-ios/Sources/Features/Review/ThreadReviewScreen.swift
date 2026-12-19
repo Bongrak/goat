@@ -255,6 +255,16 @@ public struct ThreadReviewScreen: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        if viewModel.showSectionToolbar {
+            ToolbarItem(placement: trailingToolbarPlacement) {
+                selectDiffMenu
+            }
+        }
+
+        ToolbarItem(placement: trailingToolbarPlacement) {
+            gitControlsMenu
+        }
+
         if viewModel.showsChangedFilesToggle(supportsAuxiliaryPane: isRegularWidth) {
             ToolbarItem(placement: trailingToolbarPlacement) {
                 Button {
@@ -268,16 +278,6 @@ public struct ThreadReviewScreen: View {
                 .accessibilityLabel(
                     viewModel.isChangedFilesPresented ? "Hide changed files" : "Show changed files"
                 )
-            }
-        }
-
-        ToolbarItem(placement: trailingToolbarPlacement) {
-            gitControlsMenu
-        }
-
-        if viewModel.showSectionToolbar {
-            ToolbarItem(placement: trailingToolbarPlacement) {
-                selectDiffMenu
             }
         }
     }
@@ -315,6 +315,7 @@ public struct ThreadReviewScreen: View {
                 Text("Turn diffs and worktree changes")
                 Image(systemName: "text.bubble")
             }
+            .disabled(!viewModel.isGitRepo)
 
             if navigator?.canOpen(.gitOverview) == true {
                 Button {

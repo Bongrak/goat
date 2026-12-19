@@ -188,13 +188,45 @@ public final class ThreadReviewViewModel {
         return []
     }
 
+    public var isGitRepo: Bool {
+        gitStatus?.isRepo ?? true
+    }
+
     public var quickGitAction: GitSheetQuickAction {
-        ThreadGitActionsLogic.resolveQuickAction(
+        guard isGitRepo else {
+            return GitSheetQuickAction(
+                label: "Git unavailable",
+                disabled: true,
+                kind: .showHint,
+                hint: "This workspace is not a git repository."
+            )
+        }
+        var action = ThreadGitActionsLogic.resolveQuickAction(
             status: gitStatus,
             isBusy: isRunningGitAction,
             isDefaultBranch: gitStatus?.isDefaultRef ?? false,
-            hasOriginRemote: gitStatus?.hasPrimaryRemote ?? true
+            hasOriginRemote: gitStatus?.hasPrimaryRemote ?? false
         )
+        if action.kind == .runPull && gitStatus?.capabilities.gitPullSupported != true {
+            action = GitSheetQuickAction(
+                label: action.label,
+                disabled: true,
+                kind: action.kind,
+                action: action.action,
+                hint: ThreadGitActionsLogic.pullUnavailableHint
+            )
+        }
+        if (action.kind == .runPull || action.kind == .runAction),
+           gitStatus?.capabilities.canWriteSourceControl == false {
+            action = GitSheetQuickAction(
+                label: action.label,
+                disabled: true,
+                kind: action.kind,
+                action: action.action,
+                hint: ThreadGitActionsLogic.readOnlySourceControlReason
+            )
+        }
+        return action
     }
 
     public var openPullRequestRoute: GoatRoute? {
@@ -210,11 +242,25 @@ public final class ThreadReviewViewModel {
     }
 
     public var gitBranchLabel: String {
-        gitStatus?.refName ?? "Detached HEAD"
+        ThreadGitMenuLogic.compactMenuBranchLabel(gitStatus?.refName ?? "Detached HEAD")
     }
 
     public var gitStatusSummary: String {
-        ThreadGitActionsLogic.statusSummary(gitStatus)
+        guard let status = gitStatus else { return "Checking status" }
+        guard status.isRepo else { return "Not a repo" }
+        var parts: [String] = []
+        if status.hasWorkingTreeChanges {
+            parts.append("\(status.workingTreeFiles.count) changed")
+        } else if status.aheadCount == 0 && status.behindCount == 0 {
+            parts.append("Clean")
+        }
+        if status.aheadCount > 0 { parts.append("\(status.aheadCount) ahead") }
+        if status.behindCount > 0 { parts.append("\(status.behindCount) behind") }
+        if status.pr?.state == "open", let number = status.pr?.number {
+            let term = ThreadGitActionsLogic.changeRequestTerminology(for: status)
+            parts.append("\(term.shortLabel) #\(number)")
+        }
+        return parts.joined(separator: " · ")
     }
 
     // MARK: - Loading & Refreshing
