@@ -9,7 +9,8 @@ extension PreviewGoatCoreClient {
             if let machineID, !snapshot.machines.contains(where: { $0.id == machineID }) {
                 throw GoatCoreError.environmentOffline(environmentID: machineID)
             }
-            let allThreads = snapshot.threads + page2Threads
+            // A side chat started here opens like any thread (P10T1-01).
+            let allThreads = snapshot.threads + page2Threads + Array(sideChatChildByParentID.values)
             guard let summary = allThreads.first(where: { $0.id == threadID }) else {
                 throw GoatCoreError.rpcFailure(message: "Thread \(threadID) not found")
             }
