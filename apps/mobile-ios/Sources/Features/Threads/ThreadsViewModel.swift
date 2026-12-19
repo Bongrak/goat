@@ -261,14 +261,28 @@ public final class ThreadsViewModel {
         }
     }
 
-    /// Clear read threads' plan: the held rows it releases and the rows it marks read.
+    /// RN `selectPriorityClear` (`threadListPriority.ts:256-291`): a held row with no rank of its own is released; a
+    /// Priority row with an unseen completion or a wake (rank 2) is released and marked read where this connection
+    /// may operate it and the read call exists. Requests and work in progress stay.
     public func priorityClearPlan(threads: [ThreadSummary]) -> ThreadsPriorityClearPlan {
-        let release = priorityHolds.keys.filter { id in
+        var release = Set(priorityHolds.keys.filter { id in
             guard let thread = threads.first(where: { $0.id == id }) else { return true }
             let life = lifecycle.lifecycle(for: id)
             return ThreadListPartition.priorityRank(thread, lifecycle: life, settled: life.settled, heldSettled: nil) == nil
+        })
+        var markRead: [String] = []
+        if lifecycle.calls.contains(.markRead) {
+            for id in layout(threads: threads, selectedThreadID: nil).priorityThreadIDs {
+                guard let thread = threads.first(where: { $0.id == id }) else { continue }
+                let life = lifecycle.lifecycle(for: id)
+                guard life.canOperate,
+                      ThreadListPartition.priorityRank(thread, lifecycle: life, settled: life.settled, heldSettled: nil) == 2
+                else { continue }
+                markRead.append(id)
+                release.insert(id)
+            }
         }
-        return ThreadsPriorityClearPlan(releaseIDs: release.sorted(), markReadIDs: [])
+        return ThreadsPriorityClearPlan(releaseIDs: release.sorted(), markReadIDs: markRead)
     }
 
     public func canClearRead(threads: [ThreadSummary]) -> Bool {
