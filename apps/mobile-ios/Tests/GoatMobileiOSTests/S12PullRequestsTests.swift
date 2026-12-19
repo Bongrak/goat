@@ -523,30 +523,21 @@ final class S12PullRequestsTests: XCTestCase {
         XCTAssertEqual(openLinks.first?.number, 6528)
         XCTAssertEqual(openLinks.first?.isDraft, false)
 
-        // URL route parsed with empty projectId (useOpenPullRequest.ts:26-42) still loads detail + 2-open-layer stack
-        let parsedOpenRoute = try XCTUnwrap(
-            PullRequestLinkParser.route(
-                fromURL: "https://github.com/goat-si/goat/pull/6528",
-                environmentId: "mac-studio",
-                projectId: "",
-                threadId: "thr-keychain"
-            )
-        )
+        let parsedOpenRoute = try XCTUnwrap(PullRequestLinkParser.route(
+            fromURL: "https://github.com/goat-si/goat/pull/6528", environmentId: "mac-studio", projectId: "", threadId: "thr-keychain"
+        ))
         guard case .pullRequest(let envId, let projectId, let repo, let num, let host, let tid, let navUrl) = parsedOpenRoute else {
             return XCTFail("Expected .pullRequest route")
         }
-        let urlTarget = GoatPullRequestTarget(
-            environmentId: envId, projectId: projectId, repository: repo, number: num, host: host, threadId: tid, navigationUrl: navUrl
-        )
+        let urlTarget = GoatPullRequestTarget(environmentId: envId, projectId: projectId, repository: repo, number: num, host: host, threadId: tid, navigationUrl: navUrl)
         let openDetail = try await client.loadPullRequestDetailV2(target: urlTarget)
-        let openStack = try XCTUnwrap(try await client.loadPullRequestStack(target: urlTarget))
+        let loadedOpenStack = try await client.loadPullRequestStack(target: urlTarget)
+        let openStack = try XCTUnwrap(loadedOpenStack)
+        let updatedLabels = try await client.setPullRequestLabels(target: urlTarget, labels: ["docs"], applied: true)
+        XCTAssertTrue(updatedLabels.contains(where: { $0.name == "docs" }))
         let stackEval = PullRequestStackMergeEvaluator.evaluate(
-            stack: openStack,
-            number: openDetail.entry.number,
-            singular: openDetail.entry.changeRequestSingular,
-            supportsStackActions: openDetail.capabilities.supportsStackActions,
-            isStackLoaded: true,
-            stackLoadError: nil
+            stack: openStack, number: openDetail.entry.number, singular: openDetail.entry.changeRequestSingular,
+            supportsStackActions: openDetail.capabilities.supportsStackActions, isStackLoaded: true, stackLoadError: nil
         )
         XCTAssertNil(stackEval.blockedReason, "Open PR #6528 stack must be ready for stacked merge")
         XCTAssertEqual(stackEval.layers.map(\.number), [6524, 6528])
@@ -574,7 +565,8 @@ final class S12PullRequestsTests: XCTestCase {
         )
         let draftDetail = try await client.loadPullRequestDetailV2(target: draftTarget)
         XCTAssertTrue(draftDetail.entry.isDraft)
-        let draftStack = try XCTUnwrap(try await client.loadPullRequestStack(target: draftTarget))
+        let loadedDraftStack = try await client.loadPullRequestStack(target: draftTarget)
+        let draftStack = try XCTUnwrap(loadedDraftStack)
         XCTAssertEqual(draftStack.layers.map(\.number), [6538, 6540])
         XCTAssertEqual(draftStack.layers.last?.isDraft, true)
     }
