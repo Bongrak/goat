@@ -51,6 +51,16 @@ public struct ThreadDetailView: View {
                 .overlay(alignment: .top) {
                     findBar
                 }
+                // RN mounts the Git action toast over the screen under the header (ThreadRouteScreen.tsx:1220-1224).
+                .overlay(alignment: .top) {
+                    ThreadGitProgressOverlay(
+                        thread: gitActionThread,
+                        store: .shared,
+                        openChangeRequest: resolvedDestinations.openChangeRequest
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                }
         } pending: {
             // Pending approvals and questions hook (lane s7 owns ThreadPendingRequestsView). Queued messages are in the
             // feed (ThreadQueuedMessages), so many long ones never take this capped slot from the feed.
@@ -153,6 +163,11 @@ public struct ThreadDetailView: View {
     private var loadedMachineID: String {
         if case .loaded(let detail) = viewModel.loadState { return detail.summary.machineID }
         return ""
+    }
+
+    /// The thread the Git bridge records header actions under (`ThreadChromeDestinations.routed(thread:)`).
+    private var gitActionThread: GoatThreadRef {
+        GoatThreadRef(environmentId: viewModel.machineID ?? "", threadId: viewModel.threadID)
     }
 
     private var floatingTaskKey: String {
