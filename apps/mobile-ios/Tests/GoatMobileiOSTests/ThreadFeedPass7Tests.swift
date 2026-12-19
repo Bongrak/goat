@@ -76,13 +76,13 @@ final class ThreadFeedPass7Tests: XCTestCase {
     func testAFileLinkOffersRNsFileMenu() throws {
         let relative = try XCTUnwrap(ThreadFeedLinkMenu.menu(href: "docs/notes.md:12", label: "notes", workspaceRoot: "/repo", canOpenFile: true))
         XCTAssertEqual(relative.title, "/repo/docs/notes.md")
-        XCTAssertEqual(relative.actions, [.copyFullPath("/repo/docs/notes.md"), .copyRelativePath("docs/notes.md"), .openFile(path: "docs/notes.md", line: 12)])
+        XCTAssertEqual(relative.actions, [.copyFullPath("/repo/docs/notes.md"), .copyRelativePath("docs/notes.md"), .open(href: "docs/notes.md:12")])
         XCTAssertEqual(relative.actions.map(\.title), ["Copy full path", "Copy relative path", "Open in file viewer"])
         let outside = try XCTUnwrap(ThreadFeedLinkMenu.menu(href: "/Users/jun/other/a.swift", label: "a", workspaceRoot: "/repo", canOpenFile: false))
         XCTAssertEqual(outside.actions, [.copyFullPath("/Users/jun/other/a.swift")], "no file screen, no Open in file viewer")
         let noRoot = try XCTUnwrap(ThreadFeedLinkMenu.menu(href: "docs/notes.md", label: "notes", workspaceRoot: nil, canOpenFile: true))
         XCTAssertEqual(noRoot.title, "docs/notes.md")
-        XCTAssertEqual(noRoot.actions, [.copyRelativePath("docs/notes.md"), .openFile(path: "docs/notes.md", line: nil)])
+        XCTAssertEqual(noRoot.actions, [.copyRelativePath("docs/notes.md"), .open(href: "docs/notes.md")])
     }
 
     func testOtherLinksHaveNoMenu() {

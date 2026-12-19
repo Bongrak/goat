@@ -70,15 +70,7 @@ extension ThreadDetailViewModel {
         guard case .loaded(let existing) = loadState else { return }
         let updatedMessages = existing.messages.map { msg -> ThreadMessageItem in
             guard let approval = msg.inlineApproval, approval.decisionID == decisionID else { return msg }
-            return ThreadMessageItem(
-                id: msg.id,
-                role: msg.role,
-                authorLabel: msg.authorLabel,
-                body: msg.body,
-                timestampLabel: msg.timestampLabel,
-                isStreaming: msg.isStreaming,
-                toolCalls: msg.toolCalls,
-                diffPreview: msg.diffPreview,
+            return msg.replacing(
                 inlineApproval: ThreadInlineApprovalCard(
                     decisionID: approval.decisionID,
                     title: approval.title,
@@ -87,8 +79,7 @@ extension ThreadDetailViewModel {
                     resolutionLabel: label,
                     options: approval.options,
                     canRespond: approval.canRespond
-                ),
-                askRequest: msg.askRequest
+                )
             )
         }
         loadState = .loaded(
@@ -107,18 +98,7 @@ extension ThreadDetailViewModel {
         guard case .loaded(let existing) = loadState else { return }
         let updatedMessages = existing.messages.map { msg -> ThreadMessageItem in
             guard let ask = msg.askRequest, ask.decisionID == decisionID else { return msg }
-            return ThreadMessageItem(
-                id: msg.id,
-                role: msg.role,
-                authorLabel: msg.authorLabel,
-                body: msg.body,
-                timestampLabel: msg.timestampLabel,
-                isStreaming: msg.isStreaming,
-                toolCalls: msg.toolCalls,
-                diffPreview: msg.diffPreview,
-                inlineApproval: msg.inlineApproval,
-                askRequest: ask.answered(answer)
-            )
+            return msg.replacing(askRequest: ask.answered(answer))
         }
         loadState = .loaded(
             existing.replacing(
