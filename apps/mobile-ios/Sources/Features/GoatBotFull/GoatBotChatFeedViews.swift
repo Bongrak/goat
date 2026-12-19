@@ -162,9 +162,39 @@ struct GoatBotMarkdownBlocksView: View {
                         .italic()
                         .foregroundStyle(palette.foregroundMuted.color)
                         .padding(.leading, 12)
+                case .orderedList(_, let startIndex, let items):
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { offset, item in
+                            listRow(marker: "\(startIndex + offset).", text: item, indentLevel: 0)
+                        }
+                    }
+                case .nestedBulletList(_, let items):
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                            listRow(marker: item.indentLevel % 2 == 0 ? "•" : "◦", text: item.text, indentLevel: item.indentLevel)
+                        }
+                    }
+                case .nestedOrderedList(_, let items):
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                            listRow(marker: "\(item.number).", text: item.text, indentLevel: item.indentLevel)
+                        }
+                    }
+                case .table, .horizontalRule:
+                    // Same bounded table and rule as the thread feed; the bot reply uses the one markdown parser.
+                    ThreadMarkdownRendererView(blocks: [block])
                 }
             }
         }
+    }
+
+    private func listRow(marker: String, text: String, indentLevel: Int) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(marker).foregroundStyle(palette.foregroundMuted.color)
+            Text(goatBotInlineMarkdown(text)).foregroundStyle(ink)
+        }
+        .font(.callout)
+        .padding(.leading, CGFloat(min(indentLevel, 4)) * 14)
     }
 }
 
