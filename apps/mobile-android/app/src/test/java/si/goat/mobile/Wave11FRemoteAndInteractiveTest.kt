@@ -100,6 +100,9 @@ import si.goat.mobile.features.remotebrowser.toViewportPoint
 import si.goat.mobile.features.threadboard.BOARD_CHANNEL_ALL
 import si.goat.mobile.features.threadboard.BOARD_CHANNEL_MAIN
 import si.goat.mobile.features.threadboard.BoardAttentionKind
+import si.goat.mobile.features.threadboard.BoardSteerRecipient
+import si.goat.mobile.features.threadboard.BOARD_STEER_HELD_NOTICE
+import si.goat.mobile.features.threadboard.boardMemberDisplay
 import si.goat.mobile.features.threadboard.BoardAuthor
 import si.goat.mobile.features.threadboard.BoardChannel
 import si.goat.mobile.features.threadboard.BoardEvent
