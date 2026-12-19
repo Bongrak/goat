@@ -33,3 +33,30 @@ public enum PullRequestNumberFormatting {
         "\(PullRequestFilterRules.fileBasename(for: path)):\(line)"
     }
 }
+
+/// Primary merge split-button label & icon matching RN `mergeControlStatus` (`pullRequestActions.ts:146-157`).
+public struct PullRequestMergeButtonPresentation: Sendable, Equatable {
+    public let title: String
+    public let systemImage: String
+
+    public init(title: String, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+
+    public static func resolve(
+        mergeability: PrMergeableState,
+        autoMergeMethod: PrMergeMethod?,
+        method: PrMergeMethod,
+        stackCount: Int
+    ) -> PullRequestMergeButtonPresentation {
+        if mergeability == .conflicting {
+            return .init(title: "Resolve conflicts to merge", systemImage: "exclamationmark.triangle.fill")
+        }
+        if let autoMergeMethod {
+            return .init(title: "Auto-merge pending (\(autoMergeMethod.rawValue))", systemImage: "clock")
+        }
+        let label = stackCount > 1 ? "\(method.rawValue) stack (\(stackCount))" : "Merge (\(method.rawValue))"
+        return .init(title: label, systemImage: "arrow.triangle.merge")
+    }
+}

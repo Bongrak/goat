@@ -69,4 +69,43 @@ final class S12PullRequestsPass14Tests: XCTestCase {
             "#6599 \u{00B7} reviewing 4f1c2a9"
         )
     }
+
+    /// P10O1-05: Conflicting PR shows `"Resolve conflicts to merge"` (RN `pullRequestActions.ts:146-147`) instead of `"Merge (<method>)"`.
+    func testConflictingPullRequestShowsResolveConflictsToMergeLabel() {
+        let conflicting = PullRequestMergeButtonPresentation.resolve(
+            mergeability: .conflicting,
+            autoMergeMethod: nil,
+            method: .squash,
+            stackCount: 1
+        )
+        XCTAssertEqual(conflicting.title, "Resolve conflicts to merge")
+        XCTAssertEqual(conflicting.systemImage, "exclamationmark.triangle.fill")
+
+        // Conflicts also take precedence over pending auto-merge (matching RN `mergeControlStatus`).
+        let conflictingWithAutoMerge = PullRequestMergeButtonPresentation.resolve(
+            mergeability: .conflicting,
+            autoMergeMethod: .squash,
+            method: .squash,
+            stackCount: 1
+        )
+        XCTAssertEqual(conflictingWithAutoMerge.title, "Resolve conflicts to merge")
+
+        let autoMerge = PullRequestMergeButtonPresentation.resolve(
+            mergeability: .mergeable,
+            autoMergeMethod: .squash,
+            method: .squash,
+            stackCount: 1
+        )
+        XCTAssertEqual(autoMerge.title, "Auto-merge pending (Squash)")
+        XCTAssertEqual(autoMerge.systemImage, "clock")
+
+        let stacked = PullRequestMergeButtonPresentation.resolve(
+            mergeability: .mergeable,
+            autoMergeMethod: nil,
+            method: .squash,
+            stackCount: 2
+        )
+        XCTAssertEqual(stacked.title, "Squash stack (2)")
+        XCTAssertEqual(stacked.systemImage, "arrow.triangle.merge")
+    }
 }

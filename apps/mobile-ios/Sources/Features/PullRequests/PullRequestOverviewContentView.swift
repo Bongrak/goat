@@ -234,9 +234,9 @@ public struct PullRequestOverviewContentView: View {
         let stackCount = stackEval.layers.count
         let blockedReason = detail.mergeBlockedReason ?? stackEval.blockedReason
         let canMerge = viewModel.canWrite && entry.state == .open && !isDraft && detail.autoMergeMethod == nil && entry.mergeability != .conflicting && blockedReason == nil && !viewModel.isPerformingAction
-        let mergeTitle = detail.autoMergeMethod.map { "Auto-merge pending (\($0.rawValue))" }
-            ?? (stackCount > 1 ? "\(method.rawValue) stack (\(stackCount))" : "Merge (\(method.rawValue))")
-        let mergeIcon = detail.autoMergeMethod != nil ? "clock" : "arrow.triangle.merge"
+        let mergePresentation = PullRequestMergeButtonPresentation.resolve(
+            mergeability: entry.mergeability, autoMergeMethod: detail.autoMergeMethod, method: method, stackCount: stackCount
+        )
         let mergeAction: PullRequestMutationAction = if let stack = viewModel.stack, !stackEval.heads.isEmpty {
             .mergeStack(stackNumber: stack.number, method: method, expectedHeads: stackEval.heads)
         } else {
@@ -263,7 +263,7 @@ public struct PullRequestOverviewContentView: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    GoatPrimaryButton(mergeTitle, systemImage: mergeIcon, isFullWidth: true, isDisabled: !canMerge) {
+                    GoatPrimaryButton(mergePresentation.title, systemImage: mergePresentation.systemImage, isFullWidth: true, isDisabled: !canMerge) {
                         viewModel.requestConfirmation(for: mergeAction)
                     }
                     Menu {
