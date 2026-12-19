@@ -82,7 +82,7 @@ extension NewTaskDraftViewModel {
                 }
                 record = latest
                 if let committed {
-                    let unchanged = record.revision == previous.revision
+                    let unchanged = previous.isUnchanged(in: record)
                     guard flow.store.completeSubmission(draftId, messageId: previous.messageId) else {
                         // The finished message could not be cleared; sending again would reuse its id.
                         isSubmitting = false

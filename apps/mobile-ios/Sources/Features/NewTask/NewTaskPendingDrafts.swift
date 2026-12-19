@@ -87,6 +87,8 @@ public final class NewTaskPendingDraftList {
     @ObservationIgnored private let projectTitleLookup: @MainActor (String, String) -> String?
     @ObservationIgnored private let openRoute: @MainActor (GoatRoute) -> Void
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
+    /// Closes what still shows a discarded draft (its screen, its view model, the active draft). Set by the registration.
+    @ObservationIgnored public var onDiscarded: @MainActor (String) -> Void = { _ in }
 
     public init(
         store: NewTaskDraftStore,
@@ -126,6 +128,7 @@ public final class NewTaskPendingDraftList {
     public func discard(_ draft: NewTaskPendingDraft) {
         guard draft.canDiscard, store.record(draft.draftId)?.pendingSubmission == nil else { return }
         store.remove(draft.draftId)
+        onDiscarded(draft.draftId)
         reload()
     }
 }

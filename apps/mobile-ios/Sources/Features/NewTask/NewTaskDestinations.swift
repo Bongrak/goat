@@ -43,9 +43,15 @@ final class NewTaskDraftModelCache {
         return model
     }
 
-    /// The draft the settings and model picker routes edit (RN reads the flow provider's active draft).
+    /// The draft the settings and model picker routes edit (RN reads the flow provider's active draft); nil once its
+    /// record is gone (discarded or sent).
     var active: NewTaskDraftViewModel? {
-        flow.activeDraftId.flatMap { models[$0] }
+        flow.activeDraftId.flatMap { id in flow.store.record(id) == nil ? nil : models[id] }
+    }
+
+    /// Drops a discarded draft's view model.
+    func evict(_ draftId: String) {
+        models.removeValue(forKey: draftId)
     }
 }
 
@@ -228,6 +234,16 @@ public enum NewTaskDestinations {
             },
             open: open
         )
+        workspace.pendingNewTaskDrafts?.onDiscarded = { [weak navigator, weak flow] draftId in
+            models.evict(draftId)
+            if flow?.activeDraftId == draftId { flow?.activeDraftId = nil }
+            guard let navigator else { return }
+            let showsDraft: (GoatRoute) -> Bool = { route in
+                if case .thread(.draft(let open)) = route { return NewTaskFlowStore.draftID(for: open) == draftId }
+                return false
+            }
+            if navigator.path.contains(where: showsDraft) { navigator.path.removeAll(where: showsDraft) }
+        }
         navigator.promptLinkHandler = { [weak flow] link in flow?.receivePromptLink(link) }
         // Back, swipe and every other removal of the branch picker wait while its checkout runs (plan R2-5).
         let previousGuard = navigator.removalGuard
