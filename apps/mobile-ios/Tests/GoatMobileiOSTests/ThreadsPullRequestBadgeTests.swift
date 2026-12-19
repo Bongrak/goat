@@ -15,7 +15,7 @@ final class ThreadsPullRequestBadgeTests: XCTestCase {
 
     private func thread(_ links: [ThreadLinkedPullRequestRecord]) -> ThreadSummary {
         ThreadSummary(id: "t1", title: "T", projectName: "", machineName: "", previewText: "", runState: .idle,
-                      unreadCount: 0, isPinned: false, machineID: "mac-studio", pullRequests: links)
+                      unreadCount: 0, isPinned: false, machineID: "mac-studio")
     }
 
     func testNoVisibleLinkShowsNoBadge() {
@@ -66,11 +66,11 @@ final class ThreadsPullRequestBadgeTests: XCTestCase {
 
     /// A control whose RN screen is not registered stays hidden (coordinator rule, navigator `canOpen`).
     func testTheBadgeHidesUntilItsScreenIsRegistered() {
-        let single = thread([link(12)])
-        XCTAssertNil(ThreadRowPullRequest.resolve(for: single, canOpen: { _ in false }))
-        XCTAssertEqual(ThreadRowPullRequest.resolve(for: single, canOpen: { $0 == .pullRequest })?.route.name, .pullRequest)
-        let several = thread([link(1), link(2)])
-        XCTAssertNil(ThreadRowPullRequest.resolve(for: several, canOpen: { $0 == .pullRequest }),
+        let row = thread([])
+        XCTAssertNil(ThreadRowPullRequest.resolve(for: row, links: [link(12)], canOpen: { _ in false }))
+        XCTAssertEqual(ThreadRowPullRequest.resolve(for: row, links: [link(12)], canOpen: { $0 == .pullRequest })?.route.name,
+                       .pullRequest)
+        XCTAssertNil(ThreadRowPullRequest.resolve(for: row, links: [link(1), link(2)], canOpen: { $0 == .pullRequest }),
                      "several links open ThreadPullRequests")
     }
 }

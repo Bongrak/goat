@@ -131,8 +131,10 @@ struct ThreadRowPullRequest {
     let badge: ThreadPullRequestBadge
     let route: GoatRoute
 
-    static func resolve(for thread: ThreadSummary, canOpen: (GoatRouteName) -> Bool) -> ThreadRowPullRequest? {
-        guard let badge = ThreadPullRequestBadge.resolve(thread.pullRequests) else { return nil }
+    static func resolve(
+        for thread: ThreadSummary, links: [ThreadLinkedPullRequestRecord], canOpen: (GoatRouteName) -> Bool
+    ) -> ThreadRowPullRequest? {
+        guard let badge = ThreadPullRequestBadge.resolve(links) else { return nil }
         let route = badge.route(for: thread)
         return canOpen(route.name) ? ThreadRowPullRequest(badge: badge, route: route) : nil
     }

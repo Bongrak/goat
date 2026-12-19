@@ -14,12 +14,12 @@ final class ThreadsLinkedPullRequestsTests: XCTestCase {
         let client = PreviewGoatCoreClient()
         let vm = ThreadListFixtures.viewModel()
         await vm.loadLinkedPullRequests(threads: [thread("thr-ios-scaffold"), thread("thr-keychain")], client: client)
-        XCTAssertEqual(vm.linkedPullRequests["thr-ios-scaffold"]?.map(\.number), [6528])
+        XCTAssertEqual(vm.linkedPullRequests["thr-ios-scaffold"]?.map(\.number), [6528, 6539], "Preview seeds a two-layer stack")
         XCTAssertEqual(vm.linkedPullRequests["thr-keychain"], [], "a thread with no links has none")
         let badge = ThreadRowPullRequest.resolve(for: thread("thr-ios-scaffold"),
                                                  links: vm.linkedPullRequests["thr-ios-scaffold"] ?? [],
                                                  canOpen: { _ in true })
-        XCTAssertEqual(badge?.badge.label, "6528")
+        XCTAssertEqual(badge?.badge.label, "2")
     }
 
     func testAFailedLoadShowsNoBadge() async {

@@ -66,6 +66,10 @@ public final class ThreadsViewModel {
     public internal(set) var hostRevision: UInt64 = 0
     @ObservationIgnored var workspaceThreads: [ThreadSummary]?
     public private(set) var terminalSessions: [TerminalSessionItem] = []
+    /// Each listed thread's linked pull requests, loaded per thread (`FfiThreadSummary` has none); a thread whose load
+    /// failed has no entry and shows no badge.
+    public internal(set) var linkedPullRequests: [String: [ThreadLinkedPullRequestRecord]] = [:]
+    @ObservationIgnored var linkedPullRequestGeneration: UInt64 = 0
     public private(set) var terminalsLoaded = false
 
     public var alert: ThreadsAlert?

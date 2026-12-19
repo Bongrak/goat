@@ -22,7 +22,6 @@ public struct PreviewThreadRecord: Sendable, Equatable {
     public var unread = false
     public var isOwnedAgent = true
     public let updatedAtMs: Int64
-    public var pullRequests: [ThreadLinkedPullRequestRecord] = []
 
     public func summary(projects: [PreviewProjectRecord], machines: [MachineSummary]) -> ThreadSummary {
         let project = projects.first { $0.environmentID == environmentID && $0.projectID == projectID }
@@ -42,8 +41,7 @@ public struct PreviewThreadRecord: Sendable, Equatable {
             projectID: projectID,
             projectTitle: project?.title,
             projectWorkspaceRoot: project?.workspaceRoot,
-            updatedAt: Date(timeIntervalSince1970: TimeInterval(updatedAtMs) / 1000),
-            pullRequests: pullRequests
+            updatedAt: Date(timeIntervalSince1970: TimeInterval(updatedAtMs) / 1000)
         )
     }
 }
@@ -80,12 +78,7 @@ extension PreviewGoatCoreFixtures {
                                 updatedAtMs: agoMs(120)),
             PreviewThreadRecord(environmentID: "mac-studio", threadID: "thr-keychain", projectID: goatProjectID,
                                 title: "Keychain Cutover Contract", status: .approval, unread: true,
-                                updatedAtMs: agoMs(1_080), pullRequests: [
-                                    ThreadLinkedPullRequestRecord(
-                                        environmentId: "mac-studio", projectId: goatProjectID, repository: "goat-si/goat",
-                                        number: 6501, host: "github.com", url: "https://github.com/goat-si/goat/pull/6501",
-                                        title: "Keychain cutover", state: .open),
-                                ]),
+                                updatedAtMs: agoMs(1_080)),
             PreviewThreadRecord(environmentID: "macbookpro2", threadID: "thr-pen-route", projectID: penProjectID,
                                 title: "Direct Tailscale Route Diagnostics", status: .input, updatedAtMs: agoMs(2_460)),
             PreviewThreadRecord(environmentID: "cc-linux-01", threadID: "thr-ci-nightly", projectID: unrecordedProjectID,

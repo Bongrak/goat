@@ -36,6 +36,7 @@ final class ThreadsTabSnapshotTests: XCTestCase {
         await workspace.refresh()
         await ThreadListFixtures.loadHostPage(vm, client)
         await vm.loadLifecycle(threads: vm.listedThreads(snapshot: workspace.snapshot), client: client)
+        await vm.loadLinkedPullRequests(threads: vm.listedThreads(snapshot: workspace.snapshot), client: client)
         await vm.loadTerminals(client: client)
         return workspace
     }
