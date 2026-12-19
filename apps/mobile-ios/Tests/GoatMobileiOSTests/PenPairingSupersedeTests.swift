@@ -48,4 +48,3 @@ final class PenPairingSupersedeTests: XCTestCase {
         XCTAssertEqual(paired.count, 1)
     }
 }
-
