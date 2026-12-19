@@ -6,7 +6,8 @@ extension ThreadsViewModel {
     /// `searchQuery` on `queryRustShellThreadPage`). The project filter stays local because `ThreadSearchQuery` has
     /// no project scope (missing host call, RN `projectSearchScope`).
     public var pagerScope: ThreadListPager.Scope {
-        ThreadListPager.Scope(machineID: selectedMachineID, query: browsing ? "" : trimmedSearch)
+        ThreadListPager.Scope(machineID: selectedMachineID, query: browsing ? "" : trimmedSearch,
+                              projectKey: showsTerminals ? nil : selectedProjectName)
     }
 
     /// Changes whenever the list must ask the host again.
