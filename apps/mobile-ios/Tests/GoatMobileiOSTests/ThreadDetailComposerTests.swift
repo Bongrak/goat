@@ -8,6 +8,20 @@ private struct ThreadTestBiometricAuthorizer: BiometricApprovalAuthorizer {
 }
 
 final class ThreadDetailComposerTests: XCTestCase {
+    @MainActor
+    func testP8B104OpenThreadUsesChangedSettings() throws {
+        let suite = "P8B104-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsPreferences(storage: UserDefaultsPreferenceStorage(defaults: defaults))
+        let vm = ThreadDetailViewModel(threadID: "t", client: PreviewGoatCoreClient(), preferenceDefaults: defaults)
+        XCTAssertEqual(vm.effectiveFollowUp, .steer)
+        XCTAssertEqual(ComposerReturnKeyDecision.decide(enterBehavior: vm.preferences.enterBehavior, modifiers: []), .send(alternate: false))
+        settings.update { $0.followUpBehavior = .queue; $0.composerEnterBehavior = .newline }
+        XCTAssertEqual(vm.effectiveFollowUp, .queue)
+        XCTAssertEqual(ComposerReturnKeyDecision.decide(enterBehavior: vm.preferences.enterBehavior, modifiers: []), .newline)
+    }
+
     func testMarkdownBlockParserExtractsHeadingsCodeBulletsQuotesAndParagraphs() {
         let sample = """
         ## Summary
