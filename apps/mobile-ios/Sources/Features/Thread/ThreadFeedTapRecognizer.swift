@@ -11,6 +11,11 @@ struct ThreadFeedTapRecognizer: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    /// Touches the feed tap leaves alone.
+    static func ignoresTouch(on view: UIView) -> Bool {
+        false
+    }
+
     func makeUIView(context: Context) -> MarkerView {
         let view = MarkerView()
         view.isUserInteractionEnabled = false
@@ -68,6 +73,7 @@ struct ThreadFeedTapRecognizer: UIViewRepresentable {
             guard marker.bounds.contains(touch.location(in: marker)) else { return false }
             // Only this screen's branch of the window: a sheet or another presented layer over the feed is not the feed.
             guard let branch = window.subviews.last(where: { marker.isDescendant(of: $0) }) else { return false }
+            guard !ThreadFeedTapRecognizer.ignoresTouch(on: touched) else { return false }
             return touched.isDescendant(of: branch)
         }
 
