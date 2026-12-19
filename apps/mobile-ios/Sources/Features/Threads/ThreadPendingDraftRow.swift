@@ -30,7 +30,7 @@ struct ThreadPendingDraftRow: View {
                     HStack(spacing: 4) {
                         Image(systemName: "square.and.pencil")
                             .font(.system(size: 10))
-                        Text("Draft")
+                        Text(draft.statusLabel)
                             .font(.caption)
                     }
                     .foregroundStyle(palette.warning.color)

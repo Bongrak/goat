@@ -41,6 +41,7 @@ public struct NewTaskModelPickerScreen: View {
             currentConfig: viewModel.configuration ?? ComposerConfiguration(),
             traits: viewModel.modelTraits,
             initialStage: .models,
+            mode: .catalog,
             onChange: { next in
                 viewModel.configuration = next
             }
