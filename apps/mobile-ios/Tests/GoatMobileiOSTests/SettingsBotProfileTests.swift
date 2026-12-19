@@ -328,4 +328,18 @@ struct SettingsBotProfileTests {
         catch { }
         #expect(calls == 0)
     }
+
+    @Test func editingPurposeDoesNotResendUnchangedName() async {
+        var received: SettingsBotProfileUpdate?
+        let model = SettingsBotProfileModel(load: {
+            .init(environmentID: "home", connected: true, writable: true, supportsProfileEditing: true,
+                bots: [.init(id: "main", name: "GOAT Bot", isMain: true, archived: false)])
+        }, rename: { _, _, _ in }, saveProfile: { _, _, update in received = update })
+        await model.refresh()
+        await model.saveProfile(botID: "main", update: .init(name: nil, avatarImageURL: nil,
+            colorChanged: false, color: nil, purpose: "Research"))
+        #expect(received != nil)
+        #expect(received?.name == nil)
+        #expect(received?.purpose == "Research")
+    }
 }
