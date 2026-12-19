@@ -125,4 +125,29 @@ final class S8bAttachmentSafetyTests: XCTestCase {
         guard case .loaded(let detail) = vm.loadState else { return XCTFail("not loaded") }
         XCTAssertEqual(detail.runState, vm.runState, "the snapshot and the view model agree after the stream ends")
     }
+
+    func testQueuedOutboxAttachmentSurvivesARestartAndNewEdits() async throws {
+        let store = makeStore()
+        let client = TestGoatCoreClient()
+        let key = ComposerDraftStore.key(environmentID: "mac-studio", threadID: "thr-keychain")
+        let first = ThreadDetailViewModel(threadID: "thr-keychain", machineID: "mac-studio", client: client, draftStore: store)
+        first.draftText = "queued with a file"
+        first.stagedAttachments = [try stagedFile("d.txt")]
+        let durable = try XCTUnwrap(store.draft(for: key)?.attachmentItems.first)
+        // A persisted outbox entry that reads the saved copy (the outbox outlives the process).
+        let entry = try await client.queueOutboxMessage(threadID: "thr-keychain", text: "queued with a file", attachments: [durable])
+
+        // Restart: the pins of the old process are gone.
+        let restarted = ThreadDetailViewModel(threadID: "thr-keychain", machineID: "mac-studio", client: client, draftStore: makeStore())
+        restarted.stagedAttachments = []
+        restarted.draftText = "typed before the thread loaded"
+        XCTAssertTrue(fileExists(durable), "no prune before the outbox is known")
+        await restarted.load()
+        restarted.draftText = "typed after the thread loaded"
+        XCTAssertTrue(fileExists(durable), "the loaded outbox entry keeps its attachment")
+
+        await restarted.cancelOutboxEntry(id: entry.id)
+        restarted.draftText = "after the entry is gone"
+        XCTAssertFalse(fileExists(durable), "released once no outbox entry reads it")
+    }
 }
