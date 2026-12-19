@@ -356,7 +356,8 @@ public struct ThreadDetailView: View {
             ConversationFindBarView(
                 viewModel: find,
                 placeholder: "Find in thread",
-                onReveal: { match in scrolledMessageID = match.entryId },
+                // RN stops following the end for a find jump (ThreadFeed.tsx:430-433); the feed tells it apart by this count.
+                onReveal: { match in scrolledMessageID = match.entryId; viewModel.markFindReveal() },
                 onSearchHistory: ThreadHeaderLogic.showsSearchHistory(snapshot: chrome.snapshot, available: available)
                     ? destinations.openHistorySearch
                     : nil,
