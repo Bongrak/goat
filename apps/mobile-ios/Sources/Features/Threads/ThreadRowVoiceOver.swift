@@ -19,11 +19,17 @@ enum ThreadRowVoiceOver {
         status(row) == .ready && row.lifecycle.isWoke
     }
 
+    /// Whether the row shows and speaks its relative time.
+    static func showsRelativeTime(_ row: ThreadListRowModel) -> Bool {
+        true
+    }
+
     /// RN `threadListV2RowAccessibilityLabel` (`thread-list-v2-label.ts:6-21`) with the status word chosen at
-    /// `thread-list-v2-items.tsx:538-555`. `timeLabel` is the relative time, or the wake label of a snoozed row.
+    /// `thread-list-v2-items.tsx:538-555`. `timeLabel` is the relative time; a snoozed row with a wake label speaks
+    /// that instead.
     /// RN's provider name (only an unofficial ACP registry instance, `modelOptions.ts:23-34`), title regeneration and
     /// worktree parts need fields `ThreadSummary` does not carry.
-    static func label(_ row: ThreadListRowModel, timeLabel: String) -> String {
+    static func label(_ row: ThreadListRowModel, timeLabel: String, snoozeWakeLabel: String? = nil) -> String {
         let word: String?
         if showsWoke(row) {
             word = "Woke"
@@ -34,7 +40,8 @@ enum ThreadRowVoiceOver {
         }
         var label = row.thread.title
         if let word { label += ", \(word)" }
-        if !timeLabel.isEmpty { label += ", \(timeLabel)" }
+        let time = row.snoozed ? (snoozeWakeLabel ?? timeLabel) : timeLabel
+        if !time.isEmpty { label += ", \(time)" }
         if row.lifecycle.hasQueuedSend { label += ", messages queued to send" }
         return label
     }

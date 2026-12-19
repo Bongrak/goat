@@ -207,7 +207,7 @@ struct ThreadRowView: View {
                 .foregroundStyle(status.color(palette))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(status.label)
-            } else {
+            } else if ThreadRowVoiceOver.showsRelativeTime(row) {
                 // RN redraws the label when it next changes (`lib/time.ts:32-44`).
                 TimelineView(ThreadRelativeTimeSchedule(since: thread.updatedAt)) { context in
                     Text(ThreadRelativeTime.label(since: thread.updatedAt, now: context.date))
@@ -256,8 +256,8 @@ struct ThreadRowView: View {
     }
 
     private var accessibilityLabel: String {
-        let time = ThreadRelativeTime.label(since: thread.updatedAt, now: Date())
-        return ThreadRowVoiceOver.label(row, timeLabel: row.snoozed ? (snoozeWakeLabel ?? time) : time)
+        ThreadRowVoiceOver.label(row, timeLabel: ThreadRelativeTime.label(since: thread.updatedAt, now: Date()),
+                                 snoozeWakeLabel: snoozeWakeLabel)
     }
 
     /// RN `swipeAccessibilityHint` (`thread-list-v2-items.tsx:970-977`).
