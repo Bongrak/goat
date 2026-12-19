@@ -25,3 +25,10 @@ NOT RUN: Full Swift suite, warnings-as-errors build, discipline check, simulator
 - `swift build --build-tests -Xswiftc -warnings-as-errors`: exit 0.
 
 NOT RUN: server redirect runtime test (no HTTP endpoint); live-host integration (FFI owner); a real user tap on a `_blank` link.
+
+## Package gates
+
+- `swift test`: 1,322 tests, 0 failures, 29 skipped. Skips were opt-in evidence snapshots and UIKit/iOS-only tests; the six viewer images were exercised separately on iOS.
+- `swift build --build-tests -Xswiftc -warnings-as-errors`: exit 0 after the test changes.
+- `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings at `bb4151731e`.
+- After readiness polling changed, the simulator snapshot test ran 1 test with 0 failures; all six images were inspected. The HTML capture composites the actual rendered WebKit layer and checks the document area for visible ink. The earlier seven-test simulator run covered the unchanged navigation and WebKit suites.

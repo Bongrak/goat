@@ -34,14 +34,20 @@ final class FileViewerSnapshotTests: XCTestCase {
                 controller.view.layoutIfNeeded()
                 var ready = fixture == "error"
                 var webCapture: (UIImage, CGRect)?
+                var diagnostics = "viewer not found"
                 for _ in 0..<100 where !ready {
                     controller.view.layoutIfNeeded()
                     if fixture == "html", let webView = descendant(controller.view, of: WKWebView.self) {
+                        diagnostics = "bounds=\(webView.bounds), loading=\(webView.isLoading), progress=\(webView.estimatedProgress)"
                         if webView.bounds.width > 100, webView.bounds.height > 100, !webView.isLoading,
                            let text = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''") as? String,
                            text.contains("Project notes") {
-                            let snapshot = try await webView.takeSnapshot(configuration: nil)
-                            if let image = snapshot.cgImage, try contrast(image) > 8 {
+                            let snapshot = UIGraphicsImageRenderer(size: webView.bounds.size).image { context in
+                                webView.layer.render(in: context.cgContext)
+                            }
+                            let value = try snapshot.cgImage.map { try contrast($0) } ?? 0
+                            diagnostics += ", web contrast=\(value)"
+                            if value > 8, let image = snapshot.cgImage, try containsFixtureInk(image) {
                                 webCapture = (snapshot, webView.convert(webView.bounds, to: controller.view))
                                 ready = true
                             }
@@ -54,15 +60,23 @@ final class FileViewerSnapshotTests: XCTestCase {
                         try await Task.sleep(for: .milliseconds(50))
                     }
                 }
-                XCTAssertTrue(ready, "Preview did not become ready: \(fixture)")
+                XCTAssertTrue(ready, "Preview did not become ready: \(fixture) \(name): \(diagnostics)")
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 2
                 controller.view.layoutIfNeeded()
                 let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                    context.cgContext.saveGState()
                     controller.view.layer.render(in: context.cgContext)
+                    context.cgContext.restoreGState()
                     if let (snapshot, bounds) = webCapture { snapshot.draw(in: bounds) }
                 }
                 XCTAssertGreaterThan(try contrast(XCTUnwrap(image.cgImage)), 8, "Blank snapshot: \(fixture) \(name)")
+                if fixture == "html", let (_, bounds) = webCapture {
+                    let region = CGRect(x: bounds.minX * format.scale, y: bounds.minY * format.scale,
+                                        width: bounds.width * format.scale, height: bounds.height * format.scale)
+                    let document = try XCTUnwrap(image.cgImage?.cropping(to: region))
+                    XCTAssertTrue(try containsFixtureInk(document), "Document text missing: \(fixture) \(name)")
+                }
                 try XCTUnwrap(image.pngData()).write(to: directory.appendingPathComponent("s6c-\(fixture)-\(name).png"))
                 window.isHidden = true
             }
@@ -74,6 +88,19 @@ final class FileViewerSnapshotTests: XCTestCase {
     }
 
     #if canImport(UIKit)
+    private func containsFixtureInk(_ image: CGImage) throws -> Bool {
+        var pixels = [UInt8](repeating: 0, count: 128 * 128)
+        try pixels.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 128, height: 128, bitsPerComponent: 8,
+                                                 bytesPerRow: 128, space: CGColorSpaceCreateDeviceGray(),
+                                                 bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 128, height: 128))
+        }
+        let dark = pixels.filter { $0 < 80 }.count
+        let light = pixels.filter { $0 > 220 }.count
+        return dark > 10 && dark < pixels.count / 4 && light > pixels.count / 4
+    }
+
     private func contrast(_ image: CGImage) throws -> Int {
         var pixels = [UInt8](repeating: 0, count: 128 * 128)
         try pixels.withUnsafeMutableBytes { buffer in
