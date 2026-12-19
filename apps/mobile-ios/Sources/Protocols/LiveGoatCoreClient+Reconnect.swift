@@ -39,6 +39,7 @@ extension LiveGoatCoreClient: LiveReconnectLifecycleClient {
     func resetReconnectBackoff(for environmentID: String) {
         lock.withLock {
             reconnectWorkItemByEnv.removeValue(forKey: environmentID)?.cancel()
+            reconnectTokenByEnv.removeValue(forKey: environmentID)
             reconnectAttemptByEnv.removeValue(forKey: environmentID)
             revokedEnvIDs.remove(environmentID)
         }
@@ -90,26 +91,29 @@ extension LiveGoatCoreClient: LiveReconnectLifecycleClient {
     }
 
     func retryOfflineMachinesImmediately(reason: String) {
-        let machines: [PersistedPairedMachineRecord] = lock.withLock {
-            var targets: [PersistedPairedMachineRecord] = []
-            for envID in machineOrder {
-                guard let rec = pairedMachines[envID],
-                      !revokedEnvIDs.contains(envID),
-                      socketIDByEnv[envID] == nil,
-                      pendingSocketIDByEnv[envID] == nil else {
-                    continue
+        drainQueue.async { [weak self] in
+            guard let self else { return }
+            let machines: [PersistedPairedMachineRecord] = self.lock.withLock {
+                var targets: [PersistedPairedMachineRecord] = []
+                for envID in self.machineOrder {
+                    guard let rec = self.pairedMachines[envID],
+                          !self.revokedEnvIDs.contains(envID),
+                          self.socketIDByEnv[envID] == nil,
+                          self.pendingSocketIDByEnv[envID] == nil else {
+                        continue
+                    }
+                    self.reconnectWorkItemByEnv.removeValue(forKey: envID)?.cancel()
+                    self.reconnectTokenByEnv.removeValue(forKey: envID)
+                    self.reconnectAttemptByEnv[envID] = 0
+                    targets.append(rec)
                 }
-                reconnectWorkItemByEnv.removeValue(forKey: envID)?.cancel()
-                reconnectTokenByEnv.removeValue(forKey: envID)
-                reconnectAttemptByEnv[envID] = 0
-                targets.append(rec)
+                return targets
             }
-            return targets
-        }
-        guard !machines.isEmpty else { return }
-        GoatCoreLog.info("Immediate Pen reconnect triggered reason=\(reason) machines=\(machines.count)")
-        for machine in machines {
-            _ = try? connectMachineSocket(machine)
+            guard !machines.isEmpty else { return }
+            GoatCoreLog.info("Immediate Pen reconnect triggered reason=\(reason) machines=\(machines.count)")
+            for machine in machines {
+                _ = try? self.connectMachineSocket(machine)
+            }
         }
     }
 

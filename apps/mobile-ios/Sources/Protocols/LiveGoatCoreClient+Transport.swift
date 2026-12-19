@@ -93,12 +93,17 @@ extension LiveGoatCoreClient {
             localNoiseKeyB64: phoneIdentity.noiseKeyB64,
             compiledRelays: bridge.compiledRelays()
         )
-        lock.withLock {
+        let replacedPendingSocket = lock.withLock { () -> String? in
             reconnectWorkItemByEnv.removeValue(forKey: machine.environmentID)?.cancel()
             reconnectTokenByEnv.removeValue(forKey: machine.environmentID)
+            let previousPending = pendingSocketIDByEnv[machine.environmentID]
             pendingSocketIDByEnv[machine.environmentID] = req.socketID
             connectionStatusByEnv[machine.environmentID] = .connecting
             subscribedThreadsByEnv.removeValue(forKey: machine.environmentID)
+            return previousPending == req.socketID ? nil : previousPending
+        }
+        if let replacedPendingSocket {
+            bridge.closeManagedSocket(socketID: replacedPendingSocket, reason: "superseded-pending")
         }
         do {
             try bridge.openManagedSocket(environmentID: machine.environmentID, request: req)

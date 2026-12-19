@@ -173,9 +173,12 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
             rpcResponsesReceived &+= mapped.rpcResponseCount
             for update in mapped.socketUpdates {
                 if let epoch = update.epoch {
-                    attachmentEpochsBySocket[update.socketID] = epoch
-                    latestAttachmentEpochByEnv[update.environmentID] = max(latestAttachmentEpochByEnv[update.environmentID] ?? 0, epoch)
-                    activeSocketByEnv[update.environmentID] = update.socketID
+                    let currentLatest = latestAttachmentEpochByEnv[update.environmentID] ?? 0
+                    if epoch >= currentLatest {
+                        attachmentEpochsBySocket[update.socketID] = epoch
+                        latestAttachmentEpochByEnv[update.environmentID] = epoch
+                        activeSocketByEnv[update.environmentID] = update.socketID
+                    }
                 } else {
                     attachmentEpochsBySocket.removeValue(forKey: update.socketID)
                     if activeSocketByEnv[update.environmentID] == update.socketID {
@@ -248,8 +251,10 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
 
     private func recordAttachmentEpoch(environmentID: String, socketID: String, epoch: UInt64) {
         lock.withLock {
+            let currentLatest = latestAttachmentEpochByEnv[environmentID] ?? 0
+            guard epoch >= currentLatest else { return }
             attachmentEpochsBySocket[socketID] = epoch
-            latestAttachmentEpochByEnv[environmentID] = max(latestAttachmentEpochByEnv[environmentID] ?? 0, epoch)
+            latestAttachmentEpochByEnv[environmentID] = epoch
             activeSocketByEnv[environmentID] = socketID
         }
     }

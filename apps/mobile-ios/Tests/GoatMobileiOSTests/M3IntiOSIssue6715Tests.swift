@@ -158,17 +158,24 @@ final class M3IntiOSIssue6715Tests: XCTestCase {
         // Foreground retry fires attempt #2 (fails with 4404 again -> stays offline).
         client.handleSceneDidBecomeActive()
         await client.waitForDrainIdle()
+        await client.waitForDrainIdle()
         XCTAssertEqual(bridge.openedSockets.count, 2)
-        XCTAssertEqual(client.buildWorkspaceSnapshot(shellCards: []).machines.first?.status, .offline)
+        // Calling loadWorkspaceSnapshot() while backoff is scheduled must NOT re-dial or flip back to .connecting!
+        let snapAfter4404Refresh = try await client.loadWorkspaceSnapshot()
+        XCTAssertEqual(snapAfter4404Refresh.machines.first?.status, .offline)
+        XCTAssertEqual(bridge.openedSockets.count, 2, "loadWorkspaceSnapshot() must not bypass scheduled 4404 backoff")
+        XCTAssertTrue(client.hasPendingReconnectTimerForTesting, "loadWorkspaceSnapshot() must preserve backoff timer")
 
         // Network-change retry fires attempt #3 -> connects immediately!
         client.handleNetworkPathSatisfied()
+        await client.waitForDrainIdle()
         await client.waitForDrainIdle()
         XCTAssertEqual(bridge.openedSockets.count, 3)
         XCTAssertEqual(client.buildWorkspaceSnapshot(shellCards: []).machines.first?.status, .online)
     }
 
-    /// Issue #6715 (1): Revoked (4401) machine must show `.authExpired` and NOT spin auto-reconnects.
+    /// Issue #6715 (1): Revoked (4401) machine must show `.authExpired` and NOT spin auto-reconnects,
+    /// even when `loadWorkspaceSnapshot()` runs in response to `.goatLiveWorkspaceDidChange`.
     func test4401RevokedCloseStopsAutoReconnectAndShowsAuthExpired() async throws {
         let bridge = FakeNativeClientBridge()
         bridge.openSocketHandler = { envID, request, _ in
@@ -195,9 +202,13 @@ final class M3IntiOSIssue6715Tests: XCTestCase {
         _ = try await client.loadWorkspaceSnapshot()
         await client.waitForDrainIdle()
 
+        // Subsequent workspace refresh (mirroring GoatAppRootView's 120ms coalesced refresh) must NOT redial 4401!
+        let refreshed = try await client.loadWorkspaceSnapshot()
+        await client.waitForDrainIdle()
+
         XCTAssertFalse(client.hasPendingReconnectTimerForTesting, "4401 revoked device must not schedule auto-reconnect")
-        XCTAssertEqual(bridge.openedSockets.count, 1, "4401 revoked device must not auto-reconnect")
-        XCTAssertEqual(client.buildWorkspaceSnapshot(shellCards: []).machines.first?.status, .authExpired)
+        XCTAssertEqual(bridge.openedSockets.count, 1, "4401 revoked device must not redial on loadWorkspaceSnapshot()")
+        XCTAssertEqual(refreshed.machines.first?.status, .authExpired)
     }
 
     /// Issue #6715 (2): On a reconnected epoch-2 socket:

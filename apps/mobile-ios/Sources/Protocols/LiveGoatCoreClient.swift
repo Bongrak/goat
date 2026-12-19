@@ -124,7 +124,12 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
 
         let offlineMachines = lock.withLock { () -> [PersistedPairedMachineRecord] in
             machineOrder.compactMap { envID in
-                guard socketIDByEnv[envID] == nil, pendingSocketIDByEnv[envID] == nil else { return nil }
+                guard socketIDByEnv[envID] == nil,
+                      pendingSocketIDByEnv[envID] == nil,
+                      reconnectWorkItemByEnv[envID] == nil,
+                      !revokedEnvIDs.contains(envID) else {
+                    return nil
+                }
                 return pairedMachines[envID]
             }
         }
@@ -162,7 +167,12 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
             activeMachineID = id
             return found
         }
-        if lock.withLock({ socketIDByEnv[id] == nil && pendingSocketIDByEnv[id] == nil }) {
+        if lock.withLock({
+            socketIDByEnv[id] == nil
+                && pendingSocketIDByEnv[id] == nil
+                && reconnectWorkItemByEnv[id] == nil
+                && !revokedEnvIDs.contains(id)
+        }) {
             _ = try? connectMachineSocket(machine)
         }
         return try await loadWorkspaceSnapshot()
@@ -259,6 +269,10 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
                     connectionStatusByEnv.removeValue(forKey: oldEnv)
                     subscribedThreadsByEnv.removeValue(forKey: oldEnv)
                     cachedBotsRawJSONByEnv.removeValue(forKey: oldEnv)
+                    reconnectWorkItemByEnv.removeValue(forKey: oldEnv)?.cancel()
+                    reconnectTokenByEnv.removeValue(forKey: oldEnv)
+                    reconnectAttemptByEnv.removeValue(forKey: oldEnv)
+                    revokedEnvIDs.remove(oldEnv)
                     if let oldSock = socketIDByEnv.removeValue(forKey: oldEnv) ?? pendingSocketIDByEnv.removeValue(forKey: oldEnv) {
                         bridge.closeManagedSocket(socketID: oldSock, reason: "replaced")
                     }
@@ -269,6 +283,10 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
                 }
                 activeMachineID = record.environmentID
                 connectionStatusByEnv[record.environmentID] = .connecting
+                reconnectWorkItemByEnv.removeValue(forKey: record.environmentID)?.cancel()
+                reconnectTokenByEnv.removeValue(forKey: record.environmentID)
+                reconnectAttemptByEnv.removeValue(forKey: record.environmentID)
+                revokedEnvIDs.remove(record.environmentID)
                 return stale
             }
             for oldEnv in evictedEnvIDs {
