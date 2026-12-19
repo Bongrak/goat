@@ -1,0 +1,62 @@
+import Foundation
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// Pass 8 review round 1 findings.
+@MainActor
+final class ParityPassEightReviewTests: XCTestCase {
+    private func ask(machineID: String = "m") -> InboxDecisionItem {
+        InboxDecisionItem(
+            id: "ask-1", threadID: "t1", kind: .userInput, title: "Pick", summary: "", requiresBiometricApproval: false,
+            machineID: machineID,
+            questions: [InboxQuestion(id: "q", question: "Which?", options: [InboxQuestionOption(label: "A")])]
+        )
+    }
+
+    private func routes(answer: @escaping @MainActor (String, [String: ThreadUserInputAnswer]) async throws -> Void) -> InboxRoutes {
+        InboxRoutes(
+            openDecisionInbox: nil, openMachines: nil, openAddEnvironment: nil,
+            openThread: { _, _ in }, machineFilterID: { nil },
+            answerUserInput: answer, answerSecretRequest: nil, respondHandoff: nil
+        )
+    }
+
+    /// Finding 1: an accepted answer stays "Waiting for thread update…" until the request leaves the queue, even if
+    /// the reload still lists it or fails (RN useDecisionInbox.ts:229-235,284-321), so it cannot be sent twice.
+    func testAnAcceptedAnswerStaysBusyUntilTheRequestLeaves() async {
+        let model = InboxViewModel(scheduler: ManualInboxUndoScheduler())
+        let item = ask()
+        let key = InboxViewModel.draftKey(itemID: item.id, questionID: "q")
+        model.questionSelections[key] = ["A"]
+        var sent = 0
+        let answer = routes { _, _ in sent += 1 }
+        let first = await model.submitAnswers(item: item, routes: answer)
+        XCTAssertTrue(first)
+        XCTAssertTrue(model.inFlightItemIDs.contains(item.id), "still waiting while the queue lists the request")
+        model.questionSelections[key] = ["A"]
+        let again = await model.submitAnswers(item: item, routes: answer)
+        XCTAssertFalse(again, "an accepted answer is not sent again")
+        XCTAssertEqual(sent, 1)
+    }
+
+    /// Finding 3: a request opens its thread on its own machine, even when that machine is not in the machine list and
+    /// another machine has a thread with the same id (RN opens item.ref).
+    func testARequestOpensItsThreadOnItsOwnMachine() async {
+        let machine = MachineSummary(id: "env-a", name: "Studio", transportLabel: "LAN", status: .online, activeThreadCount: 1)
+        let thread = ThreadSummary(id: "thr-shared", title: "A", projectName: "", machineName: "Studio", previewText: "",
+                                   updatedRelativeLabel: "", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
+        let snapshot = WorkspaceSnapshot(accountInitials: "J", activeMachine: machine, machines: [machine], bots: [],
+                                         threads: [thread], inboxItems: [], librarySections: [])
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(snapshot: snapshot), identity: .preview)
+        GoatAppDestinations.register(into: workspace.navigator.registry, workspace: workspace)
+        await workspace.refresh()
+        let model = InboxViewModel()
+        let request = InboxDecisionItem(id: "dec-b", threadID: "thr-shared", kind: .approval, title: "On B", summary: "",
+                                        requiresBiometricApproval: false, machineID: "env-b")
+        guard case .resolved(let threadID, let machineID) = model.resolveThreadOpen(for: request, in: workspace.snapshot) else {
+            return XCTFail("no open target")
+        }
+        InboxRoutes.workspaceDefault(workspace).openThread(threadID, machineID)
+        XCTAssertEqual(workspace.navigator.path, [.thread(.existing(GoatThreadRef(environmentId: "env-b", threadId: "thr-shared")))])
+    }
+}
