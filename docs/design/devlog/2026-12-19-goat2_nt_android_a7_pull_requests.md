@@ -49,8 +49,9 @@ the destination behind U1-13, and pass-1 TICKET-32.
 
 Lane commits on top of the merged base: shared layer `e83306cba5`, shared-layer tests `e4fdf544dd`, files and thread
 sheets `8ed89c8d8e`, list and sheets `136d4e4a03`, detail and activity `3b8a4a9d6c`, walk and navigation tests
-`4d9185822e`, review round 1 fixes `dc547dda00`, review round 2 fixes `4ffe71d91b`, trunk merge `7d044cf8f7`
-(trunk `24a069cba7`, which now holds lane A1 and #6537).
+`4d9185822e`, review round 1 fixes `dc547dda00`, review round 2 fixes `4ffe71d91b`, trunk merges `7d044cf8f7` (trunk `24a069cba7`, which holds lane A1 and #6537),
+`e279873cec` (lane A4 look) and `a3ed2b7c1c` (trunk `b592a305e5`, lane A13), and `b246d230c5`, where the PR chrome
+moved onto lane A4's shared header circle button, card and segmented control.
 
 | Row | Result |
 |---|---|
@@ -74,15 +75,18 @@ Process:
   so they survive recreation and covering cards as RN keeps mounted screens; successful writes emit
   `PullRequestRefreshSignals`; reads are numbered; draft saves run on a process-wide scope.
 
-Proof (observed on the merged head, before this devlog commit):
-- `:app:testDebugUnitTest :app:assemblePreviewDebug` with `--continue`: BUILD SUCCESSFUL. testPreviewDebugUnitTest 805
-  tests 0 failed 6 skipped, testDevDebugUnitTest 805 / 0 / 6, testProductionDebugUnitTest 805 / 0 / 6,
-  contactSheetPreviewDebug 4 / 0 / 0 (its walk opens the list, the card and the Activity tab), APK built.
+Proof (observed on head `a3ed2b7c1c`, trunk `b592a305e5` merged; this devlog commit follows it):
+- `:app:testDebugUnitTest :app:assemblePreviewDebug` with `--continue`: BUILD SUCCESSFUL. testPreviewDebugUnitTest 846
+  tests 0 failed 6 skipped, testDevDebugUnitTest 846 / 0 / 6, testProductionDebugUnitTest 846 / 0 / 6,
+  contactSheetPreviewDebug 8 / 0 / 0 (its walk opens the list, the card and the Activity tab), APK built.
 - PR tests: 153 in 31 classes under `si.goat.mobile.features.pullrequests` (5 render tests skip without
   `A7_RENDER_DIR`).
-- Headless renders: 86 PNGs (43 screens and states, Light and Dark) from the PR head, plus the contact-sheet PR steps.
-- Before the trunk merge, 11 lane-12G tests failed in the full preview run on the old base (also on trunk
-  `7122ab1cf4` merged with #6537 alone); on trunk `24a069cba7` they pass.
+- `node scripts/check-discipline.ts origin/goat2_native_android_trunk HEAD`: 0 findings.
+- Headless renders: 86 PNGs (43 screens and states, Light and Dark) from this head, plus six contact-sheet PR steps.
+- Before the first trunk merge, 11 lane-12G tests failed in the full preview run on the old base (also on trunk
+  `7122ab1cf4` merged with #6537 alone); on trunk `24a069cba7` and later they pass.
+- This 15 GB host ran out of memory once when Kotlin compilation overlapped the test JVMs (the trunk now gives each
+  Gradle and Kotlin daemon 4 GB); compiling first and testing second avoids it.
 
 NOT RUN: emulator or device capture (no emulator on this host; evidence is headless Robolectric).
 NOT RUN: live host calls (the live client, M3-INT, does not implement `PullRequestCoreCalls` yet).
