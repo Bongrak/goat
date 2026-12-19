@@ -5,7 +5,7 @@ import java.util.Date
 
 /**
  * Decision inbox rows and copy.
- * Anchors: SettingsDecisionInboxRouteScreen.tsx:25-232,
+ * Anchors: apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:24-240,
  * packages/contracts/src/decisions.ts:9-60.
  */
 enum class DecisionStatus(val label: String) {
@@ -21,7 +21,7 @@ data class DecisionPendingQuestion(val text: String, val options: List<DecisionQ
 
 data class DecisionRecord(
     val id: String,
-    val environmentId: String,
+    val environmentId: String?,
     val host: String?,
     val title: String,
     val context: String?,
@@ -39,15 +39,61 @@ data class DecisionRecord(
     val pendingQuestions: List<DecisionPendingQuestion> = emptyList(),
 )
 
-data class DecisionHistoryQuery(val status: String?, val limit: Int = 100) {
+/** Paired machines, including disconnected ones. Connected means ready for Settings queries.
+ * apps/mobile/src/features/settings/settings-environment-filter.tsx:28-38,123-129.
+ */
+data class DecisionEnvironment(val environmentId: String, val label: String, val connected: Boolean = true)
+
+/** apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:131-136.
+ * A null status is omitted from the decision-list input.
+ */
+data class DecisionHistoryQuery(val environmentId: String, val status: String?, val limit: Int = 100) {
     companion object {
-        fun of(includeClosed: Boolean): DecisionHistoryQuery =
-            if (includeClosed) DecisionHistoryQuery(status = null, limit = 100)
-            else DecisionHistoryQuery(status = "open", limit = 100)
+        fun of(environmentId: String, includeClosed: Boolean) =
+            DecisionHistoryQuery(environmentId, status = if (includeClosed) null else "open")
     }
 }
 
-data class DecisionHistoryPage(val items: List<DecisionRecord>, val truncated: Boolean = false)
+data class DecisionUnavailableHost(val host: String, val message: String)
+
+data class DecisionHistoryPage(
+    val items: List<DecisionRecord>,
+    val truncated: Boolean = false,
+    val unavailableHosts: List<DecisionUnavailableHost> = emptyList(),
+)
+
+data class DecisionHistorySection(
+    val environment: DecisionEnvironment,
+    val loading: Boolean = true,
+    val page: DecisionHistoryPage? = null,
+    val error: String? = null,
+    internal val generation: Long = 0,
+)
+
+/** apps/mobile/src/features/settings/settings-environment-filter.logic.ts:3-19.
+ * Null selects all, including future connections. An empty set explicitly selects none.
+ */
+data class DecisionHistoryUiState(
+    val environments: List<DecisionEnvironment> = emptyList(),
+    val selectedIds: Set<String>? = null,
+    val includeClosed: Boolean = false,
+    val sections: List<DecisionHistorySection> = emptyList(),
+) {
+    fun withTargets(
+        machines: List<DecisionEnvironment> = environments,
+        selection: Set<String>? = selectedIds,
+    ): DecisionHistoryUiState {
+        val previous = sections.associateBy { it.environment.environmentId }
+        val targets = machines.filter { it.connected && (selection == null || it.environmentId in selection) }
+        return copy(
+            environments = machines,
+            selectedIds = selection,
+            sections = targets.map { machine ->
+                previous[machine.environmentId]?.copy(environment = machine) ?: DecisionHistorySection(machine)
+            },
+        )
+    }
+}
 
 object DecisionHistoryFormat {
     const val SCREEN_TITLE = "Decision inbox"
@@ -113,10 +159,11 @@ class PreviewReviewDecisionsRepository(
 ) : ReviewDecisionsRepository {
     override suspend fun loadDecisions(query: DecisionHistoryQuery): Result<DecisionHistoryPage> {
         val items = page.items.filter { record ->
-            query.status == null || query.status.equals(record.status.name, ignoreCase = true)
+            record.environmentId == query.environmentId &&
+                (query.status == null || query.status.equals(record.status.name, ignoreCase = true))
         }
         return Result.success(
-            DecisionHistoryPage(
+            page.copy(
                 items = items.take(query.limit),
                 truncated = page.truncated || items.size > query.limit,
             ),

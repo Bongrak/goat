@@ -50,6 +50,7 @@ import si.goat.mobile.features.cloudprojects.IncomingShareSheet
 import si.goat.mobile.features.cloudprojects.PreviewCloudProjectsRepository
 import si.goat.mobile.features.cloudprojects.ProjectsManagerScreen
 import si.goat.mobile.features.cloudprojects.QrApprovalSheet
+import si.goat.mobile.features.reviewdecisions.DecisionEnvironment
 import si.goat.mobile.features.reviewdecisions.DecisionHistoryScreen
 import si.goat.mobile.features.reviewdecisions.PRInlineReviewScreen
 import si.goat.mobile.features.reviewdecisions.PreviewReviewDecisionsRepository
@@ -631,14 +632,14 @@ class Wave12GAgentReviewCloudTest {
             val latest = CompletableDeferred<Result<DecisionHistoryPage>>()
             repo.pending["all"] = old
             repo.pending["open"] = latest
-            val vm = ReviewAndDecisionsViewModel(repo)
+            val vm = ReviewAndDecisionsViewModel(repo, listOf(DecisionEnvironment("e1", "mbp")))
             vm.setIncludeClosed(true)
             vm.setIncludeClosed(false)
             val oldPage = Result.success(DecisionHistoryPage(listOf(decision(DecisionStatus.ANSWERED))))
             val newPage = Result.success(DecisionHistoryPage(listOf(decision(DecisionStatus.OPEN))))
             if (oldCompletesFirst) { old.complete(oldPage); latest.complete(newPage) }
             else { latest.complete(newPage); old.complete(oldPage) }
-            assertEquals(DecisionStatus.OPEN, vm.uiState.value.history.items.single().status)
+            assertEquals(DecisionStatus.OPEN, vm.uiState.value.history.sections.single().page!!.items.single().status)
         }
     }
 
@@ -652,7 +653,7 @@ class Wave12GAgentReviewCloudTest {
     @Test
     fun reviewViewModelSelectionGesturesInsertCommentAtCaretAndHistoryToggle() {
         val repo = FakeDecisionRepo(Result.success(DecisionHistoryPage(listOf(decision(DecisionStatus.OPEN)))))
-        val vm = ReviewAndDecisionsViewModel(repo)
+        val vm = ReviewAndDecisionsViewModel(repo, listOf(DecisionEnvironment("e1", "mbp")))
         assertTrue(vm is androidx.lifecycle.ViewModel)
         val file = ReviewDiffParser.parseFilePatch("f1", "src/App.kt", samplePatch)
         vm.loadReview("git:branch-range", "Changes", listOf(file))
@@ -713,14 +714,14 @@ class Wave12GAgentReviewCloudTest {
         assertNull(vm.uiState.value.alert)
 
         vm.refreshHistory()
-        assertEquals(DecisionHistoryQuery(status = "open", limit = 100), repo.queries.last())
-        assertEquals(1, vm.uiState.value.history.items.size)
+        assertEquals(DecisionHistoryQuery(environmentId = "e1", status = "open", limit = 100), repo.queries.last())
+        assertEquals(1, vm.uiState.value.history.sections.single().page!!.items.size)
         vm.setIncludeClosed(true)
-        assertEquals(DecisionHistoryQuery(status = null, limit = 100), repo.queries.last())
+        assertEquals(DecisionHistoryQuery(environmentId = "e1", status = null, limit = 100), repo.queries.last())
         repo.result = Result.failure(IllegalStateException("boom"))
         vm.refreshHistory()
-        assertEquals("Could not load decisions. Try Refresh.", vm.uiState.value.history.error)
-        assertFalse(vm.uiState.value.history.loading)
+        assertEquals("Could not load decisions. Try Refresh.", vm.uiState.value.history.sections.single().error)
+        assertFalse(vm.uiState.value.history.sections.single().loading)
     }
 
     @Test
@@ -730,8 +731,8 @@ class Wave12GAgentReviewCloudTest {
         assertEquals("Decisions your agents asked for. Answer open decisions in the Inbox tab.", DecisionHistoryFormat.INTRO)
         assertEquals("Show answered and expired", DecisionHistoryFormat.toggleLabel(false))
         assertEquals("Show open only", DecisionHistoryFormat.toggleLabel(true))
-        assertEquals(DecisionHistoryQuery("open", 100), DecisionHistoryQuery.of(false))
-        assertEquals(DecisionHistoryQuery(null, 100), DecisionHistoryQuery.of(true))
+        assertEquals(DecisionHistoryQuery("e1", "open", 100), DecisionHistoryQuery.of("e1", false))
+        assertEquals(DecisionHistoryQuery("e1", null, 100), DecisionHistoryQuery.of("e1", true))
         assertEquals("Read-only", DecisionHistoryFormat.profileLabel("readonly"))
         assertEquals("Read-only", DecisionHistoryFormat.profileLabel("read-only"))
         assertEquals("Owner", DecisionHistoryFormat.profileLabel("owner"))
@@ -1419,9 +1420,15 @@ class Wave12GHeadlessRenderTest {
                 content
             },
             "decision-history" to {
-                val vm = ReviewAndDecisionsViewModel(PreviewReviewDecisionsRepository())
-                vm.setIncludeClosed(true)
-                val content: @Composable () -> Unit = { DecisionHistoryScreen(vm, onBack = {}, modifier = Modifier.statusBarsPadding()) }
+                val studio = PreviewReviewDecisionsRepository.samplePage().items.single()
+                val mini = studio.copy(environmentId = "env-mini", host = "mini", title = "Ship it?", context = "Release cut")
+                val vm = ReviewAndDecisionsViewModel(
+                    PreviewReviewDecisionsRepository(DecisionHistoryPage(listOf(studio, mini))),
+                    listOf(DecisionEnvironment("env-studio", "Studio"), DecisionEnvironment("env-mini", "Mac mini")),
+                )
+                val content: @Composable () -> Unit = {
+                    DecisionHistoryScreen(vm, onBack = {}, onPairMachine = {}, modifier = Modifier.statusBarsPadding())
+                }
                 content
             },
             "cloud-account-run" to {

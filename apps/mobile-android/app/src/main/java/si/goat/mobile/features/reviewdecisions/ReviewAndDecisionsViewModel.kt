@@ -9,14 +9,6 @@ import kotlinx.coroutines.launch
 
 data class ReviewAlert(val title: String, val message: String)
 
-data class DecisionHistoryUiState(
-    val includeClosed: Boolean = false,
-    val loading: Boolean = false,
-    val items: List<DecisionRecord> = emptyList(),
-    val truncated: Boolean = false,
-    val error: String? = null,
-)
-
 data class ReviewDecisionsUiState(
     val sectionId: String = "",
     val sectionTitle: String = "",
@@ -40,13 +32,16 @@ data class ReviewDecisionsUiState(
 /**
  * Selection gestures follow useReviewCommentSelectionController.ts:81-132.
  * Draft insertion follows use-composer-drafts.ts:299-318 and thread-draft-review.ts:19-34.
- * History queries follow SettingsDecisionInboxRouteScreen.tsx:132-136.
+ * History follows apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:61-165.
  * Context records stop at 200, matching COMPOSER_CONTEXT_MAX_RECORDS.
  */
 class ReviewAndDecisionsViewModel(
     private val repository: ReviewDecisionsRepository,
+    environments: List<DecisionEnvironment> = emptyList(),
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(ReviewDecisionsUiState())
+    private val _uiState = MutableStateFlow(
+        ReviewDecisionsUiState(history = DecisionHistoryUiState().withTargets(environments)),
+    )
     val uiState: StateFlow<ReviewDecisionsUiState> = _uiState.asStateFlow()
 
     fun loadReview(sectionId: String, sectionTitle: String, files: List<ReviewFile>) {
@@ -173,42 +168,90 @@ class ReviewAndDecisionsViewModel(
         _uiState.value = _uiState.value.copy(alert = null)
     }
 
-    fun setIncludeClosed(includeClosed: Boolean) {
-        _uiState.value = _uiState.value.copy(history = _uiState.value.history.copy(includeClosed = includeClosed))
+    private var history: DecisionHistoryUiState
+        get() = _uiState.value.history
+        set(value) { _uiState.value = _uiState.value.copy(history = value) }
+
+    private var historyVisible = false
+
+    /** apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:104-110,131-136. */
+    fun enterHistory() {
+        historyVisible = true
         refreshHistory()
+    }
+
+    fun leaveHistory() {
+        historyVisible = false
+    }
+
+    // A disconnect and reconnect can happen between frames. Start new sections here so
+    // loading never depends on Compose observing the intermediate, disconnected state.
+    private fun updateHistoryTargets(next: DecisionHistoryUiState) {
+        history = next
+        if (!historyVisible) return
+        next.sections.forEach { section ->
+            if (section.generation == 0L) refreshHistory(section.environment.environmentId)
+        }
+    }
+
+    fun setHistoryEnvironments(environments: List<DecisionEnvironment>) {
+        updateHistoryTargets(history.withTargets(machines = environments))
+    }
+
+    fun selectAllHistoryEnvironments() {
+        updateHistoryTargets(history.withTargets(selection = null))
+    }
+
+    /** apps/mobile/src/features/settings/settings-environment-filter.logic.ts:7-19. */
+    fun toggleHistoryEnvironment(environmentId: String) {
+        val machines = history.environments
+        if (machines.none { it.environmentId == environmentId && it.connected }) return
+        val known = machines.map { it.environmentId }.toSet()
+        val selected = history.selectedIds ?: known
+        val next = if (environmentId in selected) selected - environmentId else selected + environmentId
+        updateHistoryTargets(history.withTargets(selection = next.takeUnless { it.containsAll(known) }))
+    }
+
+    fun setIncludeClosed(includeClosed: Boolean) {
+        if (includeClosed == history.includeClosed) return
+        history = history.copy(
+            includeClosed = includeClosed,
+            sections = history.sections.map { DecisionHistorySection(it.environment) },
+        )
+        refreshHistory()
+    }
+
+    fun refreshHistory() {
+        history.sections.forEach { refreshHistory(it.environment.environmentId) }
     }
 
     private var historyGeneration = 0L
 
-    /** apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:121-135. */
-    fun refreshHistory() {
+    /** apps/mobile/src/features/settings/SettingsDecisionInboxRouteScreen.tsx:120-165.
+     * Keep prior data on refresh. Each section owns its latest request, even across reconnection.
+     */
+    fun refreshHistory(environmentId: String) {
+        val section = history.sections.firstOrNull { it.environment.environmentId == environmentId } ?: return
+        val query = DecisionHistoryQuery.of(environmentId, history.includeClosed)
         val generation = ++historyGeneration
-        val query = DecisionHistoryQuery.of(_uiState.value.history.includeClosed)
+        replaceSection(section.copy(loading = true, error = null, generation = generation))
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(history = _uiState.value.history.copy(loading = true, error = null))
             val result = repository.loadDecisions(query)
-            if (generation != historyGeneration) return@launch
-            _uiState.value = result.fold(
-                onSuccess = { page ->
-                    _uiState.value.copy(
-                        history = _uiState.value.history.copy(
-                            loading = false,
-                            items = page.items,
-                            truncated = page.truncated,
-                            error = null,
-                        ),
-                    )
-                },
-                onFailure = {
-                    _uiState.value.copy(
-                        history = _uiState.value.history.copy(
-                            loading = false,
-                            error = "Could not load decisions. Try Refresh.",
-                        ),
-                    )
-                },
+            val current = history.sections.firstOrNull { it.generation == generation } ?: return@launch
+            replaceSection(
+                current.copy(
+                    loading = false,
+                    page = result.getOrNull() ?: current.page,
+                    error = if (result.isFailure) "Could not load decisions. Try Refresh." else null,
+                ),
             )
         }
+    }
+
+    private fun replaceSection(section: DecisionHistorySection) {
+        history = history.copy(sections = history.sections.map {
+            if (it.environment.environmentId == section.environment.environmentId) section else it
+        })
     }
 
     fun resolvePromptLink(url: String) {

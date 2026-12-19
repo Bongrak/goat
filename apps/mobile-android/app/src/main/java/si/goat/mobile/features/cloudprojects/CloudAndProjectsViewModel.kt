@@ -167,9 +167,16 @@ class CloudAndProjectsViewModel(
         }
     }
 
+    private var removalGeneration = 0L
+
+    /** apps/mobile/src/features/settings/SettingsProjectOverviewRouteScreen.tsx:242-284.
+     * Android also suspends to look up threads before presenting the confirmation.
+     */
     fun requestRemoval(groupId: String, memberProjectIds: List<String>? = null) {
         if (_uiState.value.removing) return
+        val generation = ++removalGeneration
         viewModelScope.launch {
+            if (generation != removalGeneration || _uiState.value.removing) return@launch
             val group = _uiState.value.projects.firstOrNull { it.id == groupId } ?: return@launch
             val members = if (memberProjectIds == null) {
                 group.members
@@ -178,7 +185,10 @@ class CloudAndProjectsViewModel(
             }
             if (members.isEmpty()) return@launch
             if (refuseOperate(members)) return@launch
-            val loaded = repository.projectThreads(group.id).getOrElse { error ->
+            update { copy(pendingRemoval = null) }
+            val threads = repository.projectThreads(group.id)
+            if (generation != removalGeneration || _uiState.value.removing) return@launch
+            val loaded = threads.getOrElse { error ->
                 update {
                     copy(
                         pendingRemoval = null,
@@ -188,7 +198,6 @@ class CloudAndProjectsViewModel(
                 return@launch
             }
             val plan = ProjectRemovalPlanner.plan(group, members, loaded.first, loaded.second)
-            if (_uiState.value.removing) return@launch
             update { copy(pendingRemoval = plan, alert = null) }
         }
     }
@@ -223,7 +232,8 @@ class CloudAndProjectsViewModel(
 
     fun cancelRemoval() {
         if (_uiState.value.removing) return
-        viewModelScope.launch { update { copy(pendingRemoval = null) } }
+        removalGeneration++
+        update { copy(pendingRemoval = null) }
     }
 
     fun dismissAlert() {
