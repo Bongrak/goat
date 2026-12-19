@@ -152,6 +152,11 @@ public final class NewTerminalSheetViewModel {
         self.didRequestClose = false
     }
 
+    public func markPresented() {
+        isDismissed = false
+        didRequestClose = false
+    }
+
     public func markDismissed() { isDismissed = true }
 
     // MARK: - Machine Selection & Resolution

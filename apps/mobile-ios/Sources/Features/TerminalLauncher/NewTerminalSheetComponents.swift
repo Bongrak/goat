@@ -102,10 +102,14 @@ public struct NewTerminalMachineActionButton: View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(isDisabled ? palette.foregroundMuted.color : palette.foreground.color)
+                .foregroundStyle(palette.foreground.color)
                 .multilineTextAlignment(.leading)
                 .padding(.vertical, 8)
-                .frame(minHeight: GoatTokens.Layout.minTouchTarget, alignment: .leading)
+                .frame(
+                    minWidth: GoatTokens.Layout.minTouchTarget,
+                    minHeight: GoatTokens.Layout.minTouchTarget,
+                    alignment: .leading
+                )
                 .contentShape(Rectangle())
                 .opacity(isDisabled ? 0.45 : 1.0)
         }
@@ -214,7 +218,7 @@ public struct NewTerminalFolderChipsLayout: Layout {
             }
             widestRow = max(widestRow, row.width)
         }
-        let resolvedWidth = proposal.width ?? widestRow
+        let resolvedWidth = maxWidth.isFinite ? maxWidth : widestRow
         return CGSize(width: resolvedWidth, height: totalHeight)
     }
 
@@ -450,21 +454,46 @@ public struct NewTerminalFooterBar: View {
                         .truncationMode(.middle)
                 }
 
-                GoatPrimaryButton(
-                    openButtonTitle,
-                    isFullWidth: true,
-                    isDisabled: isDisabled,
-                    action: onOpen
+                let buttonStyle = GoatChromeStyleResolver.primaryButton(
+                    palette: palette,
+                    isEnabled: !isDisabled
                 )
-                .overlay(alignment: .leading) {
-                    if isCreating {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(palette.iconMuted.color)
-                            .padding(.leading, 16)
-                            .accessibilityHidden(true)
+                Button(action: onOpen) {
+                    HStack(spacing: 8) {
+                        if isCreating {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(buttonStyle.foreground.color)
+                                .accessibilityHidden(true)
+                        }
+                        Text(openButtonTitle)
+                            .font(GoatTokens.Typography.pill)
+                            .lineLimit(1)
+                            .minimumScaleFactor(GoatChromeMetrics.pillMinimumScaleFactor)
+                            .allowsTightening(true)
                     }
+                    .foregroundStyle(buttonStyle.foreground.color)
+                    .padding(.horizontal, 16)
+                    .frame(
+                        minWidth: GoatChromeMetrics.minimumTouchTarget,
+                        maxWidth: .infinity,
+                        minHeight: GoatChromeMetrics.minimumTouchTarget
+                    )
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(buttonStyle.background.color)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(
+                                buttonStyle.border?.color ?? Color.clear,
+                                lineWidth: buttonStyle.border == nil ? 0 : GoatTokens.Layout.borderWidth
+                            )
+                    )
+                    .contentShape(Capsule(style: .continuous))
                 }
+                .buttonStyle(GoatPlainChromeButtonStyle())
+                .disabled(isDisabled)
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)

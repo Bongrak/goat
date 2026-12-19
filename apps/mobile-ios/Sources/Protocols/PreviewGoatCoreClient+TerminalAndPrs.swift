@@ -260,6 +260,13 @@ extension PreviewGoatCoreClient {
     public func loadTerminalLauncherSnapshot() async throws -> TerminalLauncherSnapshot {
         try checkForcedError()
         return lock.withLock {
+            guard !snapshot.machines.isEmpty else {
+                return TerminalLauncherSnapshot(
+                    machines: [],
+                    threads: [],
+                    executionConfig: TerminalLauncherExecutionConfig(primaryEnvironmentId: nil)
+                )
+            }
             let primaryId = snapshot.activeMachine?.id ?? snapshot.machines.first?.id ?? "mac-studio"
             let primaryName = snapshot.activeMachine?.name ?? snapshot.machines.first?.name ?? "Mac Studio"
             let directMachines: [TerminalLauncherMachineInfo] = snapshot.machines.map { machine in

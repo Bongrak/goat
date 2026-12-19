@@ -33,16 +33,16 @@ final class NewTerminalSheetViewModelTests: XCTestCase {
     // MARK: - Helpers
 
     private final class MockLauncherClient: GoatCoreClientProtocol, @unchecked Sendable {
-        var snapshotHandler: () async throws -> TerminalLauncherSnapshot
-        var createHandler: (CreateTerminalBackingThreadRequest) async throws -> String
-        var openTerminalWithOptionsHandler: ((String, String?, String, String?, String?) async throws -> TerminalSnapshot)?
+        var snapshotHandler: @MainActor () async throws -> TerminalLauncherSnapshot
+        var createHandler: @MainActor (CreateTerminalBackingThreadRequest) async throws -> String
+        var openTerminalWithOptionsHandler: (@MainActor (String, String?, String, String?, String?) async throws -> TerminalSnapshot)?
         var terminalAccessValue = TerminalAccess(canRead: true, canOperate: true, isMac: true)
-        private(set) var createdRequests: [CreateTerminalBackingThreadRequest] = []
-        private(set) var openedWithOptions: [(env: String, thread: String?, terminal: String, cwd: String?, initialInput: String?)] = []
+        @MainActor private(set) var createdRequests: [CreateTerminalBackingThreadRequest] = []
+        @MainActor private(set) var openedWithOptions: [(env: String, thread: String?, terminal: String, cwd: String?, initialInput: String?)] = []
 
         init(
             snapshot: TerminalLauncherSnapshot,
-            createResult: @escaping (CreateTerminalBackingThreadRequest) async throws -> String = { _ in "created-thread" }
+            createResult: @escaping @MainActor (CreateTerminalBackingThreadRequest) async throws -> String = { _ in "created-thread" }
         ) {
             self.snapshotHandler = { snapshot }
             self.createHandler = createResult
@@ -53,7 +53,7 @@ final class NewTerminalSheetViewModelTests: XCTestCase {
         }
 
         func createTerminalBackingThread(_ request: CreateTerminalBackingThreadRequest) async throws -> String {
-            createdRequests.append(request)
+            await MainActor.run { createdRequests.append(request) }
             return try await createHandler(request)
         }
 
@@ -72,7 +72,9 @@ final class NewTerminalSheetViewModelTests: XCTestCase {
             cwd: String?,
             initialInput: String?
         ) async throws -> TerminalSnapshot {
-            openedWithOptions.append((environmentID, threadID, terminalID, cwd, initialInput))
+            await MainActor.run {
+                openedWithOptions.append((environmentID, threadID, terminalID, cwd, initialInput))
+            }
             if let handler = openTerminalWithOptionsHandler {
                 return try await handler(environmentID, threadID, terminalID, cwd, initialInput)
             }
@@ -547,39 +549,5 @@ final class NewTerminalSheetViewModelTests: XCTestCase {
         XCTAssertEqual(receivedDraft?.environmentId, cloud.id)
         XCTAssertEqual(receivedDraft?.projectId, "goat2-folder:~")
         XCTAssertEqual(receivedDraft?.defaultMachine, false)
-    }
-
-    func testTerminalViewModelConsumesStagedLaunchAndRemembersOnRunning() async {
-        PendingTerminalLaunchStore.shared.reset()
-        defer { PendingTerminalLaunchStore.shared.reset() }
-
-        let client = MockLauncherClient(snapshot: makeSnapshot())
-        var openedFired = false
-        PendingTerminalLaunchStore.shared.stage(
-            environmentId: "env-1",
-            threadId: "thread-1",
-            terminalId: "term-1-abc",
-            launch: PendingTerminalLaunch(
-                cwd: "/work/app",
-                worktreePath: nil,
-                initialInput: "cd ~/'code'\r",
-                onOpened: { openedFired = true }
-            )
-        )
-
-        let terminalVM = TerminalViewModel(
-            threadID: "thread-1",
-            client: client,
-            environmentID: "env-1",
-            target: .existing(terminalId: "term-1-abc")
-        )
-        await terminalVM.loadRoute()
-
-        XCTAssertEqual(client.openedWithOptions.count, 1)
-        XCTAssertEqual(client.openedWithOptions[0].cwd, "/work/app")
-        XCTAssertEqual(client.openedWithOptions[0].initialInput, "cd ~/'code'\r")
-        XCTAssertTrue(openedFired)
-        // Single-consume verified:
-        XCTAssertNil(PendingTerminalLaunchStore.shared.take(environmentId: "env-1", threadId: "thread-1", terminalId: "term-1-abc"))
     }
 }

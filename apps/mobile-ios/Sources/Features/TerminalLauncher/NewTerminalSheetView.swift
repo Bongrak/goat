@@ -75,6 +75,9 @@ public struct NewTerminalSheetView: View {
                 dismiss()
             }
         }
+        .onAppear {
+            viewModel.markPresented()
+        }
         .onDisappear {
             viewModel.markDismissed()
         }
@@ -140,7 +143,6 @@ public struct NewTerminalSheetView: View {
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
                             #endif
-                            .accessibilityLabel("Search machines")
                     }
 
                     if !viewModel.recentMachines.isEmpty {
