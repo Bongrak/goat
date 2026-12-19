@@ -26,7 +26,9 @@ public struct ThreadsTabView: View {
         destinationsOverride ?? .workspaceDefaults(workspace)
     }
 
-    private var threads: [ThreadSummary] { viewModel.allThreads(snapshot: workspace.snapshot) }
+    private var threads: [ThreadSummary] {
+        viewModel.listedThreads(snapshot: workspace.snapshot, selectedThreadID: workspace.selectedThreadID)
+    }
     private var machines: [MachineSummary] { workspace.snapshot?.machines ?? [] }
     /// RN: enabled and connected environments (`ThreadsTerminalsView.tsx:30-40`).
     var connectedMachineIDs: Set<String> { Set(machines.filter { $0.status.countsAsOnline }.map(\.id)) }
@@ -61,8 +63,10 @@ public struct ThreadsTabView: View {
         .overlay(alignment: .bottom) { undoToast }
         .modifier(ThreadsDialogs(viewModel: viewModel, client: workspace.client, refresh: refreshAll))
         .onChange(of: layout.priorityThreadIDs) { _, ids in viewModel.notePriorityRows(ids) }
-        .onChange(of: viewModel.searchQuery) { _, _ in Task { await viewModel.runSearch(using: workspace.client) } }
-        .onChange(of: workspace.pendingThreadsComposeNonce) { _, _ in consumeCompose() }
+        .onChange(of: workspace.snapshot, initial: true) { _, snapshot in viewModel.noteWorkspace(snapshot) }
+        .onChange(of: viewModel.pager.isPending) { _, pending in
+            if !pending { viewModel.notePriorityRows(layout.priorityThreadIDs) }
+        }
         .task(id: destinations.openTerminal != nil) {
             // Without the ThreadTerminal route there is no roster, so a session's Terminals choice reads as All.
             if destinations.openTerminal == nil && viewModel.showsTerminals { viewModel.toggleTerminals() }
@@ -71,6 +75,7 @@ public struct ThreadsTabView: View {
         .onAppear { if viewModel.fleetUI !== workspace.fleetUI { viewModel.fleetUI = workspace.fleetUI } }
         .onChange(of: machines.map(\.id)) { _, ids in viewModel.invalidateForMachineChange(validMachineIDs: Set(ids)) }
         .task(id: threads.map(\.id)) { await viewModel.loadLifecycle(threads: threads, client: workspace.client) }
+        .task(id: viewModel.pageRequestKey) { await viewModel.loadPage(fetch: hostFetch) }
         .task(id: viewModel.nextSnoozeWake(threads: threads)) {
             // RN arms a timer for the earliest snooze so the row wakes on time (`HomeScreen.tsx:525-540`).
             guard let wake = viewModel.nextSnoozeWake(threads: threads) else { return }
@@ -78,7 +83,6 @@ public struct ThreadsTabView: View {
             if !Task.isCancelled { viewModel.snoozeWakeReached() }
         }
         .task {
-            consumeCompose()
             await viewModel.loadTerminals(client: workspace.client)
         }
     }
@@ -134,7 +138,7 @@ public struct ThreadsTabView: View {
 
     @ViewBuilder
     private func list(_ layout: ThreadListLayout) -> some View {
-        if case .loaded(let snapshot) = workspace.loadState, layout.hasAnyThreads || snapshot.hasMoreThreads {
+        if case .loaded(let snapshot) = workspace.loadState, viewModel.hasAnyThreads(layout: layout, snapshot: snapshot) {
                 List {
                     // RN DecisionInboxRow heads the split-view thread sidebar (ThreadNavigationSidebar.tsx:775).
                     if Self.showsDecisionsRow(usesColumns: workspace.navigator.usesColumns) {
@@ -157,8 +161,10 @@ public struct ThreadsTabView: View {
                             .listRowSeparator(.hidden)
                             .listRowBackground(palette.screen.color)
                     }
-                    if viewModel.hasOlderThreads(snapshot: snapshot) && !viewModel.isSearchPresented {
-                        olderThreadsRow(snapshot)
+                    if let paging = viewModel.paging(layout: layout) {
+                        ThreadListPagingRow(paging: paging, onMore: { viewModel.showMore() },
+                                            onLess: { viewModel.showLess() })
+                            .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
                             .listRowBackground(palette.screen.color)
                     }
@@ -195,19 +201,6 @@ public struct ThreadsTabView: View {
     /// The Decisions row heads the thread list in split view only (RN sidebar); it hides itself with nothing pending.
     static func showsDecisionsRow(usesColumns: Bool) -> Bool { usesColumns }
 
-    /// Older threads load as the end scrolls into view (native has no settled page count); a failed page shows
-    /// RN's "Load failed · Retry" (`thread-list-v2-group-rows.tsx:140-142`).
-    @ViewBuilder
-    private func olderThreadsRow(_ snapshot: WorkspaceSnapshot) -> some View {
-        if viewModel.olderLoadFailed {
-            ThreadListRetryRow { Task { await viewModel.loadOlderThreads(snapshot: snapshot, client: workspace.client) } }
-        } else {
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .task { await viewModel.loadOlderThreads(snapshot: snapshot, client: workspace.client) }
-        }
-    }
-
     @ViewBuilder
     private func itemView(_ item: ThreadListItem, layout: ThreadListLayout) -> some View {
         switch item {
@@ -223,9 +216,6 @@ public struct ThreadsTabView: View {
             ThreadListSectionLabel(label: "Threads")
         case .shelfHeader(let shelf, let count, let expanded):
             ThreadListShelfHeader(shelf: shelf, count: count, expanded: expanded) { viewModel.toggleShelf(shelf) }
-        case .showMore(let hidden, let canShowLess):
-            ThreadListShowMoreRow(hidden: hidden, canShowLess: canShowLess,
-                                  onMore: { viewModel.showMoreSettled() }, onLess: { viewModel.showLessSettled() })
         case .row(let row):
             rowView(row)
         }
@@ -268,10 +258,13 @@ public struct ThreadsTabView: View {
 
     private func listEmpty() -> ThreadsListEmptyState? {
         let machineLabel = viewModel.selectedMachineID.map { id in machines.first { $0.id == id }?.name ?? "this environment" }
+        // The host search page is RN's paging; native has no separate message search, so "Search failed" (RN
+        // `threadSearch.failed`) has no source until the host reports message matches apart from titles.
         return ThreadsListEmptyState.derive(
             query: viewModel.isSearchPresented ? viewModel.searchQuery : "",
+            pagingFailed: viewModel.searchFailed,
             searchPending: viewModel.isSearchPending,
-            searchFailed: viewModel.searchFailed,
+            searchFailed: false,
             projectTitle: viewModel.selectedProjectName,
             machineLabel: machineLabel
         )
@@ -313,19 +306,17 @@ public struct ThreadsTabView: View {
 
     // MARK: Data
 
-    private func refreshAll() async {
-        viewModel.resetOlderThreads()
-        await workspace.refresh()
-        await viewModel.loadLifecycle(threads: threads, client: workspace.client)
-        await viewModel.loadTerminals(client: workspace.client)
+    /// The host page source (RN `queryRustShellThreadPage`): `searchThreads` on the workspace client.
+    private var hostFetch: ThreadListPager.Fetch {
+        let client = workspace.client
+        return { query in try await client.searchThreads(query: query) }
     }
 
-    private func consumeCompose() {
-        guard workspace.consumePendingThreadsComposeRequest() else { return }
-        switch viewModel.composeTarget(terminalRouteAvailable: destinations.openTerminal != nil) {
-        case .newThread: destinations.newThread?()
-        case .newTerminal: destinations.newTerminal?()
-        }
+    private func refreshAll() async {
+        await workspace.refresh()
+        await viewModel.loadPage(fetch: hostFetch)
+        await viewModel.loadLifecycle(threads: threads, client: workspace.client)
+        await viewModel.loadTerminals(client: workspace.client)
     }
 
     /// Quiet connection subtitle shown only when connectivity is not healthy (`PHIL-02`).
