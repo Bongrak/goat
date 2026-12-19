@@ -122,4 +122,139 @@ final class S8cPass11ParityTests: XCTestCase {
             "P11N-03: Threads empty-state newThread must use workspace.startNewTask() (selectDetail on iPad)"
         )
     }
+
+    private func makeCutoverGate(unlocked: Bool) -> BootstrapCutoverGate {
+        let provider = FakeProtectedDataProvider(available: unlocked)
+        let protectedData = ProtectedDataGate(provider: provider)
+        let reader = LegacyExpoSecureStoreReader(
+            accessGroup: GoatAppIdentity.productionCutover.keychainAccessGroup,
+            backend: InMemoryKeychainBackend(),
+            protectedDataGate: protectedData
+        )
+        return BootstrapCutoverGate(
+            migrator: LegacyExpoSecureStoreMigrator(reader: reader, protectedDataGate: protectedData)
+        )
+    }
+
+    /// P11N-02: `CutoverGatedGoatCoreClient` must forward `GoatCoreNewTaskClient`, `projectsManagerClient`,
+    /// and `GoatCoreNewTaskFleetClient` through its cutover gate.
+    func testP11N02CutoverGatedClientForwardsNewTaskProjectsAndFleetCalls() async throws {
+        let preview = PreviewGoatCoreClient()
+        let openClient = CutoverGatedGoatCoreClient(underlying: preview, cutoverGate: makeCutoverGate(unlocked: true))
+
+        let context = try await openClient.loadNewTaskContext()
+        XCTAssertFalse(context.projects.isEmpty, "P11N-02: open gate must forward loadNewTaskContext")
+        XCTAssertEqual(preview.newTaskContextLoadCount, 1)
+
+        let scratch = try await openClient.openScratchLocation(environmentId: "mac-studio")
+        XCTAssertEqual(scratch.environmentId, "mac-studio")
+
+        let branches = try await openClient.loadNewTaskBranches(
+            environmentId: "mac-studio",
+            cwd: "/Users/jun/Developer/goat",
+            query: "",
+            refKind: .local,
+            cursor: nil,
+            refresh: false
+        )
+        XCTAssertFalse(branches.refs.isEmpty, "P11N-02: open gate must forward loadNewTaskBranches")
+
+        let switched = try await openClient.switchNewTaskBranch(
+            environmentId: "mac-studio",
+            cwd: "/Users/jun/Developer/goat",
+            refName: "goat2"
+        )
+        XCTAssertEqual(switched, "goat2")
+        XCTAssertEqual(preview.switchedNewTaskBranches, ["goat2"])
+
+        let request = NewTaskEnqueueRequest(
+            threadId: "thr-p11n02",
+            commandId: "cmd-p11n02",
+            messageId: "msg-p11n02",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            environmentId: "mac-studio",
+            projectId: "proj-goat",
+            cwd: "/Users/jun/Developer/goat",
+            workspace: NewTaskWorkspaceSelection(),
+            currentCheckoutBranch: "goat2",
+            configuration: ComposerConfiguration(),
+            text: "Hello from cutover gated client",
+            attachments: []
+        )
+        let enqueued = try await openClient.enqueueNewThread(request)
+        XCTAssertEqual(enqueued.threadId, "thr-p11n02")
+        let status = try await openClient.newThreadEnqueueStatus(messageId: "msg-p11n02")
+        XCTAssertEqual(status, enqueued)
+
+        let projectsClient = try XCTUnwrap(
+            openClient.projectsManagerClient,
+            "P11N-02: CutoverGatedGoatCoreClient must forward projectsManagerClient"
+        )
+        let envs = try await projectsClient.loadEnvironments()
+        XCTAssertFalse(envs.isEmpty)
+
+        let fleet = try XCTUnwrap(
+            (openClient as any GoatCoreClientProtocol) as? any GoatCoreNewTaskFleetClient,
+            "P11N-02: CutoverGatedGoatCoreClient must conform to GoatCoreNewTaskFleetClient"
+        )
+        let target = try XCTUnwrap(fleet.fleetTarget(environmentId: "cc-linux-01"))
+        XCTAssertEqual(target.transportEnvironmentId, "mac-studio")
+        let attachment = ComposerAttachmentItem(
+            id: "att-p11n02",
+            fileName: "note.txt",
+            mimeType: "text/plain",
+            sizeLabel: "4 B",
+            localURI: "/tmp/note.txt"
+        )
+        let uploaded = try await fleet.uploadDraftAttachment(
+            transportEnvironmentId: target.transportEnvironmentId,
+            attachment: attachment,
+            progress: { _ in }
+        )
+        XCTAssertEqual(uploaded.transportEnvironmentId, "mac-studio")
+        let fleetStart = NewTaskFleetStartRequest(
+            threadId: "thr-fleet-p11n02",
+            commandId: "cmd-fleet-p11n02",
+            messageId: "msg-fleet-p11n02",
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            environmentId: target.environmentId,
+            transportEnvironmentId: target.transportEnvironmentId,
+            machineLabel: target.machineLabel,
+            projectId: "proj-fleet",
+            cwd: "/srv/fleet",
+            workspace: NewTaskWorkspaceSelection(),
+            configuration: ComposerConfiguration(),
+            text: "Hello fleet",
+            uploadedAttachments: [uploaded]
+        )
+        let fleetRef = try await fleet.startFleetThread(fleetStart)
+        XCTAssertEqual(fleetRef.environmentId, "mac-studio")
+
+        // Locked cutover gate must block new-task, projects, and fleet calls before touching preview.
+        let lockedPreview = PreviewGoatCoreClient()
+        let lockedClient = CutoverGatedGoatCoreClient(underlying: lockedPreview, cutoverGate: makeCutoverGate(unlocked: false))
+        do {
+            _ = try await lockedClient.loadNewTaskContext()
+            XCTFail("P11N-02: locked cutover gate must block loadNewTaskContext")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Unlock your iPhone"))
+        }
+        XCTAssertEqual(lockedPreview.newTaskContextLoadCount, 0)
+        if let lockedProjects = lockedClient.projectsManagerClient {
+            do {
+                _ = try await lockedProjects.loadEnvironments()
+                XCTFail("P11N-02: locked cutover gate must block projectsManagerClient calls")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("Unlock your iPhone"))
+            }
+        }
+        if let lockedFleet = (lockedClient as any GoatCoreClientProtocol) as? any GoatCoreNewTaskFleetClient {
+            do {
+                _ = try await lockedFleet.startFleetThread(fleetStart)
+                XCTFail("P11N-02: locked cutover gate must block startFleetThread")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("Unlock your iPhone"))
+            }
+        }
+    }
 }
