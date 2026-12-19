@@ -67,7 +67,9 @@ final class S8bMentionTests: XCTestCase {
     private final class ManualSleepClock: @unchecked Sendable {
         private let lock = NSLock()
         private var waiters: [Int: CheckedContinuation<Void, any Error>] = [:]
+        private var scheduleWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
         private var nextID = 0
+        private var registeredCount = 0
         private var recorded: [Duration] = []
 
         var durations: [Duration] { lock.withLock { recorded } }
@@ -80,16 +82,37 @@ final class S8bMentionTests: XCTestCase {
             }
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
-                    let cancelled = lock.withLock { () -> Bool in
-                        if Task.isCancelled { return true }
+                    let (cancelled, ready) = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
+                        if Task.isCancelled { return (true, []) }
                         waiters[id] = continuation
-                        return false
+                        registeredCount += 1
+                        var satisfied: [CheckedContinuation<Void, Never>] = []
+                        scheduleWaiters.removeAll { entry in
+                            if registeredCount >= entry.count {
+                                satisfied.append(entry.continuation)
+                                return true
+                            }
+                            return false
+                        }
+                        return (false, satisfied)
                     }
+                    for waiter in ready { waiter.resume() }
                     if cancelled { continuation.resume(throwing: CancellationError()) }
                 }
             } onCancel: { [self] in
                 let pending = lock.withLock { waiters.removeValue(forKey: id) }
                 pending?.resume(throwing: CancellationError())
+            }
+        }
+
+        func waitUntilScheduled(count: Int) async {
+            await withCheckedContinuation { continuation in
+                let ready = lock.withLock { () -> Bool in
+                    if registeredCount >= count { return true }
+                    scheduleWaiters.append((count, continuation))
+                    return false
+                }
+                if ready { continuation.resume() }
             }
         }
 
@@ -127,11 +150,11 @@ final class S8bMentionTests: XCTestCase {
         }
 
         let first = Task { await search.load("g") }
-        await Task.yield()
+        await clock.waitUntilScheduled(count: 1)
         let second = Task { await search.load("go") }
-        await Task.yield()
+        await clock.waitUntilScheduled(count: 2)
         let third = Task { await search.load("goat") }
-        await Task.yield()
+        await clock.waitUntilScheduled(count: 3)
 
         XCTAssertEqual(recorder.queries, [], "rapid keystrokes must wait for the debounce before calling search")
         XCTAssertEqual(clock.durations, [.milliseconds(200), .milliseconds(200), .milliseconds(200)])
@@ -148,7 +171,7 @@ final class S8bMentionTests: XCTestCase {
 
         // Clearing the trigger before debounce expires must not invoke search.
         let cleared = Task { await search.load("cancel") }
-        await Task.yield()
+        await clock.waitUntilScheduled(count: 4)
         await search.load(nil)
         clock.resumeAll()
         await cleared.value
