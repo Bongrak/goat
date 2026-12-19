@@ -103,39 +103,18 @@ public enum BotActivityState: String, Sendable, Equatable, Codable {
     case offline
 }
 
-public struct BotScheduleSummary: Sendable, Equatable, Hashable {
-    public let cadenceLabel: String
-    public let nextRunLabel: String
-    public let isEnabled: Bool
-    public let lastOutcomeLabel: String
-
-    public init(
-        cadenceLabel: String,
-        nextRunLabel: String,
-        isEnabled: Bool,
-        lastOutcomeLabel: String
-    ) {
-        self.cadenceLabel = cadenceLabel
-        self.nextRunLabel = nextRunLabel
-        self.isEnabled = isEnabled
-        self.lastOutcomeLabel = lastOutcomeLabel
-    }
-}
-
 public struct BotRosterItem: Identifiable, Sendable, Equatable, Hashable {
     public let id: String
     public let name: String
     public let roleSummary: String
-    public let machineName: String
+    /// The machine the bot lives on (RN roster `environmentId`); the view names it from the workspace's machines.
+    public let machineID: String
     public let activityState: BotActivityState
+    /// The bot's own conversation waits on the person (RN `isThreadWaitingForUser`, BotsTabScreen.rosterStatus.ts:30-38).
     public let needsYou: Bool
     public let unreadCount: Int
     public let activeThreadID: String?
     public let isOwnedAgent: Bool
-    public let defaultModelLabel: String
-    public let scheduleSummary: BotScheduleSummary?
-    /// The machine the bot lives on (RN roster `environmentId`); the view names it from the workspace's machines.
-    public let machineID: String
     /// Asks the bot owns that wait on the person (RN `countBotOwnedAsks`, BotsTabScreen.tsx:485-492).
     public let ownedAskCount: Int
     /// When the bot's current run started (RN `resolveWorkingStartedAtMs`, BotsTabScreen.rosterStatus.ts:40-65).
@@ -147,15 +126,12 @@ public struct BotRosterItem: Identifiable, Sendable, Equatable, Hashable {
         id: String,
         name: String,
         roleSummary: String,
-        machineName: String,
+        machineID: String,
         activityState: BotActivityState,
         needsYou: Bool,
         unreadCount: Int,
         activeThreadID: String?,
         isOwnedAgent: Bool = true,
-        defaultModelLabel: String = "Default",
-        scheduleSummary: BotScheduleSummary? = nil,
-        machineID: String = "",
         ownedAskCount: Int = 0,
         workingStartedAt: Date? = nil,
         latestAnswerExcerpt: String? = nil
@@ -163,15 +139,12 @@ public struct BotRosterItem: Identifiable, Sendable, Equatable, Hashable {
         self.id = id
         self.name = name
         self.roleSummary = roleSummary
-        self.machineName = machineName
+        self.machineID = machineID
         self.activityState = activityState
         self.needsYou = needsYou
         self.unreadCount = unreadCount
         self.activeThreadID = activeThreadID
         self.isOwnedAgent = isOwnedAgent
-        self.defaultModelLabel = defaultModelLabel
-        self.scheduleSummary = scheduleSummary
-        self.machineID = machineID
         self.ownedAskCount = ownedAskCount
         self.workingStartedAt = workingStartedAt
         self.latestAnswerExcerpt = latestAnswerExcerpt

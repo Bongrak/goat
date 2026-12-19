@@ -150,8 +150,8 @@ final class ParityPassEightTests: XCTestCase {
         role: String = ""
     ) -> BotRosterItem {
         BotRosterItem(
-            id: "bot-m", name: "Member", roleSummary: role, machineName: "raw-host", activityState: activity,
-            needsYou: needsYou, unreadCount: 0, activeThreadID: "thr-bot", machineID: machineID, ownedAskCount: asks,
+            id: "bot-m", name: "Member", roleSummary: role, machineID: machineID, activityState: activity,
+            needsYou: needsYou, unreadCount: 0, activeThreadID: "thr-bot", ownedAskCount: asks,
             workingStartedAt: startedAt, latestAnswerExcerpt: excerpt
         )
     }

@@ -126,7 +126,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             let remainingThreads = snapshot.threads.filter { $0.machineID != id && $0.machineName != removedName }
             page2Threads = page2Threads.filter { $0.machineID != id && $0.machineName != removedName }
             let remainingThreadIDs = Set((remainingThreads + page2Threads).map(\.id))
-            let remainingBots = snapshot.bots.filter { $0.machineName != removedName && $0.machineName != id }
+            let remainingBots = snapshot.bots.filter { $0.machineID != id }
             let remainingInbox = snapshot.inboxItems.filter { remainingThreadIDs.contains($0.threadID) }
             let active = snapshot.activeMachine?.id == id ? remaining.first : snapshot.activeMachine
             snapshot = copySnapshot(
@@ -186,7 +186,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                 id: threadID,
                 title: title,
                 projectName: "goat",
-                machineName: bot.machineName,
+                machineName: snapshot.machines.first { $0.id == bot.machineID }?.name ?? bot.machineID,
                 previewText: trimmed,
                 updatedRelativeLabel: "Now",
                 runState: .running,
@@ -194,7 +194,7 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                 isPinned: false,
                 isArchived: false,
                 isOwnedAgent: bot.isOwnedAgent,
-                machineID: bot.machineName
+                machineID: bot.machineID
             )
             snapshot = copySnapshot(threads: [thread] + snapshot.threads)
             messagesByThreadID[threadID] = [

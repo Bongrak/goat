@@ -90,7 +90,7 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
                     id: "bot-main",
                     name: "GOAT",
                     roleSummary: "Coordinating native iOS M2-B scaffold",
-                    machineName: "mac-studio",
+                    machineID: "mac-studio",
                     activityState: .working,
                     needsYou: true,
                     unreadCount: 1,

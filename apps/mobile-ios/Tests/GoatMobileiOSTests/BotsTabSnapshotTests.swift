@@ -111,15 +111,35 @@ final class BotsTabSnapshotTests: XCTestCase {
         }
     }
 
-    private func bot(_ id: String, name: String) -> BotRosterItem {
+    /// The minute the rows are drawn at, and the machine they live on.
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private static let machines = [
+        MachineSummary(id: "Studio", name: "Studio", transportLabel: "LAN", status: .online, activeThreadCount: 0),
+    ]
+
+    private func bot(
+        _ id: String,
+        name: String,
+        activity: BotActivityState = .idle,
+        asks: Int = 0,
+        startedAt: Date? = nil,
+        excerpt: String? = nil
+    ) -> BotRosterItem {
         BotRosterItem(
-            id: id, name: name, roleSummary: "Helps with reviews", machineName: "Studio",
-            activityState: .idle, needsYou: false, unreadCount: 0, activeThreadID: nil
+            id: id, name: name, roleSummary: "Helps with reviews", machineID: "Studio",
+            activityState: activity, needsYou: false, unreadCount: 0, activeThreadID: nil,
+            ownedAskCount: asks, workingStartedAt: startedAt, latestAnswerExcerpt: excerpt
         )
     }
 
     private func populated(_ palette: GoatColorPalette) -> some View {
-        let bots = [bot("bot-main", name: "GOAT")] + (1...10).map { bot("b" + String($0), name: "Bot " + String($0)) }
+        // Host values the rows format: a run 72 minutes old, two owned asks, a latest answer, then plain members.
+        let lead = [
+            bot("bot-main", name: "GOAT", activity: .working, startedAt: Self.now.addingTimeInterval(-72 * 60)),
+            bot("b1", name: "Bot 1", asks: 2),
+            bot("b2", name: "Bot 2", excerpt: "Merged **#6613** after CI passed."),
+        ]
+        let bots = lead + (3...10).map { bot("b" + String($0), name: "Bot " + String($0)) }
         let sections = BotRosterSections.resolve(
             entries: BotRosterEntry.entries(from: bots), customPinnedIds: nil, showAll: false
         )
@@ -128,6 +148,8 @@ final class BotsTabSnapshotTests: XCTestCase {
             sections: sections,
             onlyBot: false,
             showAll: false,
+            now: Self.now,
+            machines: Self.machines,
             onOpen: { _ in },
             onPin: { _ in },
             onUnpin: { _ in },
@@ -146,6 +168,8 @@ final class BotsTabSnapshotTests: XCTestCase {
             sections: sections,
             onlyBot: true,
             showAll: false,
+            now: Self.now,
+            machines: Self.machines,
             onOpen: { _ in },
             onPin: { _ in },
             onUnpin: { _ in },

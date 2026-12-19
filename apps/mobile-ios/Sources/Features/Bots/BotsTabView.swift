@@ -113,18 +113,24 @@ public struct BotsTabView: View {
             if let bots = workspace.snapshot?.bots {
                 let entries = BotRosterEntry.entries(from: bots)
                 let sections = viewModel.sections(for: bots)
-                BotsRosterColumn(
-                    botsByID: Dictionary(uniqueKeysWithValues: entries.compactMap { entry in
-                        bots.first { $0.id == entry.id }.map { (entry.id, $0) }
-                    }),
-                    sections: sections,
-                    onlyBot: bots.count == 1,
-                    showAll: viewModel.showAllUnpinned,
-                    onOpen: { open($0) },
-                    onPin: { viewModel.pin(botID: $0.id, in: bots) },
-                    onUnpin: { viewModel.unpin(botID: $0.id, in: bots) },
-                    onToggleMore: { viewModel.toggleShowAll() }
-                )
+                // RN ticks the working time once a minute while the tab is on screen (useVisibleNowMinuteMs,
+                // BotsTabScreen.tsx:446); TimelineView pauses when the view is not shown.
+                TimelineView(.everyMinute) { context in
+                    BotsRosterColumn(
+                        botsByID: Dictionary(uniqueKeysWithValues: entries.compactMap { entry in
+                            bots.first { $0.id == entry.id }.map { (entry.id, $0) }
+                        }),
+                        sections: sections,
+                        onlyBot: bots.count == 1,
+                        showAll: viewModel.showAllUnpinned,
+                        now: context.date,
+                        machines: workspace.snapshot?.machines ?? [],
+                        onOpen: { open($0) },
+                        onPin: { viewModel.pin(botID: $0.id, in: bots) },
+                        onUnpin: { viewModel.unpin(botID: $0.id, in: bots) },
+                        onToggleMore: { viewModel.toggleShowAll() }
+                    )
+                }
             }
             if let strip {
                 BotsConnectionCard(strip: strip, onRecover: recoveryAction(strip.recovery))
