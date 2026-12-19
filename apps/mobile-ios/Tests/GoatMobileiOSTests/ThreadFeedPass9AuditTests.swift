@@ -103,7 +103,7 @@ final class ThreadFeedPass9AuditTests: XCTestCase {
         XCTAssertEqual(pair(ThreadWorkspacePath.resolve("~/repo/src/a.swift", root: "/Users/jun/repo")), ["/Users/jun/repo/src/a.swift", "src/a.swift"])
         XCTAssertEqual(pair(ThreadWorkspacePath.resolve("~/a.md", root: "/home/dev/repo")), ["/home/dev/a.md", nil])
         XCTAssertEqual(pair(ThreadWorkspacePath.resolve("~/a.md", root: "C:\\Users\\jun\\repo")), ["C:\\Users\\jun\\a.md", nil])
-        XCTAssertEqual(pair(ThreadWorkspacePath.resolve("~/a.md", root: "/srv/repo")), [nil, nil], "home unknown: no path to copy")
+        XCTAssertEqual(pair(ThreadWorkspacePath.resolve("~/a.md", root: "/srv/repo")), ["~/a.md", nil], "home unknown: the written path, for the host to expand (mediaReference.ts)")
         XCTAssertNil(ThreadFeedLinkMenu.menu(href: "~/a.md", label: "a", workspaceRoot: "/srv/repo", canOpenFile: false))
     }
 

@@ -367,7 +367,9 @@ enum ThreadWorkspacePath {
         let root = workspaceRoot.map(trimTrailingSeparators).flatMap { $0.isEmpty ? nil : $0 }
         var path = path
         if isHomeRelative(path) {
-            guard let expanded = expandHome(path, root: root) else { return (nil, nil) }
+            // Without a known home the written path stays, for the host to expand (RN `expandHomeWithCwd`,
+            // `mediaReference.ts` `mediaFileReference`).
+            guard let expanded = expandHome(path, root: root) else { return (path, nil) }
             path = expanded
         }
         let fullPath: String
