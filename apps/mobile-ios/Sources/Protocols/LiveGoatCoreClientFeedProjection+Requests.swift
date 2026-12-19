@@ -2,8 +2,11 @@ import Foundation
 
 /// Request lifecycle (`request.opened` + `request.resolved`) projection helpers for `LiveGoatCoreClientFeedProjection`.
 /// Projects settled questions (`user_input_request`) into standalone answered summary rows and settled approvals
-/// (`approval_request`) into visible outcome rows, while suppressing pending requests (shown above the composer).
+/// (`approval_request`) into visible outcome rows, while suppressing pending requests (shown above the composer)
+/// and non-approval/non-question request kinds (`usage_limit`, `secret`, `handoff`).
 extension LiveGoatCoreClientFeedProjection {
+    private static let suppressedRequestKinds: Set<String> = ["usage_limit", "secret", "handoff"]
+
     struct OpenedRequestMeta {
         let requestID: String
         let runID: String?
@@ -26,13 +29,16 @@ extension LiveGoatCoreClientFeedProjection {
     struct RequestLookup {
         let openedByID: [String: OpenedRequestMeta]
         let resolvedByID: [String: ResolvedRequestMeta]
+        let completedItemByRequestID: [String: [String: Any]]
         let requestIDByScopedItem: [String: String]
-        let requestIDByItemID: [String: String]
+        let requestIDByRunlessItemID: [String: String]
 
+        /// Resolves host `requestId` for a turn item without ever misbinding reused item IDs across runs
+        /// (mirrors RN `threadProjection.ts:1404-1421`).
         func requestID(for item: [String: Any], itemID: String, runID: String?) -> String {
             let scopedKey = "\(runID ?? "")\u{0000}\(itemID)"
             if let mapped = requestIDByScopedItem[scopedKey] { return mapped }
-            if let mapped = requestIDByItemID[itemID] { return mapped }
+            if runID == nil, let mapped = requestIDByRunlessItemID[itemID] { return mapped }
             if let explicit = (item["requestId"] as? String)?.feedTrimmedNonEmpty { return explicit }
             return itemID
         }
@@ -54,14 +60,13 @@ extension LiveGoatCoreClientFeedProjection {
         var openedByID: [String: OpenedRequestMeta] = [:]
         var resolvedByID: [String: ResolvedRequestMeta] = [:]
         var requestIDByScopedItem: [String: String] = [:]
-        var requestIDByItemID: [String: String] = [:]
+        var requestIDByRunlessItemID: [String: String] = [:]
 
         for entry in rawEntries {
             let tag = ((entry["type"] as? String) ?? "").lowercased()
             if tag == "request.opened" || tag == "request_opened" {
                 guard let reqID = (entry["requestId"] as? String)?.feedTrimmedNonEmpty else { continue }
                 let kind = ((entry["kind"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if kind == "usage_limit" { continue }
                 let runID = (entry["runId"] as? String)?.feedTrimmedNonEmpty
                 let rawItem = entry["item"] as? [String: Any]
                 let itemID = (entry["itemId"] as? String)?.feedTrimmedNonEmpty
@@ -76,6 +81,8 @@ extension LiveGoatCoreClientFeedProjection {
                     entry,
                     keys: ["openedAt", "at", "createdAt", "createdAtMs", "created_at_ms"]
                 )
+                // Always record every opened kind (including `usage_limit`, `secret`, `handoff`) so later
+                // `request.resolved` lines recognize and suppress them instead of falling into approval fallback.
                 openedByID[reqID] = OpenedRequestMeta(
                     requestID: reqID,
                     runID: runID,
@@ -89,7 +96,9 @@ extension LiveGoatCoreClientFeedProjection {
                 )
                 if let itemID {
                     requestIDByScopedItem["\(runID ?? "")\u{0000}\(itemID)"] = reqID
-                    requestIDByItemID[itemID] = reqID
+                    if runID == nil {
+                        requestIDByRunlessItemID[itemID] = reqID
+                    }
                 }
             } else if tag == "request.resolved" || tag == "request_resolved" {
                 guard let reqID = (entry["requestId"] as? String)?.feedTrimmedNonEmpty else { continue }
@@ -106,11 +115,40 @@ extension LiveGoatCoreClientFeedProjection {
                 )
             }
         }
+
+        // Second pass: index completed `user_input_request` / `approval_request` turn items by resolved host
+        // `requestId` so `request.resolved` arriving BEFORE `item.completed` still has full questions/options/prompt.
+        var completedItemByRequestID: [String: [String: Any]] = [:]
+        var activeRunID: String?
+        let partialLookup = RequestLookup(
+            openedByID: openedByID,
+            resolvedByID: resolvedByID,
+            completedItemByRequestID: [:],
+            requestIDByScopedItem: requestIDByScopedItem,
+            requestIDByRunlessItemID: requestIDByRunlessItemID
+        )
+        for entry in rawEntries {
+            let tag = ((entry["type"] as? String) ?? "").lowercased()
+            if tag == "run.started", let rid = (entry["runId"] as? String)?.feedTrimmedNonEmpty {
+                activeRunID = rid
+            } else if tag == "run.finished", activeRunID == (entry["runId"] as? String) {
+                activeRunID = nil
+            } else if tag == "item.completed", let nested = entry["item"] as? [String: Any] {
+                let bodyType = ((nested["type"] as? String) ?? "").lowercased()
+                guard bodyType == "user_input_request" || bodyType == "approval_request" else { continue }
+                guard let itemID = (nested["id"] as? String)?.feedTrimmedNonEmpty else { continue }
+                let runID = (entry["runId"] as? String)?.feedTrimmedNonEmpty ?? activeRunID
+                let reqID = partialLookup.requestID(for: nested, itemID: itemID, runID: runID)
+                completedItemByRequestID[reqID] = nested
+            }
+        }
+
         return RequestLookup(
             openedByID: openedByID,
             resolvedByID: resolvedByID,
+            completedItemByRequestID: completedItemByRequestID,
             requestIDByScopedItem: requestIDByScopedItem,
-            requestIDByItemID: requestIDByItemID
+            requestIDByRunlessItemID: requestIDByRunlessItemID
         )
     }
 
@@ -124,34 +162,36 @@ extension LiveGoatCoreClientFeedProjection {
     ) {
         guard let reqID = (entry["requestId"] as? String)?.feedTrimmedNonEmpty else { return }
         let opened = requestLookup.openedByID[reqID]
-        if opened?.kind == "usage_limit" { return }
+        if let kind = opened?.kind, suppressedRequestKinds.contains(kind) { return }
         let resolved = requestLookup.resolvedByID[reqID] ?? ResolvedRequestMeta(
             requestID: reqID,
             outcome: ((entry["outcome"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
             resolvedAt: LiveGoatCoreClientProjections.parseDates(entry).createdAt,
             rawEntry: entry
         )
+        let richItem = requestLookup.completedItemByRequestID[reqID] ?? opened?.rawItem
         let effectiveRunID = opened?.runID ?? runID
         let effectiveDate = resolved.resolvedAt ?? opened?.openedAt ?? fallbackDate
-        if isQuestionRequest(kind: opened?.kind, item: opened?.rawItem, resolved: resolved) {
+        if isQuestionRequest(kind: opened?.kind, item: richItem, resolved: resolved) {
             let actID = "activity-question-\(reqID)"
             guard let activity = buildResolvedQuestionActivity(
                 activityID: actID,
                 createdAt: effectiveDate,
                 runID: effectiveRunID,
-                item: opened?.rawItem,
+                item: richItem,
                 opened: opened,
                 resolved: resolved
             ), seenEntryIDs.insert(actID).inserted else { return }
             entries.append(.activity(activity))
         } else {
             let actID = "activity-approval-\(reqID)"
+            let hostTitle = (richItem?["title"] as? String)?.feedTrimmedNonEmpty ?? ""
             guard let activity = buildResolvedApprovalActivity(
                 activityID: actID,
                 createdAt: effectiveDate,
                 runID: effectiveRunID,
-                hostTitle: "",
-                item: opened?.rawItem,
+                hostTitle: hostTitle,
+                item: richItem,
                 opened: opened,
                 resolved: resolved
             ), seenEntryIDs.insert(actID).inserted else { return }
@@ -192,6 +232,7 @@ extension LiveGoatCoreClientFeedProjection {
         opened: OpenedRequestMeta?,
         resolved: ResolvedRequestMeta?
     ) -> ThreadFeedActivity? {
+        if let kind = opened?.kind, suppressedRequestKinds.contains(kind) { return nil }
         let inlineAnswerObj = item?["questionAnswer"] as? [String: Any]
         let itemStatus = ((item?["status"] as? String) ?? "").lowercased()
         let isItemSettled = ["completed", "cancelled", "canceled", "declined", "expired", "stopped"].contains(itemStatus)
@@ -207,16 +248,19 @@ extension LiveGoatCoreClientFeedProjection {
             ?? hostTitle
             ?? ""
 
-        if ["cancel", "cancelled", "canceled", "withdrawn", "expired", "dropped"].contains(outcome) {
+        if ["cancel", "cancelled", "canceled", "withdrawn", "expired", "dropped", "declined", "stopped"].contains(outcome) {
+            let isDeclined = outcome == "declined"
+            let detail = outcome == "expired" ? "Expired" : (isDeclined ? "Declined" : "Dismissed")
             return ThreadFeedActivity(
                 id: activityID,
                 createdAt: createdAt,
                 runID: runID,
                 kind: .userInputRequest,
-                lifecycle: .stopped,
+                lifecycle: isDeclined ? .declined : .stopped,
                 action: .other,
                 label: fallbackLabel,
-                detail: outcome == "expired" ? "Expired" : "Dismissed",
+                detail: detail,
+                indicatesFailure: isDeclined,
                 questionAnswer: nil
             )
         }
@@ -300,7 +344,8 @@ extension LiveGoatCoreClientFeedProjection {
         opened: OpenedRequestMeta?,
         resolved: ResolvedRequestMeta?
     ) -> ThreadFeedActivity? {
-        if opened?.kind == "usage_limit" || ((item?["requestKind"] as? String)?.lowercased() == "usage_limit") {
+        if let kind = opened?.kind, suppressedRequestKinds.contains(kind) { return nil }
+        if let itemKind = (item?["requestKind"] as? String)?.lowercased(), suppressedRequestKinds.contains(itemKind) {
             return nil
         }
         let itemStatus = ((item?["status"] as? String) ?? "").lowercased()
@@ -326,7 +371,7 @@ extension LiveGoatCoreClientFeedProjection {
             lifecycle = .completed
             outcomeLabel = "Approved always"
             indicatesFailure = false
-        case "decline", "denied":
+        case "decline", "declined", "denied":
             lifecycle = .declined
             outcomeLabel = "Declined"
             indicatesFailure = true

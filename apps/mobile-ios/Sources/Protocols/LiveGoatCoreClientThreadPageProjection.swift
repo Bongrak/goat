@@ -10,25 +10,22 @@ extension LiveGoatCoreClientProjections {
     ) -> (messages: [ThreadMessageItem], maxSeq: UInt64) {
         let root = parseJSONObject(json)
         let pageObj = (root?["page"] as? [String: Any]) ?? root
-        let rawEntries: [[String: Any]]
-        if let lines = pageObj?["lines"] as? [[String: Any]] {
-            rawEntries = lines
-        } else if let items = pageObj?["items"] as? [[String: Any]] {
-            rawEntries = items
-        } else if let msgs = pageObj?["messages"] as? [[String: Any]] {
-            rawEntries = msgs
-        } else {
-            rawEntries = []
-        }
+        let rawEntries = (pageObj?["lines"] as? [[String: Any]])
+            ?? (pageObj?["items"] as? [[String: Any]])
+            ?? (pageObj?["messages"] as? [[String: Any]])
+            ?? []
 
         var maxSeq: UInt64 = 0
-        var hostRequestIDByItemID: [String: String] = [:]
+        var hostRequestIDByScopedItem: [String: String] = [:]
+        var hostRequestIDByRunlessItem: [String: String] = [:]
         for entry in rawEntries {
             let tag = (entry["type"] as? String ?? "").lowercased()
             if tag == "request.opened" || tag == "request_opened",
                let reqID = (entry["requestId"] as? String), !reqID.isEmpty,
                let itemID = (entry["itemId"] as? String), !itemID.isEmpty {
-                hostRequestIDByItemID[itemID] = reqID
+                let runID = (entry["runId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+                hostRequestIDByScopedItem["\(runID ?? "")\u{0000}\(itemID)"] = reqID
+                if runID == nil { hostRequestIDByRunlessItem[itemID] = reqID }
             }
         }
 
@@ -36,11 +33,17 @@ extension LiveGoatCoreClientProjections {
 
         var messages: [ThreadMessageItem] = []
         messages.reserveCapacity(rawEntries.count)
+        var activeRunID: String?
 
         for (index, entry) in rawEntries.enumerated() {
             if let seq = uint64Value(entry["seq"]), seq > maxSeq { maxSeq = seq }
             let typeTag = (entry["type"] as? String ?? entry["role"] as? String ?? "").lowercased()
-            if typeTag == "request.resolved" {
+            if typeTag == "run.started", let rid = (entry["runId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty {
+                activeRunID = rid
+            } else if typeTag == "run.finished", activeRunID == (entry["runId"] as? String) {
+                activeRunID = nil
+            }
+            if typeTag == "request.resolved" || typeTag == "request_resolved" {
                 applyRequestResolution(entry, into: &messages)
                 continue
             }
@@ -54,13 +57,16 @@ extension LiveGoatCoreClientProjections {
 
             let (entryCreatedAt, entryUpdatedAt) = parseDates(entry)
             if typeTag == "item.completed", let nested = entry["item"] as? [String: Any] {
+                let runID = (entry["runId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty ?? activeRunID
                 projectCompletedTurnItem(
                     nested,
                     seq: uint64Value(entry["seq"]),
                     index: index,
+                    runID: runID,
                     createdAt: parseDates(nested).createdAt ?? entryCreatedAt,
                     updatedAt: parseDates(nested).updatedAt ?? entryUpdatedAt,
-                    hostRequestIDByItemID: hostRequestIDByItemID,
+                    hostRequestIDByScopedItem: hostRequestIDByScopedItem,
+                    hostRequestIDByRunlessItem: hostRequestIDByRunlessItem,
                     includeWorkItemsAsMessages: includeWorkItemsAsMessages,
                     into: &messages
                 )
@@ -102,16 +108,10 @@ extension LiveGoatCoreClientProjections {
             }
 
             messages.append(ThreadMessageItem(
-                id: id,
-                role: role,
-                authorLabel: author,
-                body: text,
-                timestampLabel: "",
+                id: id, role: role, authorLabel: author, body: text, timestampLabel: "",
                 isStreaming: (entry["streaming"] as? Bool) ?? (entry["isStreaming"] as? Bool) ?? false,
-                createdAt: entryCreatedAt,
-                updatedAt: entryUpdatedAt ?? entryCreatedAt,
-                inlineApproval: inlineApproval,
-                askRequest: askRequest
+                createdAt: entryCreatedAt, updatedAt: entryUpdatedAt ?? entryCreatedAt,
+                inlineApproval: inlineApproval, askRequest: askRequest
             ))
         }
 
@@ -120,13 +120,8 @@ extension LiveGoatCoreClientProjections {
                 messages[lastIdx] = messages[lastIdx].replacing(body: activeMarkdownOverride, isStreaming: true)
             } else {
                 messages.append(ThreadMessageItem(
-                    id: "streaming-tail",
-                    role: .assistant,
-                    authorLabel: "GOAT",
-                    body: activeMarkdownOverride,
-                    timestampLabel: "",
-                    isStreaming: true,
-                    localTime: .now
+                    id: "streaming-tail", role: .assistant, authorLabel: "GOAT",
+                    body: activeMarkdownOverride, timestampLabel: "", isStreaming: true, localTime: .now
                 ))
             }
         }
@@ -174,16 +169,17 @@ extension LiveGoatCoreClientProjections {
     }
 
     private static func projectCompletedTurnItem(
-        _ item: [String: Any],
-        seq: UInt64?,
-        index: Int,
-        createdAt: Date?,
-        updatedAt: Date?,
-        hostRequestIDByItemID: [String: String],
-        includeWorkItemsAsMessages: Bool,
-        into messages: inout [ThreadMessageItem]
+        _ item: [String: Any], seq: UInt64?, index: Int, runID: String?,
+        createdAt: Date?, updatedAt: Date?,
+        hostRequestIDByScopedItem: [String: String], hostRequestIDByRunlessItem: [String: String],
+        includeWorkItemsAsMessages: Bool, into messages: inout [ThreadMessageItem]
     ) {
         let id = (item["id"] as? String) ?? seq.map { "seq-\($0)" } ?? "item-\(index)"
+        func resolveHostRequestID() -> String {
+            if let mapped = hostRequestIDByScopedItem["\(runID ?? "")\u{0000}\(id)"] { return mapped }
+            if runID == nil, let mapped = hostRequestIDByRunlessItem[id] { return mapped }
+            return (item["requestId"] as? String) ?? id
+        }
         let bodyType = ((item["type"] as? String) ?? "").lowercased()
         switch bodyType {
         case "user_message":
@@ -225,7 +221,7 @@ extension LiveGoatCoreClientProjections {
         case "approval_request":
             // L9-04 / L9-09: attach onto an existing message so `ThreadPendingRequestsView` renders one card
             // above the composer without `ThreadFeedSourceResolver.merge` appending a duplicate plain bubble.
-            let reqID = hostRequestIDByItemID[id] ?? (item["requestId"] as? String) ?? id
+            let reqID = resolveHostRequestID()
             let prompt = (item["prompt"] as? String) ?? (item["reason"] as? String) ?? "Approval required"
             let title = approvalTitle(for: item["requestKind"] as? String, fallback: item["title"] as? String)
             let card = ThreadInlineApprovalCard(
@@ -238,7 +234,7 @@ extension LiveGoatCoreClientProjections {
             attachInlineApproval(card, createdAt: createdAt, updatedAt: updatedAt, into: &messages)
 
         case "user_input_request":
-            let reqID = hostRequestIDByItemID[id] ?? (item["requestId"] as? String) ?? id
+            let reqID = resolveHostRequestID()
             let questions = parseUserInputQuestions(item["questions"] as? [[String: Any]])
             let card: ThreadAskRequestCard
             if !questions.isEmpty {

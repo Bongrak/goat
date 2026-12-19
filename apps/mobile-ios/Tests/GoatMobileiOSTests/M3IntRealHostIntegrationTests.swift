@@ -276,12 +276,13 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
                     ThreadPendingRequests.approvals(in: snap.messages).isEmpty,
                     "[\(phase)] Pending approval card must clear after resolve_request(\(rawRequestID))"
                 )
-                let resolvedApproval = snap.feed?.entries.compactMap { entry -> ThreadFeedActivity? in
+                let resolvedApprovals = snap.feed?.entries.compactMap { entry -> ThreadFeedActivity? in
                     guard case .activity(let act) = entry, act.kind == .approvalRequest else { return nil }
                     return act
-                }.first
+                } ?? []
+                XCTAssertEqual(resolvedApprovals.count, 1, "[\(phase)] Expected exactly 1 resolved .approvalRequest activity row, got \(resolvedApprovals.count)")
                 let act = try XCTUnwrap(
-                    resolvedApproval,
+                    resolvedApprovals.first,
                     "[\(phase)] Expected resolved .approvalRequest activity row in ThreadFeedSource after approval"
                 )
                 XCTAssertEqual(act.lifecycle, .completed, "[\(phase)] Expected .completed lifecycle for approved request")
@@ -333,11 +334,13 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
                     settled.answeredText?.contains("Compact") == true,
                     "[\(phase)] Expected askRequest.answeredText to contain 'Compact', got '\(settled.answeredText ?? "nil")'"
                 )
+                let qActs = snap.feed?.entries.compactMap { entry -> ThreadFeedActivity? in
+                    guard case .activity(let act) = entry, act.kind == .userInputRequest else { return nil }
+                    return act
+                } ?? []
+                XCTAssertEqual(qActs.count, 1, "[\(phase)] Expected exactly 1 resolved .userInputRequest activity row, got \(qActs.count)")
                 let qAct = try XCTUnwrap(
-                    snap.feed?.entries.compactMap { entry -> ThreadFeedActivity? in
-                        guard case .activity(let act) = entry, act.kind == .userInputRequest else { return nil }
-                        return act
-                    }.first,
+                    qActs.first,
                     "[\(phase)] Round-4 P5 step 5: expected standalone .userInputRequest activity in feed after answer"
                 )
                 XCTAssertEqual(qAct.lifecycle, .completed, "[\(phase)] Expected .completed lifecycle for answered question")

@@ -396,4 +396,117 @@ struct M3IntiOSRound4FeedResolutionTests {
         } ?? []
         #expect(activities.isEmpty)
     }
+
+    @Test("C4 P1-1: resolved usage_limit, secret, and handoff requests never leak as approval rows")
+    func resolvedSuppressedRequestKindsNeverLeakAsApprovalRows() {
+        let pageJSON = """
+        {
+          "lines": [
+            { "seq": 1, "type": "input.accepted", "inputId": "inp-s1", "text": "Continue", "at": "2026-12-19T10:00:00.000Z" },
+            { "seq": 2, "type": "request.opened", "requestId": "req-ul", "kind": "usage_limit", "summary": "Quota reached", "at": "2026-12-19T10:00:01.000Z" },
+            { "seq": 3, "type": "request.resolved", "requestId": "req-ul", "outcome": "cancel", "at": "2026-12-19T10:00:02.000Z" },
+            { "seq": 4, "type": "request.opened", "requestId": "req-sec", "kind": "secret", "summary": "API key", "at": "2026-12-19T10:00:03.000Z" },
+            { "seq": 5, "type": "request.resolved", "requestId": "req-sec", "outcome": "saved", "at": "2026-12-19T10:00:04.000Z" },
+            { "seq": 6, "type": "request.opened", "requestId": "req-ho", "kind": "handoff", "summary": "Finish login", "at": "2026-12-19T10:00:05.000Z" },
+            { "seq": 7, "type": "request.resolved", "requestId": "req-ho", "outcome": "completed", "at": "2026-12-19T10:00:06.000Z" }
+          ]
+        }
+        """
+        let projected = LiveGoatCoreClientProjections.projectThreadPage(json: pageJSON, activeMarkdownOverride: nil)
+        let feed = LiveGoatCoreClientFeedProjection.projectFeedSource(
+            json: pageJSON, messages: projected.messages, isStreamingActive: false
+        )
+        let activities = feed?.entries.compactMap { entry -> ThreadFeedActivity? in
+            guard case .activity(let act) = entry else { return nil }
+            return act
+        } ?? []
+        #expect(activities.isEmpty)
+    }
+
+    @Test("C4 P1-2: settled item.completed with status declined or stopped preserves lifecycle and failure semantics")
+    func settledItemCompletedDeclinedAndStoppedPreserveLifecycle() {
+        let pageJSON = """
+        {
+          "lines": [
+            { "seq": 1, "type": "run.started", "runId": "run-s2", "at": "2026-12-19T10:01:00.000Z" },
+            {
+              "seq": 2, "type": "item.completed", "runId": "run-s2",
+              "item": { "id": "it-a-dec", "type": "approval_request", "requestId": "req-a-dec", "status": "declined", "prompt": "rm -rf /tmp/foo" },
+              "at": "2026-12-19T10:01:01.000Z"
+            },
+            {
+              "seq": 3, "type": "item.completed", "runId": "run-s2",
+              "item": { "id": "it-q-dec", "type": "user_input_request", "requestId": "req-q-dec", "status": "declined", "questions": [{ "id": "q1", "question": "Proceed?" }] },
+              "at": "2026-12-19T10:01:02.000Z"
+            },
+            {
+              "seq": 4, "type": "item.completed", "runId": "run-s2",
+              "item": { "id": "it-q-stop", "type": "user_input_request", "requestId": "req-q-stop", "status": "stopped", "questions": [{ "id": "q2", "question": "Pick target?" }] },
+              "at": "2026-12-19T10:01:03.000Z"
+            }
+          ]
+        }
+        """
+        let projected = LiveGoatCoreClientProjections.projectThreadPage(json: pageJSON, activeMarkdownOverride: nil)
+        let feed = LiveGoatCoreClientFeedProjection.projectFeedSource(
+            json: pageJSON, messages: projected.messages, isStreamingActive: false
+        )
+        let acts = feed?.entries.compactMap { entry -> ThreadFeedActivity? in
+            guard case .activity(let act) = entry else { return nil }
+            return act
+        } ?? []
+        #expect(acts.count == 3)
+        #expect(acts[0].kind == .approvalRequest && acts[0].lifecycle == .declined && acts[0].indicatesFailure == true)
+        #expect(acts[0].detail?.contains("Declined") == true)
+        #expect(acts[1].kind == .userInputRequest && acts[1].lifecycle == .declined && acts[1].questionAnswer == nil && acts[1].indicatesFailure == true)
+        #expect(acts[2].kind == .userInputRequest && acts[2].lifecycle == .stopped && acts[2].questionAnswer == nil)
+    }
+
+    @Test("C4 P1-3 & P2-4: request.resolved before item.completed still resolves option labels and never misbinds across runs")
+    func requestResolvedBeforeItemCompletedPreservesRichOptionsAndRunScope() {
+        let pageJSON = """
+        {
+          "lines": [
+            { "seq": 1, "type": "run.started", "runId": "run-1", "at": "2026-12-19T10:02:00.000Z" },
+            { "seq": 2, "type": "request.opened", "requestId": "req-r1", "runId": "run-1", "itemId": "shared-item", "kind": "question", "summary": "Pick layout", "at": "2026-12-19T10:02:01.000Z" },
+            { "seq": 3, "type": "request.resolved", "requestId": "req-r1", "runId": "run-1", "outcome": "answered", "answers": { "layout": ["compact"] }, "at": "2026-12-19T10:02:02.000Z" },
+            {
+              "seq": 4, "type": "item.completed", "runId": "run-1",
+              "item": {
+                "id": "shared-item", "type": "user_input_request", "requestId": "provider-1",
+                "questions": [{ "id": "layout", "question": "Which layout should be used?", "options": [{ "label": "Compact", "value": "compact" }] }]
+              },
+              "at": "2026-12-19T10:02:03.000Z"
+            },
+            { "seq": 5, "type": "run.finished", "runId": "run-1", "outcome": "completed", "at": "2026-12-19T10:02:04.000Z" },
+            { "seq": 6, "type": "run.started", "runId": "run-2", "at": "2026-12-19T10:03:00.000Z" },
+            {
+              "seq": 7, "type": "item.completed", "runId": "run-2",
+              "item": {
+                "id": "shared-item", "type": "user_input_request", "requestId": "req-r2-pending",
+                "questions": [{ "id": "mode", "question": "Choose mode?", "options": [{ "label": "Fast", "value": "fast" }] }]
+              },
+              "at": "2026-12-19T10:03:01.000Z"
+            }
+          ]
+        }
+        """
+        let projected = LiveGoatCoreClientProjections.projectThreadPage(json: pageJSON, activeMarkdownOverride: nil)
+        let feed = LiveGoatCoreClientFeedProjection.projectFeedSource(
+            json: pageJSON, messages: projected.messages, isStreamingActive: false
+        )
+        // Run 1 question resolved with option label "Compact" and emitted ONCE (not twice);
+        // Run 2 reused itemId "shared-item" did NOT misbind to run-1's resolved req-r1!
+        let qActs = feed?.entries.compactMap { entry -> ThreadFeedActivity? in
+            guard case .activity(let act) = entry, act.kind == .userInputRequest else { return nil }
+            return act
+        } ?? []
+        #expect(qActs.count == 1)
+        #expect(qActs[0].label == "Which layout should be used?")
+        #expect(qActs[0].questionAnswer == "Compact")
+        // Run 2's pending question remains open in ThreadPendingRequests.
+        let pending = ThreadPendingRequests.questions(in: projected.messages)
+        #expect(pending.count == 1)
+        #expect(pending[0].decisionID == "req-r2-pending")
+    }
 }
