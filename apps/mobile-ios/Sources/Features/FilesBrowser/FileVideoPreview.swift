@@ -64,7 +64,6 @@ public final class FileVideoPlaybackController {
         self.resolveURL = resolveURL
         self.notificationCenter = notificationCenter
         self.coordinator = coordinator
-        installGlobalObservers()
     }
 
     /// RN `MediaVideoPlayer.tsx:222-227`.
@@ -147,6 +146,8 @@ public final class FileVideoPlaybackController {
         }
         notificationObservers.removeAll()
         player.replaceCurrentItem(with: nil)
+        // RN remounts with the poster; a reappearing view starts there, not on an emptied player.
+        phase = .poster
     }
 
     private func rememberPlayback() {
@@ -163,6 +164,8 @@ public final class FileVideoPlaybackController {
     }
 
     private func loadFromResolver() async {
+        // Observers live from the first load to teardown; an initializer SwiftUI re-runs on every rebuild adds none.
+        installGlobalObserversIfNeeded()
         loadGeneration += 1
         let expectedGeneration = loadGeneration
         resolveCount += 1
@@ -266,7 +269,11 @@ public final class FileVideoPlaybackController {
         }
     }
 
-    private func installGlobalObservers() {
+    /// True from the first load until teardown.
+    var hasGlobalObservers: Bool { timeControlObservation != nil }
+
+    private func installGlobalObserversIfNeeded() {
+        guard timeControlObservation == nil else { return }
         timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -381,6 +388,7 @@ public struct FileVideoPreview: View {
         }
         .onDisappear {
             controller.teardown()
+            actions?.cancelPending()
         }
     }
 
@@ -486,7 +494,7 @@ private struct FileVideoContextMenuModifier: ViewModifier {
             content.contextMenu {
                 ForEach(actions.actions) { action in
                     Button {
-                        Task { await actions.run(action) }
+                        actions.start(action)
                     } label: {
                         Label(action.title, systemImage: action.systemImage)
                     }

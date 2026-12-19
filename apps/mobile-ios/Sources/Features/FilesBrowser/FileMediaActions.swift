@@ -265,6 +265,20 @@ public final class FileMediaActionsModel {
         alert = nil
     }
 
+    @ObservationIgnored private var pendingTasks: [Task<Void, Never>] = []
+
+    /// Runs an action from a menu; `cancelPending` stops it when its screen goes away, so a fetch that finishes
+    /// later copies nothing and opens no share sheet (RN aborts its controller on unmount, `mediaActions.ts:62-65`).
+    public func start(_ action: FileMediaAction) {
+        pendingTasks.removeAll { $0.isCancelled }
+        pendingTasks.append(Task { [weak self] in await self?.run(action) })
+    }
+
+    public func cancelPending() {
+        pendingTasks.forEach { $0.cancel() }
+        pendingTasks.removeAll()
+    }
+
     private func copyImage() async {
         guard Self.isCopyableRasterImage(source.mimeType), !isBusy, canReadMedia else { return }
         isCopying = true

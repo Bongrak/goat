@@ -288,6 +288,11 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.canWriteFiles(scope: scope)
     }
 
+    public func canReadFiles(scope: FilesScope) async throws -> Bool {
+        try await ensureCutoverAllowed(operation: "checking file permissions")
+        return try await underlying.canReadFiles(scope: scope)
+    }
+
     public func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot {
         try await ensureCutoverAllowed(operation: "loading files")
         return try await underlying.loadFilesSnapshot(scope: scope, dirPath: dirPath)

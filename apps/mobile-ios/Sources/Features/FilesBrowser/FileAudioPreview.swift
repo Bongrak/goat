@@ -87,7 +87,6 @@ public final class FileAudioPreviewController {
     ) {
         self.notificationCenter = notificationCenter
         self.coordinator = coordinator
-        installGlobalObservers()
     }
 
     /// Snapshot-only convenience initializer for rendering populated states without touching AVPlayer I/O.
@@ -116,6 +115,8 @@ public final class FileAudioPreviewController {
     }
 
     public func load(url: URL?) {
+        // Observers live from the first load to teardown; an initializer SwiftUI re-runs on every rebuild adds none.
+        installGlobalObserversIfNeeded()
         guard url != loadedURL || (url != nil && player.currentItem == nil) else { return }
         loadedURL = url
         clearItemObservers()
@@ -238,7 +239,11 @@ public final class FileAudioPreviewController {
         player.replaceCurrentItem(with: nil)
     }
 
-    private func installGlobalObservers() {
+    /// True from the first load until teardown.
+    var hasGlobalObservers: Bool { timeControlObservation != nil }
+
+    private func installGlobalObserversIfNeeded() {
+        guard timeControlObservation == nil else { return }
         timeControlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }

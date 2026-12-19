@@ -401,4 +401,33 @@ final class FileMediaPlaybackTests: XCTestCase {
         XCTAssertFalse(video.isFullscreen)
         XCTAssertFalse(coordinator.isFullscreenVideoOpen)
     }
+
+    // MARK: Review P1/P2: observers live from the first load to teardown, not from an initializer SwiftUI re-runs.
+
+    func testAudioControllerHoldsObserversOnlyBetweenLoadAndTeardown() {
+        let controller = FileAudioPreviewController(notificationCenter: NotificationCenter(), coordinator: FileMediaPlaybackCoordinator())
+        XCTAssertFalse(controller.hasGlobalObservers, "a controller SwiftUI builds and drops registers nothing")
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("missing.wav")
+        controller.load(url: url)
+        XCTAssertTrue(controller.hasGlobalObservers)
+        controller.teardown()
+        XCTAssertFalse(controller.hasGlobalObservers)
+        controller.load(url: url)
+        XCTAssertTrue(controller.hasGlobalObservers, "a view that appears again gets its observers back")
+        controller.teardown()
+    }
+
+    func testVideoControllerHoldsObserversOnlyBetweenPlayAndTeardownAndReturnsToThePoster() async {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("missing.mp4")
+        let controller = FileVideoPlaybackController(
+            resolveURL: { url }, notificationCenter: NotificationCenter(), coordinator: FileMediaPlaybackCoordinator()
+        )
+        XCTAssertFalse(controller.hasGlobalObservers)
+        await controller.startPlayback()
+        XCTAssertTrue(controller.hasGlobalObservers)
+        controller.teardown()
+        XCTAssertFalse(controller.hasGlobalObservers)
+        XCTAssertEqual(controller.phase, .poster)
+    }
 }
+

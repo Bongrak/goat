@@ -58,7 +58,7 @@ struct FileScreen: View {
                     }
                     if let media = viewModel.mediaActions {
                         ForEach(media.actions) { action in
-                            Button(action.title, systemImage: action.systemImage) { Task { await media.run(action) } }
+                            Button(action.title, systemImage: action.systemImage) { media.start(action) }
                                 .disabled(action.isDisabled)
                         }
                     } else {
@@ -84,6 +84,7 @@ struct FileScreen: View {
         .task { if case .loading = viewModel.state { await viewModel.load() } }
         .onChange(of: viewModel.mode) { _, _ in Task { await viewModel.load() } }
         .fileMediaActionsAlert(viewModel.mediaActions)
+        .onDisappear { viewModel.mediaActions?.cancelPending() }
         #if os(iOS)
         .fullScreenCover(isPresented: $viewModel.imagePresented) { fullScreenImage }
         .fullScreenCover(isPresented: $viewModel.pdfPresented) { fullScreenPDF }

@@ -245,5 +245,26 @@ final class FilesPresentationTests: XCTestCase {
         XCTAssertNil(text.mediaActions)
         XCTAssertTrue(text.actions.contains(.copyPath))
     }
+
+    /// Review P1: RN gates Copy image and Save or share on the filesystem read grant and re-checks it after loading
+    /// (`state/mediaActions.ts:34-57,65-84`).
+    @MainActor
+    func testMediaActionsFollowTheFileReadGrant() async throws {
+        let client = TestGoatCoreClient()
+        client.fileReadAllowed = false
+        let image = FileScreenViewModel(scope: FilesScope(environmentId: "mac", threadId: "t1"), client: client, path: "assets/goat-icon.png", line: nil)
+        await image.load()
+        let media = try XCTUnwrap(image.mediaActions)
+        XCTAssertFalse(media.canReadMedia)
+        XCTAssertEqual(media.actions.filter(\.isDisabled).map(\.title), ["Copy image", "Save or share"])
+
+        client.fileReadAllowed = true
+        let granted = FileScreenViewModel(scope: FilesScope(environmentId: "mac", threadId: "t1"), client: client, path: "assets/goat-icon.png", line: nil)
+        await granted.load()
+        XCTAssertEqual(granted.mediaActions?.canReadMedia, true)
+        client.fileReadAllowed = false
+        _ = try await granted.mediaData()
+        XCTAssertEqual(granted.mediaActions?.canReadMedia, false, "a grant revoked while loading stops the action")
+    }
 }
 

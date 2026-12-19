@@ -126,42 +126,71 @@ final class FileScreenViewModel {
             relativePath: path,
             environmentId: scope.environmentId
         )
-        return FileMediaActionsModel(source: source, canReadMedia: true) { [weak self] in
+        // RN starts from the session's read grant; `load` reads it from the host before the menu offers the actions.
+        return FileMediaActionsModel(source: source, canReadMedia: false) { [weak self] in
             guard let self else { throw CancellationError() }
-            let url = try await self.resolveAssetURL()
-            if url.isFileURL { return try Data(contentsOf: url) }
-            return try await URLSession.shared.data(from: url).0
+            return try await self.mediaData()
         }
     }
 
+    /// The media file's bytes for Copy image and Save or share, then RN's second grant check: a grant revoked while
+    /// loading stops the action (`state/mediaActions.ts:83-84`).
+    func mediaData() async throws -> Data {
+        let url = try await resolveAssetURL()
+        let data = url.isFileURL ? try Data(contentsOf: url) : try await URLSession.shared.data(from: url).0
+        if !(await readGranted()) { mediaActions?.canReadMedia = false }
+        return data
+    }
+
+    private func readGranted() async -> Bool {
+        (try? await client.canReadFiles(scope: scope)) ?? false
+    }
+
+    /// Each load supersedes the one before; a load that finishes after a newer one started leaves no trace.
+    private(set) var loadGeneration = 0
+
     func load() async {
+        loadGeneration += 1
+        let generation = loadGeneration
+        func current() -> Bool { generation == loadGeneration }
         state = .loading
         assetFailure = nil
         assetURL = nil
         let needsAsset = presentation.isVideo || presentation.isAudio ||
             (mode == .preview && (presentation.isImage || presentation.isBrowser))
         do {
-            if try await client.fileKind(scope: scope, path: path) == .directory {
+            let kind = try await client.fileKind(scope: scope, path: path)
+            guard current() else { return }
+            if kind == .directory {
                 state = .directory
             } else if needsAsset {
                 let url = FileAssetState.revised(try await client.fileAssetURL(scope: scope, path: path), revision: previewRevision)
+                guard current() else { return }
                 assetURL = url
-                if mediaActions == nil { mediaActions = makeMediaActions() }
+                if mediaActions == nil, let media = makeMediaActions() {
+                    mediaActions = media
+                    media.canReadMedia = await readGranted()
+                    guard current() else { return }
+                }
                 if presentation.isBrowser || presentation.isSVG || presentation.isAudio || presentation.isVideo {
                     state = .asset(url)
                 } else if url.isFileURL {
                     state = .image(try Data(contentsOf: url))
                 } else {
                     let (data, response) = try await URLSession.shared.data(from: url)
+                    guard current() else { return }
                     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                         throw GoatCoreError.rpcFailure(message: "Image could not be loaded.")
                     }
                     state = .image(data)
                 }
             } else {
-                state = .content(try await client.loadFileContent(scope: scope, path: path))
+                let content = try await client.loadFileContent(scope: scope, path: path)
+                guard current() else { return }
+                state = .content(content)
             }
         } catch {
+            guard current() else { return }
             if needsAsset { assetFailure = FileAssetState.failure(error) }
             state = .failed(error.localizedDescription)
         }

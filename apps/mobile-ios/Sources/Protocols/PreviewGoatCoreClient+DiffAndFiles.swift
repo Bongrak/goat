@@ -251,6 +251,11 @@ extension PreviewGoatCoreClient {
         return true
     }
 
+    public func canReadFiles(scope: FilesScope) async throws -> Bool {
+        try checkForcedError()
+        return true
+    }
+
     public func createDirectory(scope: FilesScope, path: String) async throws {
         try checkForcedError()
         try Self.validateRelativePath(path, allowEmpty: false)
