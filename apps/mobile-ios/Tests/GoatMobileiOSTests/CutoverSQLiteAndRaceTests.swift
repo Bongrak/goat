@@ -401,8 +401,8 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
         let threadsVM = ThreadListFixtures.viewModel()
         threadsVM.openSearch(entryOffset: nil)
         threadsVM.searchQuery = "keychain"
-        await threadsVM.runSearch(using: ws.client)
-        XCTAssertTrue(threadsVM.searchMatches.isEmpty)
+        await ThreadListFixtures.loadHostPage(threadsVM, ws.client)
+        XCTAssertTrue(threadsVM.pager.threads.isEmpty)
         XCTAssertTrue(threadsVM.searchFailed)
         await threadsVM.loadLifecycle(threads: [], client: ws.client)
         XCTAssertEqual(threadsVM.lifecycle, .empty)
