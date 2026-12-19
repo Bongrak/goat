@@ -190,11 +190,10 @@ extension WorkspaceViewModel {
         }
     }
 
-    /// Whether New thread can open its screen (RN `handleStartNewTask`, P11N-08).
+    /// Whether New thread can open its resolved screen (RN `handleStartNewTask`, P11N-08).
     public var canStartNewTask: Bool {
-        if newTaskDestination != nil {
-            return navigator.registry.canDraw(.thread(.draft(GoatThreadDraft())))
-                && navigator.canOpen(.newTaskProject)
+        if let route = newTaskDestination?() {
+            return navigator.registry.canDraw(route)
         }
         return navigator.canOpen(.newTaskProject)
     }
