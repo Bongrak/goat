@@ -66,6 +66,8 @@ struct ThreadRowView: View {
     /// RN's pull request badge, present only when its route can open (P6G4-12).
     var pullRequest: ThreadRowPullRequest?
     var onOpenPullRequest: (GoatRoute) -> Void = { _ in }
+    /// RN shows the paired machine's label only when more than one machine is connected.
+    var showsMachineLabel = true
     let onOpen: () -> Void
     let onAction: (ThreadRowAction) -> Void
 
@@ -73,17 +75,28 @@ struct ThreadRowView: View {
     private var isSlim: Bool { row.variant == .slim }
 
     var body: some View {
-        Button(action: onOpen) {
-            VStack(alignment: .leading, spacing: isSlim ? 0 : 4) {
+        // The row opens on tap and is not a Button, so the pull request badge's Button is a sibling target, never
+        // nested in the row's (pass 10 P10T2-02).
+        VStack(alignment: .leading, spacing: isSlim ? 0 : 4) {
                 titleLine
                 if !isSlim {
+                    let meta = ThreadRowOrigin.meta(for: thread, remoteMachineName: row.lifecycle.remoteMachineName,
+                                                    showsMachine: showsMachineLabel)
                     HStack(spacing: 6) {
-                        Text(originLine)
+                        // RN: the origin is flex-1, so the badge and the machine label sit at the trailing edge.
+                        Text(meta.origin)
                             .font(.subheadline)
                             .foregroundStyle(palette.foregroundMuted.color)
                             .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if let pullRequest {
                             pullRequestBadge(pullRequest)
+                        }
+                        if !meta.environment.isEmpty {
+                            Text(meta.environment)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.foregroundMuted.color)
+                                .lineLimit(1)
                         }
                     }
                     .padding(.leading, leadingInset)
@@ -100,11 +113,15 @@ struct ThreadRowView: View {
             .padding(.vertical, isSlim ? 9 : 11)
             .frame(maxWidth: .infinity, minHeight: GoatTokens.Layout.minTouchTarget, alignment: .leading)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
+            .onTapGesture(perform: onOpen)
+        // RN keeps the row one accessible element and offers the badge as the row's openPullRequests action, because
+        // VoiceOver cannot focus buttons inside the accessible row (thread-list-v2-items.tsx:588-595,1286-1297).
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(accessibilityHint)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default) { onOpen() }
+        .threadRowPullRequestAction(pullRequest, open: onOpenPullRequest)
         .contextMenu { ThreadRowMenuContent(entries: menu, onAction: onAction) }
         .swipeActions(edge: .trailing, allowsFullSwipe: swipe.primary != nil) {
             if let primary = swipe.primary {
@@ -216,10 +233,6 @@ struct ThreadRowView: View {
 
     private var isUnread: Bool { thread.unreadCount > 0 }
 
-    private var originLine: String {
-        ThreadRowOrigin.text(for: thread, remoteMachineName: row.lifecycle.remoteMachineName)
-    }
-
     /// RN's row pull request badge (`thread-list-v2-items.tsx:1199-1238`): glyph and monospaced label in the state's
     /// tint; its own tap target inside the row.
     private func pullRequestBadge(_ pullRequest: ThreadRowPullRequest) -> some View {
@@ -300,5 +313,24 @@ struct ThreadRowMenuContent: View {
             }
         }
         .disabled(entry.disabled)
+    }
+}
+
+/// The row's VoiceOver actions beyond opening the thread (RN `rowAccessibilityActions`, `thread-list-v2-items.tsx:588-595`).
+enum ThreadRowAccessibility {
+    static func actionNames(pullRequest: ThreadPullRequestBadge?) -> [String] {
+        pullRequest.map { [$0.actionAccessibilityLabel] } ?? []
+    }
+}
+
+extension View {
+    /// RN's `openPullRequests` row action, named with the badge's action label.
+    @ViewBuilder
+    func threadRowPullRequestAction(_ pullRequest: ThreadRowPullRequest?, open: @escaping (GoatRoute) -> Void) -> some View {
+        if let pullRequest, let name = ThreadRowAccessibility.actionNames(pullRequest: pullRequest.badge).first {
+            accessibilityAction(named: Text(name)) { open(pullRequest.route) }
+        } else {
+            self
+        }
     }
 }
