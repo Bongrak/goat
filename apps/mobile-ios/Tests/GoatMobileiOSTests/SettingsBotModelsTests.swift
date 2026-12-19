@@ -44,7 +44,7 @@ struct SettingsBotModelsTests {
         let model = SettingsBotModelsModel(
             load: { .init(environmentID: "home", botID: "main", connected: true, writable: true,
                           selected: selected, choices: [selected], backupsSupported: true, fallbacks: [],
-                          sessionRouting: "session", autoPlacement: false) },
+                          sessionRouting: "session", autoPlacement: false, settingsWritable: true) },
             saveFallbacks: { _, _, _ in }, saveRouting: { _, update in updates.append(update) }
         )
         await model.refresh()

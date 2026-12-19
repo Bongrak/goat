@@ -65,9 +65,9 @@ public struct SettingsBotModelsSnapshot: Equatable, Sendable {
     public init(environmentID: String, botID: String, connected: Bool, writable: Bool,
                 selected: SettingsBotModelChoice, choices: [SettingsBotModelChoice],
                 backupsSupported: Bool, fallbacks: [SettingsBotFallback], sessionRouting: String? = nil,
-                autoPlacement: Bool? = nil, settingsWritable: Bool? = nil) {
+                autoPlacement: Bool? = nil, settingsWritable: Bool = false) {
         self.environmentID = environmentID; self.botID = botID; self.connected = connected; self.writable = writable
         self.selected = selected; self.choices = choices; self.backupsSupported = backupsSupported; self.fallbacks = fallbacks
-        self.sessionRouting = sessionRouting; self.autoPlacement = autoPlacement; self.settingsWritable = settingsWritable ?? writable
+        self.sessionRouting = sessionRouting; self.autoPlacement = autoPlacement; self.settingsWritable = settingsWritable
     }
 }

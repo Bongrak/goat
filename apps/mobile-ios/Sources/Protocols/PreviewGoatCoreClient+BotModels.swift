@@ -7,7 +7,7 @@ extension PreviewGoatCoreClient {
             .init(environmentID: environmentID, botID: "main", connected: true, writable: true,
                   selected: previewBotSelectedModel, choices: [previewBotSelectedModel],
                   backupsSupported: true, fallbacks: previewBotFallbacks,
-                  sessionRouting: previewBotSessionRouting, autoPlacement: previewBotAutoPlacement)
+                  sessionRouting: previewBotSessionRouting, autoPlacement: previewBotAutoPlacement, settingsWritable: true)
         }
     }
     public func setSettingsBotModel(environmentID: String, botID: String, selection: SettingsBotModelChoice) async throws {
