@@ -37,16 +37,17 @@ public struct SettingsBotProfileSnapshot: Equatable, Sendable {
     public let environmentID: String
     public let connected: Bool
     public let writable: Bool
+    public let supportsProfileEditing: Bool
     public let canManage: Bool
     public let supportsMemoryIsolation: Bool
     public let supportsAvatarUpload: Bool
     public let supportsColor: Bool
     public let imageModels: [String]
     public let bots: [SettingsBotProfile]
-    public init(environmentID: String, connected: Bool, writable: Bool, canManage: Bool = false,
+    public init(environmentID: String, connected: Bool, writable: Bool, supportsProfileEditing: Bool = true, canManage: Bool = false,
                 supportsMemoryIsolation: Bool = false, supportsAvatarUpload: Bool = false,
                 supportsColor: Bool = false, imageModels: [String] = [], bots: [SettingsBotProfile]) {
-        self.environmentID = environmentID; self.connected = connected; self.writable = writable
+        self.environmentID = environmentID; self.connected = connected; self.writable = writable; self.supportsProfileEditing = supportsProfileEditing
         self.canManage = canManage; self.supportsMemoryIsolation = supportsMemoryIsolation
         self.supportsAvatarUpload = supportsAvatarUpload; self.supportsColor = supportsColor; self.imageModels = imageModels; self.bots = bots
     }

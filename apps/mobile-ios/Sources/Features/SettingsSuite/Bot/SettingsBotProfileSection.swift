@@ -8,9 +8,15 @@ struct SettingsBotProfileHost: View {
     @State private var model: SettingsBotProfileModel
     init(makeModel: () -> SettingsBotProfileModel) { _model = State(initialValue: makeModel()) }
     var body: some View {
-        SettingsBotProfileSection(model: model)
-        SettingsBotMemorySection(model: model)
-        SettingsBotMembersSection(model: model)
+        Group {
+            if model.snapshot == nil || model.profileVisible {
+                SettingsBotProfileSection(model: model)
+                if model.profileVisible {
+                    SettingsBotMemorySection(model: model)
+                    SettingsBotMembersSection(model: model)
+                }
+            }
+        }.task { await model.refresh() }
     }
 }
 
@@ -107,6 +113,5 @@ struct SettingsBotProfileSection: View {
                 Button("Try again") { Task { await model.refresh() } }
             } else { ProgressView() }
         }
-        .task { await model.refresh() }
     }
 }

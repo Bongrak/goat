@@ -21,6 +21,7 @@ final class SettingsBotProfileModel {
     private(set) var error: String?
     private(set) var busy = false
     private(set) var feedback: String?
+    var profileVisible: Bool { snapshot?.supportsProfileEditing == true }
     init(load: @escaping @MainActor () async throws -> SettingsBotProfileSnapshot,
          rename: @escaping @MainActor (String, String, String) async throws -> Void,
          setArchived: @escaping @MainActor (String, String, Bool) async throws -> Void = { _, _, _ in
@@ -59,6 +60,7 @@ final class SettingsBotProfileModel {
         catch {
             if let coreError = error as? GoatCoreError, case .environmentOffline = coreError, let previous = snapshot {
                 snapshot = .init(environmentID: previous.environmentID, connected: false, writable: previous.writable,
+                                 supportsProfileEditing: previous.supportsProfileEditing,
                                  canManage: previous.canManage, supportsMemoryIsolation: previous.supportsMemoryIsolation,
                                  supportsAvatarUpload: previous.supportsAvatarUpload, supportsColor: previous.supportsColor,
                                  imageModels: previous.imageModels, bots: previous.bots)
@@ -68,7 +70,7 @@ final class SettingsBotProfileModel {
     }
     func saveName(botID: String, name: String, avatarImageURL: String? = nil) async {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let snapshot, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,
               snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
         busy = true
         do {
@@ -80,7 +82,7 @@ final class SettingsBotProfileModel {
         busy = false
     }
     func setArchived(botID: String, archived: Bool, confirmed: Bool) async {
-        guard let snapshot, snapshot.connected, snapshot.canManage, !busy,
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.canManage, !busy,
               (!archived || confirmed), snapshot.bots.contains(where: {
                   $0.id == botID && !$0.isMain && $0.archived != archived
               }) else { return }
@@ -90,7 +92,7 @@ final class SettingsBotProfileModel {
         busy = false
     }
     func resetMemory(botID: String, confirmed: Bool) async {
-        guard let snapshot, snapshot.connected, !busy, confirmed,
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, !busy, confirmed,
               snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
         busy = true; feedback = nil; error = nil
         do {
@@ -100,7 +102,7 @@ final class SettingsBotProfileModel {
         busy = false
     }
     func resetSession(botID: String) async {
-        guard let snapshot, snapshot.connected, !busy,
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, !busy,
               let bot = snapshot.bots.first(where: { $0.id == botID && !$0.archived }),
               let threadID = bot.sessionThreadID else { return }
         busy = true; feedback = nil; error = nil
@@ -112,7 +114,7 @@ final class SettingsBotProfileModel {
     }
     func memoryIsSeparate(_ bot: SettingsBotProfile) -> Bool { savedIsolation[bot.id]?.value ?? bot.excludeSharedMemory }
     func setMemoryIsolation(botID: String, excluded: Bool) async {
-        guard let snapshot, snapshot.connected, snapshot.writable, snapshot.supportsMemoryIsolation, !busy,
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, snapshot.supportsMemoryIsolation, !busy,
               snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
         busy = true; error = nil
         do { try await changeIsolation(snapshot.environmentID, botID, excluded); savedIsolation[botID] = (excluded, readSerial) }
@@ -120,7 +122,7 @@ final class SettingsBotProfileModel {
         busy = false
     }
     func uploadAvatar(data: Data, mimeType: String) async -> String? {
-        guard let snapshot, snapshot.connected, snapshot.writable, snapshot.supportsAvatarUpload, !busy, !data.isEmpty else { return nil }
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, snapshot.supportsAvatarUpload, !busy, !data.isEmpty else { return nil }
         busy = true; error = nil
         defer { busy = false }
         do { return try await upload(snapshot.environmentID, data, mimeType) }
@@ -129,7 +131,7 @@ final class SettingsBotProfileModel {
     func photoReadFailed() { error = "Could not read the selected photo." }
     func saveProfile(botID: String, update: SettingsBotProfileUpdate) async {
         let name = update.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let snapshot, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, !busy, !name.isEmpty,
               (!update.colorChanged || snapshot.supportsColor),
               snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
         busy = true
@@ -140,7 +142,7 @@ final class SettingsBotProfileModel {
         busy = false
     }
     func generateAvatar(prompt: String, model: String?) async -> SettingsBotAvatarCandidate? {
-        guard let snapshot, snapshot.connected, snapshot.writable, !busy, !snapshot.imageModels.isEmpty,
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, !busy, !snapshot.imageModels.isEmpty,
               model.map({ snapshot.imageModels.contains($0) }) ?? true else { return nil }
         busy = true; error = nil
         defer { busy = false }
@@ -148,7 +150,7 @@ final class SettingsBotProfileModel {
         catch { self.error = "Couldn't generate image. Try again."; return nil }
     }
     func adoptAvatar(mediaID: String) async -> String? {
-        guard let snapshot, snapshot.connected, snapshot.writable, !busy, !snapshot.imageModels.isEmpty else { return nil }
+        guard let snapshot, snapshot.supportsProfileEditing, snapshot.connected, snapshot.writable, !busy, !snapshot.imageModels.isEmpty else { return nil }
         busy = true; error = nil
         defer { busy = false }
         do { return try await adopt(snapshot.environmentID, mediaID) }
