@@ -95,6 +95,8 @@ data class SettingsPageUi(
     val voiceErrorMessage: String? = null,
     val voiceBusy: Boolean = false,
     val memoryEnvironmentId: String? = null,
+    val memoryUndo: MemoryPendingUndo? = null,
+    val interruptedMemoryUndo: MemoryInterruptedUndoNotice? = null,
 )
 
 sealed interface SettingsMutation {

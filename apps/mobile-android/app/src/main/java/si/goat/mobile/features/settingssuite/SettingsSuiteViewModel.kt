@@ -48,6 +48,8 @@ data class SettingsSuiteUiState(
     val voiceLinkPath: String = "",
     val voiceErrorMessage: String? = null,
     val voiceBusy: Boolean = false,
+    val memoryUndo: MemoryPendingUndo? = null,
+    val interruptedMemoryUndo: MemoryInterruptedUndoNotice? = null,
 ) {
     val isMutating: Boolean get() = activeMutations > 0
 
@@ -99,11 +101,14 @@ data class SettingsSuiteUiState(
         voiceLinkPath = voiceLinkPath,
         voiceErrorMessage = voiceErrorMessage,
         voiceBusy = voiceBusy,
+        memoryUndo = memoryUndo,
+        interruptedMemoryUndo = interruptedMemoryUndo,
     )
 }
 
 class SettingsSuiteViewModel(
     private val service: SettingsSuiteService = UnconfiguredSettingsSuiteService(),
+    private val memoryUndoStore: MemoryUndoNoticeStore = InMemoryUndoNoticeStore(),
 ) : ViewModel() {
     private val state = MutableStateFlow(SettingsSuiteUiState())
     val uiState: StateFlow<SettingsSuiteUiState> = state.asStateFlow()
@@ -123,12 +128,15 @@ class SettingsSuiteViewModel(
             when (val result = service.loadSnapshot()) {
                 is M4CResult.Success -> {
                     if (generation != loadGeneration) return@launch
+                    val interrupted = MemoryUndoController.takeInterruptedNotice(memoryUndoStore, state.value.memoryUndo)
                     state.update { current ->
                         current.copy(
                             loadState = SettingsSuiteLoadState.Loaded(result.value),
                             actionErrorMessage = if (preserveStatus) current.actionErrorMessage else null,
+                            interruptedMemoryUndo = interrupted ?: current.interruptedMemoryUndo,
                         )
                     }
+                    reconcileQueuedMemoryUndo(result.value)
                 }
                 is M4CResult.Failure -> {
                     if (generation != loadGeneration) return@launch
@@ -352,6 +360,10 @@ class SettingsSuiteViewModel(
     fun confirm(confirmation: SettingsConfirmation) {
         if (state.value.pendingConfirmation != confirmation) return
         state.update { it.copy(pendingConfirmation = null) }
+        if (confirmation is SettingsConfirmation.ForgetMemory) {
+            runMemoryUndoOp { current -> MemoryUndoRunner.forgetWithUndo(service, current, confirmation.memoryId) }
+            return
+        }
         apply(SettingsMutation.RunConfirmed(confirmation))
     }
 
@@ -406,6 +418,20 @@ class SettingsSuiteViewModel(
         if (mutation is SettingsMutation.SubmitText && mutation.id.startsWith(SettingsMicrophoneModel.LINK_PREFIX)) {
             linkVoiceModels(mutation.id.removePrefix(SettingsMicrophoneModel.LINK_PREFIX), mutation.text)
             return
+        }
+        if (mutation is SettingsMutation.Act) {
+            when (mutation.id) {
+                SettingsMemoryPresentation.UNDO_ACTION_ID -> {
+                    val undo = state.value.memoryUndo ?: return
+                    if (undo.queued && !undo.failed) cancelQueuedMemoryUndo() else undoMemoryRemove()
+                    return
+                }
+                SettingsMemoryPresentation.UNDO_CANCEL_ID -> { cancelQueuedMemoryUndo(); return }
+                SettingsMemoryPresentation.DISMISS_INTERRUPTED_ID -> {
+                    state.update { it.copy(interruptedMemoryUndo = null) }
+                    return
+                }
+            }
         }
         val busyAction = when ((mutation as? SettingsMutation.RunConfirmed)?.confirmation) {
             is SettingsConfirmation.SignOut -> SettingsAccountBusyAction.LOGOUT
@@ -619,6 +645,22 @@ class SettingsSuiteViewModel(
 
     /** Persists Setup checklist collapsed state (RN MobileSetupChecklistSection.tsx:220-224). */
     fun setChecklistDismissed(dismissed: Boolean) {
+    fun undoMemoryRemove() = runMemoryUndoOp { current -> MemoryUndoRunner.runUndoOrQueue(service, memoryUndoStore, current) }
+
+    fun cancelQueuedMemoryUndo() {
+        memoryUndoStore.clear()
+        state.update { it.copy(memoryUndo = null) }
+    }
+
+    private fun reconcileQueuedMemoryUndo(snapshot: SettingsSuiteSnapshot) {
+        when (MemoryUndoController.reconnectAction(state.value.memoryUndo, snapshot)) {
+            MemoryReconnectAction.CANCEL_DEVICE_MISMATCH -> cancelQueuedMemoryUndo()
+            MemoryReconnectAction.RUN_RESTORE -> undoMemoryRemove()
+            MemoryReconnectAction.NONE -> Unit
+        }
+    }
+
+    private fun runMemoryUndoOp(op: suspend (SettingsSuiteUiState) -> SettingsSuiteUiState) {
         state.update { it.copy(activeMutations = it.activeMutations + 1) }
         viewModelScope.launch {
             try {
@@ -670,6 +712,9 @@ class SettingsSuiteViewModel(
                         }
                         is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
                     }
+                    val next = op(state.value)
+                    if (next.loadState !== state.value.loadState) ++loadGeneration
+                    state.value = next
                 }
             } finally {
                 state.update { it.copy(activeMutations = it.activeMutations - 1) }

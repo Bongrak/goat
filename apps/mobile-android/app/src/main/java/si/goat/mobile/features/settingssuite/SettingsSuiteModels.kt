@@ -427,10 +427,10 @@ sealed interface SettingsConfirmation {
             "This removes offline data for every environment. Connections, credentials, account data, and app preferences stay intact."
     }
 
-    data class ForgetMemory(val memoryId: String) : SettingsConfirmation {
+    data class ForgetMemory(val memoryId: String, val imported: Boolean = false) : SettingsConfirmation {
         override val title: String = "Forget this memory?"
         override val confirmLabel: String = "Confirm forget"
-        override val message: String = "Forget this memory and its derived content?"
+        override val message: String = SettingsMemoryPresentation.forgetConfirmMessage(imported)
     }
 
     data class AllowBackupModel(

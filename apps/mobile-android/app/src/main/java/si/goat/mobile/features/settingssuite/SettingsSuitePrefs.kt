@@ -255,6 +255,9 @@ data class SettingsMemoryItem(
     val scope: String,
     val forgetPending: Boolean = false,
     val environmentId: String? = null,
+    val path: String = "",
+    val imported: Boolean = false,
+    val deviceId: String? = null,
 )
 
 data class SettingsArchivedThread(val id: String, val title: String, val machine: String, val archivedAtMillis: Long)

@@ -15,10 +15,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import si.goat.mobile.features.settings.M4CResult
+import si.goat.mobile.features.settings.M4CServiceError
+import si.goat.mobile.features.settingssuite.InMemoryUndoNoticeStore
+import si.goat.mobile.features.settingssuite.MemoryForgetOutcome
+import si.goat.mobile.features.settingssuite.MemoryInterruptedUndoNotice
+import si.goat.mobile.features.settingssuite.MemoryUndoResult
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsActionEffect
 import si.goat.mobile.features.settingssuite.SettingsAppearanceModel
 import si.goat.mobile.features.settingssuite.SettingsAppearancePrefs
+import si.goat.mobile.features.settingssuite.SettingsConfirmation
 import si.goat.mobile.features.settingssuite.SettingsControl
 import si.goat.mobile.features.settingssuite.SettingsControlIds
 import si.goat.mobile.features.settingssuite.SettingsDecisionItem
@@ -28,6 +34,7 @@ import si.goat.mobile.features.settingssuite.SettingsEnvironment
 import si.goat.mobile.features.settingssuite.SettingsEnvironmentKind
 import si.goat.mobile.features.settingssuite.SettingsFollowUpBehavior
 import si.goat.mobile.features.settingssuite.SettingsMemoryItem
+import si.goat.mobile.features.settingssuite.SettingsMemoryPresentation
 import si.goat.mobile.features.settingssuite.SettingsMicrophoneModel
 import si.goat.mobile.features.settingssuite.SettingsMutation
 import si.goat.mobile.features.settingssuite.SettingsNotificationPermission
@@ -466,5 +473,109 @@ class Wave12F2InterfaceTest {
         assertEquals(listOf("Studio note"), studioPage.sections.single().controls.filterIsInstance<SettingsControl.Action>().map { it.subtitle })
         assertEquals("Build Box", buildPage.sections.single().title)
         assertEquals(listOf("Build note"), buildPage.sections.single().controls.filterIsInstance<SettingsControl.Action>().map { it.subtitle })
+    }
+
+    @Test
+    fun u430MemoryForgetQueuedUndoConflictAndInterruptedRecovery() = runTest(dispatcher) {
+        val unconfigured = UnconfiguredSettingsSuiteService()
+        assertTrue(unconfigured.removeMemoryWithUndo("env-studio", "mem-1") is M4CResult.Failure)
+        assertTrue(unconfigured.undoRemoveMemory("env-studio", "USER.md", "hi") is M4CResult.Failure)
+
+        // Presentation copy (RN SettingsMemoryRouteScreen.tsx:1501-1508 & memoryPresentation.ts)
+        val importedConfirm = SettingsConfirmation.ForgetMemory("m1", imported = true)
+        assertEquals("Forget this memory?", importedConfirm.title)
+        assertEquals("Confirm forget", importedConfirm.confirmLabel)
+        assertTrue(importedConfirm.message.contains(SettingsMemoryPresentation.FORGET_NOTICE))
+        assertEquals("Forget request applied", SettingsMemoryPresentation.presentForgetOutcome(MemoryForgetOutcome.DELETED))
+        assertEquals("Forget request rejected", SettingsMemoryPresentation.presentForgetOutcome(MemoryForgetOutcome.REJECTED))
+
+        // Online forget -> Undo restores file
+        val base = SettingsSuiteFixtures.snapshot()
+        val store = InMemoryUndoNoticeStore()
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(base), memoryUndoStore = store)
+        vm.load()
+        advanceUntilIdle()
+        val forget = SettingsConfirmation.ForgetMemory("mem-1")
+        vm.request(forget)
+        vm.confirm(forget)
+        advanceUntilIdle()
+        assertEquals("Removed USER.md", SettingsMemoryPresentation.undoBannerTitle(vm.uiState.value.memoryUndo!!))
+        val afterForgetPage = vm.uiState.value.page(SettingsRoute.MEMORY, "env-studio")!!
+        assertEquals("Removed USER.md", afterForgetPage.sections.first().title)
+        assertEquals("Undo", afterForgetPage.sections.first().controls.filterIsInstance<SettingsControl.Action>().single().label)
+
+        vm.apply(SettingsMutation.Act(SettingsMemoryPresentation.UNDO_ACTION_ID))
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.memoryUndo)
+        assertEquals("Restored USER.md", vm.uiState.value.statusBannerMessage)
+        assertTrue((vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.memory.any { it.path == "USER.md" })
+
+        // Offline undo queues restore -> persists notice -> auto-restores on reconnect with matching deviceId
+        var offline = false
+        val delegate = PreviewSettingsSuiteService(base)
+        val toggleOfflineService = object : SettingsSuiteService by delegate {
+            override suspend fun loadSnapshot(): M4CResult<SettingsSuiteSnapshot> {
+                val res = delegate.loadSnapshot() as M4CResult.Success
+                val envs = res.value.environments.map { if (it.id == "env-studio") it.copy(connected = !offline) else it }
+                return M4CResult.Success(res.value.copy(environments = envs))
+            }
+        }
+        val offlineVm = SettingsSuiteViewModel(toggleOfflineService, memoryUndoStore = store)
+        offlineVm.load()
+        advanceUntilIdle()
+        offlineVm.request(forget)
+        offlineVm.confirm(forget)
+        advanceUntilIdle()
+        offline = true
+        offlineVm.load()
+        advanceUntilIdle()
+        offlineVm.apply(SettingsMutation.Act(SettingsMemoryPresentation.UNDO_ACTION_ID))
+        advanceUntilIdle()
+        assertTrue(offlineVm.uiState.value.memoryUndo!!.queued)
+        assertEquals("Will restore USER.md when reconnected", SettingsMemoryPresentation.undoBannerTitle(offlineVm.uiState.value.memoryUndo!!))
+        assertEquals("USER.md", store.read()?.name)
+
+        // Reconnect auto-flushes queued restore and clears store
+        offline = false
+        offlineVm.load()
+        advanceUntilIdle()
+        assertNull(offlineVm.uiState.value.memoryUndo)
+        assertNull(store.read())
+        assertEquals("Restored USER.md", offlineVm.uiState.value.statusBannerMessage)
+
+        // Interrupted restore notice surfaces on fresh launch from persisted store
+        val restartStore = InMemoryUndoNoticeStore(MemoryInterruptedUndoNotice("USER.md", "pen-studio", "Studio Mac"))
+        val relaunchedVm = SettingsSuiteViewModel(PreviewSettingsSuiteService(base), memoryUndoStore = restartStore)
+        relaunchedVm.load()
+        advanceUntilIdle()
+        assertEquals("USER.md", relaunchedVm.uiState.value.interruptedMemoryUndo?.name)
+        assertNull(restartStore.read())
+        val interruptedPage = relaunchedVm.uiState.value.page(SettingsRoute.MEMORY, "env-studio")!!
+        assertEquals("Memory restore interrupted", interruptedPage.sections.first().title)
+
+        // Conflict on undo surfaces RN non-overwrite notice
+        assertEquals(
+            "A file with that name exists again; nothing was overwritten.",
+            SettingsMemoryPresentation.restoredNotice("USER.md", MemoryUndoResult.CONFLICT),
+        )
+        // Failure marks failed = true for Try again
+        val failingService = object : SettingsSuiteService by PreviewSettingsSuiteService(base) {
+            override suspend fun undoRemoveMemory(
+                environmentId: String,
+                path: String,
+                content: String,
+            ): M4CResult<Pair<SettingsSuiteSnapshot, MemoryUndoResult>> =
+                M4CResult.Failure(M4CServiceError.RpcFailure("boom"))
+        }
+        val failVm = SettingsSuiteViewModel(failingService)
+        failVm.load()
+        advanceUntilIdle()
+        failVm.request(forget)
+        failVm.confirm(forget)
+        advanceUntilIdle()
+        failVm.undoMemoryRemove()
+        advanceUntilIdle()
+        assertTrue(failVm.uiState.value.memoryUndo!!.failed)
+        assertEquals("Try again", SettingsMemoryPresentation.undoPrimaryLabel(failVm.uiState.value.memoryUndo!!))
     }
 }

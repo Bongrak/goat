@@ -55,6 +55,12 @@ interface SettingsSuiteService {
     /** Link existing local voice model files on an environment (RN VoiceEnvironmentSettings.tsx:266, linkEnvironmentSpeechModelsEffect). */
     suspend fun linkVoiceModels(environmentId: String, path: String): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("linkVoiceModels"))
+    /** Remove a memory item with backup content for undo (RN Goat2Memory.ts:20-24, readFile + removeFile). */
+    suspend fun removeMemoryWithUndo(environmentId: String, memoryId: String): M4CResult<Pair<SettingsSuiteSnapshot, MemoryRemovedBackup>> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("removeMemoryWithUndo"))
+    /** Restore a removed memory file unless a conflicting file now exists (RN Goat2Memory.ts:26-33, writeFile). */
+    suspend fun undoRemoveMemory(environmentId: String, path: String, content: String): M4CResult<Pair<SettingsSuiteSnapshot, MemoryUndoResult>> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("undoRemoveMemory"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -114,6 +120,12 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun linkVoiceModels(environmentId: String, path: String): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("linkVoiceModels"))
+
+    override suspend fun removeMemoryWithUndo(environmentId: String, memoryId: String): M4CResult<Pair<SettingsSuiteSnapshot, MemoryRemovedBackup>> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("removeMemoryWithUndo"))
+
+    override suspend fun undoRemoveMemory(environmentId: String, path: String, content: String): M4CResult<Pair<SettingsSuiteSnapshot, MemoryUndoResult>> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("undoRemoveMemory"))
 }
 
 class PreviewSettingsSuiteService(
@@ -316,6 +328,16 @@ class PreviewSettingsSuiteService(
         current = current.copy(voiceModelsByEnvironment = current.voiceModelsByEnvironment + (environmentId to updated))
         return M4CResult.Success(current)
     }
+
+    override suspend fun removeMemoryWithUndo(environmentId: String, memoryId: String): M4CResult<Pair<SettingsSuiteSnapshot, MemoryRemovedBackup>> =
+        PreviewMemoryUndoHelpers.removeWithUndo(current, environmentId, memoryId).also {
+            if (it is M4CResult.Success) current = it.value.first
+        }
+
+    override suspend fun undoRemoveMemory(environmentId: String, path: String, content: String): M4CResult<Pair<SettingsSuiteSnapshot, MemoryUndoResult>> =
+        PreviewMemoryUndoHelpers.undoRemove(current, environmentId, path, content).also {
+            if (it is M4CResult.Success) current = it.value.first
+        }
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =
@@ -661,6 +683,7 @@ object SettingsSuiteFixtures {
                 noticeText = "Java Native Access (JNA) is dual-licensed under the Apache License, Version 2.0 and the GNU Lesser General Public License, Version 2.1 or later.",
             ),
             memory = listOf(SettingsMemoryItem("mem-1", "Prefers concise diffs", "machine", environmentId = "env-studio")),
+            memory = listOf(SettingsMemoryItem("mem-1", "Prefers concise diffs", "machine", environmentId = "env-studio", path = "USER.md")),
             voiceModelsByEnvironment = SettingsMicrophoneModel.previewVoiceStates(),
         )
     }
