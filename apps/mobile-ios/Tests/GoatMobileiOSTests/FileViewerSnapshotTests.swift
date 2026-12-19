@@ -1,5 +1,7 @@
 import SwiftUI
 import XCTest
+import WebKit
+import PDFKit
 @testable import GoatMobileiOSCore
 #if canImport(UIKit)
 import UIKit
@@ -30,7 +32,19 @@ final class FileViewerSnapshotTests: XCTestCase {
                 window.makeKeyAndVisible()
                 controller.view.frame = window.bounds
                 controller.view.layoutIfNeeded()
-                try await Task.sleep(for: .seconds(2))
+                var ready = fixture == "error"
+                for _ in 0..<100 where !ready {
+                    if fixture == "html", let webView = descendant(controller.view, of: WKWebView.self) {
+                        ready = !webView.isLoading && webView.estimatedProgress >= 1
+                    } else if fixture == "pdf", let pdfView = descendant(controller.view, of: PDFView.self) {
+                        ready = pdfView.document != nil
+                    }
+                    if !ready {
+                        // discipline-allow: test-fixed-sleep Bounded polling for viewer readiness, not a child-process deadline.
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                }
+                XCTAssertTrue(ready, "Preview did not become ready: \(fixture)")
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 2
                 controller.view.layoutIfNeeded()
@@ -55,4 +69,14 @@ final class FileViewerSnapshotTests: XCTestCase {
         throw XCTSkip("Snapshots require UIKit")
         #endif
     }
+
+    #if canImport(UIKit)
+    private func descendant<T: UIView>(_ root: UIView, of type: T.Type) -> T? {
+        if let match = root as? T { return match }
+        for child in root.subviews {
+            if let match = descendant(child, of: type) { return match }
+        }
+        return nil
+    }
+    #endif
 }
