@@ -167,18 +167,20 @@ final class ThreadFeedPass8Tests: XCTestCase {
 
     // MARK: P8A2-01: web PDF, audio and document links stay in the app
 
-    /// RN previews these in the app (lib/markdownMedia.ts:26-36,71-120). Documents, SVG and unplayable video have no native
-    /// viewer yet and draw as plain text that never leaves the app; image, video, PDF and audio open the viewer; other pages
-    /// stay links.
+    /// RN previews these in the app (lib/markdownMedia.ts:26-36,71-120). Unplayable video has no native viewer and draws as
+    /// plain text that never leaves the app; images (SVG too), video, PDF, audio and documents open the viewer (P9O2-04);
+    /// other pages stay links.
     func testWebMediaWithoutAViewerIsPlainText() {
         func linked(_ href: String) -> Bool {
             let spans = InlineMarkdownParser.parse("see [it](\(href))")
             return ThreadInlineMarkdownRenderer.attributedString(from: spans, palette: .light, canOpenFeedFile: true, canOpenFeedMedia: true)
                 .runs.contains { $0.link != nil }
         }
-        for href in ["https://x.dev/sheet.xlsx", "https://x.dev/notes.docx",
-                     "https://x.dev/logo.svg", "https://x.dev/clip.mkv", "http://localhost:8080/shot.png"] {
+        for href in ["https://x.dev/clip.mkv", "http://localhost:8080/shot.png"] {
             XCTAssertFalse(linked(href), href)
+        }
+        for href in ["https://x.dev/sheet.xlsx", "https://x.dev/notes.docx", "https://x.dev/logo.svg"] {
+            XCTAssertTrue(linked(href), href)
         }
         XCTAssertTrue(linked("https://x.dev/shot.png"))
         XCTAssertTrue(linked("https://x.dev/docs/page"))

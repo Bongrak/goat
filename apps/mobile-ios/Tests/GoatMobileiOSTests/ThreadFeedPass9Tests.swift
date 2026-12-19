@@ -9,7 +9,7 @@ final class ThreadFeedPass9Tests: XCTestCase {
     func testPDFAndAudioHaveAViewer() {
         XCTAssertTrue(ThreadMediaKind.hasNativePreview(path: "docs/report.pdf"))
         XCTAssertTrue(ThreadMediaKind.hasNativePreview(path: "media/standup.m4a"))
-        XCTAssertFalse(ThreadMediaKind.hasNativePreview(path: "docs/budget.xlsx"), "no Office viewer yet")
+        XCTAssertFalse(ThreadMediaKind.hasNativePreview(path: "docs/budget.xlsx"), "a workspace document is a file (RN markdownMedia.ts:79-86)")
     }
 
     func testWorkspacePDFAndAudioLinksOpenTheViewer() {
