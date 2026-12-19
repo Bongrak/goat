@@ -154,6 +154,22 @@ legacy `#181818` iOS still uses), and Material You dynamic colour stays opt-in.
   - P2: overflowing dock tabs are 64dp so the label and attention dot fit.
   No third review round (the lane limit is two); the fixes are proven by the gate below.
 
+## Verification (PR 1)
+
+- PR: goat-si/goat#6577, base `goat2_native_android_trunk`, code head `a0f989af3e` (trunk `77e359b447`
+  merged in). This devlog section is the only change after it.
+- Observed at `a0f989af3e`: `./gradlew --max-workers=2 :app:testDebugUnitTest :app:assemblePreviewDebug
+  :app:contactSheetPreviewDebug` exit 0 (JDK 17; `-Dorg.gradle.jvmargs=-Xmx4g` and
+  `-Pkotlin.daemon.jvmargs=-Xmx4g` on the command line, because the merged trunk ran the Kotlin compiler
+  out of memory in the 2 GB default). 668 tests each in the dev, preview and production debug unit-test
+  tasks (1 skipped, from the trunk), 7 classes in `contactSheetPreviewDebug`, 0 failures.
+- Observed: `node scripts/check-discipline.ts origin/goat2_native_android_trunk HEAD` 0 findings.
+- Review: codex `gpt-6.2-sol` xhigh, two rounds, both FAIL; every finding fixed and covered by a test in
+  the run above (see the work log).
+- NOT RUN: emulator or device check (no emulator on this host); evidence is headless Robolectric renders.
+- NOT RUN: release build variants.
+- NOT RUN: TalkBack on a device.
+
 ## Look table: what each stock Material surface calls
 
 Coordinator parity pass 3, table "A4 look table", trunk `5454b173fc`. Paths are under
