@@ -39,7 +39,7 @@ class PreviewSettingsSuiteService(
     }
 
     override suspend fun apply(mutation: SettingsMutation): M4CResult<SettingsSuiteSnapshot> {
-        val result = when (mutation) {
+        val result = PREVIEW_AREA_MUTATIONS.firstNotNullOfOrNull { handle -> handle(current, mutation) } ?: when (mutation) {
             is SettingsMutation.Toggle -> applyToggle(current, mutation.id, mutation.value)
             is SettingsMutation.Choose -> applyChoose(current, mutation.id, mutation.index)
             is SettingsMutation.Act -> applyAct(current, mutation.id)
@@ -313,3 +313,10 @@ object SettingsSuiteFixtures {
         )
     }
 }
+
+/**
+ * Preview handlers that page areas add for the mutations of their own controls, tried before the shared
+ * handlers in PreviewSettingsSuiteService.apply. Each returns null for a mutation it does not own. Add one line per area file.
+ */
+internal val PREVIEW_AREA_MUTATIONS: List<(SettingsSuiteSnapshot, SettingsMutation) -> M4CResult<SettingsSuiteSnapshot>?> = listOf(
+)
