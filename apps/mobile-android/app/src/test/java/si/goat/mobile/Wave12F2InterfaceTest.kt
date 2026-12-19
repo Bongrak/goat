@@ -26,6 +26,7 @@ import si.goat.mobile.features.settingssuite.SettingsDecisionState
 import si.goat.mobile.features.settingssuite.SettingsDecisionsModel
 import si.goat.mobile.features.settingssuite.SettingsEnvironment
 import si.goat.mobile.features.settingssuite.SettingsEnvironmentKind
+import si.goat.mobile.features.settingssuite.SettingsMicrophoneModel
 import si.goat.mobile.features.settingssuite.SettingsMutation
 import si.goat.mobile.features.settingssuite.SettingsNotificationPermission
 import si.goat.mobile.features.settingssuite.SettingsNotificationsModel
@@ -38,6 +39,7 @@ import si.goat.mobile.features.settingssuite.SettingsSuiteLoadState
 import si.goat.mobile.features.settingssuite.SettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsSuiteSnapshot
 import si.goat.mobile.features.settingssuite.SettingsSuiteViewModel
+import si.goat.mobile.features.settingssuite.SettingsVoiceEnvironmentState
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 
 /** Wave 12F2 worker w5 unit tests (N3-03, U7-23, N3-16, U7-22, U4-05, U4-21, N3-12, N3-13, U4-30). */
@@ -303,5 +305,94 @@ class Wave12F2InterfaceTest {
         val afterPreset = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.notifications
         assertEquals("23:00", afterPreset.quietStart)
         assertEquals("07:00", afterPreset.quietEnd)
+    }
+
+    @Test
+    fun n312MicrophoneEnvironmentVoiceModelsAndHostCalls() = runTest(dispatcher) {
+        val unconfigured = UnconfiguredSettingsSuiteService()
+        assertTrue(unconfigured.loadVoiceModels("env-studio") is M4CResult.Failure)
+        assertTrue(unconfigured.downloadVoiceModel("env-studio", "whisper-large-v3") is M4CResult.Failure)
+        assertTrue(unconfigured.selectVoiceModel("env-studio", "whisper-small") is M4CResult.Failure)
+        assertTrue(unconfigured.removeVoiceModel("env-studio", "whisper-small") is M4CResult.Failure)
+        assertTrue(unconfigured.linkVoiceModels("env-studio", "/models") is M4CResult.Failure)
+
+        val base = SettingsSuiteFixtures.snapshot()
+        val initialPage = SettingsPages.build(SettingsRoute.MICROPHONE, base, SettingsPageUi())
+        assertEquals(listOf("Voice input", "Environment voice models"), initialPage.sections.map { it.title })
+        val envSection = initialPage.sections[1]
+        val envActions = envSection.controls.filterIsInstance<SettingsControl.Action>()
+        assertEquals(listOf("Manage models on Studio Mac", "Manage models on Build Box"), envActions.map { it.label })
+
+        // Select Studio Mac -> loads voice models, shows Use an existing model & Voice models
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(base))
+        vm.load()
+        advanceUntilIdle()
+        vm.apply(SettingsMutation.Act(SettingsMicrophoneModel.envControlId("env-studio")))
+        advanceUntilIdle()
+        val selectedPage = vm.uiState.value.page(SettingsRoute.MICROPHONE)!!
+        assertEquals(
+            listOf("Voice input", "Environment voice models", "Use an existing model", "Voice models"),
+            selectedPage.sections.map { it.title },
+        )
+        val linkInput = selectedPage.sections[2].controls.filterIsInstance<SettingsControl.TextInput>().single()
+        assertEquals("Model file or folder on the environment", linkInput.placeholder)
+        assertEquals("Use existing models", linkInput.actionLabel)
+
+        val modelActions = selectedPage.sections[3].controls.filterIsInstance<SettingsControl.Action>()
+        val smallAction = modelActions.first { it.label == "Whisper Small" }
+        assertFalse("Selected installed model is disabled", smallAction.enabled)
+        assertTrue(smallAction.subtitle!!.contains("Selected"))
+        assertTrue(modelActions.any { it.label == "Remove Whisper Small" })
+        val largeAction = modelActions.first { it.label == "Whisper Large v3" }
+        assertTrue(largeAction.enabled)
+
+        // Download -> select -> link -> remove
+        vm.apply(SettingsMutation.Act(SettingsMicrophoneModel.modelControlId("env-studio", "whisper-large-v3")))
+        advanceUntilIdle()
+        vm.apply(SettingsMutation.Act(SettingsMicrophoneModel.modelControlId("env-studio", "whisper-large-v3")))
+        advanceUntilIdle()
+        val afterSelect = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded)
+            .snapshot.voiceModelsByEnvironment["env-studio"]!!
+        assertTrue(afterSelect.models.first { it.id == "whisper-large-v3" }.selected)
+
+        vm.apply(SettingsMutation.SubmitText(SettingsMicrophoneModel.linkControlId("env-studio"), "/opt/whisper/custom.bin"))
+        advanceUntilIdle()
+        val afterLink = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded)
+            .snapshot.voiceModelsByEnvironment["env-studio"]!!
+        assertTrue(afterLink.models.any { it.linkedFrom == "/opt/whisper/custom.bin" })
+
+        vm.apply(SettingsMutation.Act(SettingsMicrophoneModel.removeControlId("env-studio", "whisper-small")))
+        advanceUntilIdle()
+        val afterRemove = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded)
+            .snapshot.voiceModelsByEnvironment["env-studio"]!!
+        assertFalse(afterRemove.models.first { it.id == "whisper-small" }.installed)
+
+        // Missing voice management permission and error surfacing
+        val noPerm = base.copy(
+            voiceModelsByEnvironment = mapOf(
+                "env-studio" to SettingsVoiceEnvironmentState("env-studio", canManage = false),
+            ),
+        )
+        val noPermPage = SettingsPages.build(
+            SettingsRoute.MICROPHONE,
+            noPerm,
+            SettingsPageUi(selectedVoiceEnvironmentId = "env-studio"),
+        )
+        assertTrue(
+            noPermPage.sections.flatMap { it.controls }
+                .filterIsInstance<SettingsControl.Info>()
+                .any { it.label == "Voice management permission is required to install a model." },
+        )
+
+        val errPage = SettingsPages.build(
+            SettingsRoute.MICROPHONE,
+            base,
+            SettingsPageUi(selectedVoiceEnvironmentId = "env-studio", voiceErrorMessage = "Could not load voice models."),
+        )
+        assertTrue(
+            errPage.sections.flatMap { it.controls }
+                .filterIsInstance<SettingsControl.Info>()
+                .any { it.label == "Could not load voice models." },
+        )
     }
 }

@@ -56,6 +56,15 @@ sealed interface SettingsControl {
         val value: Int,
         val range: IntRange,
     ) : SettingsControl
+
+    data class TextInput(
+        override val id: String,
+        val label: String,
+        val placeholder: String,
+        val value: String = "",
+        val actionLabel: String,
+        val enabled: Boolean = true,
+    ) : SettingsControl
 }
 
 data class SettingsPageSection(
@@ -80,6 +89,10 @@ data class SettingsPageUi(
     val licenseQuery: String = "",
     val scope: SettingsScope = SettingsScope(),
     val testNotificationSent: Boolean = false,
+    val selectedVoiceEnvironmentId: String? = null,
+    val voiceLinkPath: String = "",
+    val voiceErrorMessage: String? = null,
+    val voiceBusy: Boolean = false,
 )
 
 sealed interface SettingsMutation {
@@ -88,6 +101,7 @@ sealed interface SettingsMutation {
     data class Act(val id: String) : SettingsMutation
     data class Step(val id: String, val value: Int) : SettingsMutation
     data class RunConfirmed(val confirmation: SettingsConfirmation) : SettingsMutation
+    data class SubmitText(val id: String, val text: String) : SettingsMutation
 }
 
 object SettingsControlIds {
@@ -160,7 +174,7 @@ object SettingsPages {
         SettingsRoute.APPEARANCE -> appearance(snapshot)
         SettingsRoute.LANGUAGE -> language(snapshot)
         SettingsRoute.NAVIGATION_TABS -> navigation(snapshot)
-        SettingsRoute.MICROPHONE -> microphone()
+        SettingsRoute.MICROPHONE -> microphone(snapshot, ui)
         SettingsRoute.GOAT_BOT -> goatBot(snapshot)
         SettingsRoute.CHANNELS -> channels(snapshot)
         SettingsRoute.CONNECTORS -> connectors(snapshot)

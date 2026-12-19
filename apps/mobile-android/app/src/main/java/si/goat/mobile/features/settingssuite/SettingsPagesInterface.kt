@@ -242,13 +242,102 @@ title = "Tab order"
 )),
 )
 
-internal fun microphone() = page(
-    SettingsRoute.MICROPHONE,
-    listOf(
-        section(
-info("microphone.available", "Not available on this device", ""),
-title = "Voice input",
-footer = "GOAT's voice recording is not available on this device. You can still manage voice models on a connected environment."
-),
-    ),
-)
+/**
+ * Microphone page (RN SettingsMicrophoneRouteScreen.tsx:109-133, VoiceEnvironmentSettings.tsx:123-368).
+ */
+internal fun microphone(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi = SettingsPageUi()): SettingsPage {
+    val selectedEnvId = ui.selectedVoiceEnvironmentId
+    val envRows = snapshot.environments.map { env ->
+        val voiceState = snapshot.voiceModelsByEnvironment[env.id]
+        SettingsControl.Action(
+            id = SettingsMicrophoneModel.envControlId(env.id),
+            label = SettingsMicrophoneModel.manageLabel(env.label),
+            subtitle = if (selectedEnvId == env.id) "Selected" else null,
+            enabled = SettingsMicrophoneModel.canManageEnvironment(env, voiceState),
+            effect = SettingsActionEffect.Mutate,
+        )
+    }
+
+    val sections = buildList {
+        add(
+            section(
+                info("microphone.available", SettingsMicrophoneModel.UNAVAILABLE_LABEL, ""),
+                title = SettingsMicrophoneModel.SECTION_VOICE_INPUT,
+                footer = SettingsMicrophoneModel.UNAVAILABLE_FOOTER,
+            ),
+        )
+        add(
+            section(
+                *envRows.toTypedArray(),
+                title = SettingsMicrophoneModel.SECTION_ENV_MODELS,
+            ),
+        )
+        if (selectedEnvId != null) {
+            val voiceState = snapshot.voiceModelsByEnvironment[selectedEnvId]
+            val errorMessage = ui.voiceErrorMessage ?: voiceState?.error
+            if (voiceState?.canManage == false) {
+                add(
+                    section(
+                        info("voice.permission", SettingsMicrophoneModel.PERMISSION_REQUIRED, ""),
+                        title = SettingsMicrophoneModel.SECTION_VOICE_MODELS,
+                    ),
+                )
+            } else {
+                if (voiceState?.canReadFiles == true && voiceState.supportsModelLinking) {
+                    add(
+                        section(
+                            SettingsControl.TextInput(
+                                id = SettingsMicrophoneModel.linkControlId(selectedEnvId),
+                                label = SettingsMicrophoneModel.SECTION_USE_EXISTING,
+                                placeholder = SettingsMicrophoneModel.LINK_PLACEHOLDER,
+                                value = ui.voiceLinkPath,
+                                actionLabel = SettingsMicrophoneModel.USE_EXISTING_BUTTON,
+                                enabled = !ui.voiceBusy,
+                            ),
+                            title = SettingsMicrophoneModel.SECTION_USE_EXISTING,
+                        ),
+                    )
+                }
+                val modelControls = buildList {
+                    val sorted = SettingsMicrophoneModel.sortModels(voiceState?.models.orEmpty())
+                    sorted.forEach { model ->
+                        add(
+                            SettingsControl.Action(
+                                id = SettingsMicrophoneModel.modelControlId(selectedEnvId, model.id),
+                                label = model.name,
+                                subtitle = SettingsMicrophoneModel.modelSubtitle(model, voiceState?.acceleration),
+                                enabled = !ui.voiceBusy && !(model.selected && model.installed),
+                                effect = SettingsActionEffect.Mutate,
+                            ),
+                        )
+                        if (model.installed) {
+                            add(
+                                SettingsControl.Action(
+                                    id = SettingsMicrophoneModel.removeControlId(selectedEnvId, model.id),
+                                    label = "Remove ${model.name}",
+                                    destructive = true,
+                                    enabled = !ui.voiceBusy,
+                                    effect = SettingsActionEffect.Mutate,
+                                ),
+                            )
+                        }
+                    }
+                    if (ui.voiceBusy) {
+                        add(info("voice.busy", SettingsMicrophoneModel.UPDATING_LABEL, ""))
+                    }
+                    if (!errorMessage.isNullOrBlank()) {
+                        add(info("voice.error", errorMessage, ""))
+                    }
+                }
+                add(
+                    section(
+                        *modelControls.toTypedArray(),
+                        title = SettingsMicrophoneModel.SECTION_VOICE_MODELS,
+                        footer = errorMessage,
+                    ),
+                )
+            }
+        }
+    }
+    return page(SettingsRoute.MICROPHONE, sections)
+}

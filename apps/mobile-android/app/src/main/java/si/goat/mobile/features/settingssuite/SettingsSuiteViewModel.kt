@@ -44,6 +44,10 @@ data class SettingsSuiteUiState(
     val webSessionNotice: String? = null,
     val deviceRevokeNotice: String? = null,
     val testNotificationSent: Boolean = false,
+    val selectedVoiceEnvironmentId: String? = null,
+    val voiceLinkPath: String = "",
+    val voiceErrorMessage: String? = null,
+    val voiceBusy: Boolean = false,
 ) {
     val isMutating: Boolean get() = activeMutations > 0
 
@@ -83,6 +87,10 @@ data class SettingsSuiteUiState(
         licenseQuery = licenseQuery,
         scope = scope,
         testNotificationSent = testNotificationSent,
+        selectedVoiceEnvironmentId = selectedVoiceEnvironmentId,
+        voiceLinkPath = voiceLinkPath,
+        voiceErrorMessage = voiceErrorMessage,
+        voiceBusy = voiceBusy,
     )
 }
 
@@ -240,6 +248,95 @@ class SettingsSuiteViewModel(
         }
     }
 
+    fun selectVoiceEnvironment(environmentId: String) {
+        state.update {
+            it.copy(
+                selectedVoiceEnvironmentId = environmentId,
+                voiceErrorMessage = null,
+                voiceBusy = true,
+                activeMutations = it.activeMutations + 1,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.loadVoiceModels(environmentId)) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            state.update {
+                                it.copy(
+                                    loadState = SettingsSuiteLoadState.Loaded(result.value),
+                                    voiceErrorMessage = null,
+                                )
+                            }
+                        }
+                        is M4CResult.Failure -> state.update {
+                            it.copy(voiceErrorMessage = result.error.message.ifBlank { SettingsMicrophoneModel.LOAD_ERROR })
+                        }
+                    }
+                }
+            } finally {
+                state.update { it.copy(voiceBusy = false, activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
+
+    fun activateVoiceModel(environmentId: String, modelId: String, installed: Boolean) {
+        runVoiceMutation(environmentId) {
+            if (installed) service.selectVoiceModel(environmentId, modelId)
+            else service.downloadVoiceModel(environmentId, modelId)
+        }
+    }
+
+    fun removeVoiceModel(environmentId: String, modelId: String) {
+        runVoiceMutation(environmentId) { service.removeVoiceModel(environmentId, modelId) }
+    }
+
+    fun linkVoiceModels(environmentId: String, path: String) {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) return
+        runVoiceMutation(environmentId, clearLinkPathOnSuccess = true) {
+            service.linkVoiceModels(environmentId, trimmed)
+        }
+    }
+
+    private fun runVoiceMutation(
+        environmentId: String,
+        clearLinkPathOnSuccess: Boolean = false,
+        operation: suspend () -> M4CResult<SettingsSuiteSnapshot>,
+    ) {
+        val snapshot = (state.value.loadState as? SettingsSuiteLoadState.Loaded)?.snapshot
+        val env = snapshot?.environments?.firstOrNull { it.id == environmentId }
+        if (env != null && !env.connected) {
+            state.update { it.copy(voiceErrorMessage = SettingsMicrophoneModel.NOT_CONNECTED_ERROR) }
+            return
+        }
+        state.update { it.copy(voiceBusy = true, voiceErrorMessage = null, activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = operation()) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            state.update {
+                                it.copy(
+                                    loadState = SettingsSuiteLoadState.Loaded(result.value),
+                                    voiceErrorMessage = null,
+                                    voiceLinkPath = if (clearLinkPathOnSuccess) "" else it.voiceLinkPath,
+                                )
+                            }
+                        }
+                        is M4CResult.Failure -> state.update {
+                            it.copy(voiceErrorMessage = result.error.message.ifBlank { SettingsMicrophoneModel.UPDATE_ERROR })
+                        }
+                    }
+                }
+            } finally {
+                state.update { it.copy(voiceBusy = false, activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
+
     fun request(confirmation: SettingsConfirmation) = state.update { it.copy(pendingConfirmation = confirmation) }
 
     fun cancelConfirmation() = state.update { it.copy(pendingConfirmation = null) }
@@ -280,6 +377,26 @@ class SettingsSuiteViewModel(
         }
         if (mutation is SettingsMutation.Act && mutation.id == SettingsControlIds.NOTIFICATIONS_SEND_TEST) {
             sendTestNotification()
+            return
+        }
+        if (mutation is SettingsMutation.Act && mutation.id.startsWith(SettingsMicrophoneModel.ENV_PREFIX)) {
+            selectVoiceEnvironment(mutation.id.removePrefix(SettingsMicrophoneModel.ENV_PREFIX))
+            return
+        }
+        if (mutation is SettingsMutation.Act) {
+            SettingsMicrophoneModel.parseScopedModelId(mutation.id, SettingsMicrophoneModel.MODEL_PREFIX)?.let { (envId, modelId) ->
+                val snapshot = (state.value.loadState as? SettingsSuiteLoadState.Loaded)?.snapshot
+                val installed = snapshot?.voiceModelsByEnvironment?.get(envId)?.models?.firstOrNull { it.id == modelId }?.installed == true
+                activateVoiceModel(envId, modelId, installed)
+                return
+            }
+            SettingsMicrophoneModel.parseScopedModelId(mutation.id, SettingsMicrophoneModel.REMOVE_PREFIX)?.let { (envId, modelId) ->
+                removeVoiceModel(envId, modelId)
+                return
+            }
+        }
+        if (mutation is SettingsMutation.SubmitText && mutation.id.startsWith(SettingsMicrophoneModel.LINK_PREFIX)) {
+            linkVoiceModels(mutation.id.removePrefix(SettingsMicrophoneModel.LINK_PREFIX), mutation.text)
             return
         }
         val busyAction = when ((mutation as? SettingsMutation.RunConfirmed)?.confirmation) {

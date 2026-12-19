@@ -513,4 +513,5 @@ data class SettingsSuiteSnapshot(
     val webSessionsPendingRevokeNotice: Boolean = false,
     val checklist: SettingsChecklistPrefs = SettingsChecklistPrefs(),
     val hubFailover: SettingsHubFailoverState = SettingsHubFailoverState(),
+    val voiceModelsByEnvironment: Map<String, SettingsVoiceEnvironmentState> = emptyMap(),
 )

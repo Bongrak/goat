@@ -40,6 +40,21 @@ interface SettingsSuiteService {
     /** Send local test notification (RN GoatBotLocalNotificationsSettings.tsx:59, sendTestNotification). */
     suspend fun sendTestNotification(): M4CResult<Unit> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("sendTestNotification"))
+    /** Load environment voice models & speech config (RN VoiceEnvironmentSettings.tsx:224-225). */
+    suspend fun loadVoiceModels(environmentId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadVoiceModels"))
+    /** Download an environment voice model (RN VoiceEnvironmentSettings.tsx:268, downloadEnvironmentSpeechModelEffect). */
+    suspend fun downloadVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("downloadVoiceModel"))
+    /** Select an installed environment voice model (RN VoiceEnvironmentSettings.tsx:272, configureEnvironmentSpeechEffect). */
+    suspend fun selectVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("selectVoiceModel"))
+    /** Remove an installed environment voice model (RN VoiceEnvironmentSettings.tsx:270, removeEnvironmentSpeechModelEffect). */
+    suspend fun removeVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("removeVoiceModel"))
+    /** Link existing local voice model files on an environment (RN VoiceEnvironmentSettings.tsx:266, linkEnvironmentSpeechModelsEffect). */
+    suspend fun linkVoiceModels(environmentId: String, path: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("linkVoiceModels"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -84,6 +99,21 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun sendTestNotification(): M4CResult<Unit> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("sendTestNotification"))
+
+    override suspend fun loadVoiceModels(environmentId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadVoiceModels"))
+
+    override suspend fun downloadVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("downloadVoiceModel"))
+
+    override suspend fun selectVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("selectVoiceModel"))
+
+    override suspend fun removeVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("removeVoiceModel"))
+
+    override suspend fun linkVoiceModels(environmentId: String, path: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("linkVoiceModels"))
 }
 
 class PreviewSettingsSuiteService(
@@ -113,6 +143,7 @@ class PreviewSettingsSuiteService(
             is SettingsMutation.Act -> applyAct(current, mutation.id)
             is SettingsMutation.Step -> applyStep(current, mutation.id, mutation.value)
             is SettingsMutation.RunConfirmed -> applyConfirmed(current, mutation.confirmation)
+            is SettingsMutation.SubmitText -> unknown(mutation.id)
         }
         if (result is M4CResult.Success) current = result.value
         return result
@@ -209,6 +240,82 @@ class PreviewSettingsSuiteService(
     }
 
     override suspend fun sendTestNotification(): M4CResult<Unit> = M4CResult.Success(Unit)
+
+    override suspend fun loadVoiceModels(environmentId: String): M4CResult<SettingsSuiteSnapshot> {
+        val env = current.environments.firstOrNull { it.id == environmentId }
+            ?: return M4CResult.Failure(M4CServiceError.NotFound("Environment"))
+        if (!env.connected) {
+            return M4CResult.Failure(M4CServiceError.Offline(SettingsMicrophoneModel.NOT_CONNECTED_ERROR))
+        }
+        return M4CResult.Success(current)
+    }
+
+    override suspend fun downloadVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> {
+        val voice = current.voiceModelsByEnvironment[environmentId]
+            ?: return M4CResult.Failure(M4CServiceError.NotFound("Voice environment"))
+        if (voice.models.none { it.id == modelId }) {
+            return M4CResult.Failure(M4CServiceError.NotFound("Voice model"))
+        }
+        val updated = voice.copy(
+            models = voice.models.map { if (it.id == modelId) it.copy(installed = true) else it },
+            error = null,
+        )
+        current = current.copy(voiceModelsByEnvironment = current.voiceModelsByEnvironment + (environmentId to updated))
+        return M4CResult.Success(current)
+    }
+
+    override suspend fun selectVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> {
+        val voice = current.voiceModelsByEnvironment[environmentId]
+            ?: return M4CResult.Failure(M4CServiceError.NotFound("Voice environment"))
+        val target = voice.models.firstOrNull { it.id == modelId }
+            ?: return M4CResult.Failure(M4CServiceError.NotFound("Voice model"))
+        if (!target.installed) {
+            return M4CResult.Failure(M4CServiceError.ValidationFailed("Install model before selecting it."))
+        }
+        val updated = voice.copy(
+            models = voice.models.map { it.copy(selected = it.id == modelId) },
+            error = null,
+        )
+        current = current.copy(voiceModelsByEnvironment = current.voiceModelsByEnvironment + (environmentId to updated))
+        return M4CResult.Success(current)
+    }
+
+    override suspend fun removeVoiceModel(environmentId: String, modelId: String): M4CResult<SettingsSuiteSnapshot> {
+        val voice = current.voiceModelsByEnvironment[environmentId]
+            ?: return M4CResult.Failure(M4CServiceError.NotFound("Voice environment"))
+        if (voice.models.none { it.id == modelId }) {
+            return M4CResult.Failure(M4CServiceError.NotFound("Voice model"))
+        }
+        val updated = voice.copy(
+            models = voice.models.map {
+                if (it.id == modelId) it.copy(installed = false, selected = false, linkedFrom = null) else it
+            },
+            error = null,
+        )
+        current = current.copy(voiceModelsByEnvironment = current.voiceModelsByEnvironment + (environmentId to updated))
+        return M4CResult.Success(current)
+    }
+
+    override suspend fun linkVoiceModels(environmentId: String, path: String): M4CResult<SettingsSuiteSnapshot> {
+        val trimmed = path.trim()
+        if (trimmed.isEmpty()) {
+            return M4CResult.Failure(M4CServiceError.ValidationFailed("Provide a model file or folder path."))
+        }
+        val voice = current.voiceModelsByEnvironment[environmentId]
+            ?: return M4CResult.Failure(M4CServiceError.NotFound("Voice environment"))
+        val linked = SettingsVoiceModel(
+            id = "linked-" + trimmed.hashCode().toUInt().toString(16),
+            name = trimmed.substringAfterLast('/').ifBlank { trimmed },
+            description = "Linked model",
+            sizeBytes = 0L,
+            installed = true,
+            selected = false,
+            linkedFrom = trimmed,
+        )
+        val updated = voice.copy(models = voice.models + linked, error = null)
+        current = current.copy(voiceModelsByEnvironment = current.voiceModelsByEnvironment + (environmentId to updated))
+        return M4CResult.Success(current)
+    }
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =
@@ -553,6 +660,7 @@ object SettingsSuiteFixtures {
                 sourceUrl = "https://github.com/java-native-access/jna",
                 noticeText = "Java Native Access (JNA) is dual-licensed under the Apache License, Version 2.0 and the GNU Lesser General Public License, Version 2.1 or later.",
             ),
+            voiceModelsByEnvironment = SettingsMicrophoneModel.previewVoiceStates(),
         )
     }
 }

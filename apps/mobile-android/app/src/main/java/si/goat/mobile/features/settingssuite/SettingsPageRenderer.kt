@@ -12,6 +12,10 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -149,6 +153,25 @@ private fun SettingsControlRow(control: SettingsControl, vm: SettingsSuiteViewMo
             IconButton(onClick = { vm.apply(SettingsMutation.Step(control.id, control.value - 1)) }, enabled = control.value > control.range.first) { Icon(Icons.Rounded.Remove, contentDescription = "Decrease ${control.label}") }
             Text(control.value.toString(), color = colors.foreground)
             IconButton(onClick = { vm.apply(SettingsMutation.Step(control.id, control.value + 1)) }, enabled = control.value < control.range.last) { Icon(Icons.Rounded.Add, contentDescription = "Increase ${control.label}") }
+        }
+        is SettingsControl.TextInput -> {
+            var draft by remember(control.id, control.value) { mutableStateOf(control.value) }
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    placeholder = { Text(control.placeholder) },
+                    singleLine = true,
+                    enabled = control.enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(
+                    onClick = { vm.apply(SettingsMutation.SubmitText(control.id, draft.trim())) },
+                    enabled = control.enabled && draft.trim().isNotEmpty(),
+                ) {
+                    Text(control.actionLabel, color = colors.foreground)
+                }
+            }
         }
     }
 }
