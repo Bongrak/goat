@@ -29,7 +29,7 @@ import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
 /** The result of a Ctrl+Shift+C copy; [id] tells two copies of the same value apart. */
-internal data class CopyFeedback(val copied: Boolean, val value: String, val id: Long)
+internal data class CopyFeedback(val copied: Boolean, val pullRequest: Boolean, val value: String, val id: Long)
 
 /** RN COPY_FEEDBACK_DISMISS_MS (HardwareKeyboardCommandProvider.tsx:47). */
 private const val COPY_FEEDBACK_DISMISS_MS = 3_000L
@@ -60,8 +60,14 @@ internal fun CopyFeedbackToast(feedback: CopyFeedback?, onDismiss: () -> Unit) {
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
         ) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                val title = when {
+                    feedback.pullRequest && feedback.copied -> R.string.adaptive_copy_pr_success
+                    feedback.pullRequest -> R.string.adaptive_copy_pr_failure
+                    feedback.copied -> R.string.adaptive_copy_thread_success
+                    else -> R.string.adaptive_copy_thread_failure
+                }
                 Text(
-                    text = stringResource(if (feedback.copied) R.string.adaptive_copy_thread_success else R.string.adaptive_copy_thread_failure),
+                    text = stringResource(title),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (feedback.copied) colors.foreground else colors.danger,

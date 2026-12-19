@@ -13,9 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.core.util.Consumer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import si.goat.mobile.core.CoreConnectionState
@@ -61,13 +59,15 @@ fun AdaptiveWorkspaceRoot(
     val registry = remember { HardwareKeyboardCommandRegistry() }
     var paletteOpen by rememberSaveable { mutableStateOf(false) }
     var copyFeedback by remember { mutableStateOf<CopyFeedback?>(null) }
-    val clipboard = LocalClipboardManager.current
-    // RN onCommand "copyThreadReference" (HardwareKeyboardCommandProvider.tsx:175-199): the open thread as a chip.
+    val context = LocalContext.current
+    // RN onCommand "copyThreadReference" (HardwareKeyboardCommandProvider.tsx:98-110, 175-199): the open thread's
+    // pull request link when it has one, else the thread as a chip with its context fragment. The palette's
+    // "Copy PR link or thread" runs the same callback.
     val copyThreadReference: (GoatThreadRef) -> Unit = { ref ->
-        val title = snapshot.threads.firstOrNull { it.id == ref.threadId && it.environmentId == ref.environmentId }?.title ?: "Thread"
-        val chip = threadChipReference(ref, title)
-        val copied = runCatching { clipboard.setText(AnnotatedString(chip)) }.isSuccess
-        copyFeedback = CopyFeedback(copied, chip, System.nanoTime())
+        val summary = snapshot.threads.firstOrNull { it.id == ref.threadId && it.environmentId == ref.environmentId }
+        val target = resolveThreadCopyTarget(ref, summary?.title ?: "Thread", summary?.pullRequestUrl)
+        val copied = writeThreadCopyTarget(context, target)
+        copyFeedback = CopyFeedback(copied, target is ThreadCopyTarget.PullRequestLink, target.value, System.nanoTime())
     }
     HardwareKeyboardCommandHost(
         navigator = navigator,
@@ -104,7 +104,6 @@ fun AdaptiveWorkspaceRoot(
             onClose = { paletteOpen = false },
         )
     }
-    val context = LocalContext.current
     val store = remember(context) { SharedPreferencesRecentThreadShortcutStore(context.applicationContext) }
     val publisher = remember(context) { ShortcutManagerCompatPublisher(context.applicationContext) }
     LauncherShortcutsEffect(
