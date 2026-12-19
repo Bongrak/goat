@@ -104,6 +104,12 @@ public final class GoatAppBootstrap: @unchecked Sendable {
     private let clientLock = NSLock()
     private var memoizedCoreClient: (any GoatCoreClientProtocol)?
     private var resolvedPostCutoverClient: (any GoatCoreClientProtocol)?
+    private var startupStatusLine: String = "pending"
+
+    /// Human-readable startup status line emitted to `os_log` when the post-cutover client resolves.
+    public var lastCoreStartupStatus: String {
+        clientLock.withLock { startupStatusLine }
+    }
 
     public init(
         identity: GoatAppIdentity = .current(),
@@ -167,6 +173,9 @@ public final class GoatAppBootstrap: @unchecked Sendable {
                 return existing
             }
             guard bridgeFactory != nil || UniFFINativeClientBridge.isAvailable else {
+                let status = "Active core client: UnconfiguredGoatCoreClient (penChannel=\(identity.penChannel.rawValue), reason=GoatClientCore UniFFI module not linked)"
+                startupStatusLine = status
+                GoatCoreLog.warning(status)
                 let unconfigured = UnconfiguredGoatCoreClient()
                 resolvedPostCutoverClient = unconfigured
                 return unconfigured
@@ -191,9 +200,15 @@ public final class GoatAppBootstrap: @unchecked Sendable {
                 )
                 let live = LiveGoatCoreClient(bridge: bridge, identity: identity, machineStore: store)
                 _ = suspensionCoordinator.register(live.suspensionParticipant)
+                let status = "Active core client: LiveGoatCoreClient (penChannel=\(identity.penChannel.rawValue), bundle=\(identity.bundleIdentifier))"
+                startupStatusLine = status
+                GoatCoreLog.info(status)
                 resolvedPostCutoverClient = live
                 return live
             } catch {
+                let status = "Active core client: UnconfiguredGoatCoreClient (penChannel=\(identity.penChannel.rawValue), reason=\(type(of: error)): \(error.localizedDescription))"
+                startupStatusLine = status
+                GoatCoreLog.error(status)
                 let unconfigured = UnconfiguredGoatCoreClient()
                 resolvedPostCutoverClient = unconfigured
                 return unconfigured

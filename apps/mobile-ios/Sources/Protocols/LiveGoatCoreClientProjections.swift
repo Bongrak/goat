@@ -133,8 +133,24 @@ enum LiveGoatCoreClientProjections {
                 maxSeq = seq
             }
             let typeTag = (entry["type"] as? String ?? entry["role"] as? String ?? "").lowercased()
+            if ignoredLogLineTypes.contains(typeTag) {
+                continue
+            }
+            if typeTag == "item.completed", let nested = entry["item"] as? [String: Any] {
+                if let completedMsg = projectCompletedTurnItem(
+                    nested,
+                    seq: uint64Value(entry["seq"]),
+                    index: index,
+                    timestamp: formatTimestampLabel(entry["at"] ?? entry["timestamp"] ?? entry["createdAtMs"])
+                ) {
+                    messages.append(completedMsg)
+                }
+                continue
+            }
             let id = (entry["id"] as? String)
                 ?? (entry["itemId"] as? String)
+                ?? (entry["inputId"] as? String)
+                ?? (entry["requestId"] as? String)
                 ?? uint64Value(entry["seq"]).map { "seq-\($0)" }
                 ?? "msg-\(index)"
             let timestamp = formatTimestampLabel(entry["at"] ?? entry["timestamp"] ?? entry["createdAtMs"])
@@ -311,8 +327,76 @@ enum LiveGoatCoreClientProjections {
 
     // MARK: - Private Helpers
 
+    private static let ignoredLogLineTypes: Set<String> = [
+        "thread.created", "thread.changed", "run.started", "run.accepted", "run.finished",
+        "input.delivered", "input.changed", "input.steering", "input.steer_read",
+        "checkpoint", "goal.updated", "provider.switched", "session.cleared",
+        "branch.switched", "child.started", "child.reported", "request.resolved",
+    ]
+
+    private static func projectCompletedTurnItem(
+        _ item: [String: Any],
+        seq: UInt64?,
+        index: Int,
+        timestamp: String
+    ) -> ThreadMessageItem? {
+        let id = (item["id"] as? String) ?? seq.map { "seq-\($0)" } ?? "item-\(index)"
+        let bodyType = ((item["type"] as? String) ?? "").lowercased()
+        switch bodyType {
+        case "user_message":
+            let text = (item["text"] as? String) ?? ""
+            guard !text.isEmpty else { return nil }
+            return ThreadMessageItem(id: id, role: .user, authorLabel: "You", body: text, timestampLabel: timestamp, isStreaming: false)
+        case "assistant_message":
+            let text = (item["text"] as? String) ?? ""
+            guard !text.isEmpty else { return nil }
+            return ThreadMessageItem(
+                id: id, role: .assistant, authorLabel: "GOAT", body: text,
+                timestampLabel: timestamp, isStreaming: (item["streaming"] as? Bool) ?? false
+            )
+        case "proposed_plan":
+            let md = (item["markdown"] as? String) ?? ""
+            guard !md.isEmpty else { return nil }
+            return ThreadMessageItem(id: id, role: .assistant, authorLabel: "Plan", body: md, timestampLabel: timestamp, isStreaming: false)
+        case "command_execution":
+            let cmd = (item["input"] as? String) ?? ""
+            let out = (item["output"] as? String) ?? ""
+            return ThreadMessageItem(id: id, role: .tool, authorLabel: "Command", body: out.isEmpty ? cmd : "\(cmd)\n\(out)", timestampLabel: timestamp, isStreaming: false)
+        case "approval_request":
+            let reqID = (item["requestId"] as? String) ?? id
+            let prompt = (item["prompt"] as? String) ?? (item["reason"] as? String) ?? "Approval required"
+            return ThreadMessageItem(
+                id: reqID, role: .assistant, authorLabel: "Approval", body: prompt, timestampLabel: timestamp, isStreaming: false,
+                inlineApproval: ThreadInlineApprovalCard(
+                    decisionID: reqID,
+                    title: "Approval required",
+                    summary: prompt,
+                    requiresBiometricApproval: true,
+                    resolutionLabel: nil
+                )
+            )
+        case "user_input_request":
+            let reqID = (item["requestId"] as? String) ?? id
+            let q0 = (item["questions"] as? [[String: Any]])?.first
+            let question = (q0?["question"] as? String) ?? "Input requested"
+            let opts = ((q0?["options"] as? [[String: Any]]) ?? []).compactMap { ($0["label"] as? String) ?? ($0["value"] as? String) }
+            return ThreadMessageItem(
+                id: reqID, role: .assistant, authorLabel: "Question", body: question, timestampLabel: timestamp, isStreaming: false,
+                askRequest: ThreadAskRequestCard(
+                    decisionID: reqID,
+                    question: question,
+                    options: opts,
+                    allowCustomAnswer: true,
+                    answeredText: nil
+                )
+            )
+        default:
+            return nil
+        }
+    }
+
     private static func mapRole(typeTag: String) -> ThreadMessageRole {
-        if typeTag.contains("user") || typeTag == "input" {
+        if typeTag.contains("user") || typeTag.contains("input") {
             return .user
         }
         if typeTag.contains("tool") {
@@ -328,6 +412,7 @@ enum LiveGoatCoreClientProjections {
         if let text = entry["text"] as? String, !text.isEmpty { return text }
         if let body = entry["body"] as? String, !body.isEmpty { return body }
         if let content = entry["content"] as? String, !content.isEmpty { return content }
+        if let summary = entry["summary"] as? String, !summary.isEmpty { return summary }
         if let message = entry["message"] as? String, !message.isEmpty { return message }
         if let payload = entry["payload"] as? [String: Any] {
             if let text = payload["text"] as? String, !text.isEmpty { return text }
@@ -338,13 +423,15 @@ enum LiveGoatCoreClientProjections {
     }
 
     private static func parseInlineApproval(_ entry: [String: Any], typeTag: String) -> ThreadInlineApprovalCard? {
-        guard typeTag.contains("approval") || typeTag.contains("permission") || typeTag == "request_opened" else {
+        let reqKind = (entry["kind"] as? String ?? "").lowercased()
+        let isRequestApproval = (typeTag == "request.opened" || typeTag == "request_opened") && reqKind != "question" && reqKind != "decision"
+        guard typeTag.contains("approval") || typeTag.contains("permission") || isRequestApproval else {
             return nil
         }
         let requestID = (entry["requestId"] as? String) ?? (entry["id"] as? String) ?? ""
         guard !requestID.isEmpty else { return nil }
-        let title = (entry["title"] as? String) ?? "Approval required"
-        let summary = extractLineBody(entry)
+        let title = (entry["title"] as? String) ?? (entry["summary"] as? String) ?? "Approval required"
+        let summary = (entry["context"] as? String) ?? extractLineBody(entry)
         return ThreadInlineApprovalCard(
             decisionID: requestID,
             title: title,
@@ -355,7 +442,9 @@ enum LiveGoatCoreClientProjections {
     }
 
     private static func parseAskRequest(_ entry: [String: Any], typeTag: String) -> ThreadAskRequestCard? {
-        guard typeTag.contains("question") || typeTag.contains("user_input") || typeTag.contains("decision") else {
+        let reqKind = (entry["kind"] as? String ?? "").lowercased()
+        let isRequestAsk = (typeTag == "request.opened" || typeTag == "request_opened") && (reqKind == "question" || reqKind == "decision")
+        guard typeTag.contains("question") || typeTag.contains("user_input") || typeTag.contains("decision") || isRequestAsk else {
             return nil
         }
         let requestID = (entry["requestId"] as? String) ?? (entry["id"] as? String) ?? ""

@@ -29,6 +29,10 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     var markdownOverride: String?
     var outboxEntries: [NativeOutboxEntryRecord] = []
     var activeSurfaces: [NativeClientSurface] = []
+    var pairOpenRequests: [PenPairingDialRequest] = []
+    var newIdentityCount = 0
+    var inboundFrameHandler: (@Sendable (String, String, String) -> Void)?
+    var socketCloseDetailHandler: (@Sendable (String, String, UInt16, String, String?) -> Void)?
     var quiesceReport = NativeQuiesceReport(totalOpenConnectionsAfter: 0, safeToSuspend: true)
     var throwOnQuiesce = false
     var nextReqSeq = 0
@@ -139,7 +143,15 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     }
 
     func newPhoneIdentity() throws -> PenPhoneIdentityRecord {
-        PenPhoneIdentityRecord(noiseKeyB64: "bG9jYWxub2lzZWtleQ", noisePubB64: "bm9pc2VwdWI", signPubB64: "c2lnbnB1Yg")
+        let idx = lock.withLock { () -> Int in
+            newIdentityCount += 1
+            return newIdentityCount
+        }
+        return PenPhoneIdentityRecord(
+            noiseKeyB64: "bG9jYWxub2lzZWtleQ-\(idx)",
+            noisePubB64: "bm9pc2VwdWI-\(idx)",
+            signPubB64: "c2lnbnB1Yg-\(idx)"
+        )
     }
 
     func phoneIdentity(fromNoiseKeyB64 noiseKeyB64: String) throws -> PenPhoneIdentityRecord {
@@ -147,7 +159,24 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     }
 
     func pairOpen(request: PenPairingDialRequest) throws -> PenPairingOpenedRecord {
-        PenPairingOpenedRecord(handleID: "pair-1", sasCode: "123456")
+        lock.withLock { pairOpenRequests.append(request) }
+        return PenPairingOpenedRecord(handleID: "pair-1", sasCode: "123456")
+    }
+
+    func setInboundFrameHandler(_ handler: (@Sendable (String, String, String) -> Void)?) {
+        lock.withLock { inboundFrameHandler = handler }
+    }
+
+    func setSocketCloseDetailHandler(_ handler: (@Sendable (String, String, UInt16, String, String?) -> Void)?) {
+        lock.withLock { socketCloseDetailHandler = handler }
+    }
+
+    func emitInboundFrame(environmentID: String, socketID: String, rawJSON: String) {
+        if let pong = LiveGoatCoreClientFrames.buildPongReplyIfPing(rawJSON) {
+            try? sendRawText(socketID: socketID, text: pong)
+        }
+        let handler = lock.withLock { inboundFrameHandler }
+        handler?(environmentID, socketID, rawJSON)
     }
 
     func pairHttp(handleID: String, method: String, path: String, bodyText: String?, timeoutMs: UInt32) throws -> PenPairingHttpResponse {

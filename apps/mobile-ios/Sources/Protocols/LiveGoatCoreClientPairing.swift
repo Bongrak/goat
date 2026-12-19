@@ -49,13 +49,17 @@ public struct PersistedPairedMachineRecord: Codable, Sendable, Equatable {
     }
 }
 
-/// Persists native phone Noise identity and paired machine catalog using `KeychainStorageBackend`.
-public final class NativePairedMachineStore: Sendable {
+/// Persists native phone Noise identity and paired machine catalog using `KeychainStorageBackend`,
+/// with an in-memory cache so Keychain write failures (e.g. simulator `-34018`) never cause
+/// subsequent socket opens to regenerate a mismatched Noise identity (`4401`).
+public final class NativePairedMachineStore: @unchecked Sendable {
     private static let nativeMachinesKey = "goat.native.ios.paired-machines.v1"
 
     private let backend: any KeychainStorageBackend
     private let accessGroup: String?
     private let service: String
+    private let cacheLock = NSLock()
+    private var memoryCache: [String: String] = [:]
 
     public init(
         backend: any KeychainStorageBackend = SecurityFrameworkKeychainBackend(),
@@ -103,14 +107,20 @@ public final class NativePairedMachineStore: Sendable {
     }
 
     private func readString(forKey key: String) -> String? {
+        if let cached = cacheLock.withLock({ memoryCache[key] }), !cached.isEmpty {
+            return cached
+        }
         let query = LegacyKeychainLookupQuery(service: service, logicalKey: key, accessGroup: accessGroup)
-        guard case .found(let data) = backend.copyMatching(query) else {
+        guard case .found(let data) = backend.copyMatching(query),
+              let text = String(data: data, encoding: .utf8) else {
             return nil
         }
-        return String(data: data, encoding: .utf8)
+        cacheLock.withLock { memoryCache[key] = text }
+        return text
     }
 
     private func writeString(_ value: String, forKey key: String) {
+        cacheLock.withLock { memoryCache[key] = value }
         let item = NativeKeychainWriteItem(
             service: service,
             logicalKey: key,
@@ -118,7 +128,10 @@ public final class NativePairedMachineStore: Sendable {
             accessGroup: accessGroup,
             accessibility: .afterFirstUnlock
         )
-        _ = backend.upsert(item)
+        let status = backend.upsert(item)
+        if status != errSecSuccess {
+            GoatCoreLog.warning("Keychain upsert for \(key) returned OSStatus=\(status); retained in memory cache for session")
+        }
     }
 }
 
@@ -173,18 +186,21 @@ enum LiveGoatCoreClientPairing {
         deviceName: String? = nil
     ) throws -> PersistedPairedMachineRecord {
         let phoneIdentity = try loadOrCreatePhoneIdentity(bridge: bridge, store: store)
+        let dialRelays = qr.relays.isEmpty ? bridge.compiledRelays() : qr.relays
+        GoatCoreLog.info("Pen pairing dial started nodeId=\(qr.nodeID) service=goat2 relays=\(dialRelays.count) direct=\(qr.direct.count)")
         let dial = PenPairingDialRequest(
             nodeID: qr.nodeID,
             remoteNoisePubB64: qr.serverNoisePubB64,
             secretB64: qr.secretB64,
             localNoiseKeyB64: phoneIdentity.noiseKeyB64,
-            relays: qr.relays,
+            relays: dialRelays,
             direct: qr.direct,
-            service: "goat",
+            service: "goat2",
             timeoutMs: pairPostTimeoutMs
         )
         let opened = try bridge.pairOpen(request: dial)
         defer { bridge.pairClose(handleID: opened.handleID) }
+        GoatCoreLog.info("Pen pairing opened nodeId=\(qr.nodeID) awaiting host confirmation")
 
         let safeName = sanitizedDeviceName(deviceName)
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
@@ -278,21 +294,23 @@ enum LiveGoatCoreClientPairing {
     static func openSocketRequest(
         for machine: PersistedPairedMachineRecord,
         generation: UInt64,
-        localNoiseKeyB64: String
+        localNoiseKeyB64: String,
+        compiledRelays: [String] = PairingLinkParser.defaultPenRelays
     ) -> PenOpenSocketRequest {
-        PenOpenSocketRequest(
+        let fallback = compiledRelays.isEmpty ? PairingLinkParser.defaultPenRelays : compiledRelays
+        return PenOpenSocketRequest(
             socketID: "pen-\(machine.environmentID)-\(generation)",
             generation: generation,
             nodeID: machine.nodeID,
             remoteNoisePubB64: machine.remoteNoisePubB64,
             localNoiseKeyB64: localNoiseKeyB64,
             localSignKeyB64: "",
-            relays: machine.relays.isEmpty ? PairingLinkParser.defaultPenRelays : machine.relays,
-            fallbackRelays: PairingLinkParser.defaultPenRelays,
+            relays: machine.relays.isEmpty ? fallback : machine.relays,
+            fallbackRelays: fallback,
             direct: machine.direct,
             service: "goat2",
             wsPath: "/ws",
-            timeoutMs: 15_000
+            timeoutMs: 30_000
         )
     }
 }

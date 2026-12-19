@@ -8,17 +8,19 @@ extension LiveGoatCoreClient {
     // MARK: - Path 5: Priority Inbox
 
     public func resolveDecision(decisionID: String, action: InboxDecisionAction) async throws {
+        let meta = frames.inboxResolutionMeta(for: decisionID)
         let (envID, rawThreadID) = try resolveDecisionTarget(decisionID: decisionID)
+        let requestID = meta?.requestID ?? decisionID
         let outcome = action == .approve ? "accept" : "decline"
         let clientRequestID = UUID().uuidString
         let paramsJSON = LiveGoatCoreClientProjections.encodeJSON([
             "threadId": rawThreadID,
-            "requestId": decisionID,
+            "requestId": requestID,
             "outcome": outcome,
         ])
         if lock.withLock({ socketIDByEnv[envID] == nil }) {
             _ = try bridge.enqueueOutbox(
-                entryID: "approval-\(decisionID)-\(clientRequestID)",
+                entryID: "approval-\(requestID)-\(clientRequestID)",
                 clientRequestID: clientRequestID,
                 environmentID: envID,
                 scopeID: rawThreadID,
@@ -41,13 +43,28 @@ extension LiveGoatCoreClient {
         guard !trimmed.isEmpty else {
             throw GoatCoreError.rpcFailure(message: "Enter an answer before submitting.")
         }
+        let meta = frames.inboxResolutionMeta(for: decisionID)
         let (envID, rawThreadID) = try resolveDecisionTarget(decisionID: decisionID)
-        let paramsJSON = LiveGoatCoreClientProjections.encodeJSON([
+        let requestID = meta?.requestID ?? decisionID
+        let matchedOption = meta?.options.first(where: {
+            $0.id.caseInsensitiveCompare(trimmed) == .orderedSame
+                || $0.label.caseInsensitiveCompare(trimmed) == .orderedSame
+        })?.id
+        var payload: [String: Any] = [
             "threadId": rawThreadID,
-            "requestId": decisionID,
-            "outcome": "answered",
+            "requestId": requestID,
             "text": trimmed,
-        ])
+        ]
+        if meta?.source == "decision", let matchedOption {
+            payload["outcome"] = "decided"
+            payload["optionId"] = matchedOption
+        } else {
+            payload["outcome"] = "answered"
+            if let qID = meta?.firstQuestionID, !qID.isEmpty {
+                payload["answers"] = [qID: trimmed]
+            }
+        }
+        let paramsJSON = LiveGoatCoreClientProjections.encodeJSON(payload)
         _ = try await performCanonicalRPC(
             environmentID: envID,
             method: "resolve_request",

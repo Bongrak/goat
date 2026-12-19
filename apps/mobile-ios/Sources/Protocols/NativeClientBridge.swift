@@ -179,7 +179,7 @@ public struct PenPairingDialRequest: Sendable, Equatable {
         localNoiseKeyB64: String,
         relays: [String],
         direct: [String],
-        service: String = "goat",
+        service: String = "goat2",
         timeoutMs: UInt32 = 20_000
     ) {
         self.nodeID = nodeID
@@ -400,6 +400,17 @@ public protocol NativeClientBridgeProtocol: AnyObject, Sendable {
     func willEnterForeground() -> NativeLifecycleReport
     func didBecomeActive() -> NativeLifecycleReport
     func trimMemory() -> NativeTrimReport
+
+    // Optional real-hub extensions (default implementations keep existing test doubles compiling)
+    func compiledRelays() -> [String]
+    func setInboundFrameHandler(_ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ rawJSON: String) -> Void)?)
+    func setSocketCloseDetailHandler(_ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ code: UInt16, _ reason: String, _ refusalReason: String?) -> Void)?)
+}
+
+public extension NativeClientBridgeProtocol {
+    func compiledRelays() -> [String] { PairingLinkParser.defaultPenRelays }
+    func setInboundFrameHandler(_ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ rawJSON: String) -> Void)?) {}
+    func setSocketCloseDetailHandler(_ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ code: UInt16, _ reason: String, _ refusalReason: String?) -> Void)?) {}
 }
 
 /// Bridges `NativeClientBridgeProtocol` to `SerialSuspensionCoordinator` for dual-SQLite `0xdead10cc` quiesce.

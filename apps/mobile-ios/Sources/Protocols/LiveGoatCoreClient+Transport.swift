@@ -90,7 +90,8 @@ extension LiveGoatCoreClient {
         let req = LiveGoatCoreClientPairing.openSocketRequest(
             for: machine,
             generation: gen,
-            localNoiseKeyB64: phoneIdentity.noiseKeyB64
+            localNoiseKeyB64: phoneIdentity.noiseKeyB64,
+            compiledRelays: bridge.compiledRelays()
         )
         lock.withLock {
             pendingSocketIDByEnv[machine.environmentID] = req.socketID
@@ -301,6 +302,9 @@ extension LiveGoatCoreClient {
     }
 
     func resolveDecisionTarget(decisionID: String) throws -> (environmentID: String, threadID: String) {
+        if let meta = frames.inboxResolutionMeta(for: decisionID), !meta.threadID.isEmpty {
+            return (meta.environmentID, meta.threadID)
+        }
         if let parsed = HostScopedThreadID.parse(decisionID) {
             return (parsed.environmentID, parsed.threadID)
         }
@@ -317,6 +321,15 @@ extension LiveGoatCoreClient {
         fallbackPinned: Bool?,
         fallbackArchived: Bool?
     ) async throws -> ThreadSummary {
+        let scoped = HostScopedThreadID.format(environmentID: environmentID, threadID: rawThreadID)
+        if let live = frames.liveThreads(environmentID: environmentID).first(where: { $0.id == scoped }) {
+            return ThreadSummary(
+                id: live.id, title: live.title, projectName: live.projectName, machineName: live.machineName,
+                previewText: live.previewText, updatedRelativeLabel: live.updatedRelativeLabel, runState: live.runState,
+                unreadCount: live.unreadCount, isPinned: fallbackPinned ?? live.isPinned,
+                isArchived: fallbackArchived ?? live.isArchived, isOwnedAgent: live.isOwnedAgent, machineID: live.machineID
+            )
+        }
         let cards = (try? bridge.queryShellCards(environmentID: environmentID, limit: 200)) ?? []
         if let card = cards.first(where: { $0.threadID == rawThreadID }) {
             let base = LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
@@ -328,7 +341,7 @@ extension LiveGoatCoreClient {
             )
         }
         return ThreadSummary(
-            id: HostScopedThreadID.format(environmentID: environmentID, threadID: rawThreadID),
+            id: scoped,
             title: rawThreadID, projectName: "workspace", machineName: machineDisplayName(for: environmentID),
             previewText: "", updatedRelativeLabel: "Now", runState: .idle, unreadCount: 0,
             isPinned: fallbackPinned ?? false, isArchived: fallbackArchived ?? false, isOwnedAgent: true, machineID: environmentID
@@ -339,11 +352,21 @@ extension LiveGoatCoreClient {
         shellCards: [NativeShellCardRecord],
         activityItems: [NativeActivityItemRecord]
     ) -> WorkspaceSnapshot {
-        let threads = shellCards.map { card in
-            LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
+        let liveThreads = frames.liveThreads()
+        let threads: [ThreadSummary] = if !liveThreads.isEmpty {
+            liveThreads
+        } else {
+            shellCards.map { card in
+                LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
+            }
         }
-        let inbox = activityItems.map { item in
-            LiveGoatCoreClientProjections.projectInboxItem(from: item, machineNameLookup: machineDisplayName(for:))
+        let liveInbox = frames.liveInboxItems()
+        let inbox: [InboxDecisionItem] = if !liveInbox.isEmpty {
+            liveInbox
+        } else {
+            activityItems.map { item in
+                LiveGoatCoreClientProjections.projectInboxItem(from: item, machineNameLookup: machineDisplayName(for:))
+            }
         }
         let (machines, activeMachine, bots) = lock.withLock { () -> ([MachineSummary], MachineSummary?, [BotRosterItem]) in
             let list = machineOrder.compactMap { envID -> MachineSummary? in
@@ -363,7 +386,7 @@ extension LiveGoatCoreClient {
     }
 
     func machineDisplayName(for environmentID: String) -> String {
-        lock.withLock { pairedMachines[environmentID]?.displayName } ?? environmentID
+        frames.hostLabel(for: environmentID) ?? lock.withLock { pairedMachines[environmentID]?.displayName } ?? environmentID
     }
 
     func persistMachinesSnapshot() {

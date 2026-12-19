@@ -13,6 +13,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
     let bridge: any NativeClientBridgeProtocol
     let machineStore: NativePairedMachineStore
     let identity: GoatAppIdentity
+    let frames = LiveGoatCoreClientFrames()
     public let suspensionParticipant: NativeClientSuspensionParticipant
 
     let lock = NSLock()
@@ -67,9 +68,18 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
         self.wakeToken = try? bridge.subscribeWake { [weak self] in
             self?.scheduleDrain()
         }
+        bridge.setInboundFrameHandler { [weak self] envID, _, rawJSON in
+            guard let self else { return }
+            self.frames.handleInboundFrame(
+                environmentID: envID,
+                rawJSON: rawJSON,
+                machineNameLookup: { self.machineDisplayName(for: $0) }
+            )
+        }
     }
 
     deinit {
+        bridge.setInboundFrameHandler(nil)
         if let token = wakeToken {
             bridge.unsubscribeWake(token: token)
         }
@@ -122,7 +132,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
             activeMachineID = id
             return found
         }
-        if lock.withLock({ socketIDByEnv[id] == nil }) {
+        if lock.withLock({ socketIDByEnv[id] == nil && pendingSocketIDByEnv[id] == nil }) {
             _ = try? connectMachineSocket(machine)
         }
         return try await loadWorkspaceSnapshot()
@@ -157,6 +167,7 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
         if let oldSocket {
             bridge.closeManagedSocket(socketID: oldSocket, reason: "removed")
         }
+        frames.clearEnvironment(id)
         failPendingRPCs(for: id, error: GoatCoreError.environmentOffline(environmentID: id))
         persistMachinesSnapshot()
         return try await loadWorkspaceSnapshot()
@@ -168,10 +179,26 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
         case .qrPayload(let value), .pairingURI(let value), .manualCode(let value):
             rawInput = value
         }
-        let parsed = try PairingLinkParser.parse(rawInput)
+        let compiledRelays = bridge.compiledRelays()
+        let parsed = try PairingLinkParser.parse(rawInput, compiledRelays: compiledRelays)
         switch parsed {
         case .penQR(let qr):
-            let record = try LiveGoatCoreClientPairing.pairWithPenQR(qr: qr, bridge: bridge, store: machineStore)
+            let bridgeRef = bridge
+            let storeRef = machineStore
+            let record = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<PersistedPairedMachineRecord, any Error>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let paired = try LiveGoatCoreClientPairing.pairWithPenQR(
+                            qr: qr,
+                            bridge: bridgeRef,
+                            store: storeRef
+                        )
+                        continuation.resume(returning: paired)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
             lock.withLock {
                 pairedMachines[record.environmentID] = record
                 if !machineOrder.contains(record.environmentID) {
@@ -228,9 +255,15 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
     }
 
     public func searchThreads(query: ThreadSearchQuery) async throws -> ThreadPageResult {
-        let cards = (try? bridge.queryShellCards(environmentID: query.machineID, limit: UInt32(max(query.limit, 50)))) ?? []
-        var threads = cards.map { card in
-            LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
+        let liveThreads = frames.liveThreads(environmentID: query.machineID)
+        var threads: [ThreadSummary]
+        if !liveThreads.isEmpty {
+            threads = liveThreads
+        } else {
+            let cards = (try? bridge.queryShellCards(environmentID: query.machineID, limit: UInt32(max(query.limit, 50)))) ?? []
+            threads = cards.map { card in
+                LiveGoatCoreClientProjections.projectThreadSummary(from: card, machineNameLookup: machineDisplayName(for:))
+            }
         }
         if !query.includeArchived { threads = threads.filter { !$0.isArchived } }
         if query.ownedAgentsOnly { threads = threads.filter(\.isOwnedAgent) }

@@ -22,11 +22,92 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         func onNativeChangesAvailable(signal: FfiNativeWakeSignal) throws { onWake() }
     }
 
+    private final class ManagedPenSocketListener: PenSocketListener, @unchecked Sendable {
+        private let environmentID: String
+        private weak var bridge: UniFFINativeClientBridge?
+        private let lock = NSLock()
+        private var attachmentEpoch: UInt64 = 0
+
+        init(environmentID: String, bridge: UniFFINativeClientBridge) {
+            self.environmentID = environmentID
+            self.bridge = bridge
+        }
+
+        func onOpen(socketId: String, generation: UInt64, path: PenPathKind) throws {
+            guard let bridge else { return }
+            let now = UniFFINativeClientBridge.nowMs()
+            do {
+                let outcome = try bridge.handle.attachSocket(
+                    environmentId: environmentID,
+                    socketId: socketId,
+                    nowMs: now
+                )
+                lock.withLock { attachmentEpoch = outcome.attachmentEpoch }
+                bridge.recordAttachmentEpoch(socketID: socketId, epoch: outcome.attachmentEpoch)
+                GoatCoreLog.info("Pen socket opened env=\(environmentID) socketId=\(socketId) epoch=\(outcome.attachmentEpoch) path=\(path)")
+            } catch {
+                GoatCoreLog.error("Pen socket onOpen attach failed env=\(environmentID) socketId=\(socketId): \(error)")
+            }
+        }
+
+        func onTextFrame(socketId: String, generation: UInt64, text: String) throws {
+            handleFrame(socketId: socketId, text: text)
+        }
+
+        func onBinaryFrame(socketId: String, generation: UInt64, data: Data) throws {
+            guard let text = String(data: data, encoding: .utf8), !text.isEmpty else { return }
+            handleFrame(socketId: socketId, text: text)
+        }
+
+        func onClose(event: PenCloseEvent) throws {
+            guard let bridge else { return }
+            let epoch = lock.withLock { attachmentEpoch }
+            GoatCoreLog.warning(
+                "Pen socket closed env=\(environmentID) socketId=\(event.socketId) code=\(event.code) " +
+                    "clean=\(event.clean) refusalReason=\(event.refusalReason ?? "none") reason=\(event.reason)"
+            )
+            bridge.notifySocketCloseDetail(
+                environmentID: environmentID,
+                socketID: event.socketId,
+                code: event.code,
+                reason: event.reason,
+                refusalReason: event.refusalReason
+            )
+            bridge.clearAttachmentEpoch(socketID: event.socketId)
+            _ = try? bridge.handle.onSocketClosed(
+                environmentId: environmentID,
+                socketId: event.socketId,
+                attachmentEpoch: epoch,
+                closeCode: event.code,
+                reason: event.reason,
+                nowMs: UniFFINativeClientBridge.nowMs()
+            )
+        }
+
+        private func handleFrame(socketId: String, text: String) {
+            guard let bridge, !text.isEmpty else { return }
+            if let pong = LiveGoatCoreClientFrames.buildPongReplyIfPing(text) {
+                try? bridge.sendRawText(socketID: socketId, text: pong)
+            }
+            let epoch = lock.withLock { attachmentEpoch }
+            _ = try? bridge.handle.ingestRawFrame(
+                environmentId: environmentID,
+                socketId: socketId,
+                attachmentEpoch: epoch,
+                rawJson: text,
+                nowMs: UniFFINativeClientBridge.nowMs()
+            )
+            bridge.notifyInboundFrame(environmentID: environmentID, socketID: socketId, rawJSON: text)
+        }
+    }
+
     private let handle: NativeClientHandle
     private let pairingService: PenPairingService
     private let lock = NSLock()
     private var wakeListeners: [UInt64: WakeListenerAdapter] = [:]
     private var attachmentEpochsBySocket: [String: UInt64] = [:]
+    private var inboundFrameHandler: (@Sendable (String, String, String) -> Void)?
+    private var socketCloseDetailHandler: (@Sendable (String, String, UInt16, String, String?) -> Void)?
     private var activeSurfaceLabel: String = "workspace"
     private var rpcRequestsSent: UInt64 = 0
     private var rpcResponsesReceived: UInt64 = 0
@@ -126,8 +207,48 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         canonicalHostWsMethod(method: method)
     }
 
+    public func compiledRelays() -> [String] {
+        let relays = pairingService.compiledRelays()
+        return relays.isEmpty ? PairingLinkParser.defaultPenRelays : relays
+    }
+
+    public func setInboundFrameHandler(
+        _ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ rawJSON: String) -> Void)?
+    ) {
+        lock.withLock { inboundFrameHandler = handler }
+    }
+
+    public func setSocketCloseDetailHandler(
+        _ handler: (@Sendable (_ environmentID: String, _ socketID: String, _ code: UInt16, _ reason: String, _ refusalReason: String?) -> Void)?
+    ) {
+        lock.withLock { socketCloseDetailHandler = handler }
+    }
+
+    private func recordAttachmentEpoch(socketID: String, epoch: UInt64) {
+        lock.withLock { attachmentEpochsBySocket[socketID] = epoch }
+    }
+
+    private func clearAttachmentEpoch(socketID: String) {
+        lock.withLock { _ = attachmentEpochsBySocket.removeValue(forKey: socketID) }
+    }
+
+    private func notifyInboundFrame(environmentID: String, socketID: String, rawJSON: String) {
+        let handler = lock.withLock { inboundFrameHandler }
+        handler?(environmentID, socketID, rawJSON)
+    }
+
+    private func notifySocketCloseDetail(
+        environmentID: String,
+        socketID: String,
+        code: UInt16,
+        reason: String,
+        refusalReason: String?
+    ) {
+        let handler = lock.withLock { socketCloseDetailHandler }
+        handler?(environmentID, socketID, code, reason, refusalReason)
+    }
+
     public func openManagedSocket(environmentID: String, request: PenOpenSocketRequest) throws {
-        let now = Self.nowMs()
         let options = PenOpenOptions(
             socketId: request.socketID,
             generation: request.generation,
@@ -142,8 +263,9 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
             wsPath: request.wsPath,
             timeoutMs: UInt64(request.timeoutMs)
         )
-        // Async dial: InternalPenSocketBridge::on_open attaches the live epoch and emits `.socketStateChanged(connected)`.
-        try handle.openManagedSocket(environmentId: environmentID, options: options, nowMs: now)
+        let listener = ManagedPenSocketListener(environmentID: environmentID, bridge: self)
+        GoatCoreLog.info("Opening Pen socket via PenTransportManager env=\(environmentID) socketId=\(request.socketID) nodeId=\(request.nodeID)")
+        try handle.penTransport().openSocket(options: options, listener: listener)
     }
 
     public func closeManagedSocket(socketID: String, reason: String) {
