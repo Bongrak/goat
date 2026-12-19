@@ -342,3 +342,16 @@ extension SettingsChannelActionsTests {
         #expect(model.feedback(platform: .discord, connectionID: "two") == "Done two")
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func channelFailureStaysWithItsConnection() async {
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { operation in
+            if case .testPing(.slack, "one") = operation { throw GoatCoreError.rpcFailure(message: "rejected") }
+            return .message("Done")
+        })
+        await model.run(.testPing(platform: .slack, connectionID: "one"))
+        await model.run(.testPing(platform: .discord, connectionID: "two"))
+        #expect(model.actionFailure(platform: .slack, connectionID: "one") != nil)
+        #expect(model.actionFailure(platform: .discord, connectionID: "two") == nil)
+    }
+}
