@@ -509,4 +509,23 @@ class Wave12F2RoutesTest {
         assertEquals("release/2.0", vm.uiState.value.draft?.baseRef)
         assertEquals(false, vm.uiState.value.draft?.startFromOrigin)
     }
+
+    @Test
+    fun registersScheduledTaskModelRouteAndUpdatesModelAndRuntimeMode() = runTest(dispatcher) {
+        val registry = GoatDestinationRegistry().apply {
+            registerSettingsSuite(PreviewGoatCoreClient())
+        }
+        assertTrue(registry.isRegistered(GoatRouteName.SettingsScheduledTaskModel))
+        assertTrue(registry.canDraw(checkNotNull(ScheduledTaskRoutes.modelPickerRoute())))
+
+        val vm = SettingsScheduledTaskEditorViewModel(PreviewSettingsSuiteService())
+        vm.openNew()
+        advanceUntilIdle()
+        val claude = ScheduledTaskModelSelection("claude", "claude-sonnet-4-5")
+        vm.selectModel(claude)
+        vm.setRuntimeMode(ScheduledTaskRuntimeMode.APPROVAL_REQUIRED)
+        assertEquals(claude, vm.uiState.value.draft?.modelSelection)
+        assertTrue(vm.uiState.value.draft?.modelSelectionIsExplicit == true)
+        assertEquals(ScheduledTaskRuntimeMode.APPROVAL_REQUIRED, vm.uiState.value.draft?.runtimeMode)
+    }
 }
