@@ -131,9 +131,9 @@ class WorkspaceNavigationRobolectricTest {
         controller.recreate()
         removeWindowsExcept(keep = controller.get().window.decorView)
         ui.settle()
-        // The pull request stays on the stack. The demo launch builds a new Preview client per activity, so the
-        // card's holders are rebuilt for that client (a holder never outlives its client) and open on Overview.
-        ui.assertShows("Overview")
+        // The pull request keeps its selected tab across recreation: the demo client survives it and the card's
+        // holders live in its stack entry.
+        ui.assertShows("All activity")
         controller.get().onBackPressedDispatcher.onBackPressed()
         ui.settle()
         ui.assertShows("All PRs")
