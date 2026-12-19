@@ -183,6 +183,7 @@ public final class ThreadDetailViewModel {
 
     public var canSendDraft: Bool {
         isDetailLoaded
+            && !isComposerSlotHidden
             && (!draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !stagedAttachments.isEmpty)
             && !isSending
             && !isStagingAttachments
@@ -248,6 +249,8 @@ public final class ThreadDetailViewModel {
     @discardableResult
     public func sendDraft(action: ComposerSendAction = .primary) async -> Bool {
         guard !isSending, !isStagingAttachments else { return false }
+        // A pending question hides the composer (RN composerSlotHidden); its card takes the answer, nothing sends from here.
+        guard !isComposerSlotHidden else { return false }
         guard case .loaded(let loadedDetail) = loadState else {
             sendErrorMessage = "Cannot send while thread is not loaded."
             return false

@@ -34,6 +34,7 @@ extension View {
             .clipShape(ThreadComposerSlotClip(hidden: hidden))
             .opacity(hidden ? 0 : 1)
             .allowsHitTesting(!hidden)
+            .disabled(hidden)
             .accessibilityHidden(hidden)
     }
 }

@@ -110,10 +110,11 @@ struct ComposerTextEditor: UIViewRepresentable {
         }
         if let request = focusRequest, context.coordinator.lastAppliedFocusRequestID != request.id {
             context.coordinator.lastAppliedFocusRequestID = request.id
-            if !view.isFirstResponder {
+            // A hidden composer consumes the request without taking focus.
+            if acceptsInput, !view.isFirstResponder {
                 view.becomeFirstResponder()
             }
-            if view.markedTextRange == nil,
+            if acceptsInput, view.markedTextRange == nil,
                let offset = ComposerFocusSelectionResolver.utf16Offset(for: request.selection, text: view.text) {
                 view.selectedRange = NSRange(location: offset, length: 0)
                 onSelectionChange(offset)
@@ -176,9 +177,21 @@ struct ComposerTextEditor: UIViewRepresentable {
 final class ComposerKeyTextView: UITextView {
     let placeholderLabel = UILabel()
     var onReturn: ((ComposerReturnKeyModifiers) -> Void)?
-    var acceptsInput = true
+    /// False while the composer slot is hidden: no focus (hardware Tab included), no typing, no Return key commands.
+    var acceptsInput = true {
+        didSet {
+            guard acceptsInput != oldValue else { return }
+            isEditable = acceptsInput
+            if !acceptsInput, isFirstResponder { resignFirstResponder() }
+        }
+    }
+
+    override var canBecomeFirstResponder: Bool {
+        acceptsInput && super.canBecomeFirstResponder
+    }
 
     override var keyCommands: [UIKeyCommand]? {
+        guard acceptsInput else { return [] }
         let combos: [(UIKeyModifierFlags, ComposerReturnKeyModifiers)] = [
             ([], []), (.shift, .shift), (.command, .command), ([.command, .shift], [.command, .shift]),
         ]
@@ -190,6 +203,7 @@ final class ComposerKeyTextView: UITextView {
     }
 
     @objc private func handleReturn(_ sender: UIKeyCommand) {
+        guard acceptsInput else { return }
         // Return while IME text is marked commits the composition (Korean syllable), it never sends.
         if markedTextRange != nil {
             unmarkText()

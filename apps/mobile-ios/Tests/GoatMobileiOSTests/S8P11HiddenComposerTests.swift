@@ -28,7 +28,9 @@ final class S8P11HiddenComposerTests: XCTestCase {
     }
 
     func testAShownComposerStillFocuses() async {
-        let viewModel = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: PreviewGoatCoreClient())
+        let viewModel = ThreadDetailViewModel(
+            threadID: "thr-ios-scaffold", machineID: "mac-studio", client: PreviewGoatCoreClient().settlingPendingQuestions()
+        )
         await viewModel.load()
         XCTAssertFalse(viewModel.isComposerSlotHidden)
         viewModel.requestComposerFocus()
