@@ -1,6 +1,6 @@
 # Native iOS Threads: row VoiceOver label, status and unread (P11O-08)
 
-Lane S3, branch `goat2_nt_ios_s3f_threads_row_a11y`, stacked on #6681 (`048d838d74`). The PR opens after #6681 lands.
+Lane S3, branch `goat2_nt_ios_s3f_threads_row_a11y`, stacked on #6681 (`048d838d74`), merged with the trunk at 77003e5681 after #6681 landed.
 
 ## Rows
 
@@ -27,7 +27,7 @@ regeneration and the worktree part need fields `ThreadSummary` does not carry (p
 
 ## Verification
 
-- `swift test -j 4` (package, macOS host): 1853 XCTest tests, 40 skipped, 0 failures; 347 Swift Testing tests passed.
+- `swift test -j 4` (package, macOS host, merged head): 2028 XCTest tests, 48 skipped, 0 failures; 347 Swift Testing tests passed.
 - `swift build -Xswiftc -warnings-as-errors`: Build complete.
 - `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
 - NOT RUN: VoiceOver on a device; interactive simulator capture through Phone Use (`device_access_disabled`).
