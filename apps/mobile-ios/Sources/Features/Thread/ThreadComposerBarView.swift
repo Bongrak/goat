@@ -8,6 +8,7 @@ public struct ThreadComposerBarView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
     @Bindable public var viewModel: ThreadDetailViewModel
     public let onMessageSent: () -> Void
     /// Destinations outside the composer go out as closures until the shell route table lands (coordinator ruling);
@@ -156,7 +157,12 @@ public struct ThreadComposerBarView: View {
 
     private func pickSlashCommand(id: String) {
         guard let command = slashSuggestions.first(where: { "slash:\($0.name)" == id }) else { return }
-        switch viewModel.applySlashCommand(command) {
+        let action = viewModel.applySlashCommand(command)
+        if case .openModelPicker = command.action {
+            ComposerPickerNavigation.open(for: viewModel, navigator: navigator)
+            return
+        }
+        switch action {
         case .openStatus?: onOpenStatus?()
         case .openBoard?: onOpenBoard?()
         case .fork?: onFork?()
@@ -417,7 +423,7 @@ public struct ThreadComposerBarView: View {
 
     private func modelPickerTrigger(iconOnly: Bool) -> some View {
         Button {
-            viewModel.isModelPickerPresented = true
+            ComposerPickerNavigation.open(for: viewModel, navigator: navigator)
         } label: {
             ComposerRailPhraseView(phrase: railPhrase, iconOnly: iconOnly)
         }

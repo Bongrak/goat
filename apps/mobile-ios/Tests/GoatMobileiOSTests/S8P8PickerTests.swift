@@ -345,6 +345,43 @@ final class S8P8PickerTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testP8B1_01_ComposerPickerNavigationRoutesWhenRegisteredFallsBackWhenAbsentAndAppliesThroughViewModel() async {
+        let client = TestGoatCoreClient()
+        let navigator = GoatNavigator(registry: GoatDestinationRegistry(), effects: .none)
+        let workspace = WorkspaceViewModel(client: client, identity: .preview, navigator: navigator)
+        let viewModel = workspace.detailViewModel(for: "thr-ios-scaffold", machineID: "mac-studio")
+        await viewModel.load()
+
+        // Without registration, opening falls back to the local sheet flag.
+        XCTAssertTrue(ComposerPickerNavigation.usesLocalSheetFallback(navigator: nil))
+        XCTAssertTrue(ComposerPickerNavigation.usesLocalSheetFallback(navigator: navigator))
+        XCTAssertFalse(ComposerPickerNavigation.open(for: viewModel, navigator: nil))
+        XCTAssertTrue(viewModel.isModelPickerPresented)
+        viewModel.isModelPickerPresented = false
+
+        // Once registered, opening navigates to .threadSettingsSheet / .threadModelPicker without local sheet fallback.
+        GoatAppDestinations.register(into: navigator.registry, workspace: workspace)
+        XCTAssertFalse(ComposerPickerNavigation.usesLocalSheetFallback(navigator: navigator))
+        XCTAssertTrue(ComposerPickerNavigation.open(for: viewModel, navigator: navigator))
+        XCTAssertFalse(viewModel.isModelPickerPresented)
+        let expectedRef = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-ios-scaffold")
+        XCTAssertEqual(navigator.presentations.last?.root, .threadSettingsSheet(expectedRef))
+        navigator.dismissPresentation()
+
+        XCTAssertTrue(ComposerPickerNavigation.open(stage: .models, for: viewModel, navigator: navigator))
+        XCTAssertEqual(navigator.presentations.last?.root, .threadModelPicker(expectedRef))
+
+        // Applying a configuration change on the shared detailViewModel writes through the client immediately.
+        let shared = workspace.detailViewModel(for: expectedRef.threadId, machineID: expectedRef.environmentId)
+        XCTAssertTrue(shared === viewModel)
+        var updated = shared.composerConfig
+        updated.effort = .low
+        await shared.updateComposerConfiguration(updated)
+        XCTAssertEqual(client.recordedComposerConfigurations.last?.effort, .low)
+        XCTAssertEqual(viewModel.composerConfig.effort, .low)
+    }
+
     private func sourcesRoot(filePath: String = #filePath) -> URL {
         URL(fileURLWithPath: filePath)
             .deletingLastPathComponent()
