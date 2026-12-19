@@ -177,6 +177,13 @@ public struct ThreadDetailView: View {
             chrome.updateFindEntries(messages)
         }
         .task(id: viewModel.loadTaskKey) {
+            // Uncovering this screen (Back from Files, a file, a sheet's push) runs the task again. A loaded thread
+            // refreshes in place, so the feed keeps its rows and scroll position; RN keeps the thread screen mounted
+            // under the pushed page and loads it once.
+            if viewModel.isDetailLoaded {
+                await viewModel.refreshSilently()
+                return
+            }
             await viewModel.load()
             scrolledMessageID = viewModel.messages.last?.id
             viewModel.markJumpedToBottom()

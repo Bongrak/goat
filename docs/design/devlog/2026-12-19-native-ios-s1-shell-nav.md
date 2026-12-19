@@ -122,3 +122,20 @@ navigator every other lane mounts its screens through. Truth is the React Native
   `GhosttyKit.xcframework/ios-arm64-simulator/libghostty-fat.a` is arm64 only and the generic destination
   also builds x86_64. `Configs/Base.xcconfig` now sets `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64`; the
   vendored xcframework is unchanged. Device builds are unaffected; Intel Mac simulators are not supported.
+
+## Keeper walk of #6685 and pass-12 rows (trunk 77003e5681, branch `goat2_nt_ios_s1_walk_fixes`)
+
+- Scroll position lost after Files, Back (iPhone 17e): UIKit's stack re-runs `ThreadDetailView`'s
+  `.task(id: loadTaskKey)` when the screen is uncovered, and `load()` reset the feed to loading, so a new
+  `ThreadFeedScrollView` landed at the newest turn. A loaded thread now refreshes in place. The hosted test
+  fails only on iOS (the AppKit stack does not uncover the root the same way), so it was run with
+  `xcodebuild test` on iPhone 17e as well as `swift test`.
+- iPad 834 pt: after a cold start the sidebar was an overlay (first Files tap only dismissed it), and the column
+  then opened beside a sidebar the split view brought back. The shown sidebar is now `.doubleColumn` (RN's
+  `oneBesideSecondary`), and a write that shows it while the column needs the room is reasserted.
+- P12O1-11: pushed screens are keyed by `GoatRoute.screenIdentity` (a file's line left out); the file screen
+  takes a new line in place.
+- P12O1-10: `.newTaskFile` gets the files column from `WorkspaceViewModel.draftFilesContext`.
+- P12U-04: the duplicate `NSCameraUsageDescription` is gone, with a test for repeated keys.
+- P12U-03: `GoatDeepLink.appSchemes` reads the built Info.plist, whose URL type is `$(GOAT_URL_SCHEME)`, so a
+  target on `ProductionCutover.xcconfig` takes `goat2` with no code change.
