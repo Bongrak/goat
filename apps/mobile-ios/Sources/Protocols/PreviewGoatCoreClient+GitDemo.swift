@@ -20,4 +20,13 @@ extension PreviewGoatCoreClient {
         case .commit: return "Changes committed"
         }
     }
+
+    /// The host reports only the pull request the action created or updated (RN `gitMethods.ts:197-199,235-239`),
+    /// so a commit or push on a branch that already has one offers no Open PR.
+    static func previewGitResultPRURL(_ action: ThreadGitStackedAction, pr: ThreadGitPullRequestInfo?) -> String? {
+        switch action {
+        case .createPR, .commitPushPR: return pr?.url
+        case .commit, .commitPush, .push: return nil
+        }
+    }
 }

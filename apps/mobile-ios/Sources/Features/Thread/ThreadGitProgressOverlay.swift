@@ -59,6 +59,15 @@ public struct ThreadGitProgressPresentation: Equatable, Sendable {
         case .idle, .running: return nil
         }
     }
+
+    /// Open PR from the toast. When the in-app route refuses the URL the toast says so, as the header's View PR
+    /// does with its alert (`ThreadChromeDestinations.swift:178-180`), so the button never does nothing.
+    @MainActor
+    static func open(_ url: String, with opener: (String) -> Bool, store: ThreadGitActionFeedbackStore, thread: GoatThreadRef) {
+        guard !opener(url) else { return }
+        let terms = terminology(forChangeRequestURL: url)
+        store.recordFailure(title: "Unable to open \(terms.shortLabel)", description: nil, for: thread)
+    }
 }
 
 /// The Git action toast, 8 pt under the thread header and 12 pt in from each side (RN `inset-x-3`, `top: headerHeight + 8`).
@@ -80,6 +89,12 @@ struct ThreadGitProgressOverlay: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: progress == .idle)
+        // RN announces the toast when it mounts as well as when its message changes (`Toast.tsx:60-62`).
+        .onAppear {
+            if let label = ThreadGitProgressPresentation.resolve(progress)?.label {
+                AccessibilityNotification.Announcement(label).post()
+            }
+        }
         .onChange(of: progress) { old, new in
             if let event = ThreadGitProgressPresentation.haptic(from: old, to: new) { GoatHaptics.shared.trigger(event) }
             if let label = ThreadGitProgressPresentation.resolve(new)?.label,
@@ -94,7 +109,9 @@ struct ThreadGitProgressOverlay: View {
         if let presentation = ThreadGitProgressPresentation.resolve(progress, now: now) {
             ThreadGitProgressToast(
                 presentation: presentation,
-                openChangeRequest: openChangeRequest,
+                openChangeRequest: openChangeRequest.map { opener in
+                    { url in ThreadGitProgressPresentation.open(url, with: opener, store: store, thread: thread); return true }
+                },
                 onDismiss: { store.dismiss(for: thread) }
             )
             .transition(.opacity)

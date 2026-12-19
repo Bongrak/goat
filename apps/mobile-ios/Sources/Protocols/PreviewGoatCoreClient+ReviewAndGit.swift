@@ -349,7 +349,7 @@ extension PreviewGoatCoreClient {
                 capabilities: current.capabilities
             )
             reviewAndGit.statusByThread[thread.threadId] = updated
-            return ThreadGitActionOutcome(summary: Self.previewGitToastTitle(input.action, hadPullRequest: current.pr != nil), updatedStatus: updated, prURL: pr?.url)
+            return ThreadGitActionOutcome(summary: Self.previewGitToastTitle(input.action, hadPullRequest: current.pr != nil), updatedStatus: updated, prURL: Self.previewGitResultPRURL(input.action, pr: pr))
         }
     }
 

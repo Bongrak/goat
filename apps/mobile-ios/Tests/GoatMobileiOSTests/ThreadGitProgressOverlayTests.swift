@@ -87,4 +87,23 @@ final class ThreadGitProgressOverlayTests: XCTestCase {
         XCTAssertEqual(finished.label, "Pull request created")
         XCTAssertEqual(finished.openLabel, "Open PR")
     }
+
+    func testAnOpenPRTheAppCannotShowSaysSoInTheToast() {
+        let store = ThreadGitActionFeedbackStore()
+        let thread = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-ios-scaffold")
+        ThreadGitProgressPresentation.open("https://github.com/goat-si/goat/pull/6599", with: { _ in false }, store: store, thread: thread)
+        XCTAssertEqual(store.failure(for: thread)?.title, "Unable to open PR")
+        let opened = ThreadGitActionFeedbackStore()
+        ThreadGitProgressPresentation.open("https://github.com/goat-si/goat/pull/6599", with: { _ in true }, store: opened, thread: thread)
+        XCTAssertNil(opened.failure(for: thread))
+    }
+
+    func testTheDemoOffersOnlyThePullRequestTheActionMade() async throws {
+        let client = PreviewGoatCoreClient()
+        let keychain = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-keychain")
+        let commit = try await client.runThreadGitAction(thread: keychain, input: ThreadGitActionRequest(action: .commit))
+        XCTAssertNil(commit.prURL, "a commit on a branch with an open PR does not offer that PR")
+        let created = try await client.runThreadGitAction(thread: keychain, input: ThreadGitActionRequest(action: .createPR))
+        XCTAssertNotNil(created.prURL)
+    }
 }
