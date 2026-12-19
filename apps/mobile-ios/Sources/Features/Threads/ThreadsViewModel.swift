@@ -295,9 +295,17 @@ public final class ThreadsViewModel {
         await runPriorityRead(priorityClearPlan(threads: threads), client: client, refresh: refresh)
     }
 
-    /// Mark all as read's plan.
+    /// RN `selectPriorityMarkReadTargets` (`threadListPriority.ts:228-248`): every Priority row, whatever its rank, with an
+    /// unseen completion or a wake that this connection may operate; each is released and visited with the single-row
+    /// read call (RN has no bulk call).
     public func priorityMarkAllPlan(threads: [ThreadSummary]) -> ThreadsPriorityClearPlan {
-        ThreadsPriorityClearPlan(releaseIDs: [], markReadIDs: [])
+        guard lifecycle.calls.contains(.markRead) else { return ThreadsPriorityClearPlan(releaseIDs: [], markReadIDs: []) }
+        let targets = layout(threads: threads, selectedThreadID: nil).priorityThreadIDs.filter { id in
+            guard let thread = threads.first(where: { $0.id == id }) else { return false }
+            let life = lifecycle.lifecycle(for: id)
+            return life.canOperate && (thread.unreadCount > 0 || life.isWoke)
+        }
+        return ThreadsPriorityClearPlan(releaseIDs: targets, markReadIDs: targets)
     }
 
     public func canMarkAllRead(threads: [ThreadSummary]) -> Bool {
