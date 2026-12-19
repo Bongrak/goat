@@ -22,16 +22,41 @@ func usageAccountAction(account: UsageLimitAccount, environmentIDs: [String]?, c
     return { onOpen(request) }
 }
 
+/// RN packages/shared/src/quotaVerdict.ts:41-69 and usageLimits.ts:205-218,254-257.
+func freshUsageAccount(_ account: UsageLimitAccount, now: Date) -> UsageLimitAccount {
+    var result = account
+    result.windows = account.windows.filter { window in
+        if let reset = window.resetsAt, reset <= now { return false }
+        guard let observed = window.observedAt ?? account.checkedAt else { return true }
+        let age = now.timeIntervalSince(observed)
+        return (age.isFinite && age <= 300) || (window.exhausted ?? (window.usedPercent >= 100))
+    }
+    let hasTimedReading = account.checkedAt != nil || account.windows.contains { $0.observedAt != nil || $0.resetsAt != nil }
+    if !account.windows.isEmpty && hasTimedReading && result.status != .paused && result.status != .reauth {
+        let exhausted = result.windows.filter { $0.exhausted ?? ($0.usedPercent >= 100) }
+        result.status = result.windows.isEmpty ? .unknown : exhausted.isEmpty ? .ready : .blocked
+        result.releaseAt = exhausted.isEmpty || exhausted.contains(where: { $0.resetsAt == nil })
+            ? nil : exhausted.compactMap(\.resetsAt).max()
+    }
+    return result
+}
+
 /// Pools same-key accounts for the Remaining board and its account route.
-func pooledUsageAccounts(_ environments: [UsageEnvironmentRecord]) -> [UsageLimitAccount] {
+func pooledUsageAccounts(_ environments: [UsageEnvironmentRecord], now: Date = Date()) -> [UsageLimitAccount] {
     var accounts: [UsageLimitAccount] = []
-    for account in environments.flatMap(\.limits) {
+    for report in environments.flatMap(\.limits) {
+        let account = freshUsageAccount(report, now: now)
         guard let index = accounts.firstIndex(where: { $0.id == account.id }) else {
             accounts.append(account)
             continue
         }
-        for window in account.windows where !accounts[index].windows.contains(where: { $0.id == window.id && $0.kind == window.kind }) {
-            accounts[index].windows.append(window)
+        if let checkedAt = account.checkedAt {
+            if accounts[index].checkedAt.map({ checkedAt > $0 }) ?? true {
+                accounts[index].windows = account.windows
+                accounts[index].checkedAt = checkedAt
+                accounts[index].status = account.status
+                accounts[index].releaseAt = account.releaseAt
+            }
         }
         for label in account.signedInLabels where !accounts[index].signedInLabels.contains(label) {
             accounts[index].signedInLabels.append(label)

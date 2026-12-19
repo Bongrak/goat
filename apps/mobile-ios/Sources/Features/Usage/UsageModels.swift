@@ -170,8 +170,10 @@ public struct UsageLimitWindow: Sendable, Equatable, Identifiable {
     public var windowDurationMins: Double?
     public var kind: String?
     public var restoresPercent: Double?
+    public var observedAt: Date?
+    public var exhausted: Bool?
 
-    public init(id: String, label: String, usedPercent: Double, resetsAt: Date? = nil, windowDurationMins: Double? = nil, kind: String? = nil, restoresPercent: Double? = nil) {
+    public init(id: String, label: String, usedPercent: Double, resetsAt: Date? = nil, windowDurationMins: Double? = nil, kind: String? = nil, restoresPercent: Double? = nil, observedAt: Date? = nil, exhausted: Bool? = nil) {
         self.id = id
         self.label = label
         self.usedPercent = usedPercent
@@ -179,6 +181,8 @@ public struct UsageLimitWindow: Sendable, Equatable, Identifiable {
         self.windowDurationMins = windowDurationMins
         self.kind = kind
         self.restoresPercent = restoresPercent
+        self.observedAt = observedAt
+        self.exhausted = exhausted
     }
 
     /// `packages/shared/src/usageLimits.ts:640-655`.
@@ -236,6 +240,7 @@ public struct UsageLimitAccount: Sendable, Equatable, Identifiable {
     public var signedInLabels: [String]
     public var sourceLabel: String?
     public var zeroSpendCap: Bool?
+    public var checkedAt: Date?
 
     public init(
         id: String,
@@ -251,7 +256,8 @@ public struct UsageLimitAccount: Sendable, Equatable, Identifiable {
         resetCredits: UsageResetCredits? = nil,
         signedInLabels: [String] = [],
         sourceLabel: String? = nil,
-        zeroSpendCap: Bool? = nil
+        zeroSpendCap: Bool? = nil,
+        checkedAt: Date? = nil
     ) {
         self.id = id
         self.provider = provider
@@ -267,6 +273,7 @@ public struct UsageLimitAccount: Sendable, Equatable, Identifiable {
         self.signedInLabels = signedInLabels
         self.sourceLabel = sourceLabel
         self.zeroSpendCap = zeroSpendCap
+        self.checkedAt = checkedAt
     }
 }
 

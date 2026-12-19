@@ -8,7 +8,7 @@ struct UsageLimitsPane: View {
     @State private var pendingCredit: UsageLimitAccount?
 
     var body: some View {
-        let accounts = pooledUsageAccounts(viewModel.selectedEnvironments)
+        let accounts = pooledUsageAccounts(viewModel.selectedEnvironments, now: viewModel.now)
         Group {
             if let message = viewModel.limitsMessage, accounts.isEmpty, viewModel.visibleLimitPeers.isEmpty {
                 ScrollView {
@@ -47,7 +47,7 @@ struct UsageLimitsPane: View {
                     // RN UsagePeerLimits.tsx:13-74: peer readings are read-only and remain under their machine.
                     ForEach(viewModel.visibleLimitPeers) { peer in
                         Section(peer.name.isEmpty ? peer.id : peer.name) {
-                            let readings = viewModel.snapshot.peerLimits[peer.id] ?? []
+                            let readings = (viewModel.snapshot.peerLimits[peer.id] ?? []).map { freshUsageAccount($0, now: viewModel.now) }
                             if !peer.online || readings.isEmpty {
                                 Text(peer.online ? "No reading" : "Offline")
                                     .foregroundStyle(palette.foregroundMuted.color)

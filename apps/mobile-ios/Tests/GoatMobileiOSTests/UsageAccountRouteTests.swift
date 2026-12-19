@@ -49,7 +49,7 @@ struct UsageAccountRouteTests {
         #expect(missing.account == nil)
     }
 
-    @Test func accountPoolsWindowsAndSourcesAcrossSelectedEnvironments() {
+    @Test func accountPoolsSourcesButKeepsOneReadingAcrossSelectedEnvironments() {
         let first = UsageLimitAccount(id: "account", provider: .codex, name: "Codex",
             windows: [.init(id: "day", label: "Day", usedPercent: 20, kind: "rolling")], signedInLabels: ["Studio"])
         let second = UsageLimitAccount(id: "account", provider: .codex, name: "Codex",
@@ -62,8 +62,8 @@ struct UsageAccountRouteTests {
             "accountKey": "account", "windowId": "week", "windowKind": "rolling", "environmentIds": "a,b",
         ]), initialSnapshot: snapshot)
         #expect(model.account?.signedInLabels == ["Studio", "Laptop"])
-        #expect(model.account?.windows.map(\.id) == ["day", "week"])
-        #expect(model.window?.id == "week")
+        #expect(model.account?.windows.map(\.id) == ["day"])
+        #expect(model.window == nil)
     }
 
     @Test func redeemUsesTheSelectedAccountAndRefreshes() async {
