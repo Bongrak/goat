@@ -136,6 +136,12 @@ public enum GoatAppDestinations {
                 GitConfirmSheetView(thread: ref, confirmAction: action, client: workspace.client)
             }
         }
+        // Media Studio (lane s13b, Stack.tsx:675-681).
+        registry.register(.mediaStudio) { [weak workspace] route in
+            if let workspace, case .mediaStudio(let environmentId) = route {
+                MediaStudioRouteView(environmentId: environmentId, workspace: workspace)
+            }
+        }
     }
 
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision
