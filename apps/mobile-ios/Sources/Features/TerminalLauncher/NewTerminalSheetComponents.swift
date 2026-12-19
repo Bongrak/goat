@@ -267,8 +267,9 @@ public struct NewTerminalFolderChipsLayout: Layout {
 
         for index in subviews.indices {
             let measured = subviews[index].sizeThatFits(childProposal)
-            let clampedWidth = maxWidth.isFinite ? min(measured.width, maxWidth) : measured.width
-            let size = CGSize(width: clampedWidth, height: measured.height)
+            let rawWidth = ceil(measured.width)
+            let clampedWidth = maxWidth.isFinite ? min(rawWidth, maxWidth) : rawWidth
+            let size = CGSize(width: clampedWidth, height: ceil(measured.height))
             let candidateWidth = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
             if !current.items.isEmpty && candidateWidth > maxWidth {
                 rows.append(current)
@@ -308,15 +309,17 @@ public struct NewTerminalFolderChip: View {
             Text(label)
                 .font(.subheadline)
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(isSelected ? palette.primaryForeground.color : palette.foreground.color)
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 14)
                 .padding(.vertical, 8)
+                .frame(minWidth: 36, minHeight: 36)
                 .background(
-                    Capsule(style: .continuous)
+                    Capsule()
                         .fill(isSelected ? palette.primary.color : palette.card.color)
                 )
                 .overlay(
-                    Capsule(style: .continuous)
+                    Capsule()
                         .strokeBorder(
                             isSelected ? palette.primary.color : palette.border.color,
                             lineWidth: GoatTokens.Layout.borderWidth
@@ -326,7 +329,7 @@ public struct NewTerminalFolderChip: View {
                     minWidth: GoatTokens.Layout.minTouchTarget,
                     minHeight: GoatTokens.Layout.minTouchTarget
                 )
-                .contentShape(Capsule(style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(GoatPlainChromeButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -480,17 +483,17 @@ public struct NewTerminalFooterBar: View {
                         minHeight: GoatChromeMetrics.minimumTouchTarget
                     )
                     .background(
-                        Capsule(style: .continuous)
+                        Capsule()
                             .fill(buttonStyle.background.color)
                     )
                     .overlay(
-                        Capsule(style: .continuous)
+                        Capsule()
                             .strokeBorder(
                                 buttonStyle.border?.color ?? Color.clear,
                                 lineWidth: buttonStyle.border == nil ? 0 : GoatTokens.Layout.borderWidth
                             )
                     )
-                    .contentShape(Capsule(style: .continuous))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(GoatPlainChromeButtonStyle())
                 .disabled(isDisabled)

@@ -48,11 +48,16 @@ public struct NewTerminalSheetView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(palette.sheet.color.ignoresSafeArea())
-                .navigationTitle("New terminal")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        Text("New terminal")
+                            .font(.headline)
+                            .foregroundStyle(palette.foreground.color)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Button(action: closeFromToolbar) {
                             Image(systemName: "xmark")
