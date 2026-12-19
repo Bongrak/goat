@@ -459,7 +459,8 @@ final class S8cNewTaskDraftScreenTests: XCTestCase {
             )
         )
 
-        for _ in 0..<80 {
+        // The uploads run as main-actor tasks; yielding lets them reach progress and failure without wall-clock waits.
+        for _ in 0..<2_000 {
             let isUploading: Bool
             if case .uploading(let p) = vm.uploadState(for: "att-uploading"), p > 0 {
                 isUploading = true
@@ -473,7 +474,7 @@ final class S8cNewTaskDraftScreenTests: XCTestCase {
                 isFailed = false
             }
             if isUploading && isFailed { break }
-            try await Task.sleep(for: .milliseconds(15))
+            await Task.yield()
         }
 
         return (vm, { gate.cancelPending() })
