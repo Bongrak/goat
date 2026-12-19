@@ -99,7 +99,8 @@ public struct ThreadAgentsRouteScreen: View {
         }
         return SubagentRowView(row: resolved.model, elapsed: resolved.elapsedLabel, metadata: resolved.metadata,
             openHint: workflowOpen == nil ? resolved.openHint : (workflowExpanded == true ? "Collapses the workflow" : "Opens the current phase"),
-            onOpen: workflowOpen ?? childOpen, stop: stop, workflowExpanded: workflowExpanded)
+            onOpen: workflowOpen ?? childOpen, stop: stop, workflowExpanded: workflowExpanded,
+            details: model.roster?.rowDetailsByAgentID[agent.id], providerDriver: agent.remoteHost == nil ? agent.driver : nil)
     }
 
     private func workflow(_ agent: AgentSnapshot, group: ThreadAgentWorkflowGroup, now: Date) -> some View {
