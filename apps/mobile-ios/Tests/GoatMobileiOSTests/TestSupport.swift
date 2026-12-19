@@ -182,8 +182,12 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         return next
     }
 
+    /// Machines asked to reconnect, in order.
+    private(set) var reconnectedMachineIDs: [String] = []
+
     func reconnectMachine(id: String) async throws -> MachineSummary {
-        try await inner.reconnectMachine(id: id)
+        reconnectedMachineIDs.append(id)
+        return try await inner.reconnectMachine(id: id)
     }
 
     func removeMachine(id: String) async throws -> WorkspaceSnapshot {

@@ -299,5 +299,18 @@ final class FilesPresentationTests: XCTestCase {
         await pdf.load()
         XCTAssertTrue(pdf.actions.contains(.openPDF), "Open PDF stays in Source")
     }
+
+    /// O1-6651-10: Retry now on a disconnected machine asks it to reconnect and retries the preview
+    /// (RN `WorkspaceFilePreviewError.tsx:20-24`); the notice names the machine, else "Environment" (`:30`).
+    @MainActor
+    func testRetryNowReconnectsTheMachineAndRetriesThePreview() async {
+        let client = TestGoatCoreClient()
+        let image = FileScreenViewModel(scope: FilesScope(environmentId: "mac", threadId: "t1"), client: client, path: "assets/goat-icon.png", line: nil)
+        XCTAssertEqual(image.environmentLabel, "Environment")
+        await image.retryConnection()
+        for _ in 0..<100 where client.reconnectedMachineIDs.isEmpty { await Task.yield() }
+        XCTAssertEqual(client.reconnectedMachineIDs, ["mac"])
+        XCTAssertEqual(image.previewRevision, 1, "the preview retries with a fresh URL")
+    }
 }
 

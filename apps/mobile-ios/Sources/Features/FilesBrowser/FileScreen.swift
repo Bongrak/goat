@@ -100,7 +100,9 @@ struct FileScreen: View {
         case .directory: EmptyView()
         case .failed(let message):
             if let failure = viewModel.assetFailure {
-                FilePreviewFailureView(failure: failure) { Task { await viewModel.retryPreview() } }
+                FilePreviewFailureView(failure: failure, environmentLabel: viewModel.environmentLabel) {
+                    Task { if failure == .disconnected { await viewModel.retryConnection() } else { await viewModel.retryPreview() } }
+                }
             } else {
                 GoatErrorStateView(title: "File unavailable", message: message, onRetry: { Task { await viewModel.load() } })
             }

@@ -104,6 +104,20 @@ final class FileScreenViewModel {
         return result
     }
 
+    /// The machine's name for the disconnected notice (RN `environment.presentation.entry.target.label`,
+    /// `WorkspaceFilePreviewError.tsx:30`); RN falls back to "Environment".
+    var environmentLabel = "Environment"
+
+    /// RN `retryConnection` (`WorkspaceFilePreviewError.tsx:20-24`): Retry now asks the machine to reconnect and
+    /// retries the preview at the same time; the preview's own result shows whether it worked.
+    func retryConnection() async {
+        let machine = scope.environmentId
+        if !machine.isEmpty {
+            Task { [client] in _ = try? await client.reconnectMachine(id: machine) }
+        }
+        await retryPreview()
+    }
+
     func retryPreview() async {
         previewRevision += 1
         await load()

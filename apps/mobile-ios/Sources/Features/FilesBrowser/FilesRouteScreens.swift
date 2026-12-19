@@ -10,11 +10,14 @@ struct FilesRouteScreen: View {
 
 struct FileRouteScreen: View {
     @State private var viewModel: FileScreenViewModel
-    init(context: GoatFilesContext, path: String, line: Int?, client: any GoatCoreClientProtocol) {
+    /// `machineName` labels the disconnected notice (RN `WorkspaceFilePreviewError.tsx:30`).
+    init(context: GoatFilesContext, path: String, line: Int?, client: any GoatCoreClientProtocol, machineName: String? = nil) {
         let scope = FilesScope(
             environmentId: context.environmentId, threadId: context.threadId, projectId: context.projectId, cwd: context.cwd
         )
-        _viewModel = State(initialValue: FileScreenViewModel(scope: scope, client: client, path: path, line: line, context: context))
+        let model = FileScreenViewModel(scope: scope, client: client, path: path, line: line, context: context)
+        if let machineName, !machineName.isEmpty { model.environmentLabel = machineName }
+        _viewModel = State(initialValue: model)
     }
     var body: some View { FileScreen(viewModel: viewModel) }
 }
