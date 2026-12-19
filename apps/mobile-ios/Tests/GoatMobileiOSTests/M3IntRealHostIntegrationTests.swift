@@ -102,6 +102,7 @@ final class M3IntRealHostIntegrationTests: XCTestCase {
             if snapshot.activeMachine?.status == .online && snapshot.threads.count >= cfg.expectedMinThreads {
                 break
             }
+            // discipline-allow: test-fixed-sleep polling external scratch goat2-host Pen WebSocket under bounded 20s deadline
             try await Task.sleep(nanoseconds: 250_000_000)
         }
 
