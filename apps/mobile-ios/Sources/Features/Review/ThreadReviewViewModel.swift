@@ -120,8 +120,10 @@ public final class ThreadReviewViewModel {
         !showConnectionNotice || sections.contains(where: { $0.diff != nil })
     }
 
-    public var showChangedFilesToggle: Bool {
-        !showConnectionNotice && selectedSection != nil && !visibleFiles.isEmpty
+    /// Matches RN `ReviewSheet.tsx:710` (`panes.supportsAuxiliaryPane && showChangedFilesPane`):
+    /// the Changed files toggle only exists when an auxiliary pane is supported (never compact iPhone).
+    public func showsChangedFilesToggle(supportsAuxiliaryPane: Bool) -> Bool {
+        supportsAuxiliaryPane && !showConnectionNotice && selectedSection != nil && !visibleFiles.isEmpty
     }
 
     public var headerTitle: String {

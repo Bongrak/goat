@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Native iOS port of RN `ReviewSheet` (`apps/mobile/src/features/review/ReviewSheet.tsx`).
-/// Pushed screen (no Done button, U5-01) with section menu, hide-test-files filter, Changed files
-/// pane/sheet, Git controls menu, pull-to-refresh, and tap/long-press comment selection.
+/// Pushed screen (no Done button, U5-01) with section menu, hide-test-files filter, split-view
+/// Changed files auxiliary pane, Git controls menu, pull-to-refresh, and tap/long-press selection.
 public struct ThreadReviewScreen: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -34,22 +34,12 @@ public struct ThreadReviewScreen: View {
         horizontalSizeClass == .regular
     }
 
-    private var compactChangedFilesPresented: Binding<Bool> {
-        Binding(
-            get: { !isRegularWidth && viewModel.isChangedFilesPresented && viewModel.showChangedFilesToggle },
-            set: { newValue in
-                if !isRegularWidth {
-                    viewModel.isChangedFilesPresented = newValue
-                }
-            }
-        )
-    }
-
     public var body: some View {
         HStack(spacing: 0) {
             mainPane
 
-            if isRegularWidth && viewModel.isChangedFilesPresented && viewModel.showChangedFilesToggle {
+            if viewModel.isChangedFilesPresented,
+               viewModel.showsChangedFilesToggle(supportsAuxiliaryPane: isRegularWidth) {
                 Rectangle()
                     .fill(palette.hairlineColor)
                     .frame(width: GoatTokens.Layout.hairlineWidth)
@@ -70,20 +60,6 @@ public struct ThreadReviewScreen: View {
         #endif
         .toolbar {
             toolbarContent
-        }
-        .sheet(isPresented: compactChangedFilesPresented) {
-            ThreadReviewFileNavigatorView(
-                files: viewModel.visibleFiles,
-                selectedFileID: viewModel.selectedFileID,
-                showsHeader: true,
-                onSelectFile: { fileID in
-                    viewModel.selectFile(fileID)
-                    viewModel.isChangedFilesPresented = false
-                }
-            )
-            .environment(\.goatPalette, palette)
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $isStandaloneCommentSheetPresented) {
             ThreadReviewCommentSheet(
@@ -285,7 +261,7 @@ public struct ThreadReviewScreen: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        if viewModel.showChangedFilesToggle {
+        if viewModel.showsChangedFilesToggle(supportsAuxiliaryPane: isRegularWidth) {
             ToolbarItem(placement: trailingToolbarPlacement) {
                 Button {
                     viewModel.isChangedFilesPresented.toggle()

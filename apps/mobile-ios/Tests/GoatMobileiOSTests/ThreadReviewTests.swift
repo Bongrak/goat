@@ -483,4 +483,30 @@ final class ThreadReviewTests: XCTestCase {
         }
         XCTAssertEqual(violations, [])
     }
+
+    func testChangedFilesToggleHiddenOnCompactWidthAndNoCompactSheetExists() async throws {
+        let client = PreviewGoatCoreClient()
+        let (prefs, _) = makePreferences()
+        let vm = ThreadReviewViewModel(
+            thread: sampleThread,
+            client: client,
+            preferences: prefs,
+            reviewSelection: ThreadReviewSelection(),
+            selectionStore: ThreadReviewSelectionStore(),
+            commentStore: ThreadReviewCommentSelectionStore(),
+            feedbackStore: ThreadGitActionFeedbackStore()
+        )
+        await vm.load()
+        XCTAssertFalse(vm.visibleFiles.isEmpty)
+        XCTAssertFalse(vm.showsChangedFilesToggle(supportsAuxiliaryPane: false))
+        XCTAssertTrue(vm.showsChangedFilesToggle(supportsAuxiliaryPane: true))
+
+        let screenURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/Review/ThreadReviewScreen.swift")
+        let source = try String(contentsOf: screenURL, encoding: .utf8)
+        XCTAssertFalse(source.contains("compactChangedFilesPresented"))
+    }
 }
