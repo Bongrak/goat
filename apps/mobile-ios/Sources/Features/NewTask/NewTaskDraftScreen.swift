@@ -81,6 +81,21 @@ public struct NewTaskDraftScreen: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .toolbar {
+            if viewModel.canOpenFiles {
+                ToolbarItem(placement: Self.filesToolbarPlacement) {
+                    Button {
+                        openFiles()
+                    } label: {
+                        Label("Files", systemImage: "folder")
+                    }
+                    .tint(palette.foreground.color)
+                    .disabled(viewModel.isInteractionLocked)
+                    .accessibilityLabel("Open files")
+                    .accessibilityIdentifier("new-task-files")
+                }
+            }
+        }
         .task {
             await viewModel.flow.reloadIfNeeded()
         }
@@ -274,6 +289,20 @@ public struct NewTaskDraftScreen: View {
     }
 
     // MARK: - Navigation & loading helpers
+
+    private static var filesToolbarPlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarTrailing
+        #else
+        .primaryAction
+        #endif
+    }
+
+    func openFiles() {
+        guard !viewModel.isInteractionLocked, viewModel.canOpenFiles else { return }
+        dismissKeyboard()
+        onNavigate(.newTaskFiles)
+    }
 
     private func openProjectPicker() {
         guard !viewModel.isInteractionLocked else { return }
