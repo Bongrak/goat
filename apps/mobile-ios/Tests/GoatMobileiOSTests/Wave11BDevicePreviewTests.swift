@@ -341,6 +341,7 @@ final class Wave11BDevicePreviewLogicTests: XCTestCase {
 
     /// The frosted bar is the card tint over whatever the device shows. Worst cases: a black or a white picture
     /// (material blur ignored, as when a renderer skips it).
+    @MainActor
     func testFrostedBarTintKeepsInkReadableOverAnyPicture() {
         func blend(_ top: GoatHexColor, over bottom: GoatHexColor, alpha: Double) -> GoatHexColor {
             func mix(_ a: UInt8, _ b: UInt8) -> UInt8 { UInt8((Double(a) * alpha + Double(b) * (1 - alpha)).rounded()) }
