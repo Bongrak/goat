@@ -69,18 +69,18 @@ final class ThreadFeedEndFollowTests: XCTestCase {
         XCTAssertFalse(follow.shouldScrollToEnd(nearBottom: true, disclosing: false), "no scroll per streamed token while already at the end")
     }
 
-    /// ThreadDetailView writes the scroll target for Latest, a send and find in thread; the scroll view also writes it as
-    /// rows append. Only a find match before the last rows stops following.
-    func testScreenWritesTellLatestFromFindFromTheViewsOwnReports() {
+    /// ThreadDetailView writes the scroll target for Latest, a send and find in thread, and the scroll view writes it as rows
+    /// append. Latest and a send are told apart by the screen's jump, not by the row id (review P2 on #6667), so a find match
+    /// on the newest message stays in view, and the view's own report among the last rows changes nothing.
+    func testFindOnTheNewestMessageIsARevealAndLatestIsAJump() {
         var follow = ThreadFeedEndFollow()
         _ = follow.begin(key: "t1:filled")
         follow.settled()
-        let tail = ["r8", "r9", "r10"]
-        XCTAssertFalse(follow.screenMoved(to: "r9", lastMessageID: "m-last", tailRowIDs: tail), "own report while a row appends")
+        XCTAssertFalse(follow.screenMoved(to: "r9", jumped: false, tailRowIDs: ["r8", "r9", "r10"]), "own report while a row appends")
         XCTAssertTrue(follow.shouldScrollToEnd(nearBottom: false, disclosing: false), "still following")
-        XCTAssertFalse(follow.screenMoved(to: "r2", lastMessageID: "m-last", tailRowIDs: tail), "find match")
-        XCTAssertFalse(follow.shouldScrollToEnd(nearBottom: false, disclosing: false), "the match stays in view")
-        XCTAssertTrue(follow.screenMoved(to: "m-last", lastMessageID: "m-last", tailRowIDs: tail), "Latest")
+        XCTAssertFalse(follow.screenMoved(to: "m-last", jumped: false, tailRowIDs: ["w1", "w2", "w3"]), "find on the newest message")
+        XCTAssertFalse(follow.shouldScrollToEnd(nearBottom: false, disclosing: false))
+        XCTAssertTrue(follow.screenMoved(to: "m-last", jumped: true, tailRowIDs: ["w1", "w2", "w3"]), "Latest")
         XCTAssertTrue(follow.shouldScrollToEnd(nearBottom: false, disclosing: false))
     }
 }

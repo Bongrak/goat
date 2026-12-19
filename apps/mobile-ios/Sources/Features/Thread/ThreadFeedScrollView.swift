@@ -23,6 +23,8 @@ public struct ThreadFeedScrollView: View {
     @State private var landingTask: Task<Void, Never>?
     @State private var landingStartedAt: Date?
     @State private var userScrolling = false
+    /// The screen's jumps to the newest row already acted on (`ThreadScrollAnchorState.latestJumps`).
+    @State private var handledJumps = 0
 
     public init(
         viewModel: ThreadDetailViewModel,
@@ -142,10 +144,24 @@ public struct ThreadFeedScrollView: View {
             // The screen moved the feed: Latest or a send goes to the newest message, find in thread to a match.
             .onChange(of: scrolledRowID) { _, rowID in
                 guard !userScrolling, let rowID else { return }
+                let jumps = viewModel.scrollState.latestJumps
+                let jumped = jumps != handledJumps
+                handledJumps = jumps
                 let toEnd = endFollow.screenMoved(
-                    to: rowID, lastMessageID: detail.messages.last?.id, tailRowIDs: rows.suffix(3).map(\.id)
+                    to: rowID, jumped: jumped, tailRowIDs: rows.suffix(3).map(\.id)
                 )
                 if toEnd, let lastRowID, rowID != lastRowID { proxy.scrollTo(lastRowID, anchor: .bottom) }
+            }
+            // A jump that wrote the same target as before changes no scroll target; act on the jump alone, after the target
+            // handler above has had its turn.
+            .onChange(of: viewModel.scrollState.latestJumps) { _, _ in
+                Task { @MainActor in
+                    let jumps = viewModel.scrollState.latestJumps
+                    guard jumps != handledJumps else { return }
+                    handledJumps = jumps
+                    endFollow.jumpedToEnd()
+                    if let lastRowID = feedState.rows(for: resolved).last?.id { proxy.scrollTo(lastRowID, anchor: .bottom) }
+                }
             }
         }
         .onChange(of: resolved.source.latestRun, initial: true) { _, latest in

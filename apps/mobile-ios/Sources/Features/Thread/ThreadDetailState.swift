@@ -11,6 +11,8 @@ public struct ThreadScrollAnchorState: Sendable, Equatable {
     public var isPinnedToBottom: Bool
     public var unreadWhileDetachedCount: Int
     public var isUserDragging: Bool
+    /// Counts the screen's jumps to the newest row (Latest, a send, the load), so the feed tells them from a find reveal.
+    public var latestJumps: Int = 0
 
     public init(
         isPinnedToBottom: Bool = true,

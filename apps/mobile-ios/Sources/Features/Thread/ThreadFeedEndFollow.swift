@@ -58,11 +58,12 @@ struct ThreadFeedEndFollow: Equatable {
     /// Latest, or the composer's send, went to the end.
     mutating func jumpedToEnd() { isFollowing = true }
 
-    /// The screen wrote the feed's scroll target outside a user scroll. The newest message is Latest or a send: follow the
-    /// end (returns true: scroll there). A row before the last few is a find match: stop following. A row among the last
-    /// few is the scroll view reporting its own position while rows append, which changes nothing.
-    mutating func screenMoved(to rowID: String, lastMessageID: String?, tailRowIDs: [String]) -> Bool {
-        if rowID == lastMessageID {
+    /// The feed's scroll target changed outside a user scroll. `jumped` means the screen also marked a jump to the newest
+    /// row (Latest, a send, the load): follow the end (returns true: scroll there). Otherwise a row before the last few is a
+    /// find match: stop following (RN suspends following for a find jump, `ThreadFeed.tsx:430-433`). A row among the last few
+    /// is the scroll view reporting its own position while rows append, which changes nothing.
+    mutating func screenMoved(to rowID: String, jumped: Bool, tailRowIDs: [String]) -> Bool {
+        if jumped {
             isFollowing = true
             return true
         }
