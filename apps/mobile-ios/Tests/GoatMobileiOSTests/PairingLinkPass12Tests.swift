@@ -6,10 +6,13 @@ import XCTest
 final class PairingLinkPass12Tests: XCTestCase {
     private let token = String(repeating: "B", count: 120)
 
-    private func appWorkspace() -> WorkspaceViewModel {
+    /// `registered` stands in for the build's `CFBundleURLTypes` (the test host registers none); links in this file
+    /// arrive on the production cutover's `goat2` unless a test names a build variant.
+    private func appWorkspace(registered: Set<String> = ["goat2"]) -> WorkspaceViewModel {
         let navigator = GoatNavigator(registry: GoatDestinationRegistry(), effects: .none, onUnregisteredRoute: { route in
             XCTFail("Unregistered route \(route.name.rawValue)")
         })
+        navigator.linkSchemes = registered
         let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview, navigator: navigator)
         GoatAppDestinations.register(into: navigator.registry, workspace: workspace)
         return workspace
@@ -20,8 +23,10 @@ final class PairingLinkPass12Tests: XCTestCase {
     }
 
     /// Opens the link through the navigator and builds the form's model from the params the sheet received.
-    private func formModel(for link: String, identity: GoatAppIdentity, pen: SpyPenPairingService) async throws -> PairingViewModel {
-        let navigator = appWorkspace().navigator
+    private func formModel(
+        for link: String, identity: GoatAppIdentity, registered: Set<String> = ["goat2"], pen: SpyPenPairingService
+    ) async throws -> PairingViewModel {
+        let navigator = appWorkspace(registered: registered).navigator
         XCTAssertTrue(navigator.open(url: try XCTUnwrap(URL(string: link))))
         let model = PairingViewModel(
             client: SpyPairingClient(), identity: identity,
@@ -36,22 +41,35 @@ final class PairingLinkPass12Tests: XCTestCase {
     }
 
     /// P12O2-01, RN `resolvePenPairingDeepLink` (`penPairingLink.ts:18-34`): the OS camera delivers only the `pen`
-    /// value; a bare payload gets the scheme of this build's Pen channel before it is checked.
+    /// value; a bare payload gets the scheme of this build's Pen channel before it is checked. Routing and payload are
+    /// separate: each build variant receives the link on the scheme it registers (`GoatNavigator.open(url:)`), and the
+    /// rebuilt payload takes the Pen channel scheme (`goat2` or `goat2-dev`) and never goes back through that check.
     func testCameraLinkReachesTheConfirmCardAndPairsTheRebuiltLink() async throws {
-        let pen = SpyPenPairingService(inviteLabel: "mac-studio")
-        let model = try await formModel(for: "goat2://pair?pen=\(token)", identity: .preview, pen: pen)
-        XCTAssertEqual(model.incomingLink, .ready(machine: "mac-studio"))
-        XCTAssertEqual(pen.pairCalls, [], "nothing dials before Continue pairing")
-        model.confirmIncomingLink()
-        await model.activePenTask?.value
-        XCTAssertEqual(pen.pairCalls, ["goat2://pair?pen=\(token)"])
+        let variants: [(identity: GoatAppIdentity, registered: String, penScheme: String)] = [
+            (.productionCutover, "goat2", "goat2"),
+            (.preview, "goat2-native", "goat2"),
+            (.dev, "goat2-native-dev", "goat2-dev"),
+        ]
+        for variant in variants {
+            XCTAssertEqual(variant.identity.urlScheme, variant.registered, "Configs/*.xcconfig GOAT_URL_SCHEME")
+            let pen = SpyPenPairingService(inviteLabel: "mac-studio")
+            let model = try await formModel(
+                for: "\(variant.registered)://pair?pen=\(token)", identity: variant.identity,
+                registered: [variant.registered], pen: pen
+            )
+            XCTAssertEqual(model.incomingLink, .ready(machine: "mac-studio"), variant.registered)
+            XCTAssertEqual(pen.pairCalls, [], "nothing dials before Continue pairing")
+            model.confirmIncomingLink()
+            await model.activePenTask?.value
+            XCTAssertEqual(pen.pairCalls, ["\(variant.penScheme)://pair?pen=\(token)"], variant.registered)
+        }
+    }
 
-        let devPen = SpyPenPairingService(inviteLabel: "mac-studio")
-        let dev = try await formModel(for: "goat2-dev://pair?pen=\(token)", identity: .dev, pen: devPen)
-        XCTAssertEqual(dev.incomingLink, .ready(machine: "mac-studio"))
-        dev.confirmIncomingLink()
-        await dev.activePenTask?.value
-        XCTAssertEqual(devPen.pairCalls, ["goat2-dev://pair?pen=\(token)"], "the dev channel's scheme")
+    /// A link on a scheme this build does not register opens nothing (#6695), so no invite reaches the form.
+    func testALinkOnAnotherBuildsSchemeOpensNothing() throws {
+        let navigator = appWorkspace(registered: ["goat2-native"]).navigator
+        XCTAssertFalse(navigator.open(url: try XCTUnwrap(URL(string: "goat2-dev://pair?pen=\(token)"))))
+        XCTAssertTrue(navigator.presentations.isEmpty)
     }
 
     func testBlankOrMalformedPenIsInvalidAndNeverPairs() async throws {
