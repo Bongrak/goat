@@ -271,3 +271,43 @@ extension SettingsChannelActionsTests {
         #expect(model.actionFeedback == "Connection was cancelled.")
     }
 }
+
+@MainActor
+private final class ChannelActionTestGate {
+    private var pending: CheckedContinuation<SettingsBotChannelOperationResult, Never>?
+    private var ready: CheckedContinuation<Void, Never>?
+    func hold() async -> SettingsBotChannelOperationResult {
+        await withCheckedContinuation { continuation in
+            pending = continuation
+            ready?.resume()
+            ready = nil
+        }
+    }
+    func waitUntilHeld() async {
+        if pending != nil { return }
+        await withCheckedContinuation { ready = $0 }
+    }
+    func release() {
+        pending?.resume(returning: .message("Done"))
+        pending = nil
+    }
+}
+
+extension SettingsChannelActionsTests {
+    @Test func independentConnectionsCanRunActionsConcurrently() async {
+        let gate = ChannelActionTestGate()
+        var sent: [SettingsBotChannelOperation] = []
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { operation in
+            sent.append(operation)
+            if case .testPing(.slack, "one") = operation { return await gate.hold() }
+            return .message("Done")
+        })
+        let first = Task { await model.run(.testPing(platform: .slack, connectionID: "one")) }
+        await gate.waitUntilHeld()
+        let second = await model.run(.testPing(platform: .discord, connectionID: "two"))
+        gate.release()
+        _ = await first.value
+        #expect(second)
+        #expect(sent.count == 2)
+    }
+}
