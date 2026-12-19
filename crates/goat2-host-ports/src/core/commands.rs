@@ -423,6 +423,7 @@ pub fn execute_part(frame: &Command) -> u8 {
         | Command::UpdateScheduledTask { .. }
         | Command::DeleteScheduledTask { .. }
         | Command::RunScheduledTask { .. }
+        | Command::RotateScheduledTaskWebhookToken { .. }
         | Command::ListWebhookDeliveries { .. }
         | Command::TestWebhookTask { .. }
         | Command::ReplayWebhookDelivery { .. }

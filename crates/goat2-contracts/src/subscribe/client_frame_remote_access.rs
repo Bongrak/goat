@@ -146,6 +146,23 @@ macro_rules! client_frame_remote_access {
                 #[schemars(length(min = 1, max = 256))]
                 scheduled_task_id: String,
             },
+            /// Mint a new signing secret for a signed webhook scheduled task on this host (capability
+            /// `HostStatus.mobileRoutineCrud`; the URL token rotates with `rotate_webhook_token`). The
+            /// live ingress gateway takes the new secret before the routine stores its digest. The
+            /// reply's `webhookSecretOnce` holds the new secret once; a repeat of the same
+            /// clientRequestId answers without it.
+            #[serde(deserialize_with = "closed_rotate_scheduled_task_webhook_token")]
+            #[schemars(extend("additionalProperties" = false))]
+            RotateScheduledTaskWebhookToken {
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                req_id: String,
+                #[serde(deserialize_with = "client_frame_id")]
+                #[schemars(length(min = 1, max = 256))]
+                client_request_id: String,
+                #[schemars(length(min = 1, max = 256))]
+                scheduled_task_id: String,
+            },
             /// List a webhook routine's recorded requests (newest first). With `deliveryId`: that one
             /// request with its redacted headers, query, body and rendered prompt.
             #[serde(deserialize_with = "closed_list_webhook_deliveries")]

@@ -21272,6 +21272,38 @@
     },
     {
       "additionalProperties": false,
+      "description": "Mint a new signing secret for a signed webhook scheduled task on this host (capability\n`HostStatus.mobileRoutineCrud`; the URL token rotates with `rotate_webhook_token`). The\nlive ingress gateway takes the new secret before the routine stores its digest. The\nreply's `webhookSecretOnce` holds the new secret once; a repeat of the same\nclientRequestId answers without it.",
+      "properties": {
+        "clientRequestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "reqId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "scheduledTaskId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "rotate_scheduled_task_webhook_token",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "reqId",
+        "clientRequestId",
+        "scheduledTaskId"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
       "description": "List a webhook routine's recorded requests (newest first). With `deliveryId`: that one\nrequest with its redacted headers, query, body and rendered prompt.",
       "properties": {
         "clientRequestId": {

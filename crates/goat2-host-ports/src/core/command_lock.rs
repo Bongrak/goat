@@ -371,6 +371,9 @@ pub fn command_label(frame: &crate::api::Command) -> &'static str {
         crate::api::Command::UpdateScheduledTask { .. } => "UpdateScheduledTask",
         crate::api::Command::DeleteScheduledTask { .. } => "DeleteScheduledTask",
         crate::api::Command::RunScheduledTask { .. } => "RunScheduledTask",
+        crate::api::Command::RotateScheduledTaskWebhookToken { .. } => {
+            "RotateScheduledTaskWebhookToken"
+        }
         crate::api::Command::ListWebhookDeliveries { .. } => "ListWebhookDeliveries",
         crate::api::Command::TestWebhookTask { .. } => "TestWebhookTask",
         crate::api::Command::ReplayWebhookDelivery { .. } => "ReplayWebhookDelivery",

@@ -131,6 +131,7 @@ import type { PullRequestSummary } from "./PullRequestSummary.ts";
 import type { PullRequestViewedFiles } from "./PullRequestViewedFiles.ts";
 import type { PullRequestWorkflowRuns } from "./PullRequestWorkflowRuns.ts";
 import type { RequestId } from "./RequestId.ts";
+import type { RotateWebhookTokenResult } from "./RotateWebhookTokenResult.ts";
 import type { RunId } from "./RunId.ts";
 import type { ScheduledTaskRunResult } from "./ScheduledTaskRunResult.ts";
 import type { ScheduledTaskView } from "./ScheduledTaskView.ts";
@@ -586,6 +587,10 @@ scheduledTaskDeleted?: boolean,
  * Result of `run_scheduled_task`.
  */
 scheduledTaskRun?: ScheduledTaskRunResult,
+/**
+ * Result of `rotate_scheduled_task_webhook_token`.
+ */
+scheduledTaskWebhookRotation?: RotateWebhookTokenResult,
 /**
  * Result of `list_webhook_deliveries`.
  */

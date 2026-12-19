@@ -32,6 +32,10 @@ use crate::scheduled_tasks::{
 };
 use goat2_host_gateway::gateway::store::PendingWebhook;
 
+#[path = "service_rotation.rs"]
+mod rotation;
+pub use rotation::WebhookSecretRotation;
+
 /// Host-owned scheduled task registry, persistence facade, and shared runner state.
 pub struct ScheduledTaskService {
     store: Arc<Mutex<ScheduleStore>>,

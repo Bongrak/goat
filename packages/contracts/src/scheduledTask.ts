@@ -438,6 +438,11 @@ export type ScheduledTaskListResult = typeof ScheduledTaskListResult.Type;
 
 const ScheduledTaskUpsertInputFields = Schema.Struct({
   routineMode: Schema.optional(RoutineMode),
+  /**
+   * The task as the editor loaded it. A GOAT 2 host's edit sends only the fields the person changed
+   * against it, so a stale editor never restores an older prompt or re-enables a paused task.
+   */
+  baselineTask: Schema.optional(ScheduledTask),
   id: Schema.optional(ScheduledTaskId),
   requireExisting: Schema.optional(Schema.Boolean).annotate({
     description:
@@ -599,6 +604,21 @@ export const ScheduledTaskMutationResult = Schema.Struct({
   task: ScheduledTask,
 });
 export type ScheduledTaskMutationResult = typeof ScheduledTaskMutationResult.Type;
+
+/**
+ * A signed webhook routine's new signing secret (`scheduledTasks.rotateWebhookSecret`, host frame
+ * `rotate_scheduled_task_webhook_token`; the URL token is rotated by
+ * `scheduledTasks.rotateWebhookToken`). webhookSecretOnce is present only in the reply to the
+ * request that minted it; a repeat of that request answers secretAlreadyRevealed: true without it.
+ * Clients show it once and never store it.
+ */
+export const ScheduledTaskRotateWebhookSecretResult = Schema.Struct({
+  task: ScheduledTask,
+  webhookSecretOnce: Schema.optional(Schema.String),
+  secretAlreadyRevealed: Schema.Boolean,
+});
+export type ScheduledTaskRotateWebhookSecretResult =
+  typeof ScheduledTaskRotateWebhookSecretResult.Type;
 
 export const ScheduledTaskDeleteResult = Schema.Struct({
   id: ScheduledTaskId,

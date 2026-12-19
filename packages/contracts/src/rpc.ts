@@ -458,6 +458,7 @@ import {
   ScheduledTaskListResult,
   ScheduledTaskRunNowInput,
   ScheduledTaskRotateWebhookTokenInput,
+  ScheduledTaskRotateWebhookSecretResult,
   ScheduledTaskListWebhookDeliveriesInput,
   ScheduledTaskListWebhookDeliveriesResult,
   ScheduledTaskGetWebhookDeliveryInput,
@@ -709,6 +710,7 @@ export const WS_METHODS = {
   scheduledTasksDelete: "scheduledTasks.delete",
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
+  scheduledTasksRotateWebhookSecret: "scheduledTasks.rotateWebhookSecret",
   secretsAnswerRequest: "secrets.answerRequest",
   handoffsOpen: "handoffs.open",
   handoffsRespond: "handoffs.respond",
@@ -2262,6 +2264,16 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+/** A signed webhook routine's new signing secret, shown once (W2-B09). */
+const WsScheduledTasksRotateWebhookSecretRpc = Rpc.make(
+  WS_METHODS.scheduledTasksRotateWebhookSecret,
+  {
+    payload: ScheduledTaskRotateWebhookTokenInput,
+    success: ScheduledTaskRotateWebhookSecretResult,
+    error: Schema.Union([ScheduledTaskError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsHandoffsOpenRpc = Rpc.make(WS_METHODS.handoffsOpen, {
   payload: HandoffReadInput,
   success: HandoffOpenResult,
@@ -2555,6 +2567,7 @@ export const WsCoreServerRpcGroup = RpcGroup.make(
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
+  WsScheduledTasksRotateWebhookSecretRpc,
   WsSecretsAnswerRequestRpc,
   WsHandoffsOpenRpc,
   WsHandoffsRespondRpc,

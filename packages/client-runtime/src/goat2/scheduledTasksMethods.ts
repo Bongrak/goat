@@ -13,10 +13,12 @@ import {
   WS_METHODS,
   type ScheduledTask as ScheduledTaskType,
   type ScheduledTaskDeleteInput,
+  type ScheduledTaskDeleteResult,
   type ScheduledTaskListInput,
   type ScheduledTaskListResult as ScheduledTaskListResultType,
   type ScheduledTaskMutationResult,
   type ScheduledTaskRotateWebhookTokenInput,
+  type ScheduledTaskRotateWebhookSecretResult,
   type ScheduledTaskRun,
   type ScheduledTaskRunNowInput,
   type ScheduledTaskRunNowResult,
@@ -73,8 +75,6 @@ export interface Goat2ScheduledTasksSubscribeOptions {
 
 const FALLBACK_ISO = "1970-01-01T00:00:00.000Z";
 const DEFAULT_MODEL_INSTANCE = ProviderInstanceId.make("codex");
-const DESKTOP_ONLY_MESSAGE =
-  "Creating, editing, or deleting routines is only available on desktop.";
 
 function snapshotSignature(tasks: ReadonlyArray<ScheduledTaskType>): string {
   return JSON.stringify(tasks);
@@ -576,13 +576,240 @@ export function runGoat2ScheduledTaskNow(
     );
 }
 
-function rejectDesktopOnlyScheduledTaskMutation(taskId?: ScheduledTaskId) {
-  return Effect.fail(
-    new ScheduledTaskError({
-      ...(taskId !== undefined ? { taskId } : {}),
-      message: DESKTOP_ONLY_MESSAGE,
-    }),
+function scheduledTaskFromValue(
+  view: ScheduledTaskView | undefined,
+  taskId: ScheduledTaskId | undefined,
+  missing: string,
+): Effect.Effect<ScheduledTaskType, ScheduledTaskError> {
+  if (!view) {
+    return Effect.fail(
+      new ScheduledTaskError({ ...(taskId !== undefined ? { taskId } : {}), message: missing }),
+    );
+  }
+  return Effect.try({
+    try: () => adaptGoat2ScheduledTaskView(view),
+    catch: (cause) =>
+      new ScheduledTaskError({
+        ...(taskId !== undefined ? { taskId } : {}),
+        message: wireDetail(cause, "Could not decode the scheduled task."),
+        cause,
+      }),
+  });
+}
+
+function mutationError(taskId: ScheduledTaskId | undefined, fallback: string) {
+  return (error: unknown): ScheduledTaskError =>
+    error instanceof ScheduledTaskError
+      ? error
+      : new ScheduledTaskError({
+          ...(taskId !== undefined ? { taskId } : {}),
+          message: wireDetail(error, fallback),
+          cause: error,
+        });
+}
+
+/**
+ * The GOAT 2 trigger for a routine editor's schedule. A webhook trigger is sent bare (no signature,
+ * secret or secret reference from the phone); GOAT 2 hosts refuse webhook schedules on create and
+ * update today, and the host's refusal text is what the person sees.
+ */
+export function toGoat2ScheduleInput(
+  schedule: ScheduledTaskUpsertInput["schedule"] | ScheduledTaskType["schedule"],
+): Goat2ScheduledTaskSchedule {
+  if (schedule.type === "interval") {
+    return { type: "interval", everyMs: schedule.everyMs };
+  }
+  if (schedule.type === "fixed_time") {
+    return {
+      type: "fixed_time",
+      timeOfDay: schedule.timeOfDay,
+      ...(schedule.weekdays !== undefined ? { weekdays: [...schedule.weekdays] } : {}),
+    };
+  }
+  if (schedule.type === "webhook") return { type: "webhook" };
+  // Never a webhook stand-in: an app event (or unknown) trigger would be saved as the wrong kind.
+  throw new Error(UNSUPPORTED_UPSERT_SCHEDULE);
+}
+
+const UNSUPPORTED_UPSERT_SCHEDULE =
+  "Routines with an app event trigger are created and edited in GOAT desktop settings.";
+
+/** Whether this adapter can send the editor's trigger (interval, fixed time or webhook). */
+function isUpsertSchedule(schedule: { readonly type: string }): boolean {
+  return (
+    schedule.type === "interval" || schedule.type === "fixed_time" || schedule.type === "webhook"
   );
+}
+
+/**
+ * What a phone sees instead of an inline team-routine body (Rust
+ * `goat2_host_ports::scheduled_tasks::edit::TEAM_ROUTINE_REDACTED_PROMPT`). Never sent back as a prompt.
+ */
+const TEAM_ROUTINE_REDACTED_PROMPT = "[team routine definition available on desktop]";
+
+/**
+ * The fields of an edit that differ from the routine as this phone last saw it. A phone's view of a
+ * team routine carries a placeholder prompt, so an edit that sent every field would overwrite the
+ * definition; an unchanged field is left out (absent keeps the stored value on the host).
+ */
+function changedUpdateFields(
+  input: ScheduledTaskUpsertInput,
+  current: ScheduledTaskType | undefined,
+  schedule: Goat2ScheduledTaskSchedule,
+) {
+  const sameSchedule =
+    current !== undefined &&
+    JSON.stringify(toGoat2ScheduleInput(current.schedule)) === JSON.stringify(schedule);
+  const promptChanged =
+    input.prompt !== TEAM_ROUTINE_REDACTED_PROMPT &&
+    (current === undefined || input.prompt !== current.prompt);
+  return {
+    ...(current === undefined || input.title !== current.title ? { title: input.title } : {}),
+    ...(promptChanged ? { prompt: input.prompt } : {}),
+    ...(sameSchedule ? {} : { schedule }),
+    ...(current === undefined || input.enabled !== current.enabled
+      ? { enabled: input.enabled }
+      : {}),
+    ...(input.notificationPolicy !== undefined &&
+    (current === undefined || input.notificationPolicy !== current.notificationPolicy)
+      ? { notificationPolicy: input.notificationPolicy }
+      : {}),
+  };
+}
+
+/**
+ * Create (no id) or edit (id) a routine on a GOAT 2 host from a paired phone: create_scheduled_task
+ * or update_scheduled_task. The host admits these for owner phones holding orchestration:operate and
+ * settings:write (HostStatus.mobileRoutineCrud). Gate scripts and fresh sessions are never sent from
+ * here: the host keeps gate scripts local-UI only and refuses fresh sessions over the socket.
+ */
+export function upsertGoat2ScheduledTask(
+  wire: Wire,
+  input: ScheduledTaskUpsertInput,
+): Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError> {
+  // Refused before any frame: the legacy result cannot carry an app event trigger either.
+  if (!isUpsertSchedule(input.schedule)) {
+    return Effect.fail(
+      new ScheduledTaskError({
+        ...(input.id !== undefined ? { taskId: input.id } : {}),
+        message: UNSUPPORTED_UPSERT_SCHEDULE,
+      }),
+    );
+  }
+  const schedule = toGoat2ScheduleInput(input.schedule);
+  const notification =
+    input.notificationPolicy !== undefined ? { notificationPolicy: input.notificationPolicy } : {};
+  // The task as the editor loaded it, else as this phone last saw it.
+  const current =
+    input.id === undefined
+      ? undefined
+      : (input.baselineTask ?? latestTasksByWire.get(wire)?.find((task) => task.id === input.id));
+  const unbind = input.unbindThread === true || input.threadId === null;
+  const bound = unbind
+    ? input.id !== undefined && (current === undefined || current.threadId !== null)
+      ? { boundThreadId: null }
+      : {}
+    : input.threadId !== undefined && input.threadId !== current?.threadId
+      ? { boundThreadId: input.threadId }
+      : {};
+  const command =
+    input.id === undefined
+      ? wire.command({
+          type: "create_scheduled_task",
+          projectId: input.projectId,
+          title: input.title,
+          prompt: input.prompt,
+          schedule,
+          enabled: input.enabled,
+          ...notification,
+          ...(bound.boundThreadId ? { boundThreadId: bound.boundThreadId } : {}),
+        })
+      : wire.command({
+          type: "update_scheduled_task",
+          scheduledTaskId: input.id,
+          ...changedUpdateFields(input, current, schedule),
+          ...bound,
+        });
+  return command.pipe(
+    Effect.flatMap((value) =>
+      scheduledTaskFromValue(
+        value?.scheduledTask,
+        input.id,
+        "Host did not return the saved scheduled task.",
+      ),
+    ),
+    Effect.tap((task) => Effect.sync(() => publishUpdatedScheduledTask(wire, task))),
+    Effect.map((task): ScheduledTaskMutationResult => ({ task })),
+    Effect.mapError(mutationError(input.id, "Could not save routine.")),
+  );
+}
+
+/** Permanently delete a routine on a GOAT 2 host (delete_scheduled_task) and drop it from the live list. */
+export function deleteGoat2ScheduledTask(
+  wire: Wire,
+  input: ScheduledTaskDeleteInput,
+): Effect.Effect<ScheduledTaskDeleteResult, ScheduledTaskError> {
+  return wire.command({ type: "delete_scheduled_task", scheduledTaskId: input.id }).pipe(
+    Effect.flatMap((value) =>
+      value?.scheduledTaskDeleted === true
+        ? Effect.void
+        : Effect.fail(
+            new ScheduledTaskError({
+              taskId: input.id,
+              message: "Host did not confirm the deletion.",
+            }),
+          ),
+    ),
+    Effect.tap(() =>
+      Effect.sync(() => {
+        const previous = latestTasksByWire.get(wire);
+        if (previous) {
+          publishScheduledTasks(
+            wire,
+            previous.filter((task) => task.id !== input.id),
+          );
+        }
+      }),
+    ),
+    Effect.map((): ScheduledTaskDeleteResult => ({ id: input.id })),
+    Effect.mapError(mutationError(input.id, "Could not delete routine.")),
+  );
+}
+
+/**
+ * Give a signed webhook routine a new signing secret (rotate_scheduled_task_webhook_token; the URL
+ * token is rotated by rotateGoat2WebhookToken). webhookSecretOnce is the new secret, present only in the
+ * reply to the request that minted it; it is passed straight to the caller and never kept here, so
+ * the live list, caches and logs never hold it. A repeat answers secretAlreadyRevealed: true.
+ */
+export function rotateGoat2ScheduledTaskWebhookSecret(
+  wire: Wire,
+  input: ScheduledTaskRotateWebhookTokenInput,
+): Effect.Effect<ScheduledTaskRotateWebhookSecretResult, ScheduledTaskError> {
+  return wire
+    .command({ type: "rotate_scheduled_task_webhook_token", scheduledTaskId: input.id })
+    .pipe(
+      Effect.flatMap((value) => {
+        const rotation = value?.scheduledTaskWebhookRotation;
+        return scheduledTaskFromValue(
+          rotation?.task,
+          input.id,
+          "Host did not return the rotated scheduled task.",
+        ).pipe(
+          Effect.map(
+            (task): ScheduledTaskRotateWebhookSecretResult => ({
+              task,
+              ...(rotation?.webhookSecretOnce !== undefined
+                ? { webhookSecretOnce: rotation.webhookSecretOnce }
+                : {}),
+              secretAlreadyRevealed: rotation?.secretAlreadyRevealed ?? true,
+            }),
+          ),
+        );
+      }),
+      Effect.tap((result) => Effect.sync(() => publishUpdatedScheduledTask(wire, result.task))),
+      Effect.mapError(mutationError(input.id, "Could not rotate the webhook signing secret.")),
+    );
 }
 
 function scheduledTaskFailure(error: unknown, taskId: ScheduledTaskId, fallback: string) {
@@ -851,12 +1078,14 @@ export const registerGoat2ScheduledTaskMethods = () => ({
     setGoat2ScheduledTaskEnabled(wire, input as ScheduledTaskSetEnabledInput),
   [WS_METHODS.scheduledTasksRunNow]: (wire: Wire, input: unknown) =>
     runGoat2ScheduledTaskNow(wire, input as ScheduledTaskRunNowInput),
-  [WS_METHODS.scheduledTasksUpsert]: (_wire: Wire, input: unknown) =>
-    rejectDesktopOnlyScheduledTaskMutation((input as Partial<ScheduledTaskUpsertInput>)?.id),
-  [WS_METHODS.scheduledTasksDelete]: (_wire: Wire, input: unknown) =>
-    rejectDesktopOnlyScheduledTaskMutation((input as Partial<ScheduledTaskDeleteInput>)?.id),
+  [WS_METHODS.scheduledTasksUpsert]: (wire: Wire, input: unknown) =>
+    upsertGoat2ScheduledTask(wire, input as ScheduledTaskUpsertInput),
+  [WS_METHODS.scheduledTasksDelete]: (wire: Wire, input: unknown) =>
+    deleteGoat2ScheduledTask(wire, input as ScheduledTaskDeleteInput),
   [WS_METHODS.scheduledTasksRotateWebhookToken]: (wire: Wire, input: unknown) =>
     rotateGoat2WebhookToken(wire, input as ScheduledTaskRotateWebhookTokenInput),
+  [WS_METHODS.scheduledTasksRotateWebhookSecret]: (wire: Wire, input: unknown) =>
+    rotateGoat2ScheduledTaskWebhookSecret(wire, input as ScheduledTaskRotateWebhookTokenInput),
   [WS_METHODS.scheduledTasksListWebhookDeliveries]: (wire: Wire, input: unknown) =>
     listGoat2WebhookDeliveries(wire, input as ScheduledTaskListWebhookDeliveriesInput),
   [WS_METHODS.scheduledTasksGetWebhookDelivery]: (wire: Wire, input: unknown) =>
