@@ -77,13 +77,22 @@ struct ThreadRowView: View {
             VStack(alignment: .leading, spacing: isSlim ? 0 : 4) {
                 titleLine
                 if !isSlim {
+                    let meta = ThreadRowOrigin.meta(for: thread, remoteMachineName: row.lifecycle.remoteMachineName)
                     HStack(spacing: 6) {
-                        Text(originLine)
+                        // RN: the origin is flex-1, so the badge and the machine label sit at the trailing edge.
+                        Text(meta.origin)
                             .font(.subheadline)
                             .foregroundStyle(palette.foregroundMuted.color)
                             .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if let pullRequest {
                             pullRequestBadge(pullRequest)
+                        }
+                        if !meta.environment.isEmpty {
+                            Text(meta.environment)
+                                .font(.subheadline)
+                                .foregroundStyle(palette.foregroundMuted.color)
+                                .lineLimit(1)
                         }
                     }
                     .padding(.leading, leadingInset)
@@ -215,10 +224,6 @@ struct ThreadRowView: View {
     private var leadingInset: CGFloat { ThreadRowLeadingMark.providerID(for: thread) == nil ? 0 : 22 }
 
     private var isUnread: Bool { thread.unreadCount > 0 }
-
-    private var originLine: String {
-        ThreadRowOrigin.text(for: thread, remoteMachineName: row.lifecycle.remoteMachineName)
-    }
 
     /// RN's row pull request badge (`thread-list-v2-items.tsx:1199-1238`): glyph and monospaced label in the state's
     /// tint; its own tap target inside the row.
