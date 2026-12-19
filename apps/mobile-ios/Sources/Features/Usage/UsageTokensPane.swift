@@ -17,6 +17,39 @@ struct UsageTokensPane: View {
                 if let notice = viewModel.fleetLedgerNotice {
                     Section { Text(notice) }
                 }
+
+            }
+            switch viewModel.tokensPhase {
+            case .loading(let message), .message(let message):
+                Section {
+                    Text(message)
+                        .font(GoatTokens.Typography.body)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
+                        .padding(.vertical, 48)
+                }
+            case .diagnostics(let lines):
+                Section {
+                    ForEach(lines, id: \.self) { line in
+                        Text(line)
+                            .font(GoatTokens.Typography.body)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .frame(maxWidth: .infinity)
+                            .multilineTextAlignment(.center)
+                    }
+                }
+            case .content:
+                if viewModel.selectedPeer != nil {
+                    Section("Totals") {
+                        LabeledContent("Processed tokens", value: UsageFormatting.formatTokens(viewModel.merged.totals.totalTokens))
+                        LabeledContent("Cost", value: UsageFormatting.formatUsd(viewModel.merged.totals.costUsd))
+                    }
+                } else if !viewModel.allMachinesSelected || viewModel.snapshot.fleetTotals != nil {
+                    content
+                }
+            }
+            if viewModel.allMachinesSelected {
                 if !viewModel.snapshot.fleetLedgerMachines.isEmpty {
                     Section("By machine") {
                         ForEach(viewModel.snapshot.fleetLedgerMachines) { machine in
@@ -50,36 +83,6 @@ struct UsageTokensPane: View {
                             .accessibilityLabel("Show usage of: \(machine.name.isEmpty ? machine.id : machine.name)")
                         }
                     }
-                }
-            }
-            switch viewModel.tokensPhase {
-            case .loading(let message), .message(let message):
-                Section {
-                    Text(message)
-                        .font(GoatTokens.Typography.body)
-                        .foregroundStyle(palette.foregroundMuted.color)
-                        .frame(maxWidth: .infinity)
-                        .multilineTextAlignment(.center)
-                        .padding(.vertical, 48)
-                }
-            case .diagnostics(let lines):
-                Section {
-                    ForEach(lines, id: \.self) { line in
-                        Text(line)
-                            .font(GoatTokens.Typography.body)
-                            .foregroundStyle(palette.foregroundMuted.color)
-                            .frame(maxWidth: .infinity)
-                            .multilineTextAlignment(.center)
-                    }
-                }
-            case .content:
-                if viewModel.selectedPeer != nil {
-                    Section("Totals") {
-                        LabeledContent("Processed tokens", value: UsageFormatting.formatTokens(viewModel.merged.totals.totalTokens))
-                        LabeledContent("Cost", value: UsageFormatting.formatUsd(viewModel.merged.totals.costUsd))
-                    }
-                } else if !viewModel.allMachinesSelected || viewModel.snapshot.fleetTotals != nil {
-                    content
                 }
             }
         }
