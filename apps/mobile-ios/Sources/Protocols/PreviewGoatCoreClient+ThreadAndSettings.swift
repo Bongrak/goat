@@ -49,7 +49,8 @@ extension PreviewGoatCoreClient {
                     attachmentUploads: true,
                     maxUploadBytes: 50 * 1024 * 1024
                 ),
-                providerSlashCommands: PreviewGoatCoreFixtures.sampleProviderSlashCommands
+                providerSlashCommands: PreviewGoatCoreFixtures.sampleProviderSlashCommands,
+                feed: PreviewGoatCoreFixtures.sampleThreadFeed(threadID: threadID, messages: messagesByThreadID[threadID] ?? [])
             )
         }
     }
@@ -374,7 +375,9 @@ extension PreviewGoatCoreClient {
                         title: approval.title,
                         summary: approval.summary,
                         requiresBiometricApproval: approval.requiresBiometricApproval,
-                        resolutionLabel: label
+                        resolutionLabel: label,
+                        options: approval.options,
+                        canRespond: approval.canRespond
                     ),
                     askRequest: msg.askRequest
                 )
@@ -396,13 +399,7 @@ extension PreviewGoatCoreClient {
                     toolCalls: msg.toolCalls,
                     diffPreview: msg.diffPreview,
                     inlineApproval: msg.inlineApproval,
-                    askRequest: ThreadAskRequestCard(
-                        decisionID: ask.decisionID,
-                        question: ask.question,
-                        options: ask.options,
-                        allowCustomAnswer: ask.allowCustomAnswer,
-                        answeredText: answer
-                    )
+                    askRequest: ask.answered(answer)
                 )
             }
         }
