@@ -28,4 +28,14 @@ final class ThreadsPassNineTests: XCTestCase {
         _ = fleet.recordPick(nil, from: .threads)
         XCTAssertEqual(vm.pageLimit, 10, "a window grown in one scope is not restored by returning to it")
     }
+
+    /// P9T1-03: the tab's view model reads the shared pick from its first fetch, not the stale list preference.
+    func testTheTabsViewModelStartsOnTheSharedPick() {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        _ = workspace.fleetUI.recordPick("cc-linux-01", from: .threads)
+        defer { _ = workspace.fleetUI.recordPick(nil, from: .threads) }
+        let vm = ThreadsTabView.makeViewModel(for: workspace)
+        XCTAssertTrue(vm.fleetUI === workspace.fleetUI)
+        XCTAssertEqual(vm.pagerScope.machineID, "cc-linux-01")
+    }
 }
