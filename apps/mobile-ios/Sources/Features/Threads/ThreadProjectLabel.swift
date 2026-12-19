@@ -54,12 +54,22 @@ extension ThreadSummary {
         }
         return ThreadProjectLabel.folderLabel(nil, projectName)
     }
+
+    /// RN's row origin (`thread-list-v2-row-meta.tsx:119`): the workspace folder first, the project title only without
+    /// one; never an id. The filter keeps `projectLabel` (the title first, `homeThreadList.ts:170-180`).
+    public var rowProjectLabel: String? {
+        if projectTitle != nil || projectWorkspaceRoot != nil {
+            if let folder = ThreadProjectLabel.folderLabel(projectWorkspaceRoot, nil) { return folder }
+            return ThreadProjectLabel.folderLabel(nil, projectTitle)
+        }
+        return ThreadProjectLabel.folderLabel(nil, projectName)
+    }
 }
 
 /// The row's second line: the project folder, then the machine (RN `ThreadListV2RowOrigin`, environment label).
 enum ThreadRowOrigin {
     static func text(for thread: ThreadSummary, remoteMachineName: String?) -> String {
-        var parts = [thread.projectLabel ?? "", thread.machineName].filter { !$0.isEmpty }
+        var parts = [thread.rowProjectLabel ?? "", thread.machineName].filter { !$0.isEmpty }
         if let remote = remoteMachineName, !parts.contains(remote) { parts.append(remote) }
         return parts.joined(separator: " · ")
     }
