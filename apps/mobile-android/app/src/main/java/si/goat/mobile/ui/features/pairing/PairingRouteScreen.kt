@@ -166,7 +166,8 @@ fun PairingRouteScreen(
     Column(modifier.fillMaxSize().background(GoatTheme.colors.screen)) {
         PairingPageHeader(
             title = state.copy.title,
-            onBack = onClose,
+            // Back asks first while a Pen pairing runs, like the system Back (usePairingLifecycleGuards.ts).
+            onBack = { if (!vm.requestLeave()) onClose() },
             actions = if (state.advancedExpanded) {
                 listOf(
                     PairingHeaderAction(

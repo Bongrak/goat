@@ -47,5 +47,5 @@ private fun PairingDestination(coreClient: GoatCoreClient, params: GoatRoutePara
  */
 fun GoatNavigator.openAddEnvironment(params: GoatRouteParams = GoatRouteParams.None): Boolean {
     val page = GoatRoute.settingsPageRoute(GoatRouteName.SettingsEnvironmentNew, params) ?: return false
-    return openSettings(page) || navigate(page)
+    return if (canOpen(GoatRouteName.Settings)) openSettings(page) else navigate(page)
 }

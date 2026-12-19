@@ -44,6 +44,8 @@ private class FakePairingHost(loaded: Boolean = true, environments: List<SavedEn
     var penViews: List<PenPairingView> = emptyList()
     val cancels = mutableListOf<Boolean>()
     var machines = listOf<PenMachine>()
+    var rememberResult: CoreActionResult = CoreActionResult.Accepted
+    var cancelGate: CompletableDeferred<Unit>? = null
 
     override suspend fun connectHub(pairingUrl: String, routeFor: String?, preferRoute: Boolean): HubConnectResult {
         connectCalls += pairingUrl
@@ -52,7 +54,7 @@ private class FakePairingHost(loaded: Boolean = true, environments: List<SavedEn
 
     override suspend fun rememberHub(intent: ConnectHubIntent, environmentId: String): CoreActionResult {
         remembered += intent to environmentId
-        return CoreActionResult.Accepted
+        return rememberResult
     }
 
     override suspend fun hubDependentsNotice(environmentId: String, hubLabel: String): String? = dependentsNotice
@@ -72,6 +74,7 @@ private class FakePairingHost(loaded: Boolean = true, environments: List<SavedEn
 
     override suspend fun cancelPenPairing(discardPending: Boolean) {
         cancels += discardPending
+        cancelGate?.await()
         if (!penGate.isCompleted) penGate.complete(PenPairingOutcome.Finished(null))
     }
 
@@ -310,5 +313,37 @@ class PairingRouteViewModelTest {
         runCurrent()
         assertEquals("This QR code is for a different machine. Scan the code shown on Mac.", vm.state.value.penError)
         assertNull(vm.state.value.penView)
+    }
+
+    @Test
+    fun aHubThatCannotBeSavedKeepsTheOldHubAndStays() = runTest {
+        val host = FakePairingHost(environments = listOf(hub)).apply { rememberResult = CoreActionResult.Unavailable("Storage is locked.") }
+        val vm = viewModel(host)
+        vm.onQrScanned("https://new.example.com/#token=abc")
+        runCurrent()
+        assertEquals("Storage is locked.", vm.state.value.errorMessage)
+        assertTrue(host.removed.isEmpty())
+        assertFalse(PairingEffect.Leave in vm.effects.drain())
+    }
+
+    @Test
+    fun aNewPairingWaitsForTheCancelOfTheOneBefore() = runTest {
+        val host = FakePairingHost().apply {
+            penViews = listOf(PenPairingView.Code("482913"))
+            cancelGate = CompletableDeferred()
+        }
+        val vm = viewModel(host)
+        vm.onPenLinkChange(penLink)
+        runCurrent()
+        vm.onPenCancel()
+        runCurrent()
+        host.penGate = CompletableDeferred()
+        vm.onPenLinkChange("goat2://pair?pen=${token.reversed()}")
+        runCurrent()
+        assertEquals(1, host.penRequests.size)
+        host.cancelGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(2, host.penRequests.size)
+        assertEquals(listOf(true), host.cancels)
     }
 }

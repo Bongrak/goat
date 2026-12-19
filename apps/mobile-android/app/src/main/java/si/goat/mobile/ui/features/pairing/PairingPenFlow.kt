@@ -1,6 +1,7 @@
 package si.goat.mobile.ui.features.pairing
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -37,6 +38,12 @@ internal class PairingPenFlow(
     private var running = false
     private var resuming = false
 
+    /**
+     * RN `pendingCancelRef`: cancellations and discards run one after another, and a new pairing starts only
+     * after they finished, so a late discard can never drop the attempt that replaced it.
+     */
+    private var pendingCancel: Job? = null
+
     /** Ends the current attempt: its late results are dropped and the same invite may start again. */
     fun invalidate() {
         attempt += 1
@@ -52,11 +59,22 @@ internal class PairingPenFlow(
         }
     }
 
-    /** RN `cancelRunningPenController`. */
+    /** RN `cancelRunningPenController`: queues the cancel behind earlier ones and waits for all of them. */
     suspend fun cancelRunning(discardPending: Boolean? = null) {
-        if (!running) return
-        running = false
-        host.cancelPenPairing(discardPending ?: !resuming)
+        if (running) {
+            running = false
+            val discard = discardPending ?: !resuming
+            enqueueCleanup { runCatching { host.cancelPenPairing(discard) } }
+        }
+        pendingCancel?.join()
+    }
+
+    private fun enqueueCleanup(work: suspend () -> Unit) {
+        val previous = pendingCancel
+        pendingCancel = scope.launch {
+            previous?.join()
+            work()
+        }
     }
 
     /** RN `startPenPairing(input, pastedText, confirmedMachine)`. */
@@ -220,6 +238,8 @@ internal class PairingPenFlow(
     /** RN `resetPenPairingAndScanAgain`: Scan again keeps a stuck attempt; Cancel and Discard drop it. */
     fun scanAgain(discardStuck: Boolean) {
         val pendingNodeId = (state.value.displayedPenView as? PenPairingView.PendingUnresolved)?.nodeId
+        val wasRunning = running
+        running = false
         invalidate()
         state.update {
             it.copy(
@@ -232,8 +252,8 @@ internal class PairingPenFlow(
                 scanComplete = false,
             )
         }
-        scope.launch {
-            cancelRunning(discardStuck)
+        enqueueCleanup {
+            if (wasRunning) runCatching { host.cancelPenPairing(discardStuck) }
             if (discardStuck) {
                 runCatching { host.discardPendingPen(pendingNodeId) }
                 refreshMachines()

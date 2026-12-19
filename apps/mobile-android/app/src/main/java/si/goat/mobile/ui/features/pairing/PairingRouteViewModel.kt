@@ -444,7 +444,13 @@ class PairingRouteViewModel(
         val intent = _state.value.intent
         val replaceId = params.replaceEnvironmentId ?: selectHubEnvironmentId(connections.environments, connections.storedHubId)
         val replacedLabel = connections.environments.firstOrNull { it.environmentId == replaceId }?.label ?: replaceId.orEmpty()
-        host.rememberHub(intent, pairedId)
+        // RN `remember` rejects when the hub could not be saved; nothing is replaced then (penHubPairing.ts:56-60).
+        when (val saved = host.rememberHub(intent, pairedId)) {
+            CoreActionResult.Accepted -> Unit
+            is CoreActionResult.Rejected -> throw IllegalStateException(saved.message)
+            is CoreActionResult.Unavailable -> throw IllegalStateException(saved.reason)
+            is CoreActionResult.QueuedOffline -> throw IllegalStateException(saved.message)
+        }
         if (!isCurrent()) return false
         if (intent != ConnectHubIntent.CHANGE_HUB || replaceId == null || replaceId == pairedId) return true
         val removalFailed = try {
