@@ -84,7 +84,7 @@ fun AdaptiveWorkspaceRoot(
         )
     }
     if (paletteOpen) {
-        CommandPalette(navigator = navigator, coreClient = coreClient, onNewTask = onStartNewTask, onClose = { paletteOpen = false })
+        CommandPalette(navigator = navigator, coreClient = coreClient, onNewTask = onStartNewTask, onCopyThreadReference = null, onClose = { paletteOpen = false })
     }
     val context = LocalContext.current
     val store = remember(context) { SharedPreferencesRecentThreadShortcutStore(context.applicationContext) }
