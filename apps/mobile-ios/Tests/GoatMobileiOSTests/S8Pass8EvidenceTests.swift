@@ -73,7 +73,7 @@ final class S8Pass8EvidenceTests: XCTestCase {
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         // Await (do not spin the run loop) so the screen's own .task load can run on the main actor.
-        try await Task.sleep(for: .seconds(1.5))
+        try await Task.sleep(for: .seconds(1.5)) // discipline-allow: test-fixed-sleep opt-in evidence render settles SwiftUI layout; no child process, no deadline under test
         hosting.layoutSubtreeIfNeeded()
         let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
