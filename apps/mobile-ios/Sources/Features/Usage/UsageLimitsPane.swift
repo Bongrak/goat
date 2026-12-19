@@ -8,7 +8,7 @@ struct UsageLimitsPane: View {
     @State private var pendingCredit: UsageLimitAccount?
 
     var body: some View {
-        let accounts = viewModel.selectedEnvironments.flatMap(\.limits)
+        let accounts = pooledUsageAccounts(viewModel.selectedEnvironments)
         Group {
             if let message = viewModel.limitsMessage, accounts.isEmpty, viewModel.visibleLimitPeers.isEmpty {
                 ScrollView {

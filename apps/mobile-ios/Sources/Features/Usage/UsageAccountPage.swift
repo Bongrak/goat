@@ -14,6 +14,24 @@ func usageAccountRequest(account: UsageLimitAccount, environmentIDs: [String]?, 
     return SettingsRouteRequest(.settingsUsageAccount, params: params)
 }
 
+/// Pools same-key accounts for the Remaining board and its account route.
+func pooledUsageAccounts(_ environments: [UsageEnvironmentRecord]) -> [UsageLimitAccount] {
+    var accounts: [UsageLimitAccount] = []
+    for account in environments.flatMap(\.limits) {
+        guard let index = accounts.firstIndex(where: { $0.id == account.id }) else {
+            accounts.append(account)
+            continue
+        }
+        for window in account.windows where !accounts[index].windows.contains(where: { $0.id == window.id && $0.kind == window.kind }) {
+            accounts[index].windows.append(window)
+        }
+        for label in account.signedInLabels where !accounts[index].signedInLabels.contains(label) {
+            accounts[index].signedInLabels.append(label)
+        }
+    }
+    return accounts
+}
+
 /// Resolves the account against the current snapshot, rather than retaining a stale row.
 /// RN UsageLimitsPooled.tsx:384-405,416-419.
 @Observable @MainActor
@@ -34,8 +52,9 @@ final class UsageAccountViewModel {
 
     var account: UsageLimitAccount? {
         let ids = request.params["environmentIds"].map { Set($0.split(separator: ",").map(String.init)) }
-        return snapshot.environments.filter { environment in ids.map { $0.contains(environment.id) } ?? true }
-            .flatMap(\.limits).first { $0.id == request.params["accountKey"] }
+        let environments = snapshot.environments.filter { environment in ids.map { $0.contains(environment.id) } ?? true }
+        // RN rebuilds the selected board and resolves its group (UsageLimitsPooled.tsx:392-405).
+        return pooledUsageAccounts(environments).first { $0.id == request.params["accountKey"] }
     }
 
     var window: UsageLimitWindow? {
