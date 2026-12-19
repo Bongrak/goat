@@ -45,6 +45,8 @@ public enum SettingsMachinesPreviewFixtures {
             client: SettingsMachinesPreviewClient([studio, mini]),
             hostExecution: SettingsMachinesPreviewExecution(),
             pullRequestRouting: SettingsMachinesPreviewRouting(),
+            // As on the trunk today: Add Environment (pairing lane) is not registered, so pairing controls hide.
+            canOpen: { $0 != .settingsEnvironmentNew },
             onOpen: { _ in },
             onOpenFleet: {}
         )
@@ -54,7 +56,9 @@ public enum SettingsMachinesPreviewFixtures {
 
     @MainActor
     public static func emptyModel() async -> SettingsMachinesViewModel {
-        let model = SettingsMachinesViewModel(client: SettingsMachinesPreviewClient([]), onOpen: { _ in })
+        let model = SettingsMachinesViewModel(
+            client: SettingsMachinesPreviewClient([]), canOpen: { $0 != .settingsEnvironmentNew }, onOpen: { _ in }
+        )
         await model.load()
         return model
     }
