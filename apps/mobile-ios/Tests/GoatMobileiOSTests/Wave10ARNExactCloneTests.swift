@@ -299,7 +299,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertEqual(threadsVM.searchQuery, "", "Closing search must clear active query")
 
         let allThreads = workspace.snapshot?.threads ?? []
-        XCTAssertEqual(threadsVM.projectOptions(from: allThreads), ["goat", "pen-node"])
+        XCTAssertEqual(threadsVM.projectOptions(from: allThreads).map(\.label), ["goat", "pen-node"])
         threadsVM.selectProject("pen-node")
         let penRows = threadsVM.layout(threads: allThreads, selectedThreadID: nil).rows
         XCTAssertTrue(penRows.allSatisfy { $0.thread.projectName == "pen-node" || $0.thread.runState == .running || $0.thread.runState == .needsApproval })
@@ -414,8 +414,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
     func testCGateR3Fix_InboxDuplicateThreadIDAcrossHostsUsesTheItemsMachine() {
         let machineA = MachineSummary(id: "env-a", name: "Studio", transportLabel: "Direct LAN", status: .online, activeThreadCount: 1)
         let machineB = MachineSummary(id: "env-b", name: "Studio", transportLabel: "Tailscale Direct", status: .online, activeThreadCount: 1)
-        let threadA = ThreadSummary(id: "thr-ab", title: "A", projectName: "goat", machineName: "Studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
-        let threadB = ThreadSummary(id: "thr-ab", title: "B", projectName: "goat", machineName: "Studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-b")
+        let threadA = ThreadSummary(id: "thr-ab", title: "A", projectName: "goat", machineName: "Studio", previewText: "", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
+        let threadB = ThreadSummary(id: "thr-ab", title: "B", projectName: "goat", machineName: "Studio", previewText: "", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-b")
         let onB = InboxDecisionItem(id: "dec-b", threadID: "thr-ab", kind: .approval, title: "Approve on B", summary: "", requiresBiometricApproval: false, machineID: "env-b")
         let inboxVM = InboxViewModel()
         for threads in [[threadA, threadB], [threadB, threadA]] {

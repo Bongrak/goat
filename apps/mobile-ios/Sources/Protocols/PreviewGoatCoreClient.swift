@@ -204,20 +204,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             }
             let threadID = "thr-\(bot.id)-\(snapshot.threads.count + 1)"
             let title = String(trimmed.prefix(48))
-            let thread = ThreadSummary(
-                id: threadID,
-                title: title,
-                projectName: "goat",
-                machineName: snapshot.machines.first { $0.id == bot.machineID }?.name ?? bot.machineID,
-                previewText: trimmed,
-                updatedRelativeLabel: "Now",
-                runState: .running,
-                unreadCount: 0,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: bot.isOwnedAgent,
-                machineID: bot.machineID
-            )
+            let thread = PreviewThreadRecord(
+                environmentID: bot.machineID, threadID: threadID, projectID: PreviewGoatCoreFixtures.goatProjectID,
+                title: title, status: .working, isOwnedAgent: bot.isOwnedAgent, updatedAtMs: PreviewGoatCoreFixtures.agoMs(0)
+            ).summary(projects: PreviewGoatCoreFixtures.sampleProjects, machines: snapshot.machines)
             snapshot = copySnapshot(threads: [thread] + snapshot.threads)
             messagesByThreadID[threadID] = [
                 ThreadMessageItem(
@@ -265,42 +255,12 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
 
     public func setThreadPinned(threadID: String, isPinned: Bool) async throws -> ThreadSummary {
         try checkForcedError()
-        return try updateThread(id: threadID) { old in
-            ThreadSummary(
-                id: old.id,
-                title: old.title,
-                projectName: old.projectName,
-                machineName: old.machineName,
-                previewText: old.previewText,
-                updatedRelativeLabel: old.updatedRelativeLabel,
-                runState: old.runState,
-                unreadCount: old.unreadCount,
-                isPinned: isPinned,
-                isArchived: old.isArchived,
-                isOwnedAgent: old.isOwnedAgent,
-                machineID: old.machineID
-            )
-        }
+        return try updateThread(id: threadID) { old in old.pinned(isPinned) }
     }
 
     public func setThreadArchived(threadID: String, isArchived: Bool) async throws -> ThreadSummary {
         try checkForcedError()
-        return try updateThread(id: threadID) { old in
-            ThreadSummary(
-                id: old.id,
-                title: old.title,
-                projectName: old.projectName,
-                machineName: old.machineName,
-                previewText: old.previewText,
-                updatedRelativeLabel: old.updatedRelativeLabel,
-                runState: old.runState,
-                unreadCount: old.unreadCount,
-                isPinned: isArchived ? false : old.isPinned,
-                isArchived: isArchived,
-                isOwnedAgent: old.isOwnedAgent,
-                machineID: old.machineID
-            )
-        }
+        return try updateThread(id: threadID) { old in old.archived(isArchived) }
     }
 
     // MARK: - Priority Inbox

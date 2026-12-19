@@ -60,7 +60,7 @@ final class LibrarySharedSelectionTests: XCTestCase {
             MachineSummary(id: "zeta", name: "Zeta", transportLabel: "Direct LAN", status: .online, activeThreadCount: 0),
         ]
         let waiting = ThreadSummary(id: "t", title: "t", projectName: "p", machineName: "zeta", previewText: "",
-                                    updatedRelativeLabel: "now", runState: .needsApproval, unreadCount: 0, isPinned: false, machineID: "zeta")
+                                    runState: .needsApproval, unreadCount: 0, isPinned: false, machineID: "zeta")
         XCTAssertEqual(model.activeMachine(in: machines, sharedID: nil, revision: 0, threads: [waiting])?.id, "zeta")
     }
 

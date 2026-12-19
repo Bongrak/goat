@@ -74,7 +74,12 @@ public struct ThreadsTabView: View {
         // The Machines sheet's shared selection is this tab's machine filter (lane S1b, home-list-options.ts:76-94).
         .onAppear { if viewModel.fleetUI !== workspace.fleetUI { viewModel.fleetUI = workspace.fleetUI } }
         .onChange(of: machines.map(\.id)) { _, ids in viewModel.invalidateForMachineChange(validMachineIDs: Set(ids)) }
-        .task(id: threads.map(\.id)) { await viewModel.loadLifecycle(threads: threads, client: workspace.client) }
+        .task(id: viewModel.rowDataKey(threads: threads)) {
+            await viewModel.refreshRowData(threads: threads, client: workspace.client)
+        }
+        .onChange(of: [workspace.navigator.presentations.count, workspace.navigator.path.count], initial: true) { _, depth in
+            viewModel.noteNavigation(presentations: depth[0], pathDepth: depth[1])
+        }
         .task(id: viewModel.pageRequestKey) { await viewModel.loadPage(fetch: hostFetch) }
         .task(id: viewModel.nextSnoozeWake(threads: threads)) {
             // RN arms a timer for the earliest snooze so the row wakes on time (`HomeScreen.tsx:525-540`).
@@ -102,6 +107,7 @@ public struct ThreadsTabView: View {
     private var filterRow: some View {
         let selectedName = viewModel.selectedMachineID.map { id in machines.first { $0.id == id }?.name ?? id }
         let terminalRoute = destinations.openTerminal != nil
+        let projectOptions = viewModel.projectOptions(from: threads)
         return ThreadsFilterRow(
             machines: machines,
             selectedMachineName: selectedName,
@@ -110,8 +116,9 @@ public struct ThreadsTabView: View {
                 ? ThreadsTerminalsModel.chipCount(viewModel.scopedTerminalSessions(connectedMachineIDs: connectedMachineIDs)) : nil,
             showsTerminalsChip: viewModel.showsTerminalsChip(terminalRouteAvailable: terminalRoute),
             terminalsSelected: viewModel.showsTerminalsRoster(terminalRouteAvailable: terminalRoute),
-            projects: viewModel.projectOptions(from: threads),
+            projects: projectOptions,
             selectedProject: viewModel.selectedProjectName,
+            selectedProjectLabel: viewModel.selectedProjectLabel(in: projectOptions),
             showsReset: viewModel.showsResetFilters,
             onMachines: destinations.openMachines,
             onToggleTerminals: { viewModel.toggleTerminals() },
@@ -238,6 +245,9 @@ public struct ThreadsTabView: View {
             menu: ThreadRowActionResolver.menu(context),
             showsPreview: viewModel.isSearchPresented && !viewModel.searchQuery.isEmpty,
             snoozeWakeLabel: wake,
+            pullRequest: ThreadRowPullRequest.resolve(for: row.thread, links: viewModel.linkedPullRequests[row.thread.id] ?? [],
+                                                      canOpen: destinations.canOpenRoute),
+            onOpenPullRequest: destinations.openRoute,
             onOpen: { open(row.thread) },
             onAction: { action in
                 Task {
@@ -265,7 +275,7 @@ public struct ThreadsTabView: View {
             pagingFailed: viewModel.searchFailed,
             searchPending: viewModel.isSearchPending,
             searchFailed: false,
-            projectTitle: viewModel.selectedProjectName,
+            projectTitle: viewModel.selectedProjectLabel(in: viewModel.projectOptions(from: threads)),
             machineLabel: machineLabel
         )
     }
@@ -315,7 +325,7 @@ public struct ThreadsTabView: View {
     private func refreshAll() async {
         await workspace.refresh()
         await viewModel.loadPage(fetch: hostFetch)
-        await viewModel.loadLifecycle(threads: threads, client: workspace.client)
+        await viewModel.refreshRowData(threads: threads, client: workspace.client)
         await viewModel.loadTerminals(client: workspace.client)
     }
 

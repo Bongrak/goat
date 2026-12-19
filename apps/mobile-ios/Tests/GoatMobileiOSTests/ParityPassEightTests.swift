@@ -33,7 +33,7 @@ private func machine(_ id: String, _ name: String) -> MachineSummary {
 
 private func thread(_ id: String, title: String, machineID: String, machineName: String, archived: Bool = false) -> ThreadSummary {
     ThreadSummary(
-        id: id, title: title, projectName: "", machineName: machineName, previewText: "", updatedRelativeLabel: "",
+        id: id, title: title, projectName: "", machineName: machineName, previewText: "",
         runState: .idle, unreadCount: 0, isPinned: false, isArchived: archived, machineID: machineID
     )
 }

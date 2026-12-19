@@ -39,7 +39,7 @@ final class ParityPassEightReviewTests: XCTestCase {
     func testARequestOpensItsThreadOnItsOwnMachine() async {
         let machine = MachineSummary(id: "env-a", name: "Studio", transportLabel: "LAN", status: .online, activeThreadCount: 1)
         let thread = ThreadSummary(id: "thr-shared", title: "A", projectName: "", machineName: "Studio", previewText: "",
-                                   updatedRelativeLabel: "", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
+                                   runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
         let snapshot = WorkspaceSnapshot(accountInitials: "J", activeMachine: machine, machines: [machine], bots: [],
                                          threads: [thread], inboxItems: [], librarySections: [])
         let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(snapshot: snapshot), identity: .preview)
