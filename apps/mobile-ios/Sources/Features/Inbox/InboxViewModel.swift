@@ -35,8 +35,12 @@ public final class InboxViewModel {
     public private(set) var itemErrors: [String: String] = [:]
 
     public let staged: InboxStagedApprovals
+    /// Times the queue reloads again while an accepted request is still listed (see `confirmRemoval`).
+    public static let confirmReloads = 3
+    private let scheduler: any InboxUndoScheduling
 
     public init(scheduler: any InboxUndoScheduling = TaskInboxUndoScheduler()) {
+        self.scheduler = scheduler
         staged = InboxStagedApprovals(scheduler: scheduler)
     }
 
@@ -205,11 +209,15 @@ public final class InboxViewModel {
     public func respondApprovalNow(
         item: InboxDecisionItem,
         action: InboxDecisionAction,
-        client: any GoatCoreClientProtocol
+        client: any GoatCoreClientProtocol,
+        onAccepted: @escaping @MainActor () async -> Void = {}
     ) async -> Bool {
-        await perform(itemID: item.id, holdUntilRemoved: true) {
+        let sent = await perform(itemID: item.id, holdUntilRemoved: true) {
             try await client.resolveDecision(decisionID: item.id, action: action)
+            await onAccepted()
         }
+        if sent { confirmRemoval(itemID: item.id, remaining: Self.confirmReloads, reload: onAccepted) }
+        return sent
     }
 
     public func flushStaged() async {
@@ -218,22 +226,26 @@ public final class InboxViewModel {
 
     public func submitDecision(
         item: InboxDecisionItem,
-        using client: any GoatCoreClientProtocol
+        using client: any GoatCoreClientProtocol,
+        onAccepted: @escaping @MainActor () async -> Void = {}
     ) async -> Bool {
         let optionID = decisionOptionIDs[item.id] ?? item.decision?.recommendedOptionID
         guard let optionID, !optionID.isEmpty else {
             itemErrors[item.id] = "Choose an option before submitting."
             return false
         }
-        return await perform(itemID: item.id, holdUntilRemoved: true) {
+        let sent = await perform(itemID: item.id, holdUntilRemoved: true) {
             try await client.answerDecision(decisionID: item.id, answer: optionID)
+            await onAccepted()
         }
+        if sent { confirmRemoval(itemID: item.id, remaining: Self.confirmReloads, reload: onAccepted) }
+        return sent
     }
 
     public func submitAnswers(
         item: InboxDecisionItem,
         routes: InboxRoutes,
-        onAnswered: @MainActor () async -> Void = {}
+        onAnswered: @escaping @MainActor () async -> Void = {}
     ) async -> Bool {
         guard let answers = inboxAnswerPayload(for: item, selections: questionSelections, customAnswers: customAnswers) else {
             itemErrors[item.id] = "Choose or type an answer before submitting."
@@ -252,6 +264,7 @@ public final class InboxViewModel {
                 questionSelections[key] = nil
                 customAnswers[key] = nil
             }
+            confirmRemoval(itemID: item.id, remaining: Self.confirmReloads, reload: onAnswered)
         }
         return sent
     }
@@ -325,6 +338,23 @@ public final class InboxViewModel {
     /// Frees every request that has left the queue (RN `isDecisionItemRemoved`, useDecisionInbox.ts:229-235).
     public func releaseRemoved(keeping queueIDs: Set<String>) {
         inFlightItemIDs.formIntersection(queueIDs)
+    }
+
+    /// RN's queue follows a live projection, so an accepted request leaves it on its own. This client has no workspace
+    /// event stream, so while the request is still listed the queue reloads again, `confirmReloads` times on the
+    /// scheduler's beat; after the last one the hold ends, and a second answer meets the host's own check that the
+    /// request is still open.
+    private func confirmRemoval(itemID: String, remaining: Int, reload: @escaping @MainActor () async -> Void) {
+        guard inFlightItemIDs.contains(itemID) else { return }
+        guard remaining > 0 else {
+            inFlightItemIDs.remove(itemID)
+            return
+        }
+        scheduler.schedule(token: UUID()) { [weak self] in
+            guard let self, self.inFlightItemIDs.contains(itemID) else { return }
+            await reload()
+            self.confirmRemoval(itemID: itemID, remaining: remaining - 1, reload: reload)
+        }
     }
 }
 

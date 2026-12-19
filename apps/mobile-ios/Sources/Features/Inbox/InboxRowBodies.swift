@@ -156,9 +156,7 @@ struct InboxExpandedBody: View {
                 }
                 if presentation != .row {
                     Task {
-                        if await viewModel.respondApprovalNow(item: item, action: action, client: client) {
-                            await onRefresh()
-                        }
+                        _ = await viewModel.respondApprovalNow(item: item, action: action, client: client, onAccepted: onRefresh)
                     }
                 } else {
                     viewModel.stageApproval(
@@ -257,9 +255,7 @@ struct InboxExpandedBody: View {
                 isEnabled: selected != nil && item.canOperate && !item.isPaused && !viewModel.inFlightItemIDs.contains(item.id)
             ) {
                 Task {
-                    if await viewModel.submitDecision(item: item, using: client) {
-                        await onRefresh()
-                    }
+                    _ = await viewModel.submitDecision(item: item, using: client, onAccepted: onRefresh)
                 }
             }
             cannotOperateNote("This connection cannot answer decisions.")
