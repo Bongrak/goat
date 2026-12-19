@@ -178,6 +178,112 @@ final class S8P8PickerTests: XCTestCase {
         )
     }
 
+    // MARK: - P8B1-02
+
+    func testP8B1_02_ReasoningDescriptorDrivesEffortStepsDefaultUltracodeAndModelIsDefault() {
+        let reasoning = ProviderOptionDescriptor.select(
+            id: "reasoningEffort",
+            label: "Reasoning",
+            options: [
+                ProviderOptionChoice(id: "minimal", label: "Minimal"),
+                ProviderOptionChoice(id: "medium", label: "Medium", isDefault: true),
+                ProviderOptionChoice(id: "xhigh", label: "Extra High"),
+                ProviderOptionChoice(id: "persistent", label: "Persistent"),
+                ProviderOptionChoice(id: "ultrathink", label: "Ultrathink"),
+            ],
+            currentValue: nil,
+            promptInjectedValues: ["ultrathink"],
+            role: .reasoning
+        )
+        let ultracode = ProviderOptionDescriptor.boolean(
+            id: "ultracode",
+            label: "Ultracode",
+            currentValue: false
+        )
+        let context = ProviderOptionDescriptor.select(
+            id: "contextWindow",
+            label: "Context window",
+            options: [
+                ProviderOptionChoice(id: "200k", label: "200K", isDefault: true),
+                ProviderOptionChoice(id: "1m", label: "1M"),
+            ],
+            currentValue: "200k"
+        )
+        let model = ComposerModelOption(
+            id: "claude-opus-4-6",
+            displayName: "Claude Opus 4.6",
+            providerLabel: "Anthropic",
+            optionDescriptors: [reasoning, ultracode, context],
+            isDefault: true
+        )
+        var state = ComposerPickerState(
+            models: [model],
+            config: ComposerConfiguration(
+                modelID: "claude-opus-4-6",
+                modelLabel: "Claude Opus 4.6",
+                effort: .high
+            )
+        )
+
+        XCTAssertTrue(
+            state.isDefaultModel(model),
+            "Model isDefault must flow from ComposerModelOption without requiring an external traits map (RN ThreadSettingsModelStage.tsx:190)"
+        )
+        XCTAssertEqual(
+            state.effortSteps.map(\.label),
+            ["Minimal", "Medium", "Extra High", "Ultracode"],
+            "Effort steps must derive from role == .reasoning plus Ultracode, filtering persistent and prompt-injected choices"
+        )
+        XCTAssertEqual(state.effortSteps.map(\.isDefault), [false, true, false, false])
+        XCTAssertEqual(state.sliderIndex, 1, "Default step index must follow the reasoning descriptor's isDefault option")
+        XCTAssertEqual(state.effortTitle, "Medium")
+        XCTAssertTrue(state.showsDefaultTag(previewIndex: nil))
+        XCTAssertEqual(
+            state.extraDescriptors.map(\.id),
+            ["contextWindow"],
+            "Ultracode folded into the slider must not also appear in extraDescriptors"
+        )
+
+        // Picking Ultracode sets ultracode = true and reasoning = xhigh.
+        state.setEffort(index: 3)
+        XCTAssertEqual(state.sliderIndex, 3)
+        XCTAssertEqual(state.effortTitle, "Ultracode")
+        XCTAssertFalse(state.showsDefaultTag(previewIndex: nil))
+        XCTAssertTrue(
+            state.config.optionSelections.contains(ProviderOptionSelection(id: "ultracode", value: .bool(true)))
+        )
+        XCTAssertTrue(
+            state.config.optionSelections.contains(ProviderOptionSelection(id: "reasoningEffort", value: .string("xhigh")))
+        )
+
+        let ultracodePhrase = ComposerRailPhrase(
+            config: state.config,
+            descriptors: model.optionDescriptors,
+            supportsEffort: model.supportsReasoningEffort,
+            providerLabel: model.providerLabel
+        )
+        XCTAssertEqual(ultracodePhrase.effortLabel, "Ultracode")
+
+        // Picking Minimal clears ultracode and writes minimal.
+        state.setEffort(index: 0)
+        XCTAssertEqual(state.sliderIndex, 0)
+        XCTAssertEqual(state.effortTitle, "Minimal")
+        XCTAssertTrue(
+            state.config.optionSelections.contains(ProviderOptionSelection(id: "ultracode", value: .bool(false)))
+        )
+        XCTAssertTrue(
+            state.config.optionSelections.contains(ProviderOptionSelection(id: "reasoningEffort", value: .string("minimal")))
+        )
+
+        let minimalPhrase = ComposerRailPhrase(
+            config: state.config,
+            descriptors: model.optionDescriptors,
+            supportsEffort: model.supportsReasoningEffort,
+            providerLabel: model.providerLabel
+        )
+        XCTAssertEqual(minimalPhrase.effortLabel, "Minimal")
+    }
+
     private func sourcesRoot(filePath: String = #filePath) -> URL {
         URL(fileURLWithPath: filePath)
             .deletingLastPathComponent()
