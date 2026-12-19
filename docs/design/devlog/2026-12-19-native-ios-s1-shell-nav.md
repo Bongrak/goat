@@ -145,8 +145,12 @@ navigator every other lane mounts its screens through. Truth is the React Native
 - P10CD-03: RN's dock radius also changes between 30 and 28 with the composer row (`WorkspaceMuseDock.tsx:193-197`),
   so native already matched it. The tab row now carries the tab-bar trait with selected tabs, as RN's
   `tablist` / `tab` roles (`:217-245`).
+  `S1ShellAccessibilityTests.testDockTabsSitInATabBarContainer` walks the hosted shell's accessibility tree on
+  iPhone 17e: without the trait no tab-bar container holds the dock on any tab (4 failures), with it all pass.
 - P10O2-07: the Files column's header has the project as its subtitle (iOS 26), the thread's project for a thread,
   else "Files" (`thread-file-navigator-pane.tsx:205-206`, `ThreadRouteScreen.tsx:746`).
+  NOT RUN: an iPad capture of the column. Phone Use refused the taps that open it (`policy_denied`, `target_covered`,
+  nothing sent; filed in `docs/backlog/P2.md`). The subtitle text is covered by `S1FilesInspectorTests`.
 - Keyboard after Back: not reproduced on iPhone 17e (iOS 27.3) with a build of trunk 5c9f9d827f: Back button,
   edge swipe, and Inbox, Open thread, composer, Back all closed the keyboard and brought the dock back (UIKit
   resigns the popped page's text field). No change made.
