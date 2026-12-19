@@ -220,12 +220,14 @@ public enum GoatAppDestinations {
     }
 
     /// The pairing model for a form. The card reuses the model `presentPairing(route:)` made only for that same
-    /// route; a link that refilled the form (RN `pairingFormLinkAction`) or brought an invite gets a new model, so a
-    /// link never runs what the card was opened for (a hub change, an added route). Sheets always start their own.
+    /// route and only when no link delivered it; a link that refilled the form (RN `pairingFormLinkAction`) or
+    /// brought an invite gets a new model, so a link never runs what the card was opened for (a hub change, an added
+    /// route) and never brings back the model the card started with. Sheets always start their own.
     static func pairingModel(
-        for route: AddEnvironmentRoute, presentation: AddEnvironmentView.Presentation, workspace: WorkspaceViewModel
+        for route: AddEnvironmentRoute, delivered: Bool = false, presentation: AddEnvironmentView.Presentation,
+        workspace: WorkspaceViewModel
     ) -> PairingViewModel {
-        if presentation == .card, route.penDeepLink == nil, let active = workspace.activePairingViewModel,
+        if presentation == .card, !delivered, route.penDeepLink == nil, let active = workspace.activePairingViewModel,
            AddEnvironmentRoute(settingsParams: active.route.settingsParams) == route {
             return active
         }
@@ -240,10 +242,14 @@ public enum GoatAppDestinations {
     static func registerAddEnvironment(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
         registry.register(.settingsEnvironmentNew) { [weak workspace] route in
             if let workspace {
+                let params = route.pairingParams?.values ?? [:]
                 WorkspaceAddEnvironmentPage(
                     workspace: workspace,
-                    route: AddEnvironmentRoute(settingsParams: SettingsRouteRequest(route: route)?.params ?? [:])
+                    route: AddEnvironmentRoute(settingsParams: params),
+                    delivered: params["linkDelivery"] != nil
                 )
+                // A link that refills the card restarts the form with the new params (RN REPLACE_PARAMS).
+                .id(route)
             }
         }
         // RN `Pair` and `ConnectionsNew` (`Stack.tsx:1084-1107`): the same form as a sheet over the current screen,
@@ -256,6 +262,8 @@ public enum GoatAppDestinations {
                         route: AddEnvironmentRoute(settingsParams: route.pairingParams?.values ?? [:]),
                         presentation: .formSheet
                     )
+                    // A second link keeps the sheet and restarts its form with the new params (RN REPLACE_PARAMS).
+                    .id(route)
                 }
             }
         }
@@ -270,10 +278,15 @@ private struct WorkspaceAddEnvironmentPage: View {
     let presentation: AddEnvironmentView.Presentation
     @State private var model: PairingViewModel
 
-    init(workspace: WorkspaceViewModel, route: AddEnvironmentRoute, presentation: AddEnvironmentView.Presentation = .card) {
+    init(
+        workspace: WorkspaceViewModel, route: AddEnvironmentRoute, delivered: Bool = false,
+        presentation: AddEnvironmentView.Presentation = .card
+    ) {
         self.workspace = workspace
         self.presentation = presentation
-        _model = State(initialValue: GoatAppDestinations.pairingModel(for: route, presentation: presentation, workspace: workspace))
+        _model = State(initialValue: GoatAppDestinations.pairingModel(
+            for: route, delivered: delivered, presentation: presentation, workspace: workspace
+        ))
     }
 
     var body: some View {
