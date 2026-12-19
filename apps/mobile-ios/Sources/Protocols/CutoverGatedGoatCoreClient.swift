@@ -563,6 +563,8 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
             fileName: fileName,
             mimeType: mimeType
         )
+    }
+
     // MARK: - BotSettings (Settings lane)
     public func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
         try await ensureCutoverAllowed(operation: "loading bot alert settings")

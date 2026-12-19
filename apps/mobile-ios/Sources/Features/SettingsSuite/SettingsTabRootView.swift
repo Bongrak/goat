@@ -40,6 +40,7 @@ public struct SettingsTabRootView: View {
             preferences: preferences,
             capabilities: capabilities,
             permissionReader: SettingsTabRootView.permissionReader,
+            probeBotHome: { try await client.loadBotSettingsHome().supported },
             canOpen: canOpenRoute ?? { resolved.canOpen($0) },
             onOpen: { router.open($0) }
         )
