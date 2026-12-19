@@ -9,6 +9,14 @@ public struct ComposerDraftRecord: Codable, Sendable, Equatable {
         public let mimeType: String
         public let sizeLabel: String
         public let localURI: String
+
+        init(_ item: ComposerAttachmentItem, localURI: String? = nil) {
+            id = item.id
+            fileName = item.fileName
+            mimeType = item.mimeType
+            sizeLabel = item.sizeLabel
+            self.localURI = localURI ?? item.localURI
+        }
     }
 
     public let text: String
@@ -88,15 +96,16 @@ public final class ComposerDraftStore: @unchecked Sendable {
     public func setDraft(_ text: String, attachments: [ComposerAttachmentItem], for key: String, now: Date = Date()) {
         let shouldSchedule = lock.withLock { () -> Bool in
             if text.isEmpty && attachments.isEmpty {
+                try? FileManager.default.removeItem(at: keyDirectory(key))
                 guard drafts.removeValue(forKey: key) != nil else { return false }
             } else {
+                let previous = drafts[key]?.attachments ?? []
                 drafts[key] = ComposerDraftRecord(
                     text: text,
-                    attachments: attachments.map {
-                        .init(id: $0.id, fileName: $0.fileName, mimeType: $0.mimeType, sizeLabel: $0.sizeLabel, localURI: $0.localURI)
-                    },
+                    attachments: attachments.map { durableAttachment($0, key: key, previous: previous) },
                     updatedAt: now
                 )
+                pruneAttachmentDirectories(key: key, keeping: Set(attachments.map(\.id)))
             }
             guard !writeScheduled else { return false }
             writeScheduled = true
@@ -104,6 +113,60 @@ public final class ComposerDraftStore: @unchecked Sendable {
         }
         if shouldSchedule {
             scheduler(Self.debounceSeconds) { [weak self] in self?.flush() }
+        }
+    }
+
+    private var attachmentsRoot: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("attachments", isDirectory: true)
+    }
+
+    private func safeComponent(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? String(value.hashValue)
+    }
+
+    private func keyDirectory(_ key: String) -> URL {
+        attachmentsRoot.appendingPathComponent(safeComponent(key), isDirectory: true)
+    }
+
+    /// Staged files live in a purgeable cache, so a saved draft keeps its own copy next to drafts.json.
+    /// Caller holds the lock.
+    private func durableAttachment(
+        _ item: ComposerAttachmentItem,
+        key: String,
+        previous: [ComposerDraftRecord.Attachment]
+    ) -> ComposerDraftRecord.Attachment {
+        if let prior = previous.first(where: { $0.id == item.id }),
+           let priorURL = URL(string: prior.localURI), priorURL.isFileURL,
+           FileManager.default.fileExists(atPath: priorURL.path) {
+            return prior
+        }
+        guard let source = URL(string: item.localURI), source.isFileURL,
+              FileManager.default.fileExists(atPath: source.path) else {
+            return ComposerDraftRecord.Attachment(item)
+        }
+        let directory = keyDirectory(key).appendingPathComponent(safeComponent(item.id), isDirectory: true)
+        let target = directory.appendingPathComponent(source.lastPathComponent)
+        guard source.standardizedFileURL != target.standardizedFileURL else { return ComposerDraftRecord.Attachment(item) }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: target.path) {
+                try FileManager.default.removeItem(at: target)
+            }
+            try FileManager.default.copyItem(at: source, to: target)
+            return ComposerDraftRecord.Attachment(item, localURI: target.absoluteString)
+        } catch {
+            _lastWriteError = "A draft attachment could not be saved: \(error.localizedDescription)"
+            return ComposerDraftRecord.Attachment(item)
+        }
+    }
+
+    /// Caller holds the lock.
+    private func pruneAttachmentDirectories(key: String, keeping ids: Set<String>) {
+        let directory = keyDirectory(key)
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        let keep = Set(ids.map(safeComponent))
+        for entry in entries where !keep.contains(entry) {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(entry))
         }
     }
 

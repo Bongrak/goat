@@ -51,23 +51,31 @@ struct ComposerMentionMenu: View {
     @State private var isLoading = false
     @State private var dismissedStart: Int?
 
+    private var trigger: ComposerTrigger? {
+        ComposerMentionSource.mentionTrigger(text: viewModel.draftText, cursorUTF16: cursorUTF16)
+    }
+
     var body: some View {
-        if let trigger = ComposerMentionSource.mentionTrigger(text: viewModel.draftText, cursorUTF16: cursorUTF16),
-           trigger.rangeStart != dismissedStart {
-            let rows = ComposerMentionSource.rows(trigger: trigger, candidates: candidates)
-            ComposerTriggerMenuView(
-                kind: trigger.kind,
-                rows: rows,
-                emptyMessage: composerTriggerEmptyMessage(kind: trigger.kind, isLoading: isLoading, query: trigger.query),
-                onSelect: { row in
-                    let applied = applyComposerTriggerAction(row.action, trigger: trigger, text: viewModel.draftText)
-                    onApply(applied.text, applied.cursorUTF16)
-                },
-                onDismiss: { dismissedStart = trigger.rangeStart }
-            )
-            .task(id: ComposerMentionSource.fileQuery(for: trigger)) {
-                await loadFiles(query: ComposerMentionSource.fileQuery(for: trigger))
+        Group {
+            if let trigger, trigger.rangeStart != dismissedStart {
+                ComposerTriggerMenuView(
+                    kind: trigger.kind,
+                    rows: ComposerMentionSource.rows(trigger: trigger, candidates: candidates),
+                    emptyMessage: composerTriggerEmptyMessage(kind: trigger.kind, isLoading: isLoading, query: trigger.query),
+                    onSelect: { row in
+                        let applied = applyComposerTriggerAction(row.action, trigger: trigger, text: viewModel.draftText)
+                        onApply(applied.text, applied.cursorUTF16)
+                    },
+                    onDismiss: { dismissedStart = trigger.rangeStart }
+                )
+                .task(id: ComposerMentionSource.fileQuery(for: trigger)) {
+                    await loadFiles(query: ComposerMentionSource.fileQuery(for: trigger))
+                }
             }
+        }
+        // A dismissed menu comes back once its trigger ends (deleted or completed).
+        .onChange(of: trigger?.rangeStart) { _, start in
+            if start == nil { dismissedStart = nil }
         }
     }
 
@@ -76,6 +84,8 @@ struct ComposerMentionMenu: View {
             candidates = []
             return
         }
+        // Results of an earlier query are never selectable while the new one loads.
+        candidates = []
         isLoading = true
         defer { isLoading = false }
         let matches = (try? await viewModel.client.searchFiles(threadID: viewModel.threadID, query: query, limit: 20)) ?? []

@@ -15,6 +15,7 @@ final class S8bSideChatTests: XCTestCase {
     @MainActor
     func testSlashMenuOffersSideAndBtwWhenTheThreadAllowsSideChat() async {
         let vm = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: PreviewGoatCoreClient())
+        vm.canOpenSideChat = true
         await vm.load()
         vm.draftText = "/"
         XCTAssertEqual(Array(vm.autocompleteSuggestions.map(\.title).prefix(3)), ["/model", "/side", "/btw"])
@@ -22,6 +23,7 @@ final class S8bSideChatTests: XCTestCase {
         let blocked = PreviewGoatCoreClient()
         blocked.sideChatDisallowedThreadIDs = ["thr-ios-scaffold"]
         let blockedVM = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: blocked)
+        blockedVM.canOpenSideChat = true
         await blockedVM.load()
         blockedVM.draftText = "/"
         XCTAssertFalse(blockedVM.autocompleteSuggestions.contains { $0.title == "/side" || $0.title == "/btw" })
@@ -31,6 +33,7 @@ final class S8bSideChatTests: XCTestCase {
     func testSendingSideStartsASideChatInsteadOfDispatching() async {
         let client = PreviewGoatCoreClient()
         let vm = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: client)
+        vm.canOpenSideChat = true
         await vm.load()
         vm.draftText = "/btw what does this flag do?"
         await vm.sendDraft()
@@ -46,6 +49,7 @@ final class S8bSideChatTests: XCTestCase {
         let offline = PreviewGoatCoreClient()
         offline.simulateOfflineForThreadIDs = ["thr-ios-scaffold"]
         let offlineVM = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: offline)
+        offlineVM.canOpenSideChat = true
         await offlineVM.load()
         offlineVM.draftText = "/side hi"
         await offlineVM.sendDraft()
@@ -56,6 +60,7 @@ final class S8bSideChatTests: XCTestCase {
         let blocked = PreviewGoatCoreClient()
         blocked.sideChatDisallowedThreadIDs = ["thr-ios-scaffold"]
         let blockedVM = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: blocked)
+        blockedVM.canOpenSideChat = true
         await blockedVM.load()
         blockedVM.draftText = "/side hi"
         await blockedVM.sendDraft()
@@ -63,6 +68,7 @@ final class S8bSideChatTests: XCTestCase {
 
         let attached = PreviewGoatCoreClient()
         let attachedVM = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: attached)
+        attachedVM.canOpenSideChat = true
         await attachedVM.load()
         attachedVM.stagedAttachments = [ComposerAttachmentItem(id: "a", fileName: "a.txt", mimeType: "text/plain", sizeLabel: "1 B", localURI: "file:///tmp/a.txt")]
         attachedVM.draftText = "/side hi"
@@ -71,6 +77,7 @@ final class S8bSideChatTests: XCTestCase {
 
         let failing = PreviewGoatCoreClient()
         let failingVM = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: failing)
+        failingVM.canOpenSideChat = true
         await failingVM.load()
         failing.forcedError = .rpcFailure(message: "fork refused")
         failingVM.draftText = "/side hi"

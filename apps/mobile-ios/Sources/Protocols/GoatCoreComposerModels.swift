@@ -109,3 +109,34 @@ public struct ComposerProviderSlashCommand: Sendable, Equatable, Hashable {
         self.description = description
     }
 }
+
+extension ThreadDetailSnapshot {
+    /// The same snapshot with the composer-owned parts replaced; every other field (run state, connection,
+    /// capabilities, slash commands, side chat eligibility) carries over.
+    public func replacing(
+        messages: [ThreadMessageItem],
+        activeModelLabel: String,
+        composerConfig: ComposerConfiguration,
+        outboxEntries: [OutboxMessageEntry],
+        isStreamingActive: Bool,
+        runState: ComposerRunState?
+    ) -> ThreadDetailSnapshot {
+        ThreadDetailSnapshot(
+            summary: summary,
+            messages: messages,
+            activeModelLabel: activeModelLabel,
+            composerConfig: composerConfig,
+            availableModels: availableModels,
+            autocompleteItems: autocompleteItems,
+            outboxEntries: outboxEntries,
+            isStreamingActive: isStreamingActive,
+            isMachineOffline: isMachineOffline,
+            runState: runState,
+            connection: connection,
+            pendingApprovalSupportsFeedback: pendingApprovalSupportsFeedback,
+            attachmentCapabilities: attachmentCapabilities,
+            providerSlashCommands: providerSlashCommands,
+            sideChatAllowed: sideChatAllowed
+        )
+    }
+}

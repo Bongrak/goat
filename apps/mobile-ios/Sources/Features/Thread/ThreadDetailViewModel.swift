@@ -46,6 +46,9 @@ public final class ThreadDetailViewModel {
     public internal(set) var sideChatAlert: ComposerAlert?
     public internal(set) var openedSideChat: ThreadSummary?
     var isStartingSideChat = false
+    /// Set by the composer bar when it can open a started side chat; /side and /btw stay dormant without it.
+    public var canOpenSideChat = false
+    public internal(set) var draftPersistenceError: String?
     public internal(set) var runState: ComposerRunState = .idle
     public internal(set) var connection: ComposerConnectionState = .connected
     public internal(set) var resumeFailureTitle: String?
@@ -162,7 +165,7 @@ public final class ThreadDetailViewModel {
         let trimmed = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsSnapshot = stagedAttachments
         guard !trimmed.isEmpty || !attachmentsSnapshot.isEmpty else { return }
-        if let side = ComposerSideChatCommand.parse(rawDraft) { return await startSideChat(side) }
+        if canOpenSideChat, let side = ComposerSideChatCommand.parse(rawDraft) { return await startSideChat(side) }
 
         if isMachineOffline {
             await enqueueSnapshotToOutbox(rawDraft: rawDraft, trimmed: trimmed, attachments: attachmentsSnapshot)
@@ -479,16 +482,13 @@ public final class ThreadDetailViewModel {
                 )
             }
             loadState = .loaded(
-                ThreadDetailSnapshot(
-                    summary: existing.summary,
+                existing.replacing(
                     messages: updatedMessages,
                     activeModelLabel: existing.activeModelLabel,
                     composerConfig: composerConfig,
-                    availableModels: existing.availableModels,
-                    autocompleteItems: existing.autocompleteItems,
                     outboxEntries: outboxEntries,
                     isStreamingActive: false,
-                    isMachineOffline: existing.isMachineOffline
+                    runState: nil
                 )
             )
         }
@@ -537,22 +537,13 @@ public final class ThreadDetailViewModel {
 
     private func appendMessage(_ message: ThreadMessageItem) {
         if case .loaded(let existing) = loadState {
-            let updated = ThreadDetailSnapshot(
-                summary: existing.summary,
+            let updated = existing.replacing(
                 messages: existing.messages + [message],
                 activeModelLabel: composerConfig.modelLabel,
                 composerConfig: composerConfig,
-                availableModels: existing.availableModels,
-                autocompleteItems: existing.autocompleteItems,
                 outboxEntries: outboxEntries,
                 isStreamingActive: runState.phase == .running || existing.isStreamingActive,
-                isMachineOffline: existing.isMachineOffline,
-                runState: runState,
-                connection: existing.connection,
-                pendingApprovalSupportsFeedback: existing.pendingApprovalSupportsFeedback,
-                attachmentCapabilities: existing.attachmentCapabilities,
-                providerSlashCommands: existing.providerSlashCommands,
-                sideChatAllowed: existing.sideChatAllowed
+                runState: runState
             )
             loadState = .loaded(updated)
             if !scrollState.isPinnedToBottom {

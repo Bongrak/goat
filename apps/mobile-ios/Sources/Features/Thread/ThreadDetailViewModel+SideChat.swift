@@ -31,10 +31,14 @@ public struct ComposerAlert: Sendable, Equatable, Identifiable {
 /// Side chats from the composer (RN useSideChatCommand.ts:178-326): guards with the RN copy, then the host forks or
 /// reuses the side child, starts the turn there and the composer opens it.
 extension ThreadDetailViewModel {
-    public var sideChatAllowed: Bool {
+    /// Host eligibility (RN use-composer-command-menu.ts:228-245).
+    public var sideChatEligible: Bool {
         if case .loaded(let detail) = loadState { return detail.sideChatAllowed }
         return false
     }
+
+    /// Offered in the menu only when the started side chat can also be opened.
+    public var sideChatAllowed: Bool { sideChatEligible && canOpenSideChat }
 
     func startSideChat(_ command: ComposerSideChatCommand) async {
         let unavailable = "Side chat unavailable"
@@ -42,7 +46,7 @@ extension ThreadDetailViewModel {
             sideChatAlert = ComposerAlert(title: unavailable, message: "Connect to this environment with permission to operate threads.")
             return
         }
-        guard sideChatAllowed else {
+        guard sideChatEligible else {
             sideChatAlert = ComposerAlert(title: unavailable, message: "Side chats cannot start from side chats or subagents.")
             return
         }
@@ -57,9 +61,11 @@ extension ThreadDetailViewModel {
         isStartingSideChat = true
         defer { isStartingSideChat = false }
         let submitted = draftText
+        let submittedAttachments = stagedAttachments
         do {
             let child = try await client.startSideChat(threadID: threadID, prompt: command.prompt)
-            if draftText == submitted { draftText = "" }
+            // RN clears only an unchanged draft (useSideChatCommand.ts:319-325).
+            if draftText == submitted && stagedAttachments == submittedAttachments { draftText = "" }
             openedSideChat = child
         } catch {
             sideChatAlert = ComposerAlert(title: "Side chat not started", message: error.localizedDescription)

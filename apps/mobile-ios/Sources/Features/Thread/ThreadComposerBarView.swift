@@ -114,6 +114,7 @@ public struct ThreadComposerBarView: View {
             onOpenSideChat?(child)
             viewModel.consumeOpenedSideChat()
         }
+        .onAppear { viewModel.canOpenSideChat = onOpenSideChat != nil }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { viewModel.flushDraft() }
         }
@@ -221,7 +222,7 @@ public struct ThreadComposerBarView: View {
                 }
             }
 
-            if let error = viewModel.sendErrorMessage {
+            if let error = viewModel.sendErrorMessage ?? viewModel.draftPersistenceError {
                 Text(error)
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(palette.danger.color)

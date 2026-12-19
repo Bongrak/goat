@@ -6,6 +6,7 @@ extension ThreadDetailViewModel {
 
     /// Restores the stored draft; attachments whose staged file is gone are dropped.
     func restoreDraft() {
+        draftPersistenceError = draftStore?.lastWriteError
         guard let record = draftStore?.draft(for: draftKey) else { return }
         isRestoringDraft = true
         defer { isRestoringDraft = false }
@@ -19,6 +20,7 @@ extension ThreadDetailViewModel {
     func persistDraft() {
         guard !isRestoringDraft, let draftStore else { return }
         draftStore.setDraft(draftText, attachments: stagedAttachments, for: draftKey)
+        draftPersistenceError = draftStore.lastWriteError
     }
 
     /// Writes pending draft changes now (the app leaving the foreground, RN use-composer-drafts.ts:768-795).
