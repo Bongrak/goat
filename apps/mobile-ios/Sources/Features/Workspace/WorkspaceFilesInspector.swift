@@ -117,3 +117,36 @@ struct WorkspaceFilesInspectorColumn: View {
         }
     }
 }
+
+extension View {
+    /// RN's files inspector is UIKit's inspector column (`createWorkspaceStackNavigator.ios.tsx:364-382,447-455`);
+    /// SwiftUI's inspector is that column, sized by RN's rule (`lib/layout.ts:377-411`). Applied to the detail stack.
+    func workspaceFilesInspector(_ workspace: WorkspaceViewModel) -> some View {
+        modifier(WorkspaceFilesInspectorModifier(workspace: workspace))
+    }
+}
+
+private struct WorkspaceFilesInspectorModifier: ViewModifier {
+    let workspace: WorkspaceViewModel
+
+    func body(content: Content) -> some View {
+        content.inspector(isPresented: shown) {
+            WorkspaceFilesInspectorColumn(workspace: workspace)
+                // A file picked in the column is pushed on the detail stack; the push resolves its destination
+                // through the inspector's context, so the column declares the route destinations too.
+                .goatRouteDestinations()
+                .inspectorColumnWidth(
+                    min: WorkspaceInspectorLayout.minWidth,
+                    ideal: workspace.inspectorLayout.idealWidth,
+                    max: workspace.inspectorLayout.maxWidth
+                )
+        }
+    }
+
+    /// The column closes through Close files or the header's Files (RN `toggleAuxiliaryPane`); the system's own
+    /// writes (it hides the column while the detail stack pushes a page) are ignored, so a file opened from the
+    /// column keeps the column beside it (RN `ThreadFilesRouteScreen.tsx:741-749`).
+    private var shown: Binding<Bool> {
+        Binding(get: { workspace.isFilesInspectorPresented }, set: { _ in })
+    }
+}

@@ -12,7 +12,6 @@ struct WorkspacePadShell: View {
 
     var body: some View {
         @Bindable var navigator = viewModel.navigator
-        @Bindable var workspace = viewModel
         if collapsed {
             NavigationStack(path: $navigator.path) {
                 primaryColumn
@@ -41,16 +40,7 @@ struct WorkspacePadShell: View {
                         }
                         .goatRouteDestinations()
                 }
-                // RN's files inspector is UIKit's inspector column (`createWorkspaceStackNavigator.ios.tsx:364-382,447-455`);
-                // SwiftUI's inspector is that column, sized by RN's rule (`lib/layout.ts:377-411`).
-                .inspector(isPresented: $workspace.isFilesInspectorPresented) {
-                    WorkspaceFilesInspectorColumn(workspace: viewModel)
-                        .inspectorColumnWidth(
-                            min: WorkspaceInspectorLayout.minWidth,
-                            ideal: viewModel.inspectorLayout.idealWidth,
-                            max: viewModel.inspectorLayout.maxWidth
-                        )
-                }
+                .workspaceFilesInspector(viewModel)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { detailWidth in
                     // The system sizes the sidebar; measure it while it shows beside the page.
                     guard splitVisibility.wrappedValue == .all, !viewModel.isFilesInspectorPresented,
