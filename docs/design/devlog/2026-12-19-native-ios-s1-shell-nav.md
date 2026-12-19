@@ -109,9 +109,9 @@ navigator every other lane mounts its screens through. Truth is the React Native
 - RN accepts all three of its schemes in every build (`App.tsx:264`) because its widgets always use `goat2`
   and iOS hands a widget URL to its own app (`mobileAppIdentity.ts:50-54`). The native app has no widget,
   so it takes only what it registers; a native widget would need `goat2` added here.
-- Not changed, other lanes: the Settings OAuth checks still list RN's schemes
-  (`SettingsBotSettingsModels.swift:86,324`, `SettingsConnectorOAuthReturn.swift:6`), so OAuth stays off in
-  the Preview and Dev builds.
-- Device: `xcrun simctl openurl` with a `goat2-native-dev` thread link makes iOS ask "Open in GOAT 2 Native
-  Dev?". Phone Use refuses that SpringBoard alert (`target_covered`), and Return or Escape do not answer it,
-  so the link was not followed into the app on the device.
+- `GoatDeepLink.acceptsScheme(_:)` is the one check against the build's schemes. The Settings OAuth checks
+  still list RN's schemes (`SettingsBotSettingsModels.swift:86,324`, `SettingsConnectorOAuthReturn.swift:6`),
+  so OAuth stays off in the Preview and Dev builds until the Settings lane calls it.
+- Device: `xcrun simctl openurl` with a `goat2-native-dev` thread link and pair link makes iOS ask "Open in
+  GOAT 2 Native Dev?". Phone Use refuses that SpringBoard alert (`target_covered`), and Return or Escape do
+  not answer it, so the links were not followed into the app on the device. Filed in `docs/backlog/P2.md`.
