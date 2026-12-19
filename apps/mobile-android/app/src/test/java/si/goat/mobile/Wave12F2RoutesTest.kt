@@ -18,6 +18,7 @@ import org.junit.Test
 import si.goat.mobile.core.PreviewGoatCoreClient
 import si.goat.mobile.features.settings.M4CResult
 import si.goat.mobile.features.settings.M4CServiceError
+import si.goat.mobile.features.settingssuite.DEFAULT_SCHEDULE_DRAFT
 import si.goat.mobile.features.settingssuite.EnvironmentCapabilities
 import si.goat.mobile.features.settingssuite.EnvironmentDetailSummary
 import si.goat.mobile.features.settingssuite.EnvironmentProviderAdvisory
@@ -25,18 +26,48 @@ import si.goat.mobile.features.settingssuite.EnvironmentProviderInfo
 import si.goat.mobile.features.settingssuite.EnvironmentProviderUpdateState
 import si.goat.mobile.features.settingssuite.MobileHubDisabledReason
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
+import si.goat.mobile.features.settingssuite.ScheduleMode
+import si.goat.mobile.features.settingssuite.ScheduledTaskContextFields
+import si.goat.mobile.features.settingssuite.ScheduledTaskControlIds
+import si.goat.mobile.features.settingssuite.ScheduledTaskModelSelection
+import si.goat.mobile.features.settingssuite.ScheduledTaskRecord
+import si.goat.mobile.features.settingssuite.ScheduledTaskRoutes
+import si.goat.mobile.features.settingssuite.ScheduledTaskRuntimeMode
+import si.goat.mobile.features.settingssuite.ScheduledTaskSchedule
+import si.goat.mobile.features.settingssuite.ScheduledTaskThreadMode
+import si.goat.mobile.features.settingssuite.ScheduledTaskWorkspace
+import si.goat.mobile.features.settingssuite.ScheduledTaskWorkspaceStrategy
+import si.goat.mobile.features.settingssuite.SettingsActionEffect
 import si.goat.mobile.features.settingssuite.SettingsEnvironmentDetailViewModel
+import si.goat.mobile.features.settingssuite.SettingsScheduledTaskEditorViewModel
+import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 import si.goat.mobile.features.settingssuite.WORKTREE_CLEANUP_OFF
+import si.goat.mobile.features.settingssuite.WebhookFilterDraft
+import si.goat.mobile.features.settingssuite.WebhookFilterOp
+import si.goat.mobile.features.settingssuite.WebhookFilterValue
+import si.goat.mobile.features.settingssuite.WebhookSignatureConfig
 import si.goat.mobile.features.settingssuite.canUpdateEnvironmentProvider
+import si.goat.mobile.features.settingssuite.createScheduledTaskDraft
+import si.goat.mobile.features.settingssuite.editScheduledTaskDraft
 import si.goat.mobile.features.settingssuite.evaluateMobileHubCandidate
+import si.goat.mobile.features.settingssuite.hasScheduledTaskDraftChanges
 import si.goat.mobile.features.settingssuite.hubConfirmDialogCopy
 import si.goat.mobile.features.settingssuite.hubDisabledReasonCopy
 import si.goat.mobile.features.settingssuite.isSleepProneMachine
+import si.goat.mobile.features.settingssuite.offersImportantUpdates
 import si.goat.mobile.features.settingssuite.parseWorktreeCleanupNumber
 import si.goat.mobile.features.settingssuite.registerSettingsSuite
+import si.goat.mobile.features.settingssuite.repeatLabel
+import si.goat.mobile.features.settingssuite.scheduleDraftForTask
+import si.goat.mobile.features.settingssuite.scheduleFromDraft
+import si.goat.mobile.features.settingssuite.scheduledTaskContextFields
 import si.goat.mobile.features.settingssuite.sessionPermissionsUnavailableMessage
 import si.goat.mobile.features.settingssuite.supportsEnvironmentUpdate
+import si.goat.mobile.features.settingssuite.target
+import si.goat.mobile.features.settingssuite.validateScheduledTaskSave
+import si.goat.mobile.features.settingssuite.withProject
+import si.goat.mobile.features.settingssuite.withThreadMode
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
@@ -230,5 +261,184 @@ class Wave12F2RoutesTest {
         assertTrue((service.updateEnvironmentServer("env-studio", "2.0.1") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
         assertTrue((service.refreshEnvironmentProviders("env-studio") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
         assertTrue((service.updateEnvironmentProvider("env-studio", "codex", "codex") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+        assertTrue((service.loadScheduledTaskEditorData() as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+        assertTrue((service.loadScheduledTaskBranches("env-studio", "proj-goat", "") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+        assertTrue((service.runScheduledTaskNow("env-studio", "t1") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+        assertTrue((service.deleteScheduledTask("env-studio", "t1") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+        assertTrue((service.rotateScheduledTaskWebhookToken("env-studio", "t1") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+    }
+
+    @Test
+    fun registersScheduledTaskNewRouteAndHelper() {
+        val registry = GoatDestinationRegistry().apply {
+            registerSettingsSuite(PreviewGoatCoreClient())
+        }
+        assertTrue(registry.isRegistered(GoatRouteName.SettingsScheduledTaskNew))
+        assertTrue(registry.canDraw(checkNotNull(ScheduledTaskRoutes.newTaskRoute())))
+        assertEquals(
+            SettingsTarget.ScheduledTaskNew,
+            SettingsActionEffect.External(ScheduledTaskControlIds.NEW_TASK).target(),
+        )
+    }
+
+    @Test
+    fun scheduleDraftForTaskOpensLegacySubMinuteIntervalAtWritableMinimum() {
+        val draft = scheduleDraftForTask(ScheduledTaskSchedule.Interval(everyMs = 30_000L))
+        assertEquals(ScheduleMode.INTERVAL, draft.mode)
+        assertEquals("1", draft.intervalMinutes)
+        assertEquals(ScheduledTaskSchedule.Interval(everyMs = 60_000L), scheduleFromDraft(draft))
+    }
+
+    @Test
+    fun scheduleFromDraftValidatesFixedTimeAndWeekdays() {
+        assertNull(scheduleFromDraft(DEFAULT_SCHEDULE_DRAFT.copy(weekdays = emptyList())))
+        assertNull(scheduleFromDraft(DEFAULT_SCHEDULE_DRAFT.copy(timeOfDay = "24:00")))
+        assertNull(scheduleFromDraft(DEFAULT_SCHEDULE_DRAFT.copy(timeOfDay = "09:60")))
+        assertNull(scheduleFromDraft(DEFAULT_SCHEDULE_DRAFT.copy(timeOfDay = "bad")))
+        assertEquals(
+            ScheduledTaskSchedule.FixedTime(timeOfDay = "09:00", weekdays = listOf(1, 2, 3, 4, 5)),
+            scheduleFromDraft(DEFAULT_SCHEDULE_DRAFT),
+        )
+        assertEquals(
+            ScheduledTaskSchedule.FixedTime(timeOfDay = "9:05", weekdays = null),
+            scheduleFromDraft(DEFAULT_SCHEDULE_DRAFT.copy(timeOfDay = "9:05", weekdays = listOf(0, 1, 2, 3, 4, 5, 6))),
+        )
+        assertEquals("Every day", repeatLabel(listOf(0, 1, 2, 3, 4, 5, 6)))
+        assertEquals("Weekdays", repeatLabel(listOf(1, 2, 3, 4, 5)))
+        assertEquals("Mon, Wed", repeatLabel(listOf(3, 1)))
+        assertEquals("Choose days", repeatLabel(emptyList()))
+    }
+
+    @Test
+    fun scheduleFromDraftValidatesIntervalMinutes() {
+        val valid = listOf(
+            "1.5" to 90_000L,
+            "2,5" to 150_000L,
+            " 2,5 " to 150_000L,
+            (60_001.0 / 60_000.0).toString() to 60_001L,
+        )
+        valid.forEach { (input, expectedMs) ->
+            assertEquals(
+                "expected $input -> $expectedMs",
+                ScheduledTaskSchedule.Interval(everyMs = expectedMs),
+                scheduleFromDraft(DEFAULT_SCHEDULE_DRAFT.copy(mode = ScheduleMode.INTERVAL, intervalMinutes = input)),
+            )
+        }
+        listOf("0,5", "2,5,0", "Infinity", "150119987580", "").forEach { bad ->
+            assertNull(
+                "expected invalid interval $bad",
+                scheduleFromDraft(DEFAULT_SCHEDULE_DRAFT.copy(mode = ScheduleMode.INTERVAL, intervalMinutes = bad)),
+            )
+        }
+    }
+
+    @Test
+    fun scheduleFromDraftValidatesWebhookDedupeSignatureAndFilters() {
+        val signature = WebhookSignatureConfig(header = "x-hub-signature-256", encoding = "hex", prefix = "sha256=")
+        val filters = listOf(
+            WebhookFilterValue.Text("headers.x-github-event", WebhookFilterOp.EQUALS, "pull_request"),
+            WebhookFilterValue.InList("body.label.name", listOf("needs review", "agent:fix")),
+        )
+        val initial = scheduleDraftForTask(
+            ScheduledTaskSchedule.Webhook(
+                signature = signature,
+                maxDeliveryAgeMinutes = 60,
+                replayKey = "{{headers.delivery-id}}",
+                coalesceKey = "{{body.id}}",
+                coalesceWindowSeconds = 3600,
+                filters = filters,
+            ),
+        )
+        val untouched = scheduleFromDraft(initial) as ScheduledTaskSchedule.Webhook
+        assertEquals(signature, untouched.signature)
+        assertEquals(60, untouched.maxDeliveryAgeMinutes)
+        assertEquals("{{headers.delivery-id}}", untouched.replayKey)
+        assertEquals("{{body.id}}", untouched.coalesceKey)
+        assertEquals(3600, untouched.coalesceWindowSeconds)
+        assertNull("Untouched filters are omitted so server keeps stored ones", untouched.filters)
+
+        val clearedFilters = scheduleFromDraft(initial.copy(filters = emptyList())) as ScheduledTaskSchedule.Webhook
+        assertEquals(emptyList<WebhookFilterValue>(), clearedFilters.filters)
+
+        assertNull(scheduleFromDraft(initial.copy(filters = listOf(WebhookFilterDraft("f1", "", WebhookFilterOp.EXISTS, "")))))
+        assertNull(scheduleFromDraft(initial.copy(replayKey = "literal")))
+        assertNull(scheduleFromDraft(initial.copy(coalesceKey = "{{body.bad")))
+        listOf("9", "3601", "1.5", "abc").forEach { badWindow ->
+            assertNull(scheduleFromDraft(initial.copy(coalesceWindowSeconds = badWindow)))
+        }
+        listOf("0", "1441", "1.5", "abc").forEach { badAge ->
+            assertNull(scheduleFromDraft(initial.copy(maxDeliveryAgeMinutes = badAge)))
+        }
+    }
+
+    @Test
+    fun draftChangesContextFieldsAndThreadModeResetMatchRn() {
+        val initial = createScheduledTaskDraft("proj-1", ScheduledTaskModelSelection("codex", "gpt-5"))
+        assertFalse(hasScheduledTaskDraftChanges(initial, initial))
+        assertTrue(hasScheduledTaskDraftChanges(initial, initial.copy(notificationPolicy = "failed_runs_only")))
+
+        val routineTask = ScheduledTaskRecord(
+            id = "goat-bot-check-in:bot",
+            environmentId = "env-studio",
+            title = "Check in",
+            prompt = "Look over my GOAT Bot tasks.",
+            enabled = true,
+            schedule = ScheduledTaskSchedule.Interval(everyMs = 3_600_000L),
+            projectId = "removed-project",
+            threadId = "bound",
+            threadMode = ScheduledTaskThreadMode.CONTINUE,
+            workspaceStrategy = ScheduledTaskWorkspaceStrategy.ExistingWorktree("/checkouts/bot"),
+            modelSelection = ScheduledTaskModelSelection("replay", "write-approval"),
+            runtimeMode = ScheduledTaskRuntimeMode.APPROVAL_REQUIRED,
+            notificationPolicy = "important_updates",
+            goatBotRoutine = true,
+        )
+        val routineDraft = editScheduledTaskDraft(routineTask).copy(projectId = null, modelSelection = null, checkoutPath = "")
+        val routineCtx = scheduledTaskContextFields(routineDraft, emptyList())
+        assertTrue(routineCtx is ScheduledTaskContextFields.Fields)
+        assertEquals("removed-project", (routineCtx as ScheduledTaskContextFields.Fields).projectId)
+
+        val ordinaryTask = routineTask.copy(goatBotRoutine = false)
+        val ordinaryDraft = editScheduledTaskDraft(ordinaryTask)
+        assertEquals(ScheduledTaskContextFields.ProjectUnavailable, scheduledTaskContextFields(ordinaryDraft, listOf("proj-1")))
+        assertEquals(ScheduledTaskContextFields.Incomplete, scheduledTaskContextFields(ordinaryDraft.copy(projectId = null), listOf("proj-1")))
+        assertEquals(
+            ScheduledTaskContextFields.Incomplete,
+            scheduledTaskContextFields(ordinaryDraft.copy(projectId = "proj-1", checkoutPath = " "), listOf("proj-1")),
+        )
+
+        assertTrue(offersImportantUpdates(ordinaryDraft))
+        val unbound = withThreadMode(ordinaryDraft, ScheduledTaskThreadMode.NEW_THREAD)
+        assertEquals("all_runs", unbound.notificationPolicy)
+        assertTrue(unbound.notificationPolicyReset)
+        assertFalse(offersImportantUpdates(unbound))
+
+        val moved = withProject(ordinaryDraft.copy(workspace = ScheduledTaskWorkspace.WORKTREE, baseRef = "release"), "proj-1")
+        assertEquals("proj-1", moved.projectId)
+        assertEquals("", moved.baseRef)
+        assertEquals("all_runs", moved.notificationPolicy)
+        assertTrue(moved.notificationPolicyReset)
+
+        val validationError = validateScheduledTaskSave(
+            createScheduledTaskDraft("proj-1", null).copy(title = "", prompt = ""),
+            listOf("proj-1"),
+            "main",
+        )
+        assertEquals("Incomplete task", validationError?.title)
+    }
+
+    @Test
+    fun scheduledTaskNewCreatesTaskThroughEditorViewModel() = runTest(dispatcher) {
+        val service = PreviewSettingsSuiteService()
+        val vm = SettingsScheduledTaskEditorViewModel(service)
+        vm.openNew()
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.draft)
+        vm.updateDraft { it.copy(title = "Nightly check", prompt = "Check build health") }
+        vm.save()
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.saveCompletions)
+        val catalog = (service.loadScheduledTaskEditorData() as M4CResult.Success).value
+        assertTrue(catalog.tasks.any { it.title == "Nightly check" })
     }
 }

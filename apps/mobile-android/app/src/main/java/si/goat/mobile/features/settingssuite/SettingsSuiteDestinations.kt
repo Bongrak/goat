@@ -72,6 +72,12 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
             actions = rememberSettingsActions(),
         )
     }
+    register(GoatRouteName.SettingsScheduledTaskNew) {
+        SettingsScheduledTaskNewScreen(
+            coreClient = coreClient,
+            actions = rememberSettingsActions(),
+        )
+    }
 }
 
 /**

@@ -14,6 +14,10 @@ sealed interface SettingsTarget {
     data class License(val entryKey: String) : SettingsTarget
     data object Legal : SettingsTarget
     data class Url(val url: String) : SettingsTarget
+    data object ScheduledTaskNew : SettingsTarget
+    data class ScheduledTaskEdit(val taskId: String, val environmentId: String? = null) : SettingsTarget
+    data object ScheduledTaskBranch : SettingsTarget
+    data object ScheduledTaskModel : SettingsTarget
 }
 
 /**
@@ -30,6 +34,9 @@ class SettingsActions(
 fun SettingsActionEffect.External.target(): SettingsTarget? = when {
     key == SettingsControlIds.ABOUT_DIAGNOSTICS -> SettingsTarget.Diagnostics
     key == SettingsControlIds.PAIR_MACHINE -> SettingsTarget.PairMachine
+    key == ScheduledTaskControlIds.NEW_TASK -> SettingsTarget.ScheduledTaskNew
+    key.startsWith(ScheduledTaskControlIds.EDIT_TASK_PREFIX) ->
+        SettingsTarget.ScheduledTaskEdit(key.removePrefix(ScheduledTaskControlIds.EDIT_TASK_PREFIX))
     key.startsWith("url:") -> SettingsTarget.Url(key.removePrefix("url:"))
     else -> null
 }
@@ -90,6 +97,10 @@ object SettingsSuiteRoutes {
         is SettingsTarget.License -> GoatRoute.SettingsOpenSourceLicense(target.entryKey)
         SettingsTarget.Legal -> GoatRoute.SettingsLegal
         is SettingsTarget.Url -> null
+        SettingsTarget.ScheduledTaskNew -> ScheduledTaskRoutes.newTaskRoute()
+        is SettingsTarget.ScheduledTaskEdit -> ScheduledTaskRoutes.editTaskRoute(target.taskId, target.environmentId)
+        SettingsTarget.ScheduledTaskBranch -> ScheduledTaskRoutes.branchPickerRoute()
+        SettingsTarget.ScheduledTaskModel -> ScheduledTaskRoutes.modelPickerRoute()
     }
 
     /** The host a Memory page manages, read from its route params. */

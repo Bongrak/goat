@@ -102,6 +102,34 @@ interface SettingsSuiteService {
         instanceId: String,
     ): M4CResult<EnvironmentDetailData> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("updateEnvironmentProvider"))
+
+    suspend fun loadScheduledTaskEditorData(): M4CResult<ScheduledTaskEditorCatalog> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadScheduledTaskEditorData"))
+
+    suspend fun loadScheduledTaskBranches(
+        environmentId: String,
+        projectId: String,
+        query: String,
+    ): M4CResult<List<ScheduledTaskBranchOption>> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadScheduledTaskBranches"))
+
+    suspend fun upsertScheduledTask(
+        environmentId: String,
+        input: ScheduledTaskUpsertRequest,
+    ): M4CResult<ScheduledTaskRecord> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("upsertScheduledTask"))
+
+    suspend fun runScheduledTaskNow(environmentId: String, taskId: String): M4CResult<Unit> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("runScheduledTaskNow"))
+
+    suspend fun deleteScheduledTask(environmentId: String, taskId: String): M4CResult<Unit> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("deleteScheduledTask"))
+
+    suspend fun rotateScheduledTaskWebhookToken(
+        environmentId: String,
+        taskId: String,
+    ): M4CResult<ScheduledTaskRecord> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("rotateScheduledTaskWebhookToken"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -178,6 +206,7 @@ class PreviewSettingsSuiteService(
     private var current = initial
     private var remainingPolls: Int? = null
     private val envDetailPreview = SettingsEnvironmentDetailPreviewStore({ current }, { current = it })
+    private val scheduledTaskPreview = SettingsScheduledTaskPreviewStore({ current }, { current = it })
 
     override suspend fun loadSnapshot(): M4CResult<SettingsSuiteSnapshot> {
         val remaining = remainingPolls
@@ -418,6 +447,32 @@ class PreviewSettingsSuiteService(
         driver: String,
         instanceId: String,
     ): M4CResult<EnvironmentDetailData> = envDetailPreview.updateProvider(environmentId, driver, instanceId)
+
+    override suspend fun loadScheduledTaskEditorData(): M4CResult<ScheduledTaskEditorCatalog> =
+        scheduledTaskPreview.loadCatalog()
+
+    override suspend fun loadScheduledTaskBranches(
+        environmentId: String,
+        projectId: String,
+        query: String,
+    ): M4CResult<List<ScheduledTaskBranchOption>> =
+        scheduledTaskPreview.loadBranches(environmentId, projectId, query)
+
+    override suspend fun upsertScheduledTask(
+        environmentId: String,
+        input: ScheduledTaskUpsertRequest,
+    ): M4CResult<ScheduledTaskRecord> = scheduledTaskPreview.upsert(environmentId, input)
+
+    override suspend fun runScheduledTaskNow(environmentId: String, taskId: String): M4CResult<Unit> =
+        scheduledTaskPreview.runNow(environmentId, taskId)
+
+    override suspend fun deleteScheduledTask(environmentId: String, taskId: String): M4CResult<Unit> =
+        scheduledTaskPreview.delete(environmentId, taskId)
+
+    override suspend fun rotateScheduledTaskWebhookToken(
+        environmentId: String,
+        taskId: String,
+    ): M4CResult<ScheduledTaskRecord> = scheduledTaskPreview.rotateWebhookToken(environmentId, taskId)
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =
