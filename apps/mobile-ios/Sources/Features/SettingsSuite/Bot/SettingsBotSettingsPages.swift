@@ -57,12 +57,15 @@ struct SettingsBotHomePage: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle("GOAT Bot")
+        // Neutral ink for buttons and switches, as the other Settings pages (RN ThemedSwitch, mobileTheme.ts:447).
+        .tint(palette.primary.color)
         .task { await model.refresh() }
     }
 }
 
 /// SettingsChannelsRouteScreen.tsx:76-195.
 struct SettingsBotChannelsPage: View {
+    @Environment(\.goatPalette) private var palette
     @Environment(\.openURL) private var openURL
     @State private var authorization = SettingsChannelAuthorization()
     @Bindable var model: SettingsBotChannelsModel
@@ -155,6 +158,8 @@ struct SettingsBotChannelsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle("Channels")
+        // Neutral ink for buttons and switches, as the other Settings pages (RN ThemedSwitch, mobileTheme.ts:447).
+        .tint(palette.primary.color)
         .task {
             model.setAuthorizationHandlers(authorize: { try await authorization.authorize($0, callbackScheme: callbackScheme) }, openTelegram: { url in
                 let accepted = await withCheckedContinuation { continuation in
@@ -169,6 +174,7 @@ struct SettingsBotChannelsPage: View {
 
 /// SettingsConnectorsRouteScreen.tsx:498-613.
 struct SettingsBotConnectorsPage: View {
+    @Environment(\.goatPalette) private var palette
     @Environment(\.openURL) private var openURL
     @Bindable var model: SettingsBotConnectorsModel
     var body: some View {
@@ -195,6 +201,8 @@ struct SettingsBotConnectorsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle("Connectors")
+        // Neutral ink for buttons and switches, as the other Settings pages (RN ThemedSwitch, mobileTheme.ts:447).
+        .tint(palette.primary.color)
         .onOpenURL { url in Task { await model.handleOAuthReturn(url) } }
         .task {
             model.setOpenURL { url in
