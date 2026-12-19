@@ -18,6 +18,8 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     var pendingBatches: [NativeChangeBatch] = []
     var openedSockets: [PenOpenSocketRequest] = []
     var failingConnectEnvironments: Set<String> = []
+    /// Optional per-attempt override for `openManagedSocket` so tests can simulate `4404` closes before success.
+    var openSocketHandler: (@Sendable (_ environmentID: String, _ request: PenOpenSocketRequest, _ attempt: Int) -> NativeChangeBatch?)?
     var closedSockets: [String] = []
     var rawFramesSent: [(socketID: String, text: String)] = []
     var subscribedTopics: [(environmentID: String, topic: String, paramsJSON: String?)] = []
@@ -93,13 +95,21 @@ final class FakeNativeClientBridge: NativeClientBridgeProtocol, @unchecked Senda
     func canonicalMethodName(_ method: String) -> String { method }
 
     func openManagedSocket(environmentID: String, request: PenOpenSocketRequest) throws {
-        let shouldFail = lock.withLock { () -> Bool in
-            if failingConnectEnvironments.contains(environmentID) { return true }
+        let (shouldFail, handler, attempt) = lock.withLock {
+            () -> (Bool, (@Sendable (String, PenOpenSocketRequest, Int) -> NativeChangeBatch?)?, Int) in
+            if failingConnectEnvironments.contains(environmentID) { return (true, nil, 0) }
             openedSockets.append(request)
-            return false
+            let count = openedSockets.filter { $0.nodeID == request.nodeID }.count
+            return (false, openSocketHandler, count)
         }
         if shouldFail {
             throw GoatCoreError.environmentOffline(environmentID: environmentID)
+        }
+        if let handler {
+            if let customBatch = handler(environmentID, request, attempt) {
+                triggerWake(with: customBatch)
+            }
+            return
         }
         // Mirror async Tokio `InternalPenSocketBridge::on_open` emitting `.socketStateChanged(connected)`.
         triggerWake(with: NativeChangeBatch(
