@@ -15,6 +15,17 @@ struct UsagePeerFilterTests {
         model.toggleEnvironment("a")
         #expect(model.selectedEnvironmentIDs == ["a"])
         model.toggleEnvironment("b")
-        #expect(model.selectedEnvironmentIDs == ["a", "b"])
+        // RN usageEnvironmentSelection.ts:9-15 collapses every selected environment to nil.
+        #expect(model.selectedEnvironmentIDs == nil)
+        model.selectTab(.limits)
+        model.selectPeer(peer)
+        #expect(model.tab == .limits)
+        #expect(model.selectedPeer == peer)
+        #expect(model.selectedEnvironmentIDs == nil)
+        #expect(!model.environmentIsOn("a"))
+        #expect(model.limitsMessage == "This machine's limits are unavailable.")
+        model.toggleEnvironment("b")
+        #expect(model.selectedPeer == nil)
+        #expect(model.selectedEnvironmentIDs == ["b"])
     }
 }

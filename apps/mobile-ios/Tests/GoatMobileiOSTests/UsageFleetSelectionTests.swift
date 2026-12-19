@@ -8,6 +8,7 @@ struct UsageFleetSelectionTests {
         let peer = UsagePeer(id: "peer", name: "Peer", viaEnvironmentID: "a", online: true)
         let model = UsageViewModel(initialSnapshot: .init(environments: [environment], peers: [peer]))
         #expect(model.fleetVisible)
+        #expect(model.tab == .limits)
         model.toggleEnvironment("a")
         model.selectFleetPeer(peer)
         #expect(model.selectedEnvironmentIDs == nil)

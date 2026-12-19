@@ -119,6 +119,18 @@ struct UsageEnvironmentMenu: View {
                     Text(usageEnvironmentSubtitle(environment, refreshing: viewModel.isRefreshing || viewModel.isLoading))
                 }
             }
+            ForEach(viewModel.snapshot.peers) { peer in
+                Button {
+                    viewModel.selectPeer(peer)
+                } label: {
+                    if viewModel.selectedPeer == peer || (viewModel.allEnvironmentsSelected && viewModel.tab == .limits) {
+                        Label(peer.name.isEmpty ? peer.id : peer.name, systemImage: "checkmark")
+                    } else {
+                        Text(peer.name.isEmpty ? peer.id : peer.name)
+                    }
+                    if !peer.online { Text("Offline") }
+                }
+            }
         } label: {
             Image(systemName: viewModel.allEnvironmentsSelected
                 ? "line.3.horizontal.decrease"

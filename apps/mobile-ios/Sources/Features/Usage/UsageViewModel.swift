@@ -61,7 +61,8 @@ public final class UsageViewModel {
     }
 
     public var tab: UsageTab {
-        resolveUsageTab(choice: choice, param: tabParam, fleetVisible: fleetVisible)
+        let pairedFleetVisible = showsFleetTab(snapshot.environments.map(\.fleetEnvironment))
+        return resolveUsageTab(choice: choice, param: tabParam ?? (pairedFleetVisible ? nil : "limits"), fleetVisible: fleetVisible)
     }
 
     public var chartKindOptions: [UsageChartKind] {
@@ -81,6 +82,7 @@ public final class UsageViewModel {
     }
 
     public var selectedEnvironments: [UsageEnvironmentRecord] {
+        if selectedPeer != nil { return [] }
         guard let selectedEnvironmentIDs else { return snapshot.environments }
         return snapshot.environments.filter { selectedEnvironmentIDs.contains($0.id) }
     }
@@ -141,7 +143,8 @@ public final class UsageViewModel {
     }
 
     public var limitsMessage: String? {
-        makeLimitsMessage(selected: selectedEnvironments)
+        if let selectedPeer { return selectedPeer.online ? "This machine's limits are unavailable." : "Offline" }
+        return makeLimitsMessage(selected: selectedEnvironments)
     }
 
     public var showsEnvironmentFilter: Bool {
@@ -181,10 +184,14 @@ public final class UsageViewModel {
 
     /// RN UsageRouteScreen.tsx:534-543 selects the peer and clears the environment filter.
     public func selectFleetPeer(_ peer: UsagePeer) {
+        selectPeer(peer)
+        choice = .usage
+    }
+
+    public func selectPeer(_ peer: UsagePeer) {
         selectedEnvironmentIDs = nil
         scopeIsFleet = false
         selectedPeer = peer
-        choice = .usage
     }
 
     /// Selecting a range loads that window, like RN's windowSelection feeding useUsage. The returned task lets a
@@ -220,8 +227,13 @@ public final class UsageViewModel {
     }
 
     public func toggleEnvironment(_ id: String) {
+        let scoped = scopeIsFleet || selectedPeer != nil
         selectedPeer = nil
         scopeIsFleet = false
+        if !snapshot.peers.isEmpty && (selectedEnvironmentIDs == nil || scoped || selectedEnvironmentIDs == [id]) {
+            selectedEnvironmentIDs = [id]
+            return
+        }
         selectedEnvironmentIDs = toggleUsageEnvironment(
             selected: selectedEnvironmentIDs,
             environments: snapshot.environments.map(\.id),
@@ -242,7 +254,7 @@ public final class UsageViewModel {
     }
 
     public func environmentIsOn(_ id: String) -> Bool {
-        if scopeIsFleet { return false }
+        if scopeIsFleet || selectedPeer != nil { return false }
         if selectedEnvironmentIDs == nil { return true }
         return selectedEnvironmentIDs?.contains(id) == true
     }
