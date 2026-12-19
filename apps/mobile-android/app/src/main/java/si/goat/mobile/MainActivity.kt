@@ -1,17 +1,21 @@
 package si.goat.mobile
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import si.goat.mobile.core.AppThemeMode
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.navigation.GoatShellViewModel
 import si.goat.mobile.ui.theme.GoatNativeTheme
+import si.goat.mobile.ui.theme.GoatPaletteTheme
+import si.goat.mobile.ui.theme.GoatThemePalettes
 import si.goat.mobile.ui.workspace.GoatWorkspaceApp
 
 class MainActivity : ComponentActivity() {
@@ -41,10 +45,7 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
 
-            GoatNativeTheme(
-                darkTheme = darkTheme,
-                dynamicColor = preferences.dynamicColorEnabled,
-            ) {
+            val workspaceContent: @Composable () -> Unit = {
                 GoatWorkspaceApp(
                     coreClient = client,
                     cutoverStateFlow = app.cutoverMigrationState,
@@ -53,6 +54,19 @@ class MainActivity : ComponentActivity() {
                     // RN has no in-app demo switch, so the Library and Pairing toggle stays hidden.
                     onTogglePreviewDemo = null,
                     navigation = shell.navigation,
+                )
+            }
+            if (preferences.isMaterialYouActive(Build.VERSION.SDK_INT)) {
+                GoatNativeTheme(
+                    darkTheme = darkTheme,
+                    dynamicColor = true,
+                    content = workspaceContent,
+                )
+            } else {
+                GoatPaletteTheme(
+                    paletteId = GoatThemePalettes.resolve(preferences.themeId).id,
+                    darkTheme = darkTheme,
+                    content = workspaceContent,
                 )
             }
         }
