@@ -14,7 +14,8 @@ public final class SettingsMachinesViewModel {
     @ObservationIgnored private let hostExecutionService: (any SettingsHostExecutionMachineServing)?
     @ObservationIgnored private let routingService: (any SettingsPullRequestRoutingServing)?
     @ObservationIgnored private let onOpen: @MainActor (SettingsRouteRequest) -> Void
-    @ObservationIgnored private let onOpenFleet: @MainActor () -> Void
+    /// The pairing lane's fleet sheet (RN FleetSwitcherSheet). Nil until it is mounted: the pill is then a summary.
+    @ObservationIgnored private let onOpenFleet: (@MainActor () -> Void)?
     /// Whether a route's screen exists. Pairing opens Add Environment (another lane's screen); while it is not
     /// registered the pairing controls are hidden, never replaced by another screen.
     @ObservationIgnored private let canOpen: @MainActor (SettingsRouteName) -> Bool
@@ -33,7 +34,7 @@ public final class SettingsMachinesViewModel {
         pullRequestRouting: (any SettingsPullRequestRoutingServing)? = nil,
         canOpen: @escaping @MainActor (SettingsRouteName) -> Bool = { _ in true },
         onOpen: @escaping @MainActor (SettingsRouteRequest) -> Void,
-        onOpenFleet: @escaping @MainActor () -> Void = {}
+        onOpenFleet: (@MainActor () -> Void)? = nil
     ) {
         self.client = client
         self.hostExecutionService = hostExecution
@@ -156,7 +157,10 @@ public final class SettingsMachinesViewModel {
         onOpen(SettingsRouteRequest(.settingsEnvironmentDetail, params: ["environmentId": id]))
     }
 
-    public func openFleet() { onOpenFleet() }
+    /// Whether the pill opens the fleet sheet (SettingsEnvironmentsRouteScreen.tsx:242-247, 392-406).
+    public var fleetOpens: Bool { onOpenFleet != nil }
+
+    public func openFleet() { onOpenFleet?() }
 
     public func reconnect(_ id: String) async {
         do {

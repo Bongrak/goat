@@ -47,8 +47,7 @@ public enum SettingsMachinesPreviewFixtures {
             pullRequestRouting: SettingsMachinesPreviewRouting(),
             // As on the trunk today: Add Environment (pairing lane) is not registered, so pairing controls hide.
             canOpen: { $0 != .settingsEnvironmentNew },
-            onOpen: { _ in },
-            onOpenFleet: {}
+            onOpen: { _ in }
         )
         await model.load()
         return model

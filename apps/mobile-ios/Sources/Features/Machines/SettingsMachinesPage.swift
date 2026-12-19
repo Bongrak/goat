@@ -59,14 +59,15 @@ public struct SettingsMachinesPage: View {
             }
             if model.showsFleet {
                 Section {
-                    Button(action: model.openFleet) {
-                        HStack {
-                            Text(model.hubLabel).font(.body).foregroundStyle(palette.foreground.color)
-                            Spacer()
-                            Text(model.onlineSummary).font(.caption).foregroundStyle(palette.foregroundMuted.color)
+                    Group {
+                        if model.fleetOpens {
+                            Button(action: model.openFleet) { fleetSummary }
+                                .buttonStyle(.plain)
+                        } else {
+                            // No fleet sheet yet: a summary, never another sheet in its place.
+                            fleetSummary.accessibilityElement(children: .combine)
                         }
                     }
-                    .buttonStyle(.plain)
                     .accessibilityLabel(model.fleetAccessibilityLabel)
                     .listRowBackground(palette.groupedCard.color)
                 }
@@ -127,6 +128,14 @@ public struct SettingsMachinesPage: View {
             Text(model.routingSaveAlert?.message ?? "")
         }
         .task { await model.load() }
+    }
+
+    private var fleetSummary: some View {
+        HStack {
+            Text(model.hubLabel).font(.body).foregroundStyle(palette.foreground.color)
+            Spacer()
+            Text(model.onlineSummary).font(.caption).foregroundStyle(palette.foregroundMuted.color)
+        }
     }
 
     private var routingAlertPresented: Binding<Bool> {

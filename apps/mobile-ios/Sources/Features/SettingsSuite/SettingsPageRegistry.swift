@@ -10,8 +10,8 @@ public struct SettingsPageContext {
     public let identity: GoatAppIdentity
     /// The paired machines as the hub last loaded them (Archived threads' environment menu).
     public let machines: @MainActor () -> [SettingsMachineRecord]
-    /// The pairing lane's fleet sheet (Machines pill).
-    public let onOpenFleet: @MainActor () -> Void
+    /// The pairing lane's fleet sheet (Machines pill, RN FleetSwitcherSheet). Nil until that sheet is mounted.
+    public let onOpenFleet: (@MainActor () -> Void)?
     /// True when the app navigator presents these pages: its modal layers bring their own NavigationStack, and a
     /// second one nested inside crashes SwiftUI, so Legal then draws without its own.
     public let hostedByNavigator: Bool
@@ -24,7 +24,7 @@ public struct SettingsPageContext {
         preferences: SettingsPreferences,
         identity: GoatAppIdentity,
         machines: @escaping @MainActor () -> [SettingsMachineRecord],
-        onOpenFleet: @escaping @MainActor () -> Void,
+        onOpenFleet: (@MainActor () -> Void)? = nil,
         hostedByNavigator: Bool = false,
         canOpenExternal: @escaping @MainActor (SettingsRouteName) -> Bool = { _ in false }
     ) {

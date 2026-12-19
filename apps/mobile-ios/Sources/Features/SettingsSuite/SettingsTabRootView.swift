@@ -21,7 +21,7 @@ public struct SettingsTabRootView: View {
         isOpen: Bool = true,
         embedsNavigationStack: Bool = true,
         canOpenRoute: (@MainActor (SettingsRouteName) -> Bool)? = nil,
-        onOpenFleet: @escaping @MainActor () -> Void = {},
+        onOpenFleet: (@MainActor () -> Void)? = nil,
         onRoute: @escaping @MainActor (SettingsRouteRequest) -> Void
     ) {
         self.isOpen = isOpen

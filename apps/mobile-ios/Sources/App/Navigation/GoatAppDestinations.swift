@@ -25,8 +25,9 @@ public enum GoatAppDestinations {
             machines: { [weak workspace] in
                 (workspace?.snapshot?.machines ?? []).map { SettingsMachineRecord(hubMachine: SettingsHubMachine(summary: $0)) }
             },
-            // RN's Machines pill opens the fleet sheet, which is the shell's machine picker here.
-            onOpenFleet: { [weak workspace] in workspace?.isMachinePickerPresented = true },
+            // No onOpenFleet: RN's fleet sheet opens a machine's Settings detail and pairs through Add Environment
+            // (SettingsEnvironmentsRouteScreen.tsx:392-406); the shell's machine picker switches the selected machine
+            // instead, so the pill stays a summary until the pairing lane's fleet sheet is mounted here.
             hostedByNavigator: true,
             canOpenExternal: { [weak workspace] name in
                 guard let workspace, let route = GoatRouteName(rawValue: name.rawValue) else { return false }
