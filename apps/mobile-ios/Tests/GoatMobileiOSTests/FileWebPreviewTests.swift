@@ -22,8 +22,8 @@ final class FileWebPreviewTests: XCTestCase {
         let coordinator = try XCTUnwrap(webView.navigationDelegate as? FileWebView.Coordinator)
         let action = PDFNavigationAction(url: try XCTUnwrap(URL(string: "https://preview.invalid/api/assets/report.pdf")))
         coordinator.webView(webView, decidePolicyFor: action) { _ in }
-        // discipline-allow: test-fixed-sleep Allow SwiftUI to reconcile the navigation state.
         for _ in 0..<20 {
+            // discipline-allow: test-fixed-sleep Allow SwiftUI to reconcile the navigation state.
             try await Task.sleep(for: .milliseconds(25))
             host.layoutSubtreeIfNeeded()
         }
