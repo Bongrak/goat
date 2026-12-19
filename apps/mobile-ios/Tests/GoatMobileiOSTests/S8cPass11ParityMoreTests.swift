@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import GoatMobileiOSCore
 
@@ -185,6 +186,78 @@ final class S8cPass11ParityMoreTests: XCTestCase {
             nextDraft.projectId,
             "proj-kim-wiki",
             "P11N-11: newly started project B must win over stale preferences lastThreadProject (project A)"
+        )
+    }
+
+    /// P11N-08: `canStartNewTask` requires both `.thread(.draft)` drawable and `.newTaskProject` registered when
+    /// `newTaskDestination != nil`, and `NewTaskDestinations.destination` resolves `listPreferences.projectKey`
+    /// into `filteredScope`.
+    func testP11N08CanStartNewTaskGatingAndFilteredProjectScope() async {
+        let navigator = GoatNavigator(
+            registry: GoatDestinationRegistry(),
+            effects: GoatNavigatorEffects(dismissKeyboard: {}, selectionHaptic: {}),
+            onUnregisteredRoute: { _ in }
+        )
+        let suite = "S8cPass11ParityMoreTests.p11n08.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let defaults = UserDefaults(suiteName: suite)!
+        let workspace = WorkspaceViewModel(
+            client: PreviewGoatCoreClient(),
+            identity: .preview,
+            navigator: navigator,
+            fleetUI: FleetUIStore(defaults: defaults)
+        )
+        await workspace.refresh()
+
+        // Case 1: Only `.thread(.existing)` is registered and `newTaskDestination != nil` -> must be false.
+        workspace.newTaskDestination = { .newTaskProject(defaultMachine: true) }
+        XCTAssertTrue(navigator.canOpen(.thread)) // WorkspaceRouteRegistrations registered partial `.thread` for `.existing`
+        XCTAssertFalse(
+            workspace.canStartNewTask,
+            "P11N-08: canStartNewTask must be false when only .thread(.existing) is drawable or .newTaskProject is unregistered"
+        )
+
+        // Case 2: `.thread(.draft)` is drawable, but `.newTaskProject` is still unregistered -> must be false.
+        navigator.registry.register(.thread) { _ in EmptyView() }
+        XCTAssertFalse(
+            workspace.canStartNewTask,
+            "P11N-08: canStartNewTask must be false when .newTaskProject is unregistered"
+        )
+
+        // Case 3: Both `.thread(.draft)` and `.newTaskProject` registered -> true.
+        navigator.registry.register(.newTaskProject) { _ in EmptyView() }
+        XCTAssertTrue(workspace.canStartNewTask)
+
+        // Case 4: `listPreferences.projectKey` resolves into `filteredScope` (winning over `lastThreadProject`).
+        let preferences = SettingsPreferences(storage: MemoryPreferenceStorage())
+        preferences.update {
+            $0.lastThreadProject = SettingsThreadProjectRef(environmentId: "mac-studio", projectId: "proj-goat")
+            $0.useLastProjectForNewThreads = true
+        }
+        let listPrefs = ThreadListPreferencesStore(defaults: defaults)
+        listPrefs.projectKey = "mac-studio:proj-kim-wiki"
+        let flow = NewTaskDestinations.register(
+            into: navigator.registry,
+            workspace: workspace,
+            store: makeStore("p11n08.json"),
+            preferences: preferences,
+            listPreferences: { listPrefs }
+        )
+        await flow.loadContext()
+
+        let route = NewTaskDestinations.destination(
+            workspace: workspace,
+            flow: flow,
+            preferences: preferences,
+            listPreferences: listPrefs
+        )
+        guard case .thread(.draft(let draft)) = route else {
+            return XCTFail("Expected draft route, got \(route)")
+        }
+        XCTAssertEqual(
+            draft.projectId,
+            "proj-kim-wiki",
+            "P11N-08: active Threads project filter must resolve into filteredScope"
         )
     }
 }
