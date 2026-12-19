@@ -105,7 +105,7 @@ extension SettingsPageDestinations {
             .settingsLegal: { _, _ in AnyView(SettingsLegalModalHost(embedsStack: !context.hostedByNavigator)) },
         ]
         // GOAT Bot settings ship separately; Channels and Connectors are complete (pass 5/7, PR5a).
-        for (name, builder) in botSettingsBuilders(context) where name == .settingsChannels || name == .settingsConnectors {
+        for (name, builder) in botSettingsBuilders(context) where name == .settingsGoatBot || name == .settingsChannels || name == .settingsConnectors {
             builders[name] = builder
         }
         builders[.settingsEnvironments] = machinesBuilder(context)
