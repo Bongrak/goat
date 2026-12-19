@@ -26,4 +26,22 @@ final class ThreadsRowMetaTests: XCTestCase {
         XCTAssertEqual(meta.origin, "", "RN keeps the empty flex-1 origin, so the badge still sits at the trailing edge")
         XCTAssertEqual(meta.environment, "mac-studio")
     }
+
+    /// Review P2 (#6671): RN's host budget scope includes the project refs (`useRustShellQueries.ts:338-359`), so a project
+    /// change asks for the base page again instead of the budget a Show more grew.
+    @MainActor
+    func testAProjectChangeAsksForTheBasePage() async {
+        let host = ThreadsHostDouble { query in
+            ThreadPageResult(items: query.runStates == nil ? (0..<60).map { ThreadListFixtures.thread("t\($0)") } : [],
+                             nextCursor: "more", hasMore: query.runStates == nil, totalCount: 80)
+        }
+        let vm = ThreadListFixtures.viewModel()
+        await vm.loadPage(fetch: host.fetch)
+        vm.showMore()
+        await vm.loadPage(fetch: host.fetch)
+        XCTAssertEqual(host.queries.filter { $0.runStates == nil && $0.cursor == nil }.last?.limit, 130)
+        vm.selectProject("goat")
+        await vm.loadPage(fetch: host.fetch)
+        XCTAssertEqual(host.queries.filter { $0.runStates == nil && $0.cursor == nil }.last?.limit, 60)
+    }
 }
