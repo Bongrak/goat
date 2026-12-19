@@ -222,31 +222,47 @@ public enum GoatAppDestinations {
                 )
             }
         }
+        // RN `Pair` and `ConnectionsNew` (`Stack.tsx:1084-1107`): the same form as a sheet over the current screen,
+        // opened by `goat2://pair` and `connections/new` links. Done closes the sheet (`GoatNavigator.leavePairing`).
+        for name in [GoatRouteName.pair, .connectionsNew] {
+            registry.register(name) { [weak workspace] route in
+                if let workspace {
+                    WorkspaceAddEnvironmentPage(
+                        workspace: workspace,
+                        route: AddEnvironmentRoute(settingsParams: route.pairingParams?.values ?? [:]),
+                        presentation: .formSheet
+                    )
+                }
+            }
+        }
     }
 }
 
-/// The Add Environment card. It reuses the pairing model `presentPairing(route:)` created, or makes one for the
-/// route when the navigator opened it directly (account menu, links). Finishing pops the card and refreshes.
+/// The pairing form: the Add Environment card, or the Pair a machine sheet. The card reuses the pairing model
+/// `presentPairing(route:)` created unless a link brought another invite; otherwise it makes one for the route.
+/// Finishing leaves the form the way RN does (`GoatNavigator.leavePairing`) and refreshes.
 private struct WorkspaceAddEnvironmentPage: View {
     let workspace: WorkspaceViewModel
+    let presentation: AddEnvironmentView.Presentation
     @State private var model: PairingViewModel
 
-    init(workspace: WorkspaceViewModel, route: AddEnvironmentRoute) {
+    init(workspace: WorkspaceViewModel, route: AddEnvironmentRoute, presentation: AddEnvironmentView.Presentation = .card) {
         self.workspace = workspace
-        _model = State(initialValue: workspace.activePairingViewModel
+        self.presentation = presentation
+        let active = presentation == .card ? workspace.activePairingViewModel : nil
+        let reusable = active.flatMap { route.penDeepLink == nil || $0.route.penDeepLink == route.penDeepLink ? $0 : nil }
+        _model = State(initialValue: reusable
             ?? PairingViewModel(client: workspace.client, identity: workspace.identity, route: route))
     }
 
     var body: some View {
         let owner = workspace
         let model = model
-        return AddEnvironmentView(viewModel: model, presentation: .card)
+        return AddEnvironmentView(viewModel: model, presentation: presentation)
             .onAppear { [weak owner] in
                 model.onFinished = { [weak owner] in
                     guard let workspace = owner else { return }
-                    if workspace.navigator.path.last?.name == .settingsEnvironmentNew {
-                        workspace.navigator.leaveSettingsPage(fallback: .settingsEnvironments)
-                    }
+                    workspace.navigator.leavePairing()
                     workspace.dismissPairing()
                     Task { await workspace.refresh() }
                 }
