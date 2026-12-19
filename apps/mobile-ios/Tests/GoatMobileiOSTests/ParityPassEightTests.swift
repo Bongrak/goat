@@ -53,8 +53,7 @@ final class ParityPassEightTests: XCTestCase {
         threadTitle: String? = nil
     ) -> InboxDecisionItem {
         InboxDecisionItem(
-            id: id, threadID: threadID, kind: .userInput, title: "Pick", summary: "", sourceLabel: "m", ageLabel: "",
-            requiresBiometricApproval: false, machineID: "m", threadTitle: threadTitle, routedToParent: routedToParent,
+            id: id, threadID: threadID, kind: .userInput, title: "Pick", summary: "", requiresBiometricApproval: false, machineID: "m", threadTitle: threadTitle, routedToParent: routedToParent,
             questions: [InboxQuestion(id: "q", question: "Which?", options: [InboxQuestionOption(label: "A"), InboxQuestionOption(label: "B")],
                                       allowsCustomAnswer: true)],
             canOperate: canOperate, isPaused: paused, createdAt: createdAt

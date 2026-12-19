@@ -112,6 +112,7 @@ public struct InboxTabView: View {
                                 item: focus.item,
                                 position: focus.position,
                                 total: focus.total,
+                                threadLabel: inboxThreadLabel(for: focus.item, threads: workspace.snapshot?.threads ?? []),
                                 machineLabel: inboxMachineKey(for: focus.item, machines: machines).label,
                                 queue: items,
                                 shownIDs: shown,
@@ -317,8 +318,6 @@ public struct InboxTabView: View {
         switch viewModel.resolveThreadOpen(for: item, in: workspace.snapshot) {
         case .resolved(let threadID, let machineID):
             routes.openThread(threadID, machineID)
-        case .ambiguous(let message):
-            viewModel.reportActionError(message)
         }
     }
 }

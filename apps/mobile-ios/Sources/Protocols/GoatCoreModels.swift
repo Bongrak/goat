@@ -243,12 +243,12 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
     public let kind: InboxDecisionKind
     public let title: String
     public let summary: String
-    public let sourceLabel: String
-    public let ageLabel: String
     /// Read by `WorkspaceViewModel.resolveDecision`. The Inbox tab does not prompt for it.
     public let requiresBiometricApproval: Bool
-    /// RN `threadMachineKey`. Nil falls back to the source-label machine resolver.
-    public let machineID: String?
+    /// The machine the request lives on (RN `DecisionItem.ref.environmentId` through `threadMachineKey`). The view
+    /// names it from the workspace's machines; the client hands over the id, never a display label.
+    public let machineID: String
+    /// The title the request carried (RN `routing.threadTitle`); the workspace's own thread title wins.
     public let threadTitle: String?
     /// RN `routing.routedTo == "parent"`.
     public let routedToParent: Bool
@@ -272,10 +272,8 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         kind: InboxDecisionKind,
         title: String,
         summary: String,
-        sourceLabel: String,
-        ageLabel: String,
         requiresBiometricApproval: Bool,
-        machineID: String? = nil,
+        machineID: String,
         threadTitle: String? = nil,
         routedToParent: Bool = false,
         parentTitle: String? = nil,
@@ -294,8 +292,6 @@ public struct InboxDecisionItem: Identifiable, Sendable, Equatable, Hashable {
         self.kind = kind
         self.title = title
         self.summary = summary
-        self.sourceLabel = sourceLabel
-        self.ageLabel = ageLabel
         self.requiresBiometricApproval = requiresBiometricApproval
         self.machineID = machineID
         self.threadTitle = threadTitle

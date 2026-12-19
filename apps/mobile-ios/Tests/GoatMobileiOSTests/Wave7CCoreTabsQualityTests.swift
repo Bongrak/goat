@@ -285,9 +285,8 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
             kind: .approval,
             title: "Stored title",
             summary: "Summary",
-            sourceLabel: "mac-studio",
-            ageLabel: "5m",
             requiresBiometricApproval: false,
+            machineID: "m",
             approval: InboxApprovalRequest(detail: "detail", appName: "codesign")
         )
         XCTAssertEqual(inboxItemTitle(approval), "codesign")
