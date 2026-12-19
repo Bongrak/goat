@@ -293,7 +293,8 @@ object StorageBytes {
     fun format(bytes: Long): String = formatBytes(bytes)
 }
 
-data class SettingsAboutState(val versionLabel: String = "2.0.0", val updateStatus: String = "You are up to date.")
+/** About GOAT 2 data. RN's app-update rows are not ported (owner ruling), so there is no update status. */
+data class SettingsAboutState(val versionLabel: String = "2.0.0")
 
 data class SettingsLicense(val packageName: String, val license: String, val group: String)
 

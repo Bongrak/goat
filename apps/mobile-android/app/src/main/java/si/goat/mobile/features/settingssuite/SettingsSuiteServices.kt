@@ -285,9 +285,6 @@ private fun applyStep(snapshot: SettingsSuiteSnapshot, id: String, value: Int): 
 
 private fun applyAct(snapshot: SettingsSuiteSnapshot, id: String): M4CResult<SettingsSuiteSnapshot> {
     if (id == SettingsControlIds.ACCOUNT_REFRESH) return M4CResult.Success(snapshot)
-    if (id == SettingsControlIds.ABOUT_CHECK_UPDATES) {
-        return M4CResult.Success(snapshot.copy(about = snapshot.about.copy(updateStatus = "You are up to date.")))
-    }
     val approvalId = when {
         id.startsWith("connector.approve.") -> id.removePrefix("connector.approve.")
         id.startsWith("connector.deny.") -> id.removePrefix("connector.deny.")

@@ -143,6 +143,22 @@ class Wave12F2SettingsNavigationTest {
     }
 
     @Test
+    fun aboutPageHasNoAppUpdateRows() {
+        // Owner ruling: RN's "Check for app updates" / "Install app update" rows are not ported (U4-24 exception).
+        val page = si.goat.mobile.features.settingssuite.SettingsPages.build(
+            SettingsRoute.ABOUT,
+            si.goat.mobile.features.settingssuite.SettingsSuiteFixtures.snapshot(),
+            si.goat.mobile.features.settingssuite.SettingsSuiteUiState().pageUi(),
+        )
+        val rendered = page.sections.flatMap { it.controls }.joinToString(separator = " | ")
+        assertFalse(rendered.contains("Check for app updates"))
+        assertFalse(rendered.contains("Install app update"))
+        assertFalse(rendered.contains("label=Updates,"))
+        assertFalse(rendered.contains("about.update"))
+        assertFalse(rendered.contains("about.checkUpdates"))
+    }
+
+    @Test
     fun goatBotViewModelsAreKeptPerBot() {
         val holder = GoatBotViewModelHolder()
         val client = PreviewGoatCoreClient()

@@ -107,7 +107,6 @@ object SettingsControlIds {
     const val APPEARANCE_WORD_BREAK = "appearance.codeWordBreak"
     const val LANGUAGE_LOCALE = "language.locale"
     const val ABOUT_DIAGNOSTICS = "about.diagnostics"
-    const val ABOUT_CHECK_UPDATES = "about.checkUpdates"
     const val PAIR_MACHINE = "pair.machine"
     const val NOTIFICATIONS_BOT_ALERTS = "notifications.botAlerts"
     const val NOTIFICATIONS_QUIET = "notifications.quietHours"
