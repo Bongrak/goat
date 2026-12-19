@@ -65,5 +65,7 @@ final class S8TerminalAttachOutputTests: XCTestCase {
         let view = try String(contentsOf: terminal.appendingPathComponent("TerminalView.swift"), encoding: .utf8)
         XCTAssertTrue(view.contains("TerminalContextSheet(selection:"))
         XCTAssertTrue(view.contains("There is no visible output to attach."))
+        // RN also offers capture in the keyboard-hidden row (TerminalOverlayControls.tsx:276-290).
+        XCTAssertTrue(view.contains("Button(\"Attach visible output\")"))
     }
 }

@@ -131,6 +131,15 @@ public struct TerminalView: View {
         #endif
     }
 
+    /// RN shows the capture entries only over the native surface (hasNativeSurface).
+    private var showsAttachVisibleOutput: Bool {
+        #if canImport(UIKit) && canImport(GhosttyKit)
+        attachOutput != nil
+        #else
+        false
+        #endif
+    }
+
     /// Each request is a new positive value (RN ThreadTerminalRouteScreen.tsx:214-220).
     private func requestCapture() {
         captureSequence += 1
@@ -266,15 +275,26 @@ public struct TerminalView: View {
             } else {
                 if keyboardVisible {
                     TerminalKeyBar(viewModel: viewModel, showCompose: $showCompose, dismissKeyboard: dismissKeyboard)
-                } else if viewModel.access.canOperate && session.status.isInteractive {
-                    // RN iOS row while the keyboard is down (TerminalOverlayControls.tsx:289-318). "Attach visible
-                    // output" needs the thread composer's attachment hand-off, which the native composer lacks.
+                } else if showsAttachVisibleOutput || (viewModel.access.canOperate && session.status.isInteractive) {
+                    // RN iOS row while the keyboard is down (TerminalOverlayControls.tsx:276-310): Attach visible output
+                    // over the native surface, then Compose while the terminal runs and can be operated.
                     HStack {
-                        Button { showCompose = true } label: {
-                            Label("Compose", systemImage: "square.and.pencil").font(.system(size: 13))
+                        if showsAttachVisibleOutput {
+                            Button("Attach visible output") {
+                                dismissKeyboard()
+                                requestCapture()
+                            }
+                            .font(.system(size: 13))
+                            .foregroundStyle(theme.foregroundColor.color)
+                            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
                         }
-                        .foregroundStyle(theme.foregroundColor.color)
-                        .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                        if viewModel.access.canOperate && session.status.isInteractive {
+                            Button { showCompose = true } label: {
+                                Label("Compose", systemImage: "square.and.pencil").font(.system(size: 13))
+                            }
+                            .foregroundStyle(theme.foregroundColor.color)
+                            .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+                        }
                         Spacer()
                     }.padding(.horizontal, 12)
                 }
