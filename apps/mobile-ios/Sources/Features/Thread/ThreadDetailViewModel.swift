@@ -197,7 +197,8 @@ public final class ThreadDetailViewModel {
             guard gen == explicitLoadGeneration else { return }
             // A cancelled request (a newer load, the stream, the view going away) is not a failure.
             if Self.isCancellation(error) {
-                if case .loaded = shown { loadState = shown }
+                // Back to what was shown; a first load that was cancelled returns to idle, so the next appear loads.
+                if case .loading = shown { loadState = .idle } else { loadState = shown }
                 return
             }
             loadState = .failed(error.localizedDescription)
