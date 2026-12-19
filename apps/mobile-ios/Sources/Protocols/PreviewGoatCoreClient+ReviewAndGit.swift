@@ -13,18 +13,7 @@ final class PreviewReviewAndGitBacking: @unchecked Sendable {
         statusByThread["thr-ios-scaffold"] = defaultStatus
         branchesByThread["thr-ios-scaffold"] = Self.sampleBranches()
         reviewSectionsByThread["thr-ios-scaffold"] = Self.sampleReviewSections()
-
-        // Thread with an open PR in a ready 2-layer stack (`#6528`) so Git sheet offers "View PR"
-        // and navigating to `.pullRequest` exercises stacked Merge (`Squash stack (2)`).
-        statusByThread["thr-keychain"] = Self.sampleOpenPRGitStatus()
-        branchesByThread["thr-keychain"] = Self.sampleBranches()
-        reviewSectionsByThread["thr-keychain"] = Self.sampleReviewSections()
-
-        // Thread with a draft PR in a 2-layer stack (`#6540`) so Git sheet offers "View PR"
-        // and thread PR links / detail exercise the draft-in-stack path.
-        statusByThread["thr-ci-nightly"] = Self.sampleDraftStackedPRGitStatus()
-        branchesByThread["thr-ci-nightly"] = Self.sampleBranches()
-        reviewSectionsByThread["thr-ci-nightly"] = Self.sampleReviewSections()
+        seedPullRequestDemoThreads()
     }
 
     func status(for threadId: String) -> ThreadGitStatusSnapshot {
@@ -57,56 +46,6 @@ final class PreviewReviewAndGitBacking: @unchecked Sendable {
             pr: nil,
             sourceControlProviderKind: .github,
             worktreePath: "/Users/dev/goat/worktrees/feat-ios-review-git",
-            capabilities: ThreadGitCapabilities()
-        )
-    }
-
-    static func sampleOpenPRGitStatus() -> ThreadGitStatusSnapshot {
-        ThreadGitStatusSnapshot(
-            isRepo: true,
-            refName: "goat2_nt_ios_s12_pull_requests",
-            isDefaultRef: false,
-            hasPrimaryRemote: true,
-            hasUpstream: true,
-            hasWorkingTreeChanges: false,
-            workingTreeFiles: [],
-            aheadCount: 0,
-            behindCount: 0,
-            aheadOfDefaultCount: 3,
-            pr: ThreadGitPullRequestInfo(
-                number: 6528,
-                state: "open",
-                url: "https://github.com/goat-si/goat/pull/6528",
-                title: "feat(mobile-ios): Pull request routes, inline review and guide"
-            ),
-            sourceControlProviderKind: .github,
-            worktreePath: "/Users/dev/goat/worktrees/goat2-nt-ios-s12",
-            capabilities: ThreadGitCapabilities()
-        )
-    }
-
-    static func sampleDraftStackedPRGitStatus() -> ThreadGitStatusSnapshot {
-        ThreadGitStatusSnapshot(
-            isRepo: true,
-            refName: "feat/cellular-backoff",
-            isDefaultRef: false,
-            hasPrimaryRemote: true,
-            hasUpstream: true,
-            hasWorkingTreeChanges: true,
-            workingTreeFiles: [
-                ThreadGitWorkingTreeFile(path: "Sources/Pen/CellularBackoff.swift", insertions: 24, deletions: 6),
-            ],
-            aheadCount: 1,
-            behindCount: 0,
-            aheadOfDefaultCount: 2,
-            pr: ThreadGitPullRequestInfo(
-                number: 6540,
-                state: "open",
-                url: "https://github.com/goat-si/pen/pull/6540",
-                title: "WIP: Stream cursor reconnection backoff on slow cellular links"
-            ),
-            sourceControlProviderKind: .github,
-            worktreePath: "/Users/dev/pen/worktrees/feat-cellular-backoff",
             capabilities: ThreadGitCapabilities()
         )
     }

@@ -378,4 +378,68 @@ final class S12PullRequestsPass8Tests: XCTestCase {
         XCTAssertEqual(PullRequestDetailViewModel.actionSuccessMessage(for: .revert, singular: "merge request"), "Revert merge request created.")
         XCTAssertEqual(PullRequestDetailViewModel.actionSuccessMessage(for: .merge(method: .squash)), "Pull request merged.")
     }
+
+    /// Preview fixtures carry projectId across git status, PR info, and thread chrome so View PR resolves to `.pullRequest`.
+    func testPreviewFixturesResolveViewPRRouteWithProjectId() async throws {
+        let client = PreviewGoatCoreClient()
+        let registry = GoatDestinationRegistry()
+        let prefs = PullRequestPreferencesStore(
+            storage: MemoryPullRequestStorage(),
+            settingsPreferences: SettingsPreferences(storage: MemoryPreferenceStorage())
+        )
+        PullRequestsDestinations.register(into: registry, coordinator: PullRequestCoordinatorStore(client: client, preferences: prefs))
+        let nav = GoatNavigator(registry: registry, onUnregisteredRoute: { _ in })
+
+        let keychainRef = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-keychain")
+        let keychainStatus = try await client.loadThreadGitStatus(thread: keychainRef)
+        XCTAssertEqual(keychainStatus.projectId, "proj-goat")
+        XCTAssertEqual(keychainStatus.pr?.projectId, "proj-goat")
+        let keychainRoute = try XCTUnwrap(ThreadGitPullRequestRouting.route(thread: keychainRef, status: keychainStatus))
+        XCTAssertEqual(
+            keychainRoute,
+            .pullRequest(
+                environmentId: "mac-studio",
+                projectId: "proj-goat",
+                repository: "goat-si/goat",
+                number: 6528,
+                host: "github.com",
+                threadId: "thr-keychain",
+                navigationUrl: "https://github.com/goat-si/goat/pull/6528"
+            )
+        )
+        XCTAssertTrue(ThreadGitPullRequestRouting.canOpen(route: keychainRoute, navigator: nav))
+        let keychainChrome = try await client.loadThreadChrome(threadID: "thr-keychain")
+        XCTAssertEqual(keychainChrome.projectId, "proj-goat")
+        XCTAssertNotNil(
+            ThreadChromeDestinations.routed(through: nav, thread: keychainRef, client: client)
+                .resolved(projectId: keychainChrome.projectId)
+                .openChangeRequest
+        )
+
+        let nightlyRef = GoatThreadRef(environmentId: "cc-linux-01", threadId: "thr-ci-nightly")
+        let nightlyStatus = try await client.loadThreadGitStatus(thread: nightlyRef)
+        XCTAssertEqual(nightlyStatus.projectId, "proj-pen")
+        XCTAssertEqual(nightlyStatus.pr?.projectId, "proj-pen")
+        let nightlyRoute = try XCTUnwrap(ThreadGitPullRequestRouting.route(thread: nightlyRef, status: nightlyStatus))
+        XCTAssertEqual(
+            nightlyRoute,
+            .pullRequest(
+                environmentId: "cc-linux-01",
+                projectId: "proj-pen",
+                repository: "goat-si/pen",
+                number: 6540,
+                host: "github.com",
+                threadId: "thr-ci-nightly",
+                navigationUrl: "https://github.com/goat-si/pen/pull/6540"
+            )
+        )
+        XCTAssertTrue(ThreadGitPullRequestRouting.canOpen(route: nightlyRoute, navigator: nav))
+        let nightlyChrome = try await client.loadThreadChrome(threadID: "thr-ci-nightly")
+        XCTAssertEqual(nightlyChrome.projectId, "proj-pen")
+        XCTAssertNotNil(
+            ThreadChromeDestinations.routed(through: nav, thread: nightlyRef, client: client)
+                .resolved(projectId: nightlyChrome.projectId)
+                .openChangeRequest
+        )
+    }
 }
