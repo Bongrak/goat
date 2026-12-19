@@ -209,7 +209,8 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     public let machineID: String
     public let machineName: String
     public let previewText: String
-    public let updatedRelativeLabel: String
+    /// When the thread last changed (`FfiThreadSummary.updated_at_ms`); the row formats it. Nil when unknown.
+    public let updatedAt: Date?
     /// The host status (`FfiThreadSummary.status`).
     public let status: ThreadListStatus
     /// The host project id (`FfiThreadSummary.project_id`).
@@ -219,8 +220,8 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
     public let projectTitle: String?
     public let projectWorkspaceRoot: String?
     public let unreadCount: Int
-    public let isPinned: Bool
-    public let isArchived: Bool
+    public private(set) var isPinned: Bool
+    public private(set) var isArchived: Bool
     public let isOwnedAgent: Bool
 
     public var runState: ThreadRunState { status.runState }
@@ -232,13 +233,27 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         return copy
     }
 
+    /// The same thread pinned or unpinned (every other field kept).
+    public func pinned(_ isPinned: Bool) -> ThreadSummary {
+        var copy = self
+        copy.isPinned = isPinned
+        return copy
+    }
+
+    /// The same thread archived or restored; archiving also unpins it.
+    public func archived(_ isArchived: Bool) -> ThreadSummary {
+        var copy = self
+        copy.isArchived = isArchived
+        if isArchived { copy.isPinned = false }
+        return copy
+    }
+
     public init(
         id: String,
         title: String,
         projectName: String,
         machineName: String,
         previewText: String,
-        updatedRelativeLabel: String,
         runState: ThreadRunState,
         unreadCount: Int,
         isPinned: Bool,
@@ -248,7 +263,8 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         status: ThreadListStatus? = nil,
         projectID: String = "",
         projectTitle: String? = nil,
-        projectWorkspaceRoot: String? = nil
+        projectWorkspaceRoot: String? = nil,
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -256,7 +272,7 @@ public struct ThreadSummary: Identifiable, Sendable, Equatable, Hashable {
         self.machineID = machineID.isEmpty ? machineName : machineID
         self.machineName = machineName
         self.previewText = previewText
-        self.updatedRelativeLabel = updatedRelativeLabel
+        self.updatedAt = updatedAt
         self.status = status ?? ThreadListStatus(runState: runState)
         self.projectID = projectID
         self.projectTitle = projectTitle

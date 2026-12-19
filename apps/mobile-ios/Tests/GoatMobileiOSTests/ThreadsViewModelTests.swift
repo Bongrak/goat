@@ -201,7 +201,7 @@ final class ThreadsViewModelTests: XCTestCase {
         var copied: [String] = []
         let vm = F.viewModel(copied: { copied.append($0) })
         let thread = ThreadSummary(id: "t1", title: "Fix [login]\nflow", projectName: "goat", machineName: "m",
-                                   previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false)
+                                   previewText: "", runState: .idle, unreadCount: 0, isPinned: false)
         let model = ThreadListRowModel(thread: thread, lifecycle: ThreadListLifecycle(), variant: .card, snoozed: false,
                                        pinned: false, canMoveUp: false, canMoveDown: false)
         await vm.perform(.copyThread, on: model, client: PreviewGoatCoreClient(), destinations: destinations, refresh: {})

@@ -154,13 +154,13 @@ public enum PreviewGoatCoreFixtures {
                 projectName: "goat",
                 machineName: "mac-studio",
                 previewText: "SQLite WAL quiesce verified across 50 cycles; streaming feed anchored.",
-                updatedRelativeLabel: "2m",
                 runState: .running,
                 unreadCount: 1,
                 isPinned: true,
                 isArchived: false,
                 isOwnedAgent: true,
-                machineID: "mac-studio"
+                machineID: "mac-studio",
+                updatedAt: Date().addingTimeInterval(-120)
             ),
             ThreadSummary(
                 id: "thr-keychain",
@@ -168,13 +168,13 @@ public enum PreviewGoatCoreFixtures {
                 projectName: "goat",
                 machineName: "mac-studio",
                 previewText: "Protected data gate waits for unlock before reading legacy items.",
-                updatedRelativeLabel: "18m",
                 runState: .needsApproval,
                 unreadCount: 1,
                 isPinned: false,
                 isArchived: false,
                 isOwnedAgent: true,
-                machineID: "mac-studio"
+                machineID: "mac-studio",
+                updatedAt: Date().addingTimeInterval(-1080)
             ),
             ThreadSummary(
                 id: "thr-pen-route",
@@ -182,13 +182,13 @@ public enum PreviewGoatCoreFixtures {
                 projectName: "pen-node",
                 machineName: "macbookpro2",
                 previewText: "RTT dropped from 88ms relay to 19ms direct peer handshake.",
-                updatedRelativeLabel: "41m",
                 runState: .idle,
                 unreadCount: 0,
                 isPinned: false,
                 isArchived: false,
                 isOwnedAgent: true,
-                machineID: "macbookpro2"
+                machineID: "macbookpro2",
+                updatedAt: Date().addingTimeInterval(-2460)
             ),
             ThreadSummary(
                 id: "thr-ci-nightly",
@@ -196,13 +196,13 @@ public enum PreviewGoatCoreFixtures {
                 projectName: "goat",
                 machineName: "cc-linux-01",
                 previewText: "Release signing entitlement check failed on unlinked profile.",
-                updatedRelativeLabel: "1h",
                 runState: .failed,
                 unreadCount: 2,
                 isPinned: false,
                 isArchived: false,
                 isOwnedAgent: false,
-                machineID: "cc-linux-01"
+                machineID: "cc-linux-01",
+                updatedAt: Date().addingTimeInterval(-3600)
             ),
             ThreadSummary(
                 id: "thr-archived-m2a",
@@ -210,13 +210,13 @@ public enum PreviewGoatCoreFixtures {
                 projectName: "goat",
                 machineName: "mac-studio",
                 previewText: "Completed PR #6419 verification and archived.",
-                updatedRelativeLabel: "2d",
                 runState: .idle,
                 unreadCount: 0,
                 isPinned: false,
                 isArchived: true,
                 isOwnedAgent: true,
-                machineID: "mac-studio"
+                machineID: "mac-studio",
+                updatedAt: Date().addingTimeInterval(-172800)
             ),
         ]
     }
@@ -229,13 +229,13 @@ public enum PreviewGoatCoreFixtures {
                 projectName: "goat",
                 machineName: "mac-studio",
                 previewText: "Zero dropped frames across 400-line unified diff render.",
-                updatedRelativeLabel: "3d",
                 runState: .idle,
                 unreadCount: 0,
                 isPinned: false,
                 isArchived: false,
                 isOwnedAgent: true,
-                machineID: "mac-studio"
+                machineID: "mac-studio",
+                updatedAt: Date().addingTimeInterval(-259200)
             ),
             ThreadSummary(
                 id: "thr-page2-push",
@@ -243,13 +243,13 @@ public enum PreviewGoatCoreFixtures {
                 projectName: "pen-node",
                 machineName: "macbookpro2",
                 previewText: "Confirmed APNs payloads default to safe_generic.",
-                updatedRelativeLabel: "4d",
                 runState: .idle,
                 unreadCount: 0,
                 isPinned: false,
                 isArchived: false,
                 isOwnedAgent: true,
-                machineID: "macbookpro2"
+                machineID: "macbookpro2",
+                updatedAt: Date().addingTimeInterval(-345600)
             ),
         ]
     }

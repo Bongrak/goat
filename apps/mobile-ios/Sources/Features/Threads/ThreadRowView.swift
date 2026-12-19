@@ -167,10 +167,13 @@ struct ThreadRowView: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(status.label)
             } else {
-                Text(thread.updatedRelativeLabel)
-                    .font(.footnote)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .goatTabularDigits()
+                // RN ticks the label on a minute clock (`lib/time.ts:32-45`).
+                TimelineView(.everyMinute) { context in
+                    Text(ThreadRelativeTime.label(since: thread.updatedAt, now: context.date))
+                        .font(.footnote)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                        .goatTabularDigits()
+                }
             }
         }
     }
@@ -199,7 +202,8 @@ struct ThreadRowView: View {
         if let status = ThreadRowStatusPresentation.presentation(for: thread.status) { parts.append(status.label) }
         if row.pinned { parts.append("Pinned") }
         if isUnread { parts.append("Unread") }
-        parts.append(row.snoozed ? (snoozeWakeLabel ?? thread.updatedRelativeLabel) : thread.updatedRelativeLabel)
+        let time = ThreadRelativeTime.label(since: thread.updatedAt, now: Date())
+        parts.append(row.snoozed ? (snoozeWakeLabel ?? time) : time)
         return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 

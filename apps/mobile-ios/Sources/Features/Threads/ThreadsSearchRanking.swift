@@ -9,7 +9,7 @@ import Foundation
 /// Subject fields ThreadSummary does not carry stay empty, so they never change a score:
 /// - branch
 /// - pullRequests (number, title, and reference URLs)
-/// - activityAt (epoch milliseconds). updatedRelativeLabel is display copy, not a timestamp.
+/// - activityAt (epoch milliseconds). `updatedAt` now arrives, but RN's recency boost is not ported here.
 /// - opens (openedAt, score, palette picks) and this device's local open map
 ///
 /// previewText is not a ThreadSearchSubject field. RN ranks message hits on a separate path.

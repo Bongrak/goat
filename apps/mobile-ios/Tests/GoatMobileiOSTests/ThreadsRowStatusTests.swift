@@ -5,7 +5,7 @@ import XCTest
 /// (`thread-list-v2-row-meta.tsx:23-66`, `threadListPriority.ts:36-64,164-185`).
 final class ThreadsRowStatusTests: XCTestCase {
     private func thread(_ status: ThreadListStatus, unread: Int = 0) -> ThreadSummary {
-        ThreadSummary(id: "t", title: "T", projectName: "", machineName: "", previewText: "", updatedRelativeLabel: "", runState: .idle,
+        ThreadSummary(id: "t", title: "T", projectName: "", machineName: "", previewText: "", runState: .idle,
                       unreadCount: unread, isPinned: false, machineID: "m", status: status)
     }
 
@@ -44,7 +44,7 @@ final class ThreadsRowStatusTests: XCTestCase {
     }
 
     func testTheLegacyRunStateStillMapsOntoTheStatus() {
-        let legacy = ThreadSummary(id: "t", title: "T", projectName: "", machineName: "", previewText: "", updatedRelativeLabel: "",
+        let legacy = ThreadSummary(id: "t", title: "T", projectName: "", machineName: "", previewText: "", 
                                    runState: .needsApproval, unreadCount: 0, isPinned: false)
         XCTAssertEqual(legacy.status, .approval)
         XCTAssertEqual(thread(.input).runState, .needsApproval)

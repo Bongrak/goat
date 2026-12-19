@@ -10,7 +10,7 @@ final class ThreadsProjectLabelTests: XCTestCase {
     private func thread(_ id: String, projectID: String = "", projectName: String = "", title: String? = nil,
                         root: String? = nil) -> ThreadSummary {
         ThreadSummary(id: id, title: "T \(id)", projectName: projectName, machineName: "mac-studio", previewText: "",
-                      updatedRelativeLabel: "", runState: .idle, unreadCount: 0, isPinned: false,
+                      runState: .idle, unreadCount: 0, isPinned: false,
                       machineID: "mac-studio", projectID: projectID, projectTitle: title, projectWorkspaceRoot: root)
     }
 

@@ -188,13 +188,13 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                 projectName: "goat",
                 machineName: bot.machineName,
                 previewText: trimmed,
-                updatedRelativeLabel: "Now",
                 runState: .running,
                 unreadCount: 0,
                 isPinned: false,
                 isArchived: false,
                 isOwnedAgent: bot.isOwnedAgent,
-                machineID: bot.machineName
+                machineID: bot.machineName,
+                updatedAt: Date()
             )
             snapshot = copySnapshot(threads: [thread] + snapshot.threads)
             messagesByThreadID[threadID] = [
@@ -241,42 +241,12 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
 
     public func setThreadPinned(threadID: String, isPinned: Bool) async throws -> ThreadSummary {
         try checkForcedError()
-        return try updateThread(id: threadID) { old in
-            ThreadSummary(
-                id: old.id,
-                title: old.title,
-                projectName: old.projectName,
-                machineName: old.machineName,
-                previewText: old.previewText,
-                updatedRelativeLabel: old.updatedRelativeLabel,
-                runState: old.runState,
-                unreadCount: old.unreadCount,
-                isPinned: isPinned,
-                isArchived: old.isArchived,
-                isOwnedAgent: old.isOwnedAgent,
-                machineID: old.machineID
-            )
-        }
+        return try updateThread(id: threadID) { old in old.pinned(isPinned) }
     }
 
     public func setThreadArchived(threadID: String, isArchived: Bool) async throws -> ThreadSummary {
         try checkForcedError()
-        return try updateThread(id: threadID) { old in
-            ThreadSummary(
-                id: old.id,
-                title: old.title,
-                projectName: old.projectName,
-                machineName: old.machineName,
-                previewText: old.previewText,
-                updatedRelativeLabel: old.updatedRelativeLabel,
-                runState: old.runState,
-                unreadCount: old.unreadCount,
-                isPinned: isArchived ? false : old.isPinned,
-                isArchived: isArchived,
-                isOwnedAgent: old.isOwnedAgent,
-                machineID: old.machineID
-            )
-        }
+        return try updateThread(id: threadID) { old in old.archived(isArchived) }
     }
 
     // MARK: - Priority Inbox
