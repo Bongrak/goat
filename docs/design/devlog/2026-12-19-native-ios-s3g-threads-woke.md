@@ -29,3 +29,7 @@ queued icon, and Clear read threads releases held rows only.
 
 ## Verification
 
+- Merged with trunk dd269d50d8. `swift test -j 4` (package, macOS host): 2066 XCTest tests, 48 skipped, 0 failures; 354
+  Swift Testing tests passed. `swift build -Xswiftc -warnings-as-errors`: Build complete. check-discipline: 0 findings.
+- Evidence: headless `ThreadsTabSnapshotTests` on GOAT Dev iPhone, new state `woke-queued`.
+- NOT RUN: VoiceOver on a device; interactive simulator capture through Phone Use (`device_access_disabled`).
