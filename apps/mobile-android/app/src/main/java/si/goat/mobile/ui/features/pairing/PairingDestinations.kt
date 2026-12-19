@@ -15,10 +15,12 @@ import si.goat.mobile.navigation.LocalGoatNavigator
  * Environment") draw RN `ConnectionsNewRouteScreen`; Connections draws RN `ConnectionsRouteScreen`.
  */
 internal fun GoatDestinationRegistry.registerPairingDestinations(coreClient: GoatCoreClient) {
-    register(GoatRouteName.Pair) { route -> PairingDestination(coreClient, (route as GoatRoute.Pair).params) }
-    register(GoatRouteName.ConnectionsNew) { route -> PairingDestination(coreClient, (route as GoatRoute.ConnectionsNew).params) }
+    register(GoatRouteName.Pair) { route -> PairingDestination(coreClient, (route as GoatRoute.Pair).params, isFormSheet = true) }
+    register(GoatRouteName.ConnectionsNew) { route ->
+        PairingDestination(coreClient, (route as GoatRoute.ConnectionsNew).params, isFormSheet = true)
+    }
     register(GoatRouteName.SettingsEnvironmentNew) { route ->
-        PairingDestination(coreClient, (route as? GoatRoute.SettingsPage)?.params ?: GoatRouteParams.None)
+        PairingDestination(coreClient, (route as? GoatRoute.SettingsPage)?.params ?: GoatRouteParams.None, isFormSheet = false)
     }
     register(GoatRouteName.Connections) {
         val navigator = LocalGoatNavigator.current
@@ -31,12 +33,13 @@ internal fun GoatDestinationRegistry.registerPairingDestinations(coreClient: Goa
 }
 
 @Composable
-private fun PairingDestination(coreClient: GoatCoreClient, params: GoatRouteParams) {
+private fun PairingDestination(coreClient: GoatCoreClient, params: GoatRouteParams, isFormSheet: Boolean) {
     val navigator = LocalGoatNavigator.current
     PairingRouteScreen(
         host = coreClient.pairingHost,
         penChannel = coreClient.penChannel,
         params = PairingRouteParams.from(params),
+        isFormSheet = isFormSheet,
         onClose = { navigator.goBack() },
     )
 }
