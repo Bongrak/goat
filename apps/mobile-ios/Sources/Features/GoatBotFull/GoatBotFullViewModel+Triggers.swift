@@ -67,12 +67,12 @@ extension GoatBotFullViewModel {
 
     private static func key(_ trigger: ComposerTrigger) -> String { "\(trigger.kind.rawValue):\(trigger.rangeStart)" }
 
-    /// A thread on the bot's own machine needs no "(on …)".
+    /// A thread on the bot's own machine needs no "(on …)"; machines are compared by id, since two can share a name.
     private func botRelative(_ sources: GoatBotTriggerSources) -> GoatBotTriggerSources {
-        guard let own = bot?.machineName else { return sources }
+        guard let own = bot?.machineID else { return sources }
         var copy = sources
         copy.threads = sources.threads.map {
-            $0.machine == own ? GoatBotTriggerThread(id: $0.id, title: $0.title, machine: nil) : $0
+            $0.machineID == own ? GoatBotTriggerThread(id: $0.id, title: $0.title, machine: nil, machineID: own) : $0
         }
         return copy
     }

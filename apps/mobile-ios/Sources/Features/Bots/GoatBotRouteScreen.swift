@@ -44,12 +44,23 @@ public struct GoatBotRouteScreen: View {
         _viewModel = State(initialValue: model)
     }
 
-    /// What the composer's @ can mention: the workspace's machines and its threads in list order.
+    /// What the composer's @ can mention: the workspace's machines and its live threads in list order, each thread's
+    /// machine named by id (RN useGoatBotTriggerSources.ts:65-103). Archived threads are left out. RN also sorts by
+    /// `updatedAt` and drops deleted and subagent threads; ThreadSummary carries none of those values yet, so the
+    /// workspace's order stands.
     static func triggerSources(_ snapshot: WorkspaceSnapshot?) -> GoatBotTriggerSources? {
         guard let snapshot else { return nil }
+        let names = Dictionary(snapshot.machines.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         return GoatBotTriggerSources(
             machines: snapshot.machines.map { GoatBotTriggerMachine(id: $0.id, label: $0.name) },
-            threads: snapshot.threads.map { GoatBotTriggerThread(id: $0.id, title: $0.title, machine: $0.machineName) }
+            threads: snapshot.threads.filter { !$0.isArchived }.map { thread in
+                GoatBotTriggerThread(
+                    id: thread.id,
+                    title: thread.title,
+                    machine: names[thread.machineID] ?? thread.machineID,
+                    machineID: thread.machineID
+                )
+            }
         )
     }
 
