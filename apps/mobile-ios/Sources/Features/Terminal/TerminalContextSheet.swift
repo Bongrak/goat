@@ -28,6 +28,7 @@ struct TerminalContextSheet: View {
                 .padding(.bottom, 20)
             }
             .safeAreaInset(edge: .bottom) { footer }
+            .background(palette.sheet.color)
             .navigationTitle("Terminal output")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -55,7 +56,8 @@ struct TerminalContextSheet: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(selected ? palette.rowSelected.color : Color.clear)
+            // RN bg-primary/10 (TerminalContextSheet.tsx:93-96).
+            .background(selected ? palette.primary.color.opacity(0.1) : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
