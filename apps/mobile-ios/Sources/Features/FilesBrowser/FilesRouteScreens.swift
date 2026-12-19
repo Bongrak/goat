@@ -10,8 +10,15 @@ struct FilesRouteScreen: View {
 
 struct FileRouteScreen: View {
     @State private var viewModel: FileScreenViewModel
-    /// `machineName` labels the disconnected notice (RN `WorkspaceFilePreviewError.tsx:30`).
-    init(context: GoatFilesContext, path: String, line: Int?, client: any GoatCoreClientProtocol, machineName: String? = nil) {
+    private let inspector: FileInspectorControls?
+
+    /// `machineName` labels the disconnected notice (RN `WorkspaceFilePreviewError.tsx:30`); `inspector` carries the
+    /// shell's files-inspector controls in iPad split view (RN `ThreadFilesHeaders.tsx:96-118`).
+    init(
+        context: GoatFilesContext, path: String, line: Int?, client: any GoatCoreClientProtocol,
+        machineName: String? = nil, inspector: FileInspectorControls? = nil
+    ) {
+        self.inspector = inspector
         let scope = FilesScope(
             environmentId: context.environmentId, threadId: context.threadId, projectId: context.projectId, cwd: context.cwd
         )
@@ -19,7 +26,7 @@ struct FileRouteScreen: View {
         if let machineName, !machineName.isEmpty { model.environmentLabel = machineName }
         _viewModel = State(initialValue: model)
     }
-    var body: some View { FileScreen(viewModel: viewModel) }
+    var body: some View { FileScreen(viewModel: viewModel, inspector: inspector) }
 }
 
 /// A folder opened as a file route: the Files browser alone, without the file screen's title and menu.

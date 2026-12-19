@@ -8,6 +8,8 @@ import AppKit
 /// RN `ThreadFilesRouteScreen.tsx:120-225,751-860`: file preview, source and actions.
 struct FileScreen: View {
     @State var viewModel: FileScreenViewModel
+    /// iPad split view with a files inspector: Return to chat and Show/Hide file navigator (O1-6651-01).
+    var inspector: FileInspectorControls?
     @Environment(\.goatPalette) private var palette
     @Environment(\.openURL) private var openURL
 
@@ -84,6 +86,7 @@ struct FileScreen: View {
                 } label: { Image(systemName: "ellipsis.circle").foregroundStyle(palette.foreground.color) }.accessibilityLabel("File actions")
             }
         }
+        .fileInspectorControls(inspector)
         .task { if case .loading = viewModel.state { await viewModel.load() } }
         .onChange(of: viewModel.mode) { _, _ in Task { await viewModel.load() } }
         .fileMediaActionsAlert(viewModel.mediaActions)
