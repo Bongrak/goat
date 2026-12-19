@@ -68,6 +68,9 @@ public final class GoatNavigator {
                 path = oldValue
                 return
             }
+            // A page went away: its text input goes with it, so the keyboard closes (RN unmounts the popped screen's
+            // input). Without this the keyboard stayed over the page below and hid its composer.
+            if path.count < oldValue.count { effects.dismissKeyboard() }
             rememberDetail()
         }
     }
