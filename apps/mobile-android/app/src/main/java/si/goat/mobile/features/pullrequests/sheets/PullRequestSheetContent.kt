@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.sheets
 
+import si.goat.mobile.ui.components.GoatSegmentedControl
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -177,43 +178,13 @@ internal fun <T> PullRequestCapsuleSegmentedControl(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = GoatTheme.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(50))
-            .background(colors.groupedCard)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        options.forEach { (value, label) ->
-            val isSelected = value == selected
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 40.dp)
-                    .clip(RoundedCornerShape(50))
-                    .semantics { this.selected = isSelected }
-                    .clickable(enabled = enabled, role = Role.Tab) { onSelect(value) },
-                shape = RoundedCornerShape(50),
-                color = if (isSelected) colors.card else colors.groupedCard,
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isSelected) colors.foreground else colors.foregroundMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
+    // Lane A4's shared segmented control; a disabled control dims and ignores taps.
+    GoatSegmentedControl(
+        options = options.map { it.second },
+        selectedIndex = options.indexOfFirst { it.first == selected }.coerceAtLeast(0),
+        onSelect = { index -> if (enabled) onSelect(options[index].first) },
+        modifier = modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.4f),
+    )
 }
 
 /**

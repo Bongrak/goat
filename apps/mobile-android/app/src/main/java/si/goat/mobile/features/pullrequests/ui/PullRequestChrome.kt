@@ -1,5 +1,8 @@
 package si.goat.mobile.features.pullrequests.ui
 
+import androidx.compose.foundation.layout.PaddingValues
+import si.goat.mobile.ui.components.GoatCard
+import si.goat.mobile.ui.components.GoatHeaderCircleButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -155,7 +158,7 @@ private fun HeaderRow(
     }
 }
 
-/** A 36dp circle on the grouped surface inside a 48dp touch target (iOS header circle button). */
+/** Lane A4's header circle button (iOS shape) inside a 48dp touch target. */
 @Composable
 fun PullRequestCircleButton(
     icon: ImageVector,
@@ -164,24 +167,13 @@ fun PullRequestCircleButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    Box(
-        modifier
-            .size(GoatTokens.MinTouchTarget)
-            .semantics(mergeDescendants = true) { this.contentDescription = contentDescription }
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(GoatTheme.colors.groupedCard)
-                .alpha(if (enabled) 1f else 0.4f),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = GoatTheme.colors.foreground, modifier = Modifier.size(20.dp))
-        }
-    }
+    GoatHeaderCircleButton(
+        icon = icon,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+    )
 }
 
 /** A circle button that opens an anchored menu. Hidden when [items] is empty (no control that does nothing). */
@@ -282,16 +274,10 @@ fun PullRequestEmptyState(
     }
 }
 
-/** A rounded card group (RN PullRequestCardGroup, iOS grouped card). */
+/** A rounded card group (RN PullRequestCardGroup) on lane A4's GoatCard. */
 @Composable
 fun PullRequestCardGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(GoatTokens.CardRadius))
-            .background(GoatTheme.colors.card),
-        content = content,
-    )
+    GoatCard(modifier = modifier.fillMaxWidth(), contentPadding = PaddingValues(0.dp), content = content)
 }
 
 /** Open, Draft, Merged or Closed pill with the PR state tokens. */

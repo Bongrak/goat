@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.detail
 
+import si.goat.mobile.ui.components.GoatSegmentedControl
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -232,7 +233,6 @@ internal fun PullRequestSegmentedControl(
     onSelect: (PullRequestDetailTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = GoatTheme.colors
     val options = remember(showGuide) {
         buildList {
             add(PullRequestDetailTab.OVERVIEW to "Overview")
@@ -240,54 +240,13 @@ internal fun PullRequestSegmentedControl(
             add(PullRequestDetailTab.ACTIVITY to "Activity")
         }
     }
-    Surface(
+    // Lane A4's shared segmented control (iOS capsule shape).
+    GoatSegmentedControl(
+        options = options.map { it.second },
+        selectedIndex = options.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0),
+        onSelect = { index -> onSelect(options[index].first) },
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(50),
-        color = colors.groupedCard,
-        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            options.forEach { (tab, label) ->
-                val isSelected = tab == selectedTab
-                val pillColor = if (isSelected) {
-                    if (colors.isDark) colors.primary else colors.card
-                } else {
-                    Color.Transparent
-                }
-                val textColor = if (isSelected) {
-                    if (colors.isDark) colors.onPrimary else colors.foreground
-                } else {
-                    colors.foregroundMuted
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 36.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(pillColor)
-                        .semantics { this.selected = isSelected }
-                        .clickable(role = Role.Tab) { onSelect(tab) }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        color = textColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
+    )
 }
 
 /**
