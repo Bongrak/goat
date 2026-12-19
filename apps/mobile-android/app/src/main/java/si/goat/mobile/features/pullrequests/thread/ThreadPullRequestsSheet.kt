@@ -73,7 +73,7 @@ fun ThreadPullRequestsSheet(
     val scope = rememberCoroutineScope()
     val navigator = LocalGoatNavigator.current
     val context = LocalContext.current
-    val holder = rememberRetained("ThreadPullRequestsStateHolder:" + listOf<Any?>(ref, coreClient).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("ThreadPullRequestsStateHolder:" + listOf<Any?>(ref).joinToString("|")) { retainedScope ->
         ThreadPullRequestsStateHolder(ref = ref, coreClient = coreClient, scope = retainedScope)
     }
     LaunchedEffect(holder) { holder.load() }

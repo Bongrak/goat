@@ -92,8 +92,12 @@ data class PullRequestDetailUiState(
     /** RN offers "Start a new thread" when it may ask; here also only when that destination can open. */
     val canAskInNewThread: Boolean get() = canAsk && canStartNewThread
 
-    /** An agent task has somewhere to go: a linked thread, or a new thread that can open. */
-    val agentReachable: Boolean get() = linkedThreads.isNotEmpty() || canStartNewThread
+    /** Some agent task has somewhere to go: a linked thread, or a new thread that can open. */
+    val agentReachable: Boolean get() = PullRequestAgentLogic.hasDestination(linkedThreads, PullRequestAgentTask.ASK, canAskInNewThread)
+
+    /** [task] has somewhere to go (PullRequestAgentLogic.hasDestination). */
+    fun agentReachableFor(task: PullRequestAgentTask): Boolean =
+        PullRequestAgentLogic.hasDestination(linkedThreads, task, canAskInNewThread)
 
     /** RN PullRequestRouteScreen.tsx:413-415 (AndroidScreenHeader title/subtitle). */
     val headerTitle: String

@@ -73,7 +73,7 @@ internal fun PullRequestLabelsScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestLabelsStateHolder:" + listOf<Any?>(coreClient, target).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestLabelsStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestLabelsStateHolder(
             coreClient = coreClient,
             target = target,

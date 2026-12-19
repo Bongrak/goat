@@ -58,7 +58,7 @@ fun PullRequestFilesSheet(
 ) {
     val scope = rememberCoroutineScope()
     val navigator = LocalGoatNavigator.current
-    val holder = rememberRetained("PullRequestFilesStateHolder:" + listOf<Any?>(target, commit, coreClient).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestFilesStateHolder:" + listOf<Any?>(target, commit).joinToString("|")) { retainedScope ->
         PullRequestFilesStateHolder(
             target = target,
             commit = commit,
@@ -167,7 +167,7 @@ fun PullRequestFilesSection(
 ) {
     val scope = rememberCoroutineScope()
     val navigator = LocalGoatNavigator.current
-    val holder = rememberRetained("PullRequestFilesStateHolder:" + listOf<Any?>(target, coreClient).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestFilesStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestFilesStateHolder(
             target = target,
             commit = null,

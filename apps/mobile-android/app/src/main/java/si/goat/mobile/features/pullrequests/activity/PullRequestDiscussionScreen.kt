@@ -92,7 +92,7 @@ internal fun PullRequestDiscussionRoute(
     }
 
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestDiscussionStateHolder:" + listOf<Any?>(target, discussionId, coreClient).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestDiscussionStateHolder:" + listOf<Any?>(target, discussionId).joinToString("|")) { retainedScope ->
         PullRequestDiscussionStateHolder(
             target = target,
             discussionId = discussionId,

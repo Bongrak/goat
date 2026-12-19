@@ -78,7 +78,12 @@ class PullRequestReviewDraftStore(private val persistence: ReviewDraftPersistenc
     }
 
     /** Writes non-empty drafts; RN does this 200 ms after an edit and when the app leaves the foreground. */
-    fun flush(): Boolean {
+    fun flush(): Boolean = synchronized(flushLock) { flushLocked() }
+
+    // One save at a time: saves from a closing screen and a newer one share the temp file.
+    private val flushLock = Any()
+
+    private fun flushLocked(): Boolean {
         val store = persistence ?: return true
         val current = _state.value
         if (!current.ready) return false

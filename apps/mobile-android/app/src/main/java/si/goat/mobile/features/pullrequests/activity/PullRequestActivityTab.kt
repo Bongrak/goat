@@ -65,7 +65,7 @@ fun PullRequestActivityTab(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestActivityStateHolder:" + listOf<Any?>(target, coreClient).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestActivityStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestActivityStateHolder(
             target = target,
             detail = detail,

@@ -39,13 +39,14 @@ import si.goat.mobile.ui.features.thread.ThreadDraftStore
 class PullRequestDetailViewModel(
     val target: PullRequestTarget,
     private val coreClient: GoatCoreClient,
-    private val draftStore: ThreadDraftStore,
+    draftStore: ThreadDraftStore,
     private val scope: CoroutineScope,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
 ) {
     private val _state = MutableStateFlow(PullRequestDetailUiState(target = target))
     val state: StateFlow<PullRequestDetailUiState> = _state.asStateFlow()
 
+    private var draftStore: ThreadDraftStore = draftStore
     private val previousPrompts = mutableMapOf<String, String>()
     private var liveChecksJob: Job? = null
 
@@ -62,6 +63,11 @@ class PullRequestDetailViewModel(
                 _state.update { it.copy(refreshGeneration = it.refreshGeneration + 1) }
             }
         }
+    }
+
+    /** The thread composer drafts agent prompts go into; the shell replaces it when the activity is recreated. */
+    fun attachDraftStore(store: ThreadDraftStore) {
+        draftStore = store
     }
 
     /** Set by the screen from navigator.canDraw of a new-thread draft route. */

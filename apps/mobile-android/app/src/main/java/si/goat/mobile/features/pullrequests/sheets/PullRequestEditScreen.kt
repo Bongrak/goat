@@ -39,7 +39,7 @@ internal fun PullRequestEditScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestEditStateHolder:" + listOf<Any?>(coreClient, target, field, comment).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestEditStateHolder:" + listOf<Any?>(target, field, comment).joinToString("|")) { retainedScope ->
         PullRequestEditStateHolder(
             coreClient = coreClient,
             target = target,
@@ -49,7 +49,7 @@ internal fun PullRequestEditScreen(
             onDismiss = { navigator.goBack() },
         )
     }
-    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(coreClient, target).joinToString("|")) { retainedScope ->
+    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestMentionsStateHolder(
             coreClient = coreClient,
             environmentId = target.environmentId,

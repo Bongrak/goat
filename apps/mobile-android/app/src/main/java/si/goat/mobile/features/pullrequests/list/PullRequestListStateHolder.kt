@@ -98,11 +98,9 @@ class PullRequestListStateHolder(
             environmentsLoaded = true
             reloadForCurrentScope(resetPages = true)
         }
+        // A write elsewhere (merge, close, edit, review) changes rows this list shows.
         scope.launch(dispatcher) {
-            // A write elsewhere (merge, close, edit, review) changes rows this list shows.
-            PullRequestRefreshSignals.anyChange.collect {
-                if (environmentsLoaded) reloadForCurrentScope(resetPages = true)
-            }
+            PullRequestRefreshSignals.anyChange.collect { if (environmentsLoaded) reloadForCurrentScope(resetPages = true) }
         }
     }
 

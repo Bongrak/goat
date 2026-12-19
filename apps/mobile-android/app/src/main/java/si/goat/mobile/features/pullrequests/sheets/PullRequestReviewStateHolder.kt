@@ -93,6 +93,8 @@ class PullRequestReviewStateHolder(
     private val dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val ioDispatcher: CoroutineDispatcher = dispatcher,
     private val onDismiss: () -> Unit,
+    /** Where draft saves run; the app passes a scope that outlives this screen so closing it never drops a save. */
+    private val persistScope: CoroutineScope = scope,
 ) {
     private val _uiState = MutableStateFlow(PullRequestReviewUiState(mode = mode, target = target))
     val uiState: StateFlow<PullRequestReviewUiState> = _uiState.asStateFlow()
@@ -178,7 +180,7 @@ class PullRequestReviewStateHolder(
     fun flushDrafts() {
         flushJob?.cancel()
         flushJob = null
-        scope.launch(ioDispatcher) {
+        persistScope.launch(ioDispatcher) {
             drafts.flush()
         }
     }
@@ -246,7 +248,7 @@ class PullRequestReviewStateHolder(
 
     private fun scheduleFlush() {
         flushJob?.cancel()
-        flushJob = scope.launch(dispatcher) {
+        flushJob = persistScope.launch(dispatcher) {
             delay(DRAFT_FLUSH_DEBOUNCE_MS)
             withContext(ioDispatcher) { drafts.flush() }
         }

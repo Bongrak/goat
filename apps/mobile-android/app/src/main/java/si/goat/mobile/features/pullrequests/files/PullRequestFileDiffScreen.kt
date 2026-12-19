@@ -79,7 +79,7 @@ fun PullRequestFileDiffScreen(
     val scope = rememberCoroutineScope()
     val navigator = LocalGoatNavigator.current
     val context = LocalContext.current
-    val holder = rememberRetained("PullRequestFileDiffStateHolder:" + listOf<Any?>(target, commit, coreClient, drafts).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestFileDiffStateHolder:" + listOf<Any?>(target, commit, drafts).joinToString("|")) { retainedScope ->
         PullRequestFileDiffStateHolder(
             target = target,
             initialPath = path,

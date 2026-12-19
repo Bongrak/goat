@@ -42,7 +42,7 @@ fun PullRequestGuideTab(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestGuideStateHolder:" + listOf<Any?>(target, coreClient).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestGuideStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestGuideStateHolder(
             target = target,
             environment = environment,

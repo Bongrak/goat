@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.activity
 
+import java.util.concurrent.atomic.AtomicLong
 import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -95,9 +96,15 @@ class PullRequestDiscussionStateHolder(
         }
     }
 
+    // Reads are numbered; only the newest one applies (a reply's re-read must not lose to an older read).
+    private val activityReads = AtomicLong(0)
+
     private suspend fun refreshActivityInternal() {
+        val read = activityReads.incrementAndGet()
         _uiState.update { it.copy(activityLoading = true) }
-        when (val result = coreClient.loadPullRequestActivity(target.ref)) {
+        val result = coreClient.loadPullRequestActivity(target.ref)
+        if (read != activityReads.get()) return
+        when (result) {
             is CoreValueResult.Success -> {
                 applyActivity(result.value)
             }

@@ -101,7 +101,7 @@ fun PullRequestsScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
-    val holder = rememberRetained("PullRequestListStateHolder:" + listOf<Any?>(coreClient, preferencesStore, externalHolder).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestListStateHolder:" + listOf<Any?>(preferencesStore, externalHolder).joinToString("|")) { retainedScope ->
         externalHolder ?: PullRequestListStateHolder(
             coreClient = coreClient,
             preferencesStore = preferencesStore,

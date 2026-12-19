@@ -57,7 +57,7 @@ internal fun PullRequestReviewScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestReviewStateHolder:" + listOf<Any?>(coreClient, drafts, target, mode).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestReviewStateHolder:" + listOf<Any?>(drafts, target, mode).joinToString("|")) { retainedScope ->
         PullRequestReviewStateHolder(
             coreClient = coreClient,
             drafts = drafts,
@@ -66,9 +66,10 @@ internal fun PullRequestReviewScreen(
             scope = retainedScope,
             ioDispatcher = Dispatchers.IO,
             onDismiss = { navigator.goBack() },
+            persistScope = PullRequestDraftSaves.scope,
         )
     }
-    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(coreClient, target).joinToString("|")) { retainedScope ->
+    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestMentionsStateHolder(
             coreClient = coreClient,
             environmentId = target.environmentId,

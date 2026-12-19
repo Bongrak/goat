@@ -216,7 +216,8 @@ internal fun PullRequestActionToolbar(
                                 PullRequestMenuItem(
                                     id = item.task.wire,
                                     title = item.title,
-                                    enabled = !agentDisabled && state.canAsk && !item.disabled,
+                                    enabled = !agentDisabled && state.canAsk && !item.disabled &&
+                                        state.agentReachableFor(item.task),
                                 )
                             },
                             onDismiss = { agentMenuOpen = false },

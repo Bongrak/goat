@@ -119,7 +119,7 @@ fun PullRequestFilterSearchScreen(
 
     val holder = rememberRetained(
         "PullRequestFilterSearchStateHolder:" +
-            listOf<Any?>(kind, environmentId, environmentIds, suggestions, labelColors, coreClient, resolvedStore, externalHolder)
+            listOf<Any?>(kind, environmentId, environmentIds, suggestions, labelColors, resolvedStore, externalHolder)
                 .joinToString("|"),
     ) { retainedScope ->
         externalHolder ?: PullRequestFilterSearchStateHolder(

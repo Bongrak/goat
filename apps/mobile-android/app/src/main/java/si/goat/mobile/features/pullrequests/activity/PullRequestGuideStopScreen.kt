@@ -90,7 +90,7 @@ internal fun PullRequestGuideStopRoute(
     }
 
     val scope = rememberCoroutineScope()
-    val guideHolder = rememberRetained("PullRequestGuideStateHolder:" + listOf<Any?>(target, coreClient).joinToString("|")) { retainedScope ->
+    val guideHolder = rememberRetained("PullRequestGuideStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestGuideStateHolder(
             target = target,
             environment = null,
@@ -98,7 +98,7 @@ internal fun PullRequestGuideStopRoute(
             scope = retainedScope,
         )
     }
-    val stopLoader = rememberRetained("PullRequestGuideStopLoader:" + listOf<Any?>(target, coreClient).joinToString("|")) { retainedScope ->
+    val stopLoader = rememberRetained("PullRequestGuideStopLoader:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestGuideStopLoader(
             target = target,
             coreClient = coreClient,

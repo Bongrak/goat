@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.activity
 
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +69,12 @@ class PullRequestActivityStateHolder(
         currentEnvironment = environment
     }
 
+    // Reads are numbered; only the newest one applies, so a slow read started before a write cannot replace the
+    // read the write triggered.
+    private val reads = AtomicLong(0)
+
     fun load() {
+        val read = reads.incrementAndGet()
         scope.launch(dispatcher) {
             _uiState.update { state ->
                 state.copy(
@@ -76,7 +82,9 @@ class PullRequestActivityStateHolder(
                     error = null,
                 )
             }
-            when (val result = coreClient.loadPullRequestActivity(target.ref)) {
+            val result = coreClient.loadPullRequestActivity(target.ref)
+            if (read != reads.get()) return@launch
+            when (result) {
                 is CoreValueResult.Success -> {
                     _uiState.update { state ->
                         val activity = result.value

@@ -21,6 +21,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -96,7 +97,9 @@ fun PullRequestDetailRouteScreen(
     val navigator = LocalGoatNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val viewModel = rememberRetained("PullRequestDetailViewModel:" + listOf<Any?>(target, coreClient, draftStore).joinToString("|")) { retainedScope ->
+    // The shell builds a new thread draft store when the activity is recreated, so it is not part of the key:
+    // the retained view model takes the current one instead.
+    val viewModel = rememberRetained("PullRequestDetailViewModel:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestDetailViewModel(
             target = target,
             coreClient = coreClient,
@@ -104,6 +107,7 @@ fun PullRequestDetailRouteScreen(
             scope = retainedScope,
         )
     }
+    SideEffect { viewModel.attachDraftStore(draftStore) }
     DisposableEffect(viewModel) {
         viewModel.startLiveChecksPolling()
         onDispose { viewModel.stopLiveChecksPolling() }

@@ -64,7 +64,7 @@ internal fun PullRequestReviewersScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestReviewersStateHolder:" + listOf<Any?>(coreClient, target).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestReviewersStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
         PullRequestReviewersStateHolder(
             coreClient = coreClient,
             target = target,

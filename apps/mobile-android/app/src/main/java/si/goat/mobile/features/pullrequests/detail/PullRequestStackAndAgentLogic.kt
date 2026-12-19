@@ -44,6 +44,13 @@ object PullRequestAgentLogic {
     }
 
     /** chooseThread rule (usePullRequestAgentActions.ts:31-32). */
+    /**
+     * Whether [task] has somewhere to go: a new thread that can open, or a linked thread the chooser enables for it
+     * (any thread for Ask; one that is not archived for the others, pullRequestAgentTasks.ts:29-37).
+     */
+    fun hasDestination(threads: List<PullRequestLinkedThread>, task: PullRequestAgentTask, canAskInNewThread: Boolean): Boolean =
+        canAskInNewThread || threads.any { task == PullRequestAgentTask.ASK || it.archivedAt == null }
+
     fun needsThreadChooser(threads: List<PullRequestLinkedThread>): Boolean =
         threads.size > 1 || threads.any { it.settled || it.archivedAt != null }
 

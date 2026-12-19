@@ -47,7 +47,7 @@ internal fun PullRequestInlineCommentScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestInlineCommentStateHolder:" + listOf<Any?>(coreClient, drafts, params).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained("PullRequestInlineCommentStateHolder:" + listOf<Any?>(drafts, params).joinToString("|")) { retainedScope ->
         PullRequestInlineCommentStateHolder(
             coreClient = coreClient,
             drafts = drafts,
@@ -57,7 +57,7 @@ internal fun PullRequestInlineCommentScreen(
             onDismiss = { navigator.goBack() },
         )
     }
-    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(coreClient, params.target).joinToString("|")) { retainedScope ->
+    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(params.target).joinToString("|")) { retainedScope ->
         PullRequestMentionsStateHolder(
             coreClient = coreClient,
             environmentId = params.target.environmentId,

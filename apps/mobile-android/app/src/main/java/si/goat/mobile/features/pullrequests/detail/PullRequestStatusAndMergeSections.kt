@@ -189,7 +189,7 @@ internal fun PullRequestChecksRow(
         )
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = 24.dp)) {
-                if (hasFailing && state.canAsk && canDrawThread && state.agentReachable) {
+                if (hasFailing && state.canAsk && canDrawThread && state.agentReachableFor(PullRequestAgentTask.FEEDBACK)) {
                     PullRequestAgentInlineRow(
                         state = state,
                         task = PullRequestAgentTask.FEEDBACK,
@@ -378,7 +378,7 @@ internal fun PullRequestBranchRow(
         emptyList()
     }
     val canResolve = canDrawThread &&
-        state.agentReachable &&
+        state.agentReachableFor(PullRequestAgentTask.CONFLICTS) &&
         state.canAsk &&
         pr.state == PullRequestState.OPEN &&
         pr.mergeability == PullRequestMergeability.CONFLICTING
@@ -397,6 +397,8 @@ internal fun PullRequestBranchRow(
     }
     val hasMenu = methods.isNotEmpty() || canResolve
     var menuOpen by remember { mutableStateOf(false) }
+    // Settled or archived links go through the thread chooser, as every other agent action does.
+    var conflictThreadsOpen by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxWidth()) {
         PullRequestCardRow(
@@ -432,11 +434,28 @@ internal fun PullRequestBranchRow(
                 onSelect = { item ->
                     menuOpen = false
                     if (item.id == PullRequestAgentTask.CONFLICTS.wire) {
-                        onSelectAgentEvent(PullRequestAgentTask.CONFLICTS.wire)
+                        if (PullRequestAgentLogic.needsThreadChooser(state.linkedThreads)) {
+                            conflictThreadsOpen = true
+                        } else {
+                            onSelectAgentEvent(PullRequestAgentTask.CONFLICTS.wire)
+                        }
                     } else {
                         val methodWire = item.id.removePrefix("update:")
                         methods.firstOrNull { it.wire == methodWire }?.let(onUpdateBranch)
                     }
+                },
+            )
+            PullRequestMenu(
+                expanded = conflictThreadsOpen,
+                items = PullRequestAgentLogic.androidThreadMenuItems(
+                    state.linkedThreads,
+                    PullRequestAgentTask.CONFLICTS,
+                    state.canAskInNewThread,
+                ),
+                onDismiss = { conflictThreadsOpen = false },
+                onSelect = { item ->
+                    conflictThreadsOpen = false
+                    onSelectAgentEvent(item.id)
                 },
             )
         }

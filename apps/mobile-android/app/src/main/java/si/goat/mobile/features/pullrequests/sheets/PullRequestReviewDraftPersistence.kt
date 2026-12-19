@@ -217,3 +217,9 @@ internal fun rememberPullRequestReviewDrafts(): PullRequestReviewDraftStore {
     val context = androidx.compose.ui.platform.LocalContext.current
     return androidx.compose.runtime.remember(context) { PullRequestReviewDraftHolder.get(context) }
 }
+
+/** Draft saves outlive the screen that started them, as RN's module-level save queue does (usePullRequestReviewDraft.ts). */
+object PullRequestDraftSaves {
+    val scope: kotlinx.coroutines.CoroutineScope =
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+}
