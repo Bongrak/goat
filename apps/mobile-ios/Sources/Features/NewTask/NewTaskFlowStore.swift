@@ -64,6 +64,7 @@ public final class NewTaskFlowStore {
     public internal(set) var pendingPromptLink: Result<NewThreadLink, PromptLinkError>?
 
     @ObservationIgnored private var loadGeneration = 0
+    @ObservationIgnored private var inFlightLoad: Task<Void, Never>?
     @ObservationIgnored private var checkoutTasks: [String: Task<NewTaskBranchRef?, Never>] = [:]
     @ObservationIgnored var missingRepository: (PromptLinkRepository, NewTaskLinkedDraftRequest)?
 
@@ -79,8 +80,21 @@ public final class NewTaskFlowStore {
 
     // MARK: Context
 
-    /// Loads the projects and machines. A newer load wins; a cancelled or failed one leaves `needsContextReload`.
+    /// Loads the projects and machines. A call while a load runs waits for that load instead of starting a second
+    /// one (the app starts one at launch and screens ask again when they appear). A failed load leaves
+    /// `needsContextReload`, so the next screen that appears tries again.
     public func loadContext() async {
+        if let inFlightLoad {
+            await inFlightLoad.value
+            return
+        }
+        let load = Task { await self.performContextLoad() }
+        inFlightLoad = load
+        await load.value
+        inFlightLoad = nil
+    }
+
+    private func performContextLoad() async {
         loadGeneration &+= 1
         let generation = loadGeneration
         isLoadingContext = true
