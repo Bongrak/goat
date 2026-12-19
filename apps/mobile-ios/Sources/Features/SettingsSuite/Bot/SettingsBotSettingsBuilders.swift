@@ -7,7 +7,11 @@ extension SettingsPageDestinations {
         return [
             .settingsGoatBot: { _, _ in AnyView(SettingsStatefulPage(SettingsBotHomeModel(
                 load: { try await client.loadBotSettingsHome() },
-                changeHome: { try await client.changeBotSettingsHome(environmentID: $0) }
+                changeHome: { try await client.changeBotSettingsHome(environmentID: $0) },
+                alerts: SettingsBotAlertsModel(
+                    load: { try await client.loadBotAlertSettings() },
+                    save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }
+                )
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
                 load: { try await client.loadBotSettingsChannels() }
@@ -24,7 +28,9 @@ extension SettingsPageDestinations {
 enum SettingsBotPreviewFixtures {
     static func snapshotPages() async -> [(String, AnyView)] {
         let client = PreviewGoatCoreClient()
-        let home = SettingsBotHomeModel(load: { try await client.loadBotSettingsHome() }, changeHome: { _ in })
+        let home = SettingsBotHomeModel(load: { try await client.loadBotSettingsHome() }, changeHome: { _ in },
+            alerts: SettingsBotAlertsModel(load: { try await client.loadBotAlertSettings() },
+                save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }))
         let channels = SettingsBotChannelsModel(load: { try await client.loadBotSettingsChannels() })
         let connectors = SettingsBotConnectorsModel(load: { try await client.loadBotSettingsConnectors() }, canOpen: { _ in false }, onOpen: { _ in })
         await home.refresh(); await channels.refresh(); await connectors.refresh()

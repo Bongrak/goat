@@ -17,6 +17,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var appearancePreference: AppearancePreference = .system
     var storageBreakdown: StorageCacheBreakdown
     let devSurfaces = PreviewDevSurfaceBacking()
+    var botAlertComputers: [SettingsBotAlertComputer] = [
+        .init(id: "studio", label: "Studio", connected: true, supportsAttention: true,
+              writable: true, alerts: .needsYou),
+    ]
 
     private var _forcedError: GoatCoreError?
     private var _simulateOfflineForThreadIDs: Set<String> = []

@@ -1,6 +1,12 @@
 import Foundation
 
 public extension GoatCoreClientProtocol {
+    func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadBotAlertSettings")
+    }
+    func setBotAlertSettings(environmentID: String, choice: SettingsBotAlertChoice) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "setBotAlertSettings")
+    }
     func loadBotSettingsHome() async throws -> SettingsBotHomeSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "loadBotSettingsHome")
     }

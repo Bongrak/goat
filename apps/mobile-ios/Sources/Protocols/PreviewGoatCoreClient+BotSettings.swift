@@ -1,6 +1,21 @@
 import Foundation
 
 extension PreviewGoatCoreClient {
+    public func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
+        try checkForcedError()
+        return lock.withLock { botAlertComputers }
+    }
+    public func setBotAlertSettings(environmentID: String, choice: SettingsBotAlertChoice) async throws {
+        try checkForcedError()
+        try lock.withLock {
+            guard let index = botAlertComputers.firstIndex(where: { $0.id == environmentID }),
+                  botAlertComputers[index].connected, botAlertComputers[index].supportsAttention,
+                  botAlertComputers[index].writable else {
+                throw GoatCoreError.environmentOffline(environmentID: environmentID)
+            }
+            botAlertComputers[index].alerts = choice
+        }
+    }
     public func loadBotSettingsHome() async throws -> SettingsBotHomeSnapshot {
         try checkForcedError()
         return .init(supported: true, homeID: "studio", targets: [

@@ -14,6 +14,7 @@ struct SettingsBotHomePage: View {
                         Text("The computer where GOAT Bot answers and receives work.")
                         Text(model.busy ? "Saving…" : model.homeStatus)
                     }
+                    if let alerts = model.alerts { SettingsBotAlertsSection(model: alerts) }
                     Section("Computers") {
                         ForEach(model.targets) { target in
                             Button { Task { await model.selectHome(target.id) } } label: {

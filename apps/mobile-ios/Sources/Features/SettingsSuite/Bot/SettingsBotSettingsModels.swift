@@ -37,9 +37,11 @@ final class SettingsBotHomeModel {
     private(set) var snapshot: SettingsBotHomeSnapshot?
     private(set) var error: String?
     private(set) var busy = false
+    let alerts: SettingsBotAlertsModel?
     init(load: @escaping @MainActor () async throws -> SettingsBotHomeSnapshot,
-         changeHome: @escaping @MainActor (String) async throws -> Void) {
-        self.load = load; self.changeHome = changeHome
+         changeHome: @escaping @MainActor (String) async throws -> Void,
+         alerts: SettingsBotAlertsModel? = nil) {
+        self.load = load; self.changeHome = changeHome; self.alerts = alerts
     }
     var targets: [SettingsBotHomeTarget] { snapshot?.targets.filter { $0.supportsHome && $0.supportsBot } ?? [] }
     var homeStatus: String {
@@ -51,7 +53,10 @@ final class SettingsBotHomeModel {
         return target.connected ? target.label : "Waiting for \(target.label)"
     }
     func refresh() async {
-        do { snapshot = try await load(); error = nil } catch { self.error = "The action could not be completed. Try again." }
+        do {
+            snapshot = try await load(); error = nil
+            if snapshot?.supported == true { await alerts?.refresh() }
+        } catch { self.error = "The action could not be completed. Try again." }
     }
     func selectHome(_ id: String) async {
         guard snapshot?.supported == true, !busy, let target = targets.first(where: { $0.id == id }), target.connected, target.writable else { return }
