@@ -32,17 +32,20 @@ enum SettingsChannelOAuthCallback {
         guard value("error") == nil, handoffs.count == 1,
               let handoff = handoffs[0].value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !handoff.isEmpty else { throw GoatCoreError.rpcFailure(message: "Invalid OAuth result") }
-        if let stateRef = value("state_ref") {
-            guard let expectedStateRef, !expectedStateRef.isEmpty, equalState(stateRef, expectedStateRef) else {
-                throw GoatCoreError.rpcFailure(message: "OAuth state mismatch")
-            }
-        }
         if let state = value("state"), !state.isEmpty {
             guard equalState(state, expectedState) else { throw GoatCoreError.rpcFailure(message: "OAuth state mismatch") }
             return (state, handoff)
         }
-        guard let stateRef = value("state_ref"), let expectedStateRef, !expectedStateRef.isEmpty,
-              equalState(stateRef, expectedStateRef) else { throw GoatCoreError.rpcFailure(message: "Missing OAuth state") }
+        // The bridge's handoff + state_ref redirect (mobileBotChannels.ts:115-120): a non-empty reference and a
+        // strong expected state are enough, since the host redeems the original state. When the start response
+        // named its reference, it must also match.
+        let stateRef = (value("state_ref") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !stateRef.isEmpty, expectedState.count >= 16 else {
+            throw GoatCoreError.rpcFailure(message: "Missing OAuth state")
+        }
+        if let expectedStateRef, !expectedStateRef.isEmpty, !equalState(stateRef, expectedStateRef) {
+            throw GoatCoreError.rpcFailure(message: "OAuth state mismatch")
+        }
         return (expectedState, handoff)
     }
 }

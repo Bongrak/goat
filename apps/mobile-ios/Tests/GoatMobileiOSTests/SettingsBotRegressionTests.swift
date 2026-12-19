@@ -13,11 +13,19 @@ struct SettingsBotRegressionTests {
         #expect(model.error == nil)
     }
 
-    @Test func foreignChannelStateReferenceIsRejected() {
+    @Test func foreignChannelStateReferenceIsRejectedWhenTheStartNamedOne() {
         let url = URL(string: "goat2://oauth/callback?state_ref=foreign&handoff=fixture")!
         #expect(throws: GoatCoreError.self) {
-            _ = try SettingsChannelOAuthCallback.parse(url, expectedScheme: "goat2", expectedState: "active-state-0123456789")
+            _ = try SettingsChannelOAuthCallback.parse(url, expectedScheme: "goat2", expectedState: "active-state-0123456789", expectedStateRef: "reference")
         }
+    }
+
+    /// RN accepts a bridge reference with a strong expected state; the host redeems the original state
+    /// (mobileBotChannels.ts:115-120). The host's start response does not name the reference today.
+    @Test func aBridgeReferenceIsAcceptedWhenTheStartNamedNone() throws {
+        let url = URL(string: "goat2://oauth/callback?state_ref=bridge&handoff=fixture")!
+        let result = try SettingsChannelOAuthCallback.parse(url, expectedScheme: "goat2", expectedState: "active-state-0123456789")
+        #expect(result.state == "active-state-0123456789")
     }
 
     @Test func matchingChannelStateReferenceIsAccepted() throws {
