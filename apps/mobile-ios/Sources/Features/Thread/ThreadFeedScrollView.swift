@@ -120,11 +120,8 @@ public struct ThreadFeedScrollView: View {
         .environment(\.threadWorkspaceMediaLoader, ThreadFeedNavigation.workspaceMediaLoader(client: viewModel.client, threadID: viewModel.threadID))
         // Media and file-link menus resolve relative paths against the thread's root (#6617 review P2).
         .environment(\.threadWorkspaceRoot, detail.workspaceRoot)
-        // Use template puts RN's prompt in the draft (ThreadDetailScreen.tsx:1372-1381); focusing the composer needs a
-        // composer-lane hook.
-        .environment(\.threadUseArtifactTemplate, { [viewModel] template in
-            viewModel.draftText = template.appending(to: viewModel.draftText)
-        })
+        // Use template (RN ThreadDetailScreen.tsx:1372-1381).
+        .environment(\.threadUseArtifactTemplate, Self.useTemplateAction(for: viewModel))
     }
 
     /// Holds the toggled row in place while the opened or closed rows lay out (RN pauses end-following for
@@ -351,3 +348,12 @@ public struct ThreadFeedRowView: View {
 
 }
 
+
+extension ThreadFeedScrollView {
+    /// What a feed template card's Use template does.
+    static func useTemplateAction(for viewModel: ThreadDetailViewModel) -> @MainActor (ThreadArtifactTemplate) -> Void {
+        { [viewModel] template in
+            viewModel.draftText = template.appending(to: viewModel.draftText)
+        }
+    }
+}
