@@ -11,8 +11,11 @@ struct ThreadPendingQuestionCard: View {
     @Binding var isCollapsed: Bool
     let isResponding: Bool
     @Binding var drafts: [String: ThreadUserInputDraftAnswer]
+    /// The thread's keyboard dismissal requests (a feed tap, a submit, a send): each one takes focus off the answer.
+    var dismissRequests = 0
     let onSubmit: ([String: ThreadUserInputAnswer]) -> Void
     let onDismiss: () -> Void
+    @FocusState private var focusedQuestionID: String?
 
     private var questionCountLabel: String {
         request.questions.count == 1 ? "1 question" : "\(request.questions.count) questions"
@@ -128,6 +131,7 @@ struct ThreadPendingQuestionCard: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         TextField("Or type a custom answer", text: customAnswerBinding(question), axis: .vertical)
+                            .focused($focusedQuestionID, equals: question.id)
                     }
                 }
                 .font(.subheadline)
@@ -138,6 +142,7 @@ struct ThreadPendingQuestionCard: View {
             }
         }
         .padding(.top, 4)
+        .onChange(of: dismissRequests) { _, _ in focusedQuestionID = nil }
     }
 
     private func customAnswerBinding(_ question: ThreadUserInputQuestion) -> Binding<String> {

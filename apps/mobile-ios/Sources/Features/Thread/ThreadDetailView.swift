@@ -37,8 +37,13 @@ public struct ThreadDetailView: View {
             ZStack(alignment: .bottomTrailing) {
                 feedBody
                     // RN handleFeedTouchStart/End (ThreadDetailScreen.tsx:1393-1405): a tap on the feed, not a scroll,
-                    // closes the keyboard; links and buttons in the feed still get their tap.
+                    // closes the keyboard; links and buttons in the feed still get their tap. On iOS a UIKit recognizer,
+                    // because SwiftUI's tap does not fire over the feed's selectable text views (pass 11 P11T-04).
+                    #if canImport(UIKit)
+                    .background(ThreadFeedTapRecognizer { viewModel.requestKeyboardDismissal() })
+                    #else
                     .simultaneousGesture(TapGesture().onEnded { viewModel.requestKeyboardDismissal() })
+                    #endif
 
                 if !viewModel.scrollState.isPinnedToBottom && !viewModel.messages.isEmpty {
                     JumpToBottomPill(unreadCount: viewModel.scrollState.unreadWhileDetachedCount) {
