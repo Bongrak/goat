@@ -266,5 +266,20 @@ final class FilesPresentationTests: XCTestCase {
         await granted.retryPreview()
         XCTAssertEqual(granted.mediaActions?.canReadMedia, false, "each load refreshes the grant")
     }
+
+    /// Fix-check P2: a reload that fails still refreshes the grant, so a revoked grant never leaves Copy image and
+    /// Save or share enabled until they are tried.
+    @MainActor
+    func testAFailedReloadStillRefreshesTheReadGrant() async throws {
+        let client = TestGoatCoreClient()
+        let image = FileScreenViewModel(scope: FilesScope(environmentId: "mac", threadId: "t1"), client: client, path: "assets/goat-icon.png", line: nil)
+        await image.load()
+        XCTAssertEqual(image.mediaActions?.canReadMedia, true)
+        client.fileReadAllowed = false
+        client.forcedError = .rpcFailure(message: "host unreachable")
+        await image.retryPreview()
+        guard case .failed = image.state else { return XCTFail("the reload fails") }
+        XCTAssertEqual(image.mediaActions?.canReadMedia, false)
+    }
 }
 

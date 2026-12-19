@@ -197,6 +197,12 @@ final class FileScreenViewModel {
             guard current() else { return }
             if needsAsset { assetFailure = FileAssetState.failure(error) }
             state = .failed(error.localizedDescription)
+            // A failed reload still asks the grant, so a revoked one never leaves Copy image and Save or share enabled.
+            if let media = mediaActions {
+                let granted = await readGranted()
+                guard current() else { return }
+                media.canReadMedia = granted
+            }
         }
     }
 }
