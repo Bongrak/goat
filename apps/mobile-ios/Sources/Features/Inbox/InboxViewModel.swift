@@ -30,7 +30,12 @@ public final class InboxViewModel {
     public var secretAuthenticators: [String: String] = [:]
     /// Card field drafts keyed by item id, then RN CARD_FIELDS id.
     public var secretCardFields: [String: [String: String]] = [:]
-    public private(set) var inFlightItemIDs: Set<String> = []
+    /// The one record of "this card is busy": the item id and the token of the send that holds it. Every continuation a
+    /// send starts (its success, refusal or failure, each beat, each reload a beat starts) carries that token and does
+    /// nothing unless the record still holds it, so nothing an earlier send left running can touch a later one (RN
+    /// runResponse checks the same submission, useDecisionInbox.ts:295-305).
+    private var holds: [String: UUID] = [:]
+    public var inFlightItemIDs: Set<String> { Set(holds.keys) }
     public private(set) var actionErrorMessage: String?
     public private(set) var itemErrors: [String: String] = [:]
 
@@ -248,17 +253,17 @@ public final class InboxViewModel {
         guard let answerUserInput = routes.answerUserInput else { return false }
         // RN keeps the card on "Waiting for thread update…" until the projection drops the answered request
         // (useDecisionInbox.ts:385-420), so the queue reloads before the request leaves flight.
-        let sent = await perform(itemID: item.id, holdingWith: onAnswered) {
-            try await answerUserInput(item.id, answers)
-        }
-        if sent {
+        // The drafts clear only while this send still owns the card, so a late answer never clears a later draft.
+        return await perform(itemID: item.id, holdingWith: onAnswered, whenAccepted: { [weak self] in
+            guard let self else { return }
             for question in item.questions {
                 let key = Self.draftKey(itemID: item.id, questionID: question.id)
-                questionSelections[key] = nil
-                customAnswers[key] = nil
+                self.questionSelections[key] = nil
+                self.customAnswers[key] = nil
             }
+        }) {
+            try await answerUserInput(item.id, answers)
         }
-        return sent
     }
 
     public func submitSecret(
@@ -311,21 +316,27 @@ public final class InboxViewModel {
     private func perform(
         itemID: String,
         holdingWith reload: (@MainActor () async -> Void)? = nil,
+        whenAccepted: (@MainActor () -> Void)? = nil,
         operation: () async throws -> Void
     ) async -> Bool {
-        guard !inFlightItemIDs.contains(itemID) else { return false }
-        inFlightItemIDs.insert(itemID)
+        guard holds[itemID] == nil else { return false }
+        let token = UUID()
+        holds[itemID] = token
         itemErrors[itemID] = nil
         do {
             try await operation()
+            // The request may have left the queue meanwhile; a later send of it then owns the card.
+            guard holds[itemID] == token else { return true }
+            whenAccepted?()
             if let reload {
-                holdUntilConfirmed(itemID: itemID, reload: reload)
+                holdUntilConfirmed(itemID: itemID, token: token, reload: reload)
             } else {
-                inFlightItemIDs.remove(itemID)
+                holds[itemID] = nil
             }
             return true
         } catch {
-            inFlightItemIDs.remove(itemID)
+            guard holds[itemID] == token else { return false }
+            holds[itemID] = nil
             itemErrors[itemID] = error.localizedDescription
             actionErrorMessage = error.localizedDescription
             if let reload { startReload(reload) }
@@ -333,9 +344,10 @@ public final class InboxViewModel {
         }
     }
 
-    /// Frees every request that has left the queue (RN `isDecisionItemRemoved`, useDecisionInbox.ts:229-235).
+    /// Frees every request that has left the queue (RN `isDecisionItemRemoved`, useDecisionInbox.ts:229-235). Removing
+    /// the record turns every continuation of its send into a no-op; a later listing of the same id starts clean.
     public func releaseRemoved(keeping queueIDs: Set<String>) {
-        inFlightItemIDs.formIntersection(queueIDs)
+        holds = holds.filter { queueIDs.contains($0.key) }
     }
 
     /// The reload started last for an accepted or refused request; reloads run on their own so a slow one never
@@ -350,19 +362,24 @@ public final class InboxViewModel {
     /// event stream, so the queue reloads now and `confirmReloads` more times on the scheduler's beat while the
     /// request is still listed; one beat after the last reload the hold ends whether or not any reload returned, and a
     /// second answer meets the host's own check that the request is still open.
-    private func holdUntilConfirmed(itemID: String, reload: @escaping @MainActor () async -> Void) {
+    private func holdUntilConfirmed(itemID: String, token: UUID, reload: @escaping @MainActor () async -> Void) {
         startReload(reload)
-        scheduleConfirmBeat(itemID: itemID, remaining: Self.confirmReloads, reload: reload)
+        scheduleConfirmBeat(itemID: itemID, token: token, remaining: Self.confirmReloads, reload: reload)
     }
 
-    private func scheduleConfirmBeat(itemID: String, remaining: Int, reload: @escaping @MainActor () async -> Void) {
+    private func scheduleConfirmBeat(
+        itemID: String,
+        token: UUID,
+        remaining: Int,
+        reload: @escaping @MainActor () async -> Void
+    ) {
         scheduler.schedule(token: UUID()) { [weak self] in
-            guard let self, self.inFlightItemIDs.contains(itemID) else { return }
+            guard let self, self.holds[itemID] == token else { return }
             guard remaining > 0 else {
-                self.inFlightItemIDs.remove(itemID)
+                self.holds[itemID] = nil
                 return
             }
-            self.scheduleConfirmBeat(itemID: itemID, remaining: remaining - 1, reload: reload)
+            self.scheduleConfirmBeat(itemID: itemID, token: token, remaining: remaining - 1, reload: reload)
             self.startReload(reload)
         }
     }
