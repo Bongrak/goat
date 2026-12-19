@@ -97,20 +97,6 @@ final class ThreadsListPartitionTests: XCTestCase {
         XCTAssertEqual(ids(settledSince), ["shelf:Settled"])
     }
 
-    func testSettledShelfPagesAndOffersShowMoreAndLess() {
-        let threads = (0..<25).map { F.thread("s\($0)") }
-        let lifecycle = F.snapshot(Dictionary(uniqueKeysWithValues: threads.map { ($0.id, ThreadListLifecycle(settled: true)) }))
-        let first = layout(threads, lifecycle) { $0.preferences.settledShelfExpanded = true }
-        XCTAssertEqual(first.rows.count, 20)
-        XCTAssertEqual(first.items.last, .showMore(hidden: 5, canShowLess: false))
-        let second = layout(threads, lifecycle) {
-            $0.preferences.settledShelfExpanded = true
-            $0.settledLimit = 40
-        }
-        XCTAssertEqual(second.rows.count, 25)
-        XCTAssertEqual(second.items.last, .showMore(hidden: 0, canShowLess: true))
-    }
-
     func testMachineAndProjectScopesKeepRunningWorkFromOtherProjects() {
         let threads = [
             F.thread("mine", project: "goat"), F.thread("other", project: "web"),

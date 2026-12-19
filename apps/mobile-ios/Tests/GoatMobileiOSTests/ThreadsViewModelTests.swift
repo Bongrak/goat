@@ -9,9 +9,8 @@ final class ThreadsViewModelTests: XCTestCase {
     private let destinations = ThreadsTabDestinations(openMachines: {}, addConnection: {})
 
     private func row(_ id: String, client: PreviewGoatCoreClient, vm: ThreadsViewModel) async throws -> ThreadListRowModel {
-        let snapshot = try await client.loadWorkspaceSnapshot()
-        await vm.loadOlderThreads(snapshot: snapshot, client: client)
-        let threads = vm.allThreads(snapshot: snapshot)
+        await F.loadHostPage(vm, client)
+        let threads = vm.listedThreads(snapshot: nil)
         await vm.loadLifecycle(threads: threads, client: client)
         for shelf in ThreadListShelf.allCases { vm.toggleShelf(shelf) }
         return try XCTUnwrap(vm.layout(threads: threads, selectedThreadID: nil).rows.first { $0.id == id })
@@ -171,18 +170,20 @@ final class ThreadsViewModelTests: XCTestCase {
         XCTAssertFalse(vm.lifecycle.calls.isEmpty)
     }
 
-    func testAFailedOlderPageStaysRetryable() async throws {
+    func testAFailedHostPageStaysRetryable() async throws {
         let client = PreviewGoatCoreClient()
         let vm = F.viewModel()
-        let snapshot = try await client.loadWorkspaceSnapshot()
         client.forcedError = .rpcFailure(message: "offline")
-        await vm.loadOlderThreads(snapshot: snapshot, client: client)
-        XCTAssertTrue(vm.olderLoadFailed)
-        XCTAssertTrue(vm.hasOlderThreads(snapshot: snapshot))
+        await F.loadHostPage(vm, client)
+        XCTAssertTrue(vm.pager.failed)
+        XCTAssertTrue(vm.listedThreads(snapshot: nil).isEmpty, "no fallback list without the host")
+        let token = vm.reloadToken
+        vm.showMore()
+        XCTAssertEqual(vm.reloadToken, token + 1, "Retry asks the host again")
         client.forcedError = nil
-        await vm.loadOlderThreads(snapshot: snapshot, client: client)
-        XCTAssertFalse(vm.olderLoadFailed)
-        XCTAssertFalse(vm.olderThreads.isEmpty)
+        await F.loadHostPage(vm, client)
+        XCTAssertFalse(vm.pager.failed)
+        XCTAssertFalse(vm.listedThreads(snapshot: nil).isEmpty)
     }
 
     func testNextSnoozeWakeIsTheEarliestPendingOne() async throws {
@@ -190,7 +191,7 @@ final class ThreadsViewModelTests: XCTestCase {
         let vm = ThreadsViewModel(preferences: F.viewModel().preferences, tabFilter: ThreadsTabFilterStore(),
                                   effects: ThreadsPlatformEffects(copy: { _ in }, lightImpact: {}))
         _ = try await row("thr-page2-markdown", client: client, vm: vm)
-        let wake = try XCTUnwrap(vm.nextSnoozeWake(threads: vm.olderThreads))
+        let wake = try XCTUnwrap(vm.nextSnoozeWake(threads: vm.listedThreads(snapshot: nil)))
         XCTAssertGreaterThan(wake, Date())
         let tick = vm.clockTick
         vm.snoozeWakeReached()

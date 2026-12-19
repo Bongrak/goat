@@ -34,10 +34,8 @@ final class ThreadsTabSnapshotTests: XCTestCase {
     private func loadedWorkspace(_ client: PreviewGoatCoreClient, vm: ThreadsViewModel) async -> WorkspaceViewModel {
         let workspace = WorkspaceViewModel(client: client, identity: .preview)
         await workspace.refresh()
-        if let snapshot = workspace.snapshot {
-            await vm.loadOlderThreads(snapshot: snapshot, client: client)
-            await vm.loadLifecycle(threads: vm.allThreads(snapshot: snapshot), client: client)
-        }
+        await ThreadListFixtures.loadHostPage(vm, client)
+        await vm.loadLifecycle(threads: vm.listedThreads(snapshot: workspace.snapshot), client: client)
         await vm.loadTerminals(client: client)
         return workspace
     }
@@ -106,7 +104,7 @@ final class ThreadsTabSnapshotTests: XCTestCase {
             PreviewGoatCoreClient(snapshot: emptySnapshot(machines: []), page2Threads: [], messagesByThreadID: [:]), vm: trunkHubVM)
         shots.append(("empty-connect-hub-registered-routes-only", AnyView(ThreadsTabView(workspace: trunkHubWorkspace, viewModel: trunkHubVM))))
 
-        let rows = listVM.layout(threads: listVM.allThreads(snapshot: listWorkspace.snapshot), selectedThreadID: nil).rows
+        let rows = listVM.layout(threads: listVM.listedThreads(snapshot: listWorkspace.snapshot), selectedThreadID: nil).rows
         if let card = rows.first(where: { $0.id == "thr-page2-push" }), let slim = rows.first(where: { $0.id == "thr-pen-route" }) {
             shots.append(("swipe-revealed", AnyView(ThreadsSwipeEvidence(rows: [card, slim], lifecycle: listVM.lifecycle))))
             shots.append(("long-press-menu", AnyView(ThreadsMenuEvidence(row: card, lifecycle: listVM.lifecycle))))

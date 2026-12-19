@@ -59,14 +59,14 @@ public final class ThreadsViewModel {
 
     public private(set) var lifecycle: ThreadListLifecycleSnapshot = .empty
     public private(set) var priorityHolds: [String: Bool] = [:]
-    public private(set) var settledLimit = ThreadListPartition.settledPageCount
+    /// RN `limit`: ordinary rows the list shows (10, then 20 more per Show more).
+    public internal(set) var pageLimit = ThreadListPartition.previewCount
+    /// The host page the list is built from (R7-07).
+    public let pager = ThreadListPager()
+    /// Bumped to ask the host again for the same page (Load failed · Retry, pull to refresh).
+    public internal(set) var reloadToken: UInt64 = 0
     public private(set) var terminalSessions: [TerminalSessionItem] = []
     public private(set) var terminalsLoaded = false
-    /// Older threads paged in after the snapshot's first page (`WorkspaceSnapshot.nextThreadsCursor`).
-    public private(set) var olderThreads: [ThreadSummary] = []
-    @ObservationIgnored private var olderCursor: String?
-    public private(set) var olderExhausted = false
-    @ObservationIgnored private var loadingOlder = false
 
     public var alert: ThreadsAlert?
     public var renameTarget: ThreadSummary?
@@ -77,11 +77,9 @@ public final class ThreadsViewModel {
 
     /// Bumped when the earliest snooze ends, so the list repartitions then (RN `HomeScreen.tsx:525-540`).
     public internal(set) var clockTick: UInt64 = 0
-    public private(set) var olderLoadFailed = false
 
     @ObservationIgnored private var searchGeneration: UInt64 = 0
     @ObservationIgnored private var lifecycleGeneration: UInt64 = 0
-    @ObservationIgnored private var olderGeneration: UInt64 = 0
     @ObservationIgnored private var terminalGeneration: UInt64 = 0
     /// Per-thread action generation: a newer action on a thread retires its undo (RN `ThreadUndo.invalidate`).
     @ObservationIgnored var actionGenerations: [String: UInt64] = [:]
@@ -223,7 +221,7 @@ public final class ThreadsViewModel {
         input.preferences = preferences.shelves
         input.selectedThreadID = selectedThreadID
         input.priorityHolds = priorityHolds
-        input.settledLimit = settledLimit
+        input.pageLimit = pageLimit
         input.now = now()
         return ThreadListPartition.build(input)
     }
@@ -253,66 +251,18 @@ public final class ThreadsViewModel {
     }
 
     public func toggleShelf(_ shelf: ThreadListShelf) {
-        // RN resets the Settled pages when the shelf collapses (`HomeScreen.tsx:640-645`).
+        // RN resets the pages when the Settled shelf collapses (`HomeScreen.tsx:640-645`).
         if shelf == .settled && preferences.shelves.settledShelfExpanded {
-            settledLimit = ThreadListPartition.settledPageCount
+            pageLimit = ThreadListPartition.previewCount
         }
         preferences.toggle(shelf)
     }
 
-    public func showMoreSettled() { settledLimit += ThreadListPartition.settledPageCount }
-    public func showLessSettled() { settledLimit = ThreadListPartition.settledPageCount }
-
     // MARK: Loading
-
-    /// The snapshot's threads followed by older pages, without duplicates.
-    public func allThreads(snapshot: WorkspaceSnapshot?) -> [ThreadSummary] {
-        guard let snapshot else { return [] }
-        let ids = Set(snapshot.threads.map(\.id))
-        return snapshot.threads + olderThreads.filter { !ids.contains($0.id) }
-    }
-
-    public func hasOlderThreads(snapshot: WorkspaceSnapshot) -> Bool {
-        olderThreads.isEmpty ? snapshot.hasMoreThreads : !olderExhausted
-    }
-
-    public func loadOlderThreads(snapshot: WorkspaceSnapshot, client: any GoatCoreClientProtocol) async {
-        guard !loadingOlder, let cursor = olderCursor ?? snapshot.nextThreadsCursor else { return }
-        loadingOlder = true
-        let generation = olderGeneration
-        defer { if generation == olderGeneration { loadingOlder = false } }
-        do {
-            let page = try await client.searchThreads(query: ThreadSearchQuery(
-                query: "", machineID: nil, runState: nil, runStates: nil, ownedAgentsOnly: false,
-                includeArchived: false, cursor: cursor, limit: 20))
-            guard generation == olderGeneration else { return }
-            olderLoadFailed = false
-            var seen = Set(olderThreads.map(\.id))
-            olderThreads += page.items.filter { seen.insert($0.id).inserted }
-            olderCursor = page.nextCursor
-            olderExhausted = !page.hasMore || page.nextCursor == nil
-        } catch {
-            guard generation == olderGeneration else { return }
-            // A failed page stays retryable: the loader row asks again when it next appears.
-            olderLoadFailed = true
-        }
-    }
-
-    public func resetOlderThreads() {
-        olderGeneration &+= 1
-        loadingOlder = false
-        olderLoadFailed = false
-        olderThreads = []
-        olderCursor = nil
-        olderExhausted = false
-    }
 
     /// A removed machine takes its paged threads and its filter with it.
     public func invalidateForMachineChange(validMachineIDs: Set<String>) {
-        olderGeneration &+= 1
         terminalGeneration &+= 1
-        loadingOlder = false
-        olderThreads.removeAll { !validMachineIDs.contains($0.machineID) }
         if let machine = selectedMachineID, !validMachineIDs.contains(machine) {
             preferences.environmentId = nil
         }
