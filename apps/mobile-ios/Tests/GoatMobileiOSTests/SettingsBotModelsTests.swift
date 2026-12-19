@@ -1,0 +1,25 @@
+import Foundation
+import Testing
+@testable import GoatMobileiOSCore
+
+@MainActor
+@Suite("Settings GOAT Bot models")
+struct SettingsBotModelsTests {
+    @Test func crossProviderBackupRequiresConsent() async {
+        var saved: [SettingsBotFallback] = []
+        let primary = SettingsBotModelChoice(instanceID: "one", model: "main", label: "Main", providerLabel: "One")
+        let backup = SettingsBotModelChoice(instanceID: "two", model: "backup", label: "Backup", providerLabel: "Two")
+        let model = SettingsBotModelsModel(
+            load: { .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                          selected: primary, choices: [primary, backup], backupsSupported: true, fallbacks: []) },
+            saveFallbacks: { _, _, items in saved = items }
+        )
+        await model.refresh()
+        await model.addBackup(backup, consented: false)
+        #expect(saved.isEmpty)
+        await model.addBackup(backup, consented: true)
+        #expect(saved.count == 1)
+        #expect(saved.first?.consent?.fromProvider == "one")
+        #expect(saved.first?.consent?.scope == "bot_fallback")
+    }
+}
