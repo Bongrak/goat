@@ -161,6 +161,45 @@ fun findExcerpt(match: ConversationFindMatch): FindExcerpt {
 
 const val FIND_SETTLE_MS = 120L
 const val FIND_QUERY_MAX_LENGTH = 200
+const val FIND_THREAD_PLACEHOLDER = "Find in thread"
+const val FIND_CHAT_PLACEHOLDER = "Find in chat"
+const val FIND_SEARCH_HISTORY_LABEL = "Search history"
+
+enum class ConversationFindSurface {
+    THREAD,
+    CHAT,
+}
+
+/** Per-surface placeholder matching RN ConversationFind.tsx:73 ("Find in thread") and :180 ("Find in chat"). */
+fun findPlaceholder(surface: ConversationFindSurface): String = when (surface) {
+    ConversationFindSurface.THREAD -> FIND_THREAD_PLACEHOLDER
+    ConversationFindSurface.CHAT -> FIND_CHAT_PLACEHOLDER
+}
+
+/** History action label matching RN ConversationFindBar.tsx:230,235 ("Search history"). */
+fun findSearchHistoryLabel(): String = FIND_SEARCH_HISTORY_LABEL
+
+data class ConversationFindAutoReveal(
+    val state: ConversationFindState,
+    val match: ConversationFindMatch?,
+)
+
+/**
+ * Active match index for the current state and loaded matches (RN ConversationFindBar.tsx:91-99):
+ * keeps the clamped manual selection when stepping, otherwise picks `startEntryId` when loaded
+ * or the newest match.
+ */
+fun resolveFindDisplayIndex(
+    state: ConversationFindState,
+    matches: List<ConversationFindMatch>,
+): Int {
+    if (matches.isEmpty()) return 0
+    return if (state.manual) {
+        state.index.coerceIn(0, matches.lastIndex)
+    } else {
+        initialFindIndex(matches, state.startEntryId)
+    }
+}
 
 data class ConversationFindState(
     val query: String = "",
@@ -168,6 +207,7 @@ data class ConversationFindState(
     val index: Int = 0,
     val manual: Boolean = false,
     val startEntryId: String? = null,
+    val revealedQuery: String? = null,
 ) {
     val isSettled: Boolean
         get() = query == settledQuery
@@ -186,11 +226,35 @@ data class ConversationFindState(
         } else {
             initialFindIndex(matches, startEntryId)
         }
-        return copy(settledQuery = query, index = nextIndex)
+        val nextRevealed = if (query.trim().isEmpty()) null else revealedQuery
+        return copy(settledQuery = query, index = nextIndex, revealedQuery = nextRevealed)
     }
 
     fun step(delta: Int, total: Int): ConversationFindState {
         if (!isSettled || total == 0) return this
         return copy(index = wrapFindIndex(index, delta, total), manual = true)
+    }
+
+    /**
+     * Reveals once per settled query that has matches (RN ConversationFindBar.tsx:107-119):
+     * fires when typing settles with matches or when Load older brings the first matches in,
+     * does not re-reveal as more messages stream in, and skips when opened on a history hit
+     * (`startEntryId != null`) whose own jump moves the conversation.
+     */
+    fun resolveAutoReveal(matches: List<ConversationFindMatch>): ConversationFindAutoReveal {
+        if (!isSettled || settledQuery.trim().isEmpty()) {
+            return ConversationFindAutoReveal(this, null)
+        }
+        if (matches.isEmpty() || revealedQuery == settledQuery) {
+            return ConversationFindAutoReveal(this, null)
+        }
+        val resolvedIndex = resolveFindDisplayIndex(this, matches)
+        val active = matches.getOrNull(resolvedIndex)
+            ?: return ConversationFindAutoReveal(this, null)
+        val marked = copy(index = resolvedIndex, revealedQuery = settledQuery)
+        if (startEntryId != null) {
+            return ConversationFindAutoReveal(marked, null)
+        }
+        return ConversationFindAutoReveal(marked, active)
     }
 }
