@@ -39,6 +39,7 @@ import si.goat.mobile.ui.theme.GoatLayout
 import si.goat.mobile.ui.theme.GoatRadius
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatType
+import si.goat.mobile.ui.theme.icon
 import si.goat.mobile.ui.theme.iconMuted
 
 private val ExpandedFieldHorizontalPadding = 14.dp
