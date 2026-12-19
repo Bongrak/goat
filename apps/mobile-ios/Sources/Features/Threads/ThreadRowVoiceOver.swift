@@ -19,9 +19,10 @@ enum ThreadRowVoiceOver {
         status(row) == .ready && row.lifecycle.isWoke
     }
 
-    /// Whether the row shows and speaks its relative time.
+    /// RN `resolveThreadListV2ItemTimeLabel` (`threadListV2ListItems.ts:234-249`): a card row carries its relative time
+    /// only while ready, read and not woke; a slim row always. A snoozed row's wake label replaces it.
     static func showsRelativeTime(_ row: ThreadListRowModel) -> Bool {
-        true
+        row.variant == .slim || (status(row) == .ready && !isUnread(row) && !showsWoke(row))
     }
 
     /// RN `threadListV2RowAccessibilityLabel` (`thread-list-v2-label.ts:6-21`) with the status word chosen at
@@ -40,7 +41,8 @@ enum ThreadRowVoiceOver {
         }
         var label = row.thread.title
         if let word { label += ", \(word)" }
-        let time = row.snoozed ? (snoozeWakeLabel ?? timeLabel) : timeLabel
+        let relative = showsRelativeTime(row) ? timeLabel : ""
+        let time = row.snoozed ? (snoozeWakeLabel ?? relative) : relative
         if !time.isEmpty { label += ", \(time)" }
         if row.lifecycle.hasQueuedSend { label += ", messages queued to send" }
         return label
