@@ -26,5 +26,8 @@ internal val WALK: List<WalkStep> = listOf(
     { ui, shot, back -> back(); back(); ui.click("Archive"); ui.assertShows("Legacy SecureStore AES-GCM key verification"); shot("08-archive") },
     // The demo has a saved hub, so RN titles the pairing page "Change machine" (connectHubIntent.ts:6-16).
     { ui, shot, _ -> ui.click("Account and connections"); ui.assertShows("Change machine"); shot("14-pairing") },
+    // With the Settings list registered, RN openSettings puts the page above it (settings-navigation.ts:73-92),
+    // so Back returns to the Settings list first, then to the threads.
+    { ui, shot, back -> back(); ui.assertShows("Search settings"); shot("15-settings") },
     { ui, _, back -> back(); ui.assertShows("Load older threads") },
 )
