@@ -12,6 +12,7 @@ struct SettingsBotModelsSection: View {
     @State private var pickerOpen = false
     @State private var backupOpen = false
     @State private var candidate: SettingsBotModelChoice?
+    @State private var consentFrom: SettingsBotModelChoice?
     var body: some View {
         if let snapshot = model.snapshot {
             let allowed = snapshot.connected && snapshot.writable && !model.busy
@@ -60,7 +61,7 @@ struct SettingsBotModelsSection: View {
                                 backupOpen = false
                                 if choice.instanceID == snapshot.selected.instanceID {
                                     Task { await model.addBackup(choice, consented: false) }
-                                } else { candidate = choice }
+                                } else { consentFrom = snapshot.selected; candidate = choice }
                             }.disabled(!allowed || snapshot.fallbacks.count >= 4)
                         }
                     }.disabled(!allowed || snapshot.fallbacks.count >= 4)
@@ -71,13 +72,16 @@ struct SettingsBotModelsSection: View {
             .alert("Allow \(candidate?.providerLabel ?? "")?", isPresented: Binding(
                 get: { candidate != nil }, set: { if !$0 { candidate = nil } }
             )) {
-                Button("Cancel", role: .cancel) { candidate = nil }
+                Button("Cancel", role: .cancel) { candidate = nil; consentFrom = nil }
                 Button("Allow") {
-                    if let choice = candidate { Task { await model.addBackup(choice, consented: true) } }
+                    if let choice = candidate, let from = consentFrom {
+                        Task { await model.addBackup(choice, consented: true, consentFrom: from) }
+                    }
                     candidate = nil
+                    consentFrom = nil
                 }
             } message: {
-                Text("When GOAT Bot's model can't run, this conversation would go to \(candidate?.providerLabel ?? "another provider") instead of \(snapshot.selected.providerLabel), and its data terms would apply. Until this host supports cross-provider replies, GOAT asks you instead of switching.")
+                Text("When GOAT Bot's model can't run, this conversation would go to \(candidate?.providerLabel ?? "another provider") instead of \(consentFrom?.providerLabel ?? snapshot.selected.providerLabel), and its data terms would apply. Until this host supports cross-provider replies, GOAT asks you instead of switching.")
             }
             if let error = model.error { Section { Text(error) } }
         } else if let error = model.error {

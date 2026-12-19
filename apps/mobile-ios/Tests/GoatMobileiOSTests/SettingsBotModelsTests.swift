@@ -18,6 +18,8 @@ struct SettingsBotModelsTests {
         await model.addBackup(backup, consented: false)
         #expect(saved.isEmpty)
         await model.addBackup(backup, consented: true)
+        #expect(saved.isEmpty)
+        await model.addBackup(backup, consented: true, consentFrom: primary)
         #expect(saved.count == 1)
         #expect(saved.first?.consent?.fromProvider == "one")
         #expect(saved.first?.consent?.scope == "bot_fallback")

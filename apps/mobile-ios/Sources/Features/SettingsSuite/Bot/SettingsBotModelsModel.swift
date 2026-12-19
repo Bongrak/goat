@@ -56,12 +56,17 @@ final class SettingsBotModelsModel {
         catch { self.error = "Couldn't save bot settings. Try again." }
         busy = false
     }
-    func addBackup(_ choice: SettingsBotModelChoice, consented: Bool) async {
+    func addBackup(_ choice: SettingsBotModelChoice, consented: Bool, consentFrom: SettingsBotModelChoice? = nil) async {
         guard let snapshot, snapshot.connected, snapshot.writable, snapshot.backupsSupported, !busy,
               snapshot.choices.contains(choice), !choice.sameSelection(as: snapshot.selected),
               snapshot.fallbacks.count < 4, !snapshot.fallbacks.contains(where: { $0.selection.sameSelection(as: choice) }) else { return }
         let crossProvider = choice.instanceID != snapshot.selected.instanceID
-        guard !crossProvider || consented else { return }
+        if crossProvider {
+            guard consented, let consentFrom, consentFrom.sameSelection(as: snapshot.selected) else {
+                if consented { error = "GOAT Bot's model changed. Review the backup again." }
+                return
+            }
+        }
         let consent = crossProvider ? SettingsBotFallbackConsent(fromProvider: snapshot.selected.instanceID,
             selection: choice, consentedAt: Date(), scope: "bot_fallback") : nil
         await save(snapshot, fallbacks: snapshot.fallbacks + [.init(selection: choice, consent: consent)])
