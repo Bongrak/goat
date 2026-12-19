@@ -433,9 +433,15 @@ public enum NewTaskProjectPickerModel {
         hasAddProjectHandler: Bool,
         machineScope: String? = nil
     ) -> NewTaskProjectPickerState {
+        // A fleet switch with no single copy of the draft's project lists that machine's projects only.
+        var context = context
+        if let machineScope, var scoped = context {
+            scoped.projects = scoped.projects.filter { $0.environmentId == machineScope }
+            context = scoped
+        }
         let preferredEnv = resolvePreferredEnvironmentId(
             context: context,
-            activeEnvironmentId: activeEnvironmentId,
+            activeEnvironmentId: machineScope ?? activeEnvironmentId,
             defaultMachine: defaultMachine
         )
         let startTarget = resolveStartTarget(context: context, preferredEnvironmentId: preferredEnv)

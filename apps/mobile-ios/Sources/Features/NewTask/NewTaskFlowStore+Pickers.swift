@@ -115,6 +115,7 @@ extension NewTaskFlowStore {
         environmentId: String,
         draftId: String? = nil
     ) async -> NewTaskEnvironmentSelectionOutcome {
+        pendingProjectPickerMachineId = nil
         guard let targetDraftId = draftId ?? activeDraftId,
               let record = store.record(targetDraftId) else {
             return .failed
@@ -154,6 +155,16 @@ extension NewTaskFlowStore {
         }
 
         let projectsOnTarget = (context?.projects ?? []).filter { $0.environmentId == environmentId }
+        // A fleet machine takes the draft only to its one copy of the draft's project; otherwise the draft stays and
+        // Choose project lists that machine's projects (RN `new-task-flow-provider.tsx:539-566`).
+        if (client as? any GoatCoreNewTaskFleetClient)?.fleetTarget(environmentId: environmentId) != nil {
+            if let match = matchCarriedNewTaskFleetProject(projectsOnTarget: projectsOnTarget, selectedProject: selectedProject) {
+                store.retarget(targetDraftId, environmentId: match.environmentId, projectId: match.id)
+                return .switched
+            }
+            pendingProjectPickerMachineId = environmentId
+            return .chooseProject
+        }
         if let match = resolveNewTaskEnvironmentProjectMatch(
             projectsOnTarget: projectsOnTarget,
             selectedProject: selectedProject
