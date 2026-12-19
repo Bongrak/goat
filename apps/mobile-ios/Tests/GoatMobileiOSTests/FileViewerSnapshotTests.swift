@@ -1,0 +1,58 @@
+import SwiftUI
+import XCTest
+@testable import GoatMobileiOSCore
+#if canImport(UIKit)
+import UIKit
+#endif
+
+@MainActor
+final class FileViewerSnapshotTests: XCTestCase {
+    func testViewerSnapshots() async throws {
+        guard let path = ProcessInfo.processInfo.environment["GOAT_SNAPSHOT_DIR"], !path.isEmpty else {
+            throw XCTSkip("Set GOAT_SNAPSHOT_DIR to write snapshots")
+        }
+        #if canImport(UIKit)
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (name, palette, scheme) in [("light", GoatColorPalette.light, ColorScheme.light), ("dark", GoatColorPalette.dark, ColorScheme.dark)] {
+            for fixture in ["html", "pdf", "error"] {
+                let file = fixture == "error" ? "fixtures/example.html" : "fixtures/example.\(fixture)"
+                let model = FileScreenViewModel(scope: .thread("preview"), client: PreviewGoatCoreClient(), path: file, line: nil)
+                await model.load()
+                if fixture == "error" { model.assetFailure = .unavailable; model.state = .failed("unavailable") }
+                let root = NavigationStack { FileScreen(viewModel: model) }.environment(\.goatPalette, palette).environment(\.colorScheme, scheme)
+                let controller = UIHostingController(rootView: root)
+                controller.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+                controller.safeAreaRegions = []
+                let size = CGSize(width: 393, height: 852)
+                let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+                window.rootViewController = controller
+                window.makeKeyAndVisible()
+                controller.view.frame = window.bounds
+                controller.view.layoutIfNeeded()
+                try await Task.sleep(for: .seconds(2))
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 2
+                controller.view.layoutIfNeeded()
+                let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                    controller.view.layer.render(in: context.cgContext)
+                }
+                let cgImage = try XCTUnwrap(image.cgImage)
+                var pixels = [UInt8](repeating: 0, count: 32 * 32)
+                try pixels.withUnsafeMutableBytes { buffer in
+                    let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
+                                                         bytesPerRow: 32, space: CGColorSpaceCreateDeviceGray(),
+                                                         bitmapInfo: CGImageAlphaInfo.none.rawValue))
+                    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+                }
+                XCTAssertGreaterThan(Int(pixels.max() ?? 0) - Int(pixels.min() ?? 0), 8, "Blank snapshot: \(fixture) \(name)")
+                try XCTUnwrap(image.pngData()).write(to: directory.appendingPathComponent("s6c-\(fixture)-\(name).png"))
+                window.isHidden = true
+            }
+        }
+        #else
+        _ = path
+        throw XCTSkip("Snapshots require UIKit")
+        #endif
+    }
+}
