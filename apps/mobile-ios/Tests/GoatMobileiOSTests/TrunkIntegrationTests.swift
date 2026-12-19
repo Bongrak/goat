@@ -110,4 +110,36 @@ final class TrunkIntegrationTests: XCTestCase {
         workspace.navigator.selectTab(.threads)
         XCTAssertFalse(workspace.navigator.isSettingsOpen)
     }
+
+    /// #6542's Settings pages are shell routes: registered on the navigator, pushed on its path (Legal presents
+    /// full screen), and drawn by the Settings lane's builders. Pass 4 found every row inert before this wiring.
+    func testSettingsPagesOpenThroughTheShellNavigator() throws {
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
+        let navigator = workspace.navigator
+        GoatAppDestinations.register(into: navigator.registry, workspace: workspace)
+        for name: GoatRouteName in [.settingsAppearance, .settingsLanguage, .settingsEnvironments, .settingsAbout, .settingsLegal] {
+            XCTAssertTrue(navigator.canOpen(name), "\(name.rawValue) must be registered")
+        }
+        XCTAssertTrue(navigator.selectSettingsTab())
+
+        GoatAppDestinations.openSettingsRoute(SettingsRouteRequest(.settingsAppearance), in: navigator)
+        XCTAssertEqual(navigator.path.last?.name, .settingsAppearance)
+        XCTAssertNotNil(navigator.registry.view(for: try XCTUnwrap(navigator.path.last)), "The pushed page draws")
+
+        GoatAppDestinations.openSettingsRoute(SettingsRouteRequest(.settingsLegal), in: navigator)
+        XCTAssertEqual(navigator.presentations.last?.root.name, .settingsLegal, "Legal is a full-screen modal")
+    }
+
+    func testSettingsRequestsAndShellRoutesRoundTrip() throws {
+        let requests = [
+            SettingsRouteRequest(.settingsEnvironmentDetail, params: ["environmentId": "mac-studio"]),
+            SettingsRouteRequest(.settingsOpenSourceLicense, params: ["entryKey": "swift-collections"]),
+            SettingsRouteRequest(.settingsLegal),
+            SettingsRouteRequest(.settingsKeyboard),
+        ]
+        for request in requests {
+            let route = try XCTUnwrap(GoatRoute(settings: request), "\(request.name.rawValue)")
+            XCTAssertEqual(SettingsRouteRequest(route: route), request)
+        }
+    }
 }
