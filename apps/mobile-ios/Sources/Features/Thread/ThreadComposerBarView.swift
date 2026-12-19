@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// `@`/`/` autocomplete, and offline outbox queueing.
 public struct ThreadComposerBarView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable public var viewModel: ThreadDetailViewModel
     public let onMessageSent: () -> Void
@@ -47,6 +48,17 @@ public struct ThreadComposerBarView: View {
     private var isThreadLoaded: Bool {
         if case .loaded = viewModel.loadState { return true }
         return false
+    }
+
+    /// The thread's environment: the scope the view model was opened with, else the loaded summary's machine.
+    private var threadEnvironmentID: String? {
+        if let machineID = viewModel.machineID { return machineID }
+        if case .loaded(let detail) = viewModel.loadState { return detail.summary.machineID }
+        return nil
+    }
+
+    private var mediaStudioAction: (() -> Void)? {
+        ComposerMediaStudioEntry.action(explicit: onOpenMediaStudio, navigator: navigator, environmentID: threadEnvironmentID)
     }
 
     private var capsuleStyle: ComposerCapsuleStyle {
@@ -136,7 +148,7 @@ public struct ThreadComposerBarView: View {
             ComposerAttachmentMenuModel.Context(
                 fileAttachments: viewModel.attachmentCapabilities.fileAttachments,
                 isDraft: false,
-                hasMediaStudio: onOpenMediaStudio != nil,
+                hasMediaStudio: mediaStudioAction != nil,
                 offersPersistence: ComposerProviderOptions.showsPersistence(descriptors),
                 persistenceEnabled: ComposerProviderOptions.isPersistent(
                     descriptors: descriptors,
@@ -161,7 +173,7 @@ public struct ThreadComposerBarView: View {
         case .chooseFiles:
             isFileImporterPresented = true
         case .mediaStudio:
-            onOpenMediaStudio?()
+            mediaStudioAction?()
         case .persistence:
             let model = viewModel.availableModels.first { $0.id == viewModel.composerConfig.modelID }
             let next = ComposerAttachmentMenuModel.togglingPersistence(
