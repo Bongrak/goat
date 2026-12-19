@@ -56,4 +56,37 @@ final class ThreadFeedPass9RenderTests: XCTestCase {
             }
         }
     }
+
+    /// P9O2-04: direct document, SVG and CSV links are live links; embedded ones are rows that open the viewer.
+    func testDocumentAndSVGRowsAndLinks() throws {
+        try write("documents-svg-file-rows") {
+            ThreadMarkdownRendererView(markdown: """
+            ## Budget in [budget.xlsx](https://x.dev/files/budget.xlsx)
+
+            The [weekly numbers](https://x.dev/files/weekly.csv), the [memo](https://x.dev/files/memo.docx) and the \
+            [logo](https://x.dev/brand/logo.svg) open in the app; the [clip](https://x.dev/clip.mkv) has no player.
+
+            ![Weekly numbers](https://x.dev/files/weekly.csv)
+            ![Logo](https://x.dev/brand/logo.svg)
+            ![Memo](https://x.dev/files/memo.docx)
+            """)
+            .padding(16)
+        }
+    }
+
+    /// Live run: after Submit the card stays locked and shows what was sent until the request resolves.
+    func testAnsweredQuestionStaysSelectedWhileItWaits() async throws {
+        let viewModel = ThreadDetailViewModel(threadID: "thr-ios-scaffold", client: PreviewGoatCoreClient())
+        await viewModel.load()
+        let single = try XCTUnwrap(ThreadPendingRequests.questions(in: viewModel.messages).first)
+        let chosen = try XCTUnwrap(single.questions[0].options.first?.submitValue)
+        try write("answered-question-locked") {
+            ThreadPendingQuestionCard(
+                request: single, isCollapsed: .constant(false), isResponding: true,
+                drafts: .constant([single.questions[0].id: ThreadUserInputDraftAnswer(selectedOptionValues: [chosen])]),
+                onSubmit: { _ in }, onDismiss: {}
+            )
+            .padding(16)
+        }
+    }
 }

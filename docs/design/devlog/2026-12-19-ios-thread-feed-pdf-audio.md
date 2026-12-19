@@ -17,3 +17,27 @@ swipe to close (it scrolls itself); Close does.
 
 Tests updated: three earlier assertions expected PDF and audio to stay inert or show alt text (`ThreadMediaPass6Tests`,
 `ThreadFeedPass7Tests`, `ThreadFeedPass8Tests`); they now expect the viewer.
+
+## Parity pass 9 (appendix O2) and the live client run
+
+Merged `goat2_native_ios_trunk` at `e0c1aa5567a` (with #6650). Red-first tests: `ThreadFeedPass9AuditTests`, `ThreadFeedEndFollowTests`,
+`ThreadPendingQuestionsTests.testASubmittedAnswerStaysSelectedUntilTheRequestResolves`.
+
+| Row | RN | Native |
+|---|---|---|
+| P9O2-04 (P1) direct documents and SVG | `lib/markdownMedia.ts:26-36,71-120,158-185`; iOS opens documents in Quick Look (`components/FilePreview.ios.tsx`) | `ThreadMediaKind.document` for a direct CSV, TSV, doc(x), xls(x), ppt(x); `ThreadMediaItem.page` picks the Files lane's view: `DelimitedTableView` over the first megabyte for CSV and TSV, `FileWebPreview` for Office files and for SVG and ICO images. Embedded ones are file rows. Still without a viewer: AVI, MKV and OGV video (text); a workspace SVG or ICO (`FileWebPreview` loads only http(s) URLs). A workspace document stays a plain file, as in RN. |
+| P9O2-05 (P2) | Copy-path menus on every file link (`useThreadFeedMarkdown.tsx:298-380`) | With a loader, workspace PDF and audio links are live. Without one, a link that has a menu keeps it in the selectable text as plain text with no tap action (`ThreadSelectableLinkStyle.menuOnly`). |
+| P9O2-06 (P2) | `SelectableMarkdownText` serves headings (`AssistantMarkdownBlocks.tsx:214-247`) | `selectableFontSpec` gives the text view the six heading sizes in bold. |
+| P9O2-07 (P2) | `features/files/filePath.ts:37-46,68-117`, `goat2-client mediaPath.ts:30-67` | `ThreadWorkspacePath.resolve` expands `~/` from the home the root lies in (none: no path), treats drive and UNC paths as absolute, joins with backslashes under a Windows root and compares Windows paths without case. |
+| Live run: feed opens partway up | `initialScrollAtEnd`, list key thread plus empty/filled, hidden while settling, end followed on data and layout changes (`ThreadFeed.tsx:330-334,381,407,767,808-825,855-856,871-890`) | `ThreadFeedEndFollow`: lands at the newest row when the list opens or fills, follows the end through any growth (the work log arriving after the messages) until the user scrolls away, find reveals a match or a fold opens; hidden until rows hold still (150 ms, at most 500 ms). The Latest button reads "following or at the end". |
+| Live run: answered question | Accepted answer stays locked with its drafts until the projection drops it (`use-selected-thread-requests.ts:465-491`; drafts pruned on resolution `:94-108`) | Drafts are kept after an accepted answer and pruned when the request leaves the open list. The one-line "question: answer" row needs the client to set `answeredText` on resolution (L9-06, client lane). |
+
+P8A2-03 remainder: file "Save or share" can use `loadWorkspaceMedia` (RN shares the same `media-file` resource) but needs a port of
+RN's host preview type table (`goat2-client shared/filePreview.ts:212-225`); skill link menus need a client call that lists the thread's
+skills.
+
+Cost: following the end adds one `scrollTo` only when the content grew and the end left the viewport; a streamed token at the end costs
+none.
+
+NOT RUN: a simulator pass of the landing and the two-step load (the headless renderer does not draw scroll views); the CSV table page
+image (`DelimitedTableView` scrolls); live client.
