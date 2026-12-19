@@ -56,4 +56,15 @@ final class ThreadsPassNineTests: XCTestCase {
                                       projectID: "p3", projectTitle: "0b9a3f1e-7c2d-4e8a-9f10-2b3c4d5e6f70")
         XCTAssertEqual(ThreadRowOrigin.text(for: uuidTitle, remoteMachineName: nil), "mac-studio", "never an id")
     }
+
+    /// Live-run row: RN's row leads with the thread's provider mark, or with nothing when the provider is unknown
+    /// (`thread-list-v2-items.tsx:1045-1081`); it never draws the GOAT glyph for an agent thread.
+    func testTheRowLeadsWithTheProviderOrNothing() {
+        let agent = ThreadSummary(id: "a", title: "A", projectName: "", machineName: "", previewText: "", runState: .idle,
+                                  unreadCount: 0, isPinned: false, isOwnedAgent: true)
+        XCTAssertNil(ThreadRowLeadingMark.providerID(for: agent))
+        let codex = ThreadSummary(id: "c", title: "C", projectName: "", machineName: "", previewText: "", runState: .idle,
+                                  unreadCount: 0, isPinned: false, providerID: "codex")
+        XCTAssertEqual(ThreadRowLeadingMark.providerID(for: codex), "codex")
+    }
 }
