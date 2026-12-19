@@ -473,7 +473,7 @@ public final class ThreadReviewViewModel {
         case .runPull:
             guard gitStatus?.capabilities.canWriteSourceControl == true else {
                 feedbackStore.recordFailure(
-                    title: "Pull failed",
+                    title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                     description: ThreadGitActionsLogic.readOnlySourceControlReason,
                     for: thread
                 )
@@ -481,7 +481,7 @@ public final class ThreadReviewViewModel {
             }
             guard gitStatus?.capabilities.gitPullSupported == true else {
                 feedbackStore.recordFailure(
-                    title: "Pull failed",
+                    title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                     description: ThreadGitActionsLogic.pullUnavailableHint,
                     for: thread
                 )
@@ -505,7 +505,7 @@ public final class ThreadReviewViewModel {
                 feedbackStore.dismissIfCurrent(for: thread, actionToken: token)
             } catch {
                 feedbackStore.recordFailure(
-                    title: "Pull failed",
+                    title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                     description: error.localizedDescription,
                     for: thread,
                     actionToken: token
@@ -548,7 +548,7 @@ public final class ThreadReviewViewModel {
                 feedbackStore.dismissIfCurrent(for: thread, actionToken: token)
             } catch {
                 feedbackStore.recordFailure(
-                    title: "\(quick.label) failed",
+                    title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                     description: error.localizedDescription,
                     for: thread,
                     actionToken: token

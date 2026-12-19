@@ -288,7 +288,7 @@ public final class GitOverviewViewModel {
             return nil
         } catch {
             feedbackStore.recordFailure(
-                title: failureTitle(for: input.action),
+                title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                 description: error.localizedDescription,
                 for: thread,
                 actionToken: token
@@ -321,7 +321,7 @@ public final class GitOverviewViewModel {
             return nil
         } catch {
             feedbackStore.recordFailure(
-                title: "Pull failed",
+                title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                 description: error.localizedDescription,
                 for: thread,
                 actionToken: token
@@ -392,20 +392,5 @@ public final class GitOverviewViewModel {
         }
         let digits = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
         return !digits.isEmpty && digits.allSatisfy(\.isNumber) && (Int(digits) ?? 0) > 0
-    }
-
-    private func failureTitle(for action: ThreadGitStackedAction) -> String {
-        switch action {
-        case .commit:
-            return "Commit failed"
-        case .push:
-            return "Push failed"
-        case .createPR:
-            return "Create \(terminology.shortLabel) failed"
-        case .commitPush:
-            return "Commit & push failed"
-        case .commitPushPR:
-            return "Commit, push & \(terminology.shortLabel) failed"
-        }
     }
 }

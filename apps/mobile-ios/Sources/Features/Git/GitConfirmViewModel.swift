@@ -128,7 +128,7 @@ public final class GitConfirmViewModel {
             return nil
         } catch {
             feedbackStore.recordFailure(
-                title: "Git action failed",
+                title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                 description: error.localizedDescription,
                 for: thread,
                 actionToken: token
@@ -174,7 +174,7 @@ public final class GitConfirmViewModel {
                 return nil
             } catch {
                 feedbackStore.recordFailure(
-                    title: "Git action failed",
+                    title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                     description: error.localizedDescription,
                     for: thread,
                     actionToken: token
@@ -211,7 +211,7 @@ public final class GitConfirmViewModel {
             return nil
         } catch {
             feedbackStore.recordFailure(
-                title: "Git action failed",
+                title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                 description: error.localizedDescription,
                 for: thread,
                 actionToken: token

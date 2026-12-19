@@ -183,7 +183,7 @@ public final class GitCommitViewModel {
             return false
         } catch {
             feedbackStore.recordFailure(
-                title: "Commit failed",
+                title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                 description: error.localizedDescription,
                 for: thread,
                 actionToken: token

@@ -207,7 +207,7 @@ final class ThreadGitActionProgressTests: XCTestCase {
         client.resumeNextPull(.failure(TestGitError("Merge conflict")))
         await waitUntil { store.failure(for: self.threadA) != nil }
         let failure = try XCTUnwrap(store.failure(for: threadA))
-        XCTAssertEqual(failure.title, "Pull failed")
+        XCTAssertEqual(failure.title, ThreadGitActionFeedbackStore.defaultFailureTitle)
         XCTAssertEqual(store.progress(for: threadA), .failure(failure))
 
         // 3. CancellationError dismisses current running state without posting a failure.
@@ -364,6 +364,59 @@ final class ThreadGitActionProgressTests: XCTestCase {
                 prUrl: "https://github.com/goat-si/goat/pull/99"
             )
         )
+    }
+
+    // MARK: - P11O-03: Uniform "Git action failed" Title Across All Git & Review Failures
+
+    func testAllGitAndReviewFailuresUseUniformGitActionFailedTitle() async throws {
+        let store = ThreadGitActionFeedbackStore()
+        let preview = PreviewGoatCoreClient()
+        preview.configurePreviewGitStatus(
+            ThreadGitStatusSnapshot(
+                isRepo: true,
+                refName: "feat/x",
+                hasPrimaryRemote: true,
+                hasUpstream: true,
+                hasWorkingTreeChanges: true,
+                workingTreeFiles: [ThreadGitWorkingTreeFile(path: "A.swift", insertions: 1, deletions: 0)],
+                behindCount: 1,
+                capabilities: ThreadGitCapabilities(canWriteSourceControl: true, gitPullSupported: true)
+            ),
+            for: threadA.threadId
+        )
+
+        let overview = GitOverviewViewModel(thread: threadA, client: preview, feedbackStore: store)
+        await overview.load()
+        let commit = GitCommitViewModel(thread: threadA, client: preview, feedbackStore: store)
+        await commit.load()
+        let branches = GitBranchesViewModel(thread: threadA, client: preview, feedbackStore: store)
+        await branches.load()
+        let targetBranch = try XCTUnwrap(branches.branches.first(where: { !branches.isBranchDisabled($0) }))
+
+        preview.forcedError = .rpcFailure(message: "hook rejected")
+        _ = await overview.pullLatest()
+        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+        _ = await overview.runAction(ThreadGitActionRequest(action: .push))
+        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+        _ = await commit.submitCommit(featureBranch: false)
+        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+        _ = await branches.checkoutBranch(targetBranch)
+        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
+
+        let review = ThreadReviewViewModel(
+            thread: threadA,
+            client: preview,
+            preferences: SettingsPreferences(storage: MemoryPreferenceStorage()),
+            reviewSelection: ThreadReviewSelection(),
+            selectionStore: ThreadReviewSelectionStore(),
+            commentStore: ThreadReviewCommentSelectionStore(),
+            feedbackStore: store
+        )
+        preview.forcedError = nil
+        await review.load()
+        preview.forcedError = .rpcFailure(message: "pull rejected")
+        await review.runQuickGitAction(navigator: nil)
+        XCTAssertEqual(store.failure(for: threadA)?.title, "Git action failed")
     }
 
     private func waitUntil(

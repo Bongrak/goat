@@ -83,7 +83,7 @@ public enum ThreadGitChromeBridge {
                     feedbackStore.dismissIfCurrent(for: thread, actionToken: token)
                 } catch {
                     feedbackStore.recordFailure(
-                        title: "Pull failed",
+                        title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                         description: error.localizedDescription,
                         for: thread,
                         actionToken: token
@@ -118,7 +118,7 @@ public enum ThreadGitChromeBridge {
                     feedbackStore.dismissIfCurrent(for: thread, actionToken: token)
                 } catch {
                     feedbackStore.recordFailure(
-                        title: "Git action failed",
+                        title: ThreadGitActionFeedbackStore.defaultFailureTitle,
                         description: error.localizedDescription,
                         for: thread,
                         actionToken: token
