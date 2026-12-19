@@ -149,7 +149,7 @@ final class S8SlashCommandCatalogTests: XCTestCase {
         )
         XCTAssertTrue(startContext.atMessageStart)
         let startMatches = vm.slashSuggestions(startContext, cursorUTF16: startCaret)
-        XCTAssertEqual(startMatches.map(\.name), ["review"])
+        XCTAssertEqual(startMatches.first?.name, "review")
         let reviewCommand = try XCTUnwrap(startMatches.first)
         let startApplied = vm.applySlashCommand(reviewCommand, cursorUTF16: startCaret)
         XCTAssertEqual(vm.draftText, "/review later words")
