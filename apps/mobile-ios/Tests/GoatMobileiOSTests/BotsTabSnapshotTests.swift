@@ -133,13 +133,15 @@ final class BotsTabSnapshotTests: XCTestCase {
     }
 
     private func populated(_ palette: GoatColorPalette) -> some View {
-        // Host values the rows format: a run 72 minutes old, two owned asks, a latest answer, then plain members.
+        // Host values the unpinned rows format: a run 72 minutes old, two owned asks, a latest answer, then plain
+        // members (pinned faces show no line, as in RN).
+        let pinned = [bot("bot-main", name: "GOAT"), bot("b1", name: "Bot 1"), bot("b2", name: "Bot 2")]
         let lead = [
-            bot("bot-main", name: "GOAT", activity: .working, startedAt: Self.now.addingTimeInterval(-72 * 60)),
-            bot("b1", name: "Bot 1", asks: 2),
-            bot("b2", name: "Bot 2", excerpt: "Merged **#6613** after CI passed."),
+            bot("b3", name: "Bot 3", activity: .working, startedAt: Self.now.addingTimeInterval(-72 * 60)),
+            bot("b4", name: "Bot 4", asks: 2),
+            bot("b5", name: "Bot 5", excerpt: "Merged **#6613** after CI passed."),
         ]
-        let bots = lead + (3...10).map { bot("b" + String($0), name: "Bot " + String($0)) }
+        let bots = pinned + lead + (6...10).map { bot("b" + String($0), name: "Bot " + String($0)) }
         let sections = BotRosterSections.resolve(
             entries: BotRosterEntry.entries(from: bots), customPinnedIds: nil, showAll: false
         )
