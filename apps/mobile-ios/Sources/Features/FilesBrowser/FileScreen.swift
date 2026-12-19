@@ -56,7 +56,14 @@ struct FileScreen: View {
                             Button(viewModel.selectingText ? "Done selecting" : "Select text") { viewModel.selectingText.toggle() }
                         }
                     }
-                    Button("Copy path") { copy(viewModel.path) }
+                    if let media = viewModel.mediaActions {
+                        ForEach(media.actions) { action in
+                            Button(action.title, systemImage: action.systemImage) { Task { await media.run(action) } }
+                                .disabled(action.isDisabled)
+                        }
+                    } else {
+                        Button("Copy path") { copy(viewModel.path) }
+                    }
                     if case .content(let file) = viewModel.state {
                         Button(file.truncated ? "Copy preview" : "Copy contents") { copy(file.contents) }
                     }
@@ -76,6 +83,7 @@ struct FileScreen: View {
         }
         .task { if case .loading = viewModel.state { await viewModel.load() } }
         .onChange(of: viewModel.mode) { _, _ in Task { await viewModel.load() } }
+        .fileMediaActionsAlert(viewModel.mediaActions)
         #if os(iOS)
         .fullScreenCover(isPresented: $viewModel.imagePresented) { fullScreenImage }
         .fullScreenCover(isPresented: $viewModel.pdfPresented) { fullScreenPDF }
@@ -91,11 +99,7 @@ struct FileScreen: View {
         case .directory: EmptyView()
         case .failed(let message):
             if let failure = viewModel.assetFailure {
-                VStack {
-                    Text(failure == .disconnected ? "Connection unavailable" : "Preview unavailable").font(.headline)
-                    Text(failure == .disconnected ? "The environment is disconnected." : "This file may be missing, unsupported, or unavailable on this environment.")
-                    Button(failure == .disconnected ? "Retry" : "Try again") { Task { await viewModel.retryPreview() } }
-                }.multilineTextAlignment(.center).padding()
+                FilePreviewFailureView(failure: failure) { Task { await viewModel.retryPreview() } }
             } else {
                 GoatErrorStateView(title: "File unavailable", message: message, onRetry: { Task { await viewModel.load() } })
             }
@@ -122,10 +126,23 @@ struct FileScreen: View {
         }
     }
 
-    /// Integration seam for the independently implemented media and delimited viewers.
+    /// Tables, audio and video (RN `ThreadFilesRouteScreen.tsx:156-200,226-231`).
     @ViewBuilder func mediaPreview(contents: String?) -> some View {
-        if let contents { source(contents) }
-        else { ProgressView("Loading file...") }
+        if let contents, let delimiter = viewModel.presentation.delimiter {
+            DelimitedTableView(contents: contents, delimiter: delimiter)
+        } else if viewModel.presentation.isAudio {
+            FileAudioPreview(url: viewModel.assetURL) { Task { await viewModel.retryPreview() } }
+        } else if viewModel.presentation.isVideo {
+            FileVideoPreview(
+                name: (viewModel.path as NSString).lastPathComponent,
+                resolveURL: { [viewModel] in try await viewModel.resolveAssetURL() },
+                actions: viewModel.mediaActions
+            )
+        } else if let contents {
+            source(contents)
+        } else {
+            ProgressView("Loading file...")
+        }
     }
 
     private var fullScreenPDF: some View {

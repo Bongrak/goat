@@ -26,7 +26,8 @@ struct FilePresentation: Equatable {
         isSVG = ext == "svg"
         isVideo = ["avi", "m4v", "mkv", "mov", "mp4", "ogv", "webm"].contains(ext)
         isAudio = ["mp3", "wav", "ogg", "oga", "flac", "aac", "m4a", "opus", "aiff", "webm-audio", "weba"].contains(ext)
-        delimiter = ext == "csv" ? "," : ext == "tsv" ? "\t" : nil
+        // RN `filePreviewDelimiter` (`delimitedPreview.ts`), one implementation with the table parser.
+        delimiter = filePreviewDelimiter(name: path)
         self.line = line.flatMap { $0 > 0 ? $0 : nil }
         let previewable = isMarkdown || isImage || isBrowser || isVideo || isAudio || delimiter != nil
         mode = previewable && !(self.line != nil && (isMarkdown || delimiter != nil)) ? .preview : .source

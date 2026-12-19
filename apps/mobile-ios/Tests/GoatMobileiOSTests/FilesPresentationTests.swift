@@ -229,4 +229,21 @@ final class FilesPresentationTests: XCTestCase {
         XCTAssertEqual(image.actions, [.copyPath, .refresh])
     }
 
+
+    /// RN `ThreadFilesRouteScreen.tsx:791-816`: images and videos list the media actions in place of Copy path.
+    @MainActor
+    func testImagesGetMediaActionsInPlaceOfCopyPath() async throws {
+        let image = FileScreenViewModel(scope: FilesScope(environmentId: "mac", threadId: "t1", cwd: "/repo"), client: PreviewGoatCoreClient(), path: "assets/goat-icon.png", line: nil)
+        await image.load()
+        let media = try XCTUnwrap(image.mediaActions)
+        XCTAssertEqual(media.actions.map(\.title), ["Copy full path", "Copy relative path", "Copy image", "Save or share"])
+        XCTAssertEqual(media.source.fullPath, "/repo/assets/goat-icon.png")
+        XCTAssertEqual(media.source.mimeType, "image/png")
+        XCTAssertFalse(image.actions.contains(.copyPath))
+        let text = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "README.md", line: nil)
+        await text.load()
+        XCTAssertNil(text.mediaActions)
+        XCTAssertTrue(text.actions.contains(.copyPath))
+    }
 }
+

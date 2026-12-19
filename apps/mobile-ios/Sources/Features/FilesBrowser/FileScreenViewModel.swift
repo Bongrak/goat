@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 
 /// Screen state for RN `ThreadFilesRouteScreen.tsx:100-118,203-225`.
 @Observable @MainActor
@@ -27,6 +28,9 @@ final class FileScreenViewModel {
     var assetFailure: FileAssetState.Failure?
     var assetURL: URL?
     var pdfPresented = false
+    /// RN `mediaSource` + `useMediaActions` (`ThreadFilesRouteScreen.tsx:655-668,791-816`): images and videos get the
+    /// media actions (Copy full path, Copy relative path, Copy image, Save or share) in place of Copy path.
+    private(set) var mediaActions: FileMediaActionsModel?
 
     /// RN `WorkspaceFileImagePreview.tsx:43-57,80`: only a rendered image opens the viewer.
     func openImage() {
@@ -90,7 +94,7 @@ final class FileScreenViewModel {
             result.append(.wordWrap)
             if case .content = state { result.append(.selectText) }
         }
-        result.append(.copyPath)
+        if mediaActions == nil { result.append(.copyPath) }
         if case .content(let file) = state { result.append(file.truncated ? .copyPreview : .copyContents) }
         if presentation.isPDF && assetURL != nil { result.append(.openPDF) }
         if presentation.isBrowser && assetURL != nil { result.append(.openSafari) }
@@ -105,6 +109,31 @@ final class FileScreenViewModel {
         await load()
     }
 
+    /// The video player re-resolves the asset URL on each play (RN `MediaVideoPlayer.tsx` `resolvePlaybackUri`).
+    func resolveAssetURL() async throws -> URL {
+        FileAssetState.revised(try await client.fileAssetURL(scope: scope, path: path), revision: previewRevision)
+    }
+
+    private func makeMediaActions() -> FileMediaActionsModel? {
+        guard presentation.isImage || presentation.isVideo else { return nil }
+        let ext = (path as NSString).pathExtension
+        let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+        let full = scope.cwd.map { ($0 as NSString).appendingPathComponent(path) } ?? path
+        let source = FileMediaActionsSource(
+            name: (path as NSString).lastPathComponent,
+            mimeType: mime,
+            fullPath: full,
+            relativePath: path,
+            environmentId: scope.environmentId
+        )
+        return FileMediaActionsModel(source: source, canReadMedia: true) { [weak self] in
+            guard let self else { throw CancellationError() }
+            let url = try await self.resolveAssetURL()
+            if url.isFileURL { return try Data(contentsOf: url) }
+            return try await URLSession.shared.data(from: url).0
+        }
+    }
+
     func load() async {
         state = .loading
         assetFailure = nil
@@ -117,6 +146,7 @@ final class FileScreenViewModel {
             } else if needsAsset {
                 let url = FileAssetState.revised(try await client.fileAssetURL(scope: scope, path: path), revision: previewRevision)
                 assetURL = url
+                if mediaActions == nil { mediaActions = makeMediaActions() }
                 if presentation.isBrowser || presentation.isSVG || presentation.isAudio || presentation.isVideo {
                     state = .asset(url)
                 } else if url.isFileURL {
