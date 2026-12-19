@@ -32,7 +32,7 @@ extension ThreadDetailViewModel {
     /// Mirrors background save failures into the composer without waiting for another edit.
     func observeDraftStoreErrors() {
         guard let draftStore else { return }
-        NotificationCenter.default.addObserver(
+        draftNotificationCenter.addObserver(
             forName: ComposerDraftStore.errorDidChangeNotification,
             object: draftStore,
             queue: nil

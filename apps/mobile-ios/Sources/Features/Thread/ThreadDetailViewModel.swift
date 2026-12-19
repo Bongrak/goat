@@ -53,6 +53,7 @@ public final class ThreadDetailViewModel {
     public let preferences: ComposerPreferences
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
+    nonisolated(unsafe) let draftNotificationCenter: NotificationCenter
     var isRestoringDraft = false
     public internal(set) var sideChatAlert: ComposerAlert?
     public internal(set) var openedSideChat: ThreadSummary?
@@ -90,10 +91,12 @@ public final class ThreadDetailViewModel {
         renderContract: ThreadFeedRenderContract = .nativeDefault,
         biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
         preferences: ComposerPreferences = .load(),
-        draftStore: ComposerDraftStore? = nil
+        draftStore: ComposerDraftStore? = nil,
+        draftNotificationCenter: NotificationCenter = .default
     ) {
         self.preferences = preferences
         self.draftStore = draftStore
+        self.draftNotificationCenter = draftNotificationCenter
         self.threadID = threadID
         self.machineID = machineID
         self.client = client
