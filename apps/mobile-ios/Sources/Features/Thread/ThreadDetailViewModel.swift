@@ -89,10 +89,11 @@ public final class ThreadDetailViewModel {
         client: any GoatCoreClientProtocol,
         renderContract: ThreadFeedRenderContract = .nativeDefault,
         biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
-        preferences: ComposerPreferences = .load(),
+        preferences: ComposerPreferences? = nil,
+        preferenceDefaults: UserDefaults = .standard,
         draftStore: ComposerDraftStore? = nil
     ) {
-        self.preferences = preferences
+        self.preferences = preferences ?? .load(from: preferenceDefaults)
         self.draftStore = draftStore
         self.threadID = threadID
         self.machineID = machineID
