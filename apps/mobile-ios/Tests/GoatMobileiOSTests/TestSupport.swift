@@ -330,6 +330,10 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.resumeThread(threadID: threadID)
     }
 
+    func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary {
+        try await inner.startSideChat(threadID: threadID, prompt: prompt)
+    }
+
     func updateComposerConfiguration(
         threadID: String,
         configuration: ComposerConfiguration
@@ -499,5 +503,17 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
 
     func performPullRequestAction(prID: String, action: PrActionKind) async throws -> PrDetailItem {
         try await inner.performPullRequestAction(prID: prID, action: action)
+    }
+}
+
+/// Collects what `WorkspaceViewModel.reportFailure` receives, as "operation: message".
+@MainActor
+final class WorkspaceFailureRecorder {
+    private(set) var entries: [String] = []
+
+    func attach(to workspace: WorkspaceViewModel) {
+        workspace.reportFailure = { [weak self] operation, error in
+            self?.entries.append("\(operation): \(error.localizedDescription)")
+        }
     }
 }
