@@ -19,14 +19,23 @@ struct ThreadPendingDraftRow: View {
                     .foregroundStyle(palette.foreground.color)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 4) {
-                    Image(systemName: "square.and.pencil")
-                        .font(.system(size: 10))
-                    Text("Draft")
+                if draft.isSending {
+                    // RN's unsent creation row (`thread-list-v2-items.tsx`, "Sends on reconnect").
+                    Text("Sends on reconnect")
                         .font(.caption)
+                        .foregroundStyle(palette.iconMuted.color)
+                        .lineLimit(1)
+                        .accessibilityHidden(true)
+                } else {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 10))
+                        Text("Draft")
+                            .font(.caption)
+                    }
+                    .foregroundStyle(palette.warning.color)
+                    .accessibilityHidden(true)
                 }
-                .foregroundStyle(palette.warning.color)
-                .accessibilityHidden(true)
             }
             if let meta {
                 meta
@@ -44,15 +53,7 @@ struct ThreadPendingDraftRow: View {
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(.default) { onOpen() }
-        .accessibilityAction(named: Text("Discard")) { onDiscard() }
-        .contextMenu {
-            Button(role: .destructive, action: onDiscard) { Label("Discard", systemImage: "trash") }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive, action: onDiscard) { Label("Discard", systemImage: "trash") }
-                .tint(palette.danger.color)
-                .accessibilityLabel("Discard \(draft.title)")
-        }
+        .modifier(DiscardActions(enabled: draft.canDiscard, title: draft.title, tint: palette.danger.color, onDiscard: onDiscard))
     }
 
     private var meta: Text? {
@@ -68,7 +69,32 @@ struct ThreadPendingDraftRow: View {
     }
 
     private var accessibilityLabel: String {
-        ["\(draft.title), draft", projectTitle, draft.branch, machineLabel]
+        ["\(draft.title), \(draft.isSending ? "sends on reconnect" : "draft")", projectTitle, draft.branch, machineLabel]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
+/// Discard from the swipe, the long-press menu and VoiceOver, only where the row allows it.
+private struct DiscardActions: ViewModifier {
+    let enabled: Bool
+    let title: String
+    let tint: Color
+    let onDiscard: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .accessibilityAction(named: Text("Discard")) { onDiscard() }
+                .contextMenu {
+                    Button(role: .destructive, action: onDiscard) { Label("Discard", systemImage: "trash") }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive, action: onDiscard) { Label("Discard", systemImage: "trash") }
+                        .tint(tint)
+                        .accessibilityLabel("Discard \(title)")
+                }
+        } else {
+            content
+        }
     }
 }

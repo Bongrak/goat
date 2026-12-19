@@ -12,8 +12,9 @@ public struct NewTaskPendingDraft: Identifiable, Equatable, Sendable {
     public let updatedAt: Date
     /// The draft's first message was handed to the outbox and that has not been confirmed.
     public var isSending: Bool = false
-    /// RN offers Discard on drafts only.
-    public var canDiscard: Bool { true }
+    /// RN offers Discard on drafts only. A sending draft's saved attachments may still belong to the outbox, so it is
+    /// reopened (its next send reuses the same ids) and never discarded from the list.
+    public var canDiscard: Bool { !isSending }
 
     /// RN `scopedProjectKey`: the key the Threads project filter uses (`ThreadSummary.projectKey`).
     public var projectKey: String { "\(environmentId):\(projectId)" }
@@ -21,12 +22,12 @@ public struct NewTaskPendingDraft: Identifiable, Equatable, Sendable {
 
 /// RN `buildPendingNewTasks` and its list filter (`pending-new-tasks-model.ts:125-170`, `useThreadListV2.ts:350-367`).
 public enum NewTaskPendingDrafts {
-    /// Drafts with a project and something typed or attached, newest first. A draft whose first message is already
-    /// being sent is the outbox's, not an unsent draft.
+    /// Drafts with a project and something typed or attached, newest first. A draft whose first message went to the
+    /// outbox without an answer (a failed or lost enqueue) stays listed as sending, as RN lists unsent creations
+    /// (`pending-new-tasks-model.ts:120-137`); a confirmed send removes the draft from the store.
     public static func rows(from records: [NewTaskDraftRecord]) -> [NewTaskPendingDraft] {
         records.compactMap { record -> NewTaskPendingDraft? in
-            guard record.pendingSubmission == nil,
-                  let environmentId = record.environmentId, !environmentId.isEmpty,
+            guard let environmentId = record.environmentId, !environmentId.isEmpty,
                   let projectId = record.projectId, !projectId.isEmpty,
                   hasUserContent(record) else { return nil }
             return NewTaskPendingDraft(
@@ -35,7 +36,8 @@ public enum NewTaskPendingDrafts {
                 projectId: projectId,
                 title: PreviewGoatCoreClient.unsentThreadTitle(text: record.text, attachmentCount: record.attachments.count),
                 branch: record.workspace.branch?.name,
-                updatedAt: record.updatedAt
+                updatedAt: record.updatedAt,
+                isSending: record.pendingSubmission != nil
             )
         }
         .sorted { ($0.updatedAt, $1.id) > ($1.updatedAt, $0.id) }
@@ -118,6 +120,7 @@ public final class NewTaskPendingDraftList {
 
     /// RN Discard (`usePendingTaskListActions.ts:42-60`): the draft and its saved attachments are removed.
     public func discard(_ draft: NewTaskPendingDraft) {
+        guard draft.canDiscard, store.record(draft.draftId)?.pendingSubmission == nil else { return }
         store.remove(draft.draftId)
         reload()
     }
