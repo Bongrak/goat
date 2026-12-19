@@ -8,8 +8,9 @@ public struct GoatBotChatView: View {
     /// Non-scrolling, non-interactive composition for headless renders.
     let staticLayout: Bool
     @State private var feedWidth: CGFloat = 390
-    /// The briefing's own height, measured; it caps the briefing's scroll so it never takes more than it needs.
+    /// The briefing's and the approvals' own heights, measured; each caps its scroll so it never takes more than it needs.
     @State private var briefingHeight: CGFloat = 0
+    @State private var approvalsHeight: CGFloat = 0
 
     public init(viewModel: GoatBotFullViewModel) {
         self.init(viewModel: viewModel, staticLayout: false)
@@ -63,13 +64,13 @@ public struct GoatBotChatView: View {
         }
     }
 
-    /// The live screen keeps the composer above the keyboard the way the thread screen does (#6652): the feed takes
-    /// what is left, the approvals scroll inside `ThreadComposerColumn`'s cap, and the composer keeps its height. RN lifts
-    /// the whole column with KeyboardAvoidingView (GoatBotScreen.tsx:282-289, 949-954) and pins the briefing above the
-    /// feed at its own height (up to three items until Show all, MobileProactiveBriefingCard.tsx:98); the feed
-    /// (`flex: 1`) shrinks to nothing first. Here the feed also gives way first; the briefing keeps its own height
-    /// until only the composer would be left, then scrolls. RN never needs that because its header and chat tabs sit
-    /// in the native navigation bar, while here they take about 100 pt of the screen (a Native look deviation).
+    /// The live screen keeps the composer, and the / and @ menu inside it, above the keyboard. RN lifts the whole column
+    /// with KeyboardAvoidingView (GoatBotScreen.tsx:282-289, 949-954), pins the briefing above the feed at its own
+    /// height (up to three items until Show all, MobileProactiveBriefingCard.tsx:98), shows approvals in the feed, and
+    /// lets the feed (`flex: 1`) shrink to nothing. Here only the header, chat tabs and composer keep their height;
+    /// the feed gives way first, then the briefing and the approvals (RN's 240 pt cap, ChildThreadApprovals.tsx:117)
+    /// share what is left, each never taller than itself. RN needs no such give because its header and chat tabs sit in
+    /// the native navigation bar, while here they take about 100 pt of the screen (a Native look deviation).
     private var liveColumn: some View {
         VStack(spacing: 0) {
             chromeTop
@@ -80,29 +81,26 @@ public struct GoatBotChatView: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: briefingHeight > 0 ? briefingHeight : nil)
-                // Space goes to the briefing before the feed, after the column's minimum (the composer).
                 .layoutPriority(1)
             }
-            ThreadComposerColumn {
-                VStack(spacing: 0) {
-                    feedArea
-                    if let banner = viewModel.banner {
-                        bannerView(banner)
-                    }
+            feedArea
+                .frame(maxHeight: .infinity)
+            if let banner = viewModel.banner {
+                bannerView(banner)
+            }
+            if !viewModel.approvals.isEmpty {
+                ScrollView(.vertical) {
+                    approvalCards
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { approvalsHeight = $0 }
                 }
-            } pending: {
-                if !viewModel.approvals.isEmpty {
-                    // RN's 240 pt approvals cap (ChildThreadApprovals.tsx:117); the column's cap takes over only when
-                    // the keyboard leaves less room than that.
-                    ScrollView(.vertical) { approvalCards }
-                        .scrollBounceBehavior(.basedOnSize)
-                        .frame(maxHeight: GoatBotFullMetrics.approvalsMaxHeight)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } composer: {
-                if viewModel.showsChatChrome {
-                    GoatBotComposerBar(viewModel: viewModel, staticLayout: false)
-                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: min(GoatBotFullMetrics.approvalsMaxHeight, approvalsHeight > 0 ? approvalsHeight : .infinity))
+                .layoutPriority(1)
+            }
+            if viewModel.showsChatChrome {
+                GoatBotComposerBar(viewModel: viewModel, staticLayout: false)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(2)
             }
         }
     }
