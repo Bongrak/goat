@@ -331,7 +331,6 @@ extension PreviewGoatCoreClient {
         try checkForcedError()
         return lock.withLock {
             prV2State.threadLinksByThread["\(thread.environmentId)|\(thread.threadId)"]
-                ?? prV2State.threadLinksByThread.values.first
                 ?? []
         }
     }
