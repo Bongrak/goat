@@ -19,7 +19,9 @@ final class S8P11ComposerSlotIOSTests: XCTestCase {
 
     func testTheShownSlotKeepsItsSlashMenuVisible() async throws {
         #if canImport(UIKit)
-        let viewModel = ThreadDetailViewModel(threadID: "thr-ios-scaffold", machineID: "mac-studio", client: PreviewGoatCoreClient())
+        let viewModel = ThreadDetailViewModel(
+            threadID: "thr-ios-scaffold", machineID: "mac-studio", client: PreviewGoatCoreClient().settlingPendingQuestions()
+        )
         await viewModel.load()
         XCTAssertFalse(viewModel.isComposerSlotHidden)
         let probe = Probe()
@@ -52,9 +54,11 @@ final class S8P11ComposerSlotIOSTests: XCTestCase {
             "the '/' menu laid out"
         )
         XCTAssertLessThanOrEqual(menu.maxY, composer.minY + 1, "the menu floats above the bar: \(menu) over \(composer)")
-        // Drawn: with the slot clipped to the bar the whole menu area shows the red window behind it.
+        // Drawn: with the slot clipped to the bar the whole menu area shows the red window behind it (0 on ecc717de57).
+        // Shown, its rows' text covers about a tenth of the area (the menu's material does not render through
+        // CALayer.render), so anything over 3% is the menu.
         let drawn = Self.nonBackgroundFraction(in: menu.insetBy(dx: 8, dy: 8), of: window)
-        XCTAssertGreaterThan(drawn, 0.2, "the '/' menu above the composer is not drawn (\(drawn) of its area)")
+        XCTAssertGreaterThan(drawn, 0.03, "the '/' menu above the composer is not drawn (\(drawn) of its area)")
         #else
         throw XCTSkip("iOS only")
         #endif
