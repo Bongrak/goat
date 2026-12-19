@@ -3,6 +3,23 @@ import Foundation
 /// Composer `/` suggestions from `ComposerSlashCommandCatalog` (TICKET-09). `@` and `$` sources belong to lane 12B,
 /// so a mention token lists nothing here (no fixture rows ship).
 extension ThreadDetailViewModel {
+    /// Active `@mention` or `/slash` token at the end of the composer draft.
+    public var activeAutocompleteToken: (trigger: ComposerAutocompleteTrigger, query: String)? {
+        guard let lastWord = draftText.split(whereSeparator: { $0.isWhitespace }).last else {
+            return nil
+        }
+        guard !draftText.hasSuffix(" "), !draftText.hasSuffix("\n") else {
+            return nil
+        }
+        if lastWord.hasPrefix("@") {
+            return (.mention, String(lastWord.dropFirst()))
+        }
+        if lastWord.hasPrefix("/") {
+            return (.slash, String(lastWord.dropFirst()))
+        }
+        return nil
+    }
+
     public var attachmentCapabilities: ComposerAttachmentCapabilities {
         if case .loaded(let detail) = loadState { return detail.attachmentCapabilities }
         return ComposerAttachmentCapabilities()
@@ -15,6 +32,7 @@ extension ThreadDetailViewModel {
         context.canOpenStatus = canOpenStatus
         context.canOpenBoard = canOpenBoard
         context.offersFork = offersFork
+        context.sideChatAllowed = sideChatAllowed
         context.canClear = canClear
         context.atMessageStart = activeSlashTokenStartsMessage
         context.hasCompactableConversation = !messages.isEmpty

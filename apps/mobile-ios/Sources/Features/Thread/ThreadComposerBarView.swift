@@ -17,6 +17,8 @@ public struct ThreadComposerBarView: View {
     private let onOpenBoard: (() -> Void)?
     private let onFork: (() -> Void)?
     private let onClear: (() -> Void)?
+    /// Opens the side chat child a /side or /btw command started (navigator route once the trunk has #6525).
+    private let onOpenSideChat: ((ThreadSummary) -> Void)?
     @State private var isFileImporterPresented: Bool = false
     @State private var isPhotoPickerPresented: Bool = false
     @State private var isCameraPresented: Bool = false
@@ -33,8 +35,10 @@ public struct ThreadComposerBarView: View {
         onFork: (() -> Void)? = nil,
         onClear: (() -> Void)? = nil,
         voiceInput: VoiceInputViewModel? = nil,
+        onOpenSideChat: ((ThreadSummary) -> Void)? = nil,
         onMessageSent: @escaping () -> Void
     ) {
+        self.onOpenSideChat = onOpenSideChat
         self.viewModel = viewModel
         _voice = State(initialValue: voiceInput ?? ComposerDictationEngine.makeVoiceInput())
         self.onOpenMediaStudio = onOpenMediaStudio
@@ -91,6 +95,22 @@ public struct ThreadComposerBarView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(viewModel.sendErrorMessage ?? "")
+        }
+        .alert(
+            viewModel.sideChatAlert?.title ?? "",
+            isPresented: Binding(
+                get: { viewModel.sideChatAlert != nil },
+                set: { if !$0 { viewModel.dismissSideChatAlert() } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.sideChatAlert?.message ?? "")
+        }
+        .onChange(of: viewModel.openedSideChat?.id) { _, childID in
+            guard childID != nil, let child = viewModel.openedSideChat else { return }
+            onOpenSideChat?(child)
+            viewModel.consumeOpenedSideChat()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { viewModel.flushDraft() }

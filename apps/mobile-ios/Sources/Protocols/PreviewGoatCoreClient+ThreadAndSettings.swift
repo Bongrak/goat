@@ -49,7 +49,9 @@ extension PreviewGoatCoreClient {
                     attachmentUploads: true,
                     maxUploadBytes: 50 * 1024 * 1024
                 ),
-                providerSlashCommands: PreviewGoatCoreFixtures.sampleProviderSlashCommands
+                providerSlashCommands: PreviewGoatCoreFixtures.sampleProviderSlashCommands,
+                sideChatAllowed: !sideChatDisallowedThreadIDs.contains(threadID)
+                    && !sideChatChildByParentID.values.contains { $0.id == threadID }
             )
         }
     }
@@ -167,6 +169,43 @@ extension PreviewGoatCoreClient {
             streamingActiveByThreadID[threadID] = true
         }
         return try await loadThreadDetail(threadID: threadID)
+    }
+
+    public func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary {
+        try checkForcedError()
+        return try lock.withLock {
+            let allThreads = snapshot.threads + page2Threads
+            guard let parent = allThreads.first(where: { $0.id == threadID }) else {
+                throw GoatCoreError.rpcFailure(message: "Thread \(threadID) not found")
+            }
+            recordedSideChatPrompts.append(prompt)
+            let child = sideChatChildByParentID[threadID] ?? ThreadSummary(
+                id: "\(threadID)-side",
+                title: "Side chat: \(parent.title)",
+                projectName: parent.projectName,
+                machineName: parent.machineName,
+                previewText: prompt,
+                updatedRelativeLabel: "now",
+                runState: .running,
+                unreadCount: 0,
+                isPinned: false,
+                machineID: parent.machineID
+            )
+            sideChatChildByParentID[threadID] = child
+            if !prompt.isEmpty {
+                messagesByThreadID[child.id, default: []].append(
+                    ThreadMessageItem(
+                        id: "msg-\(UUID().uuidString.prefix(8))",
+                        role: .user,
+                        authorLabel: "You",
+                        body: prompt,
+                        timestampLabel: "Now",
+                        isStreaming: false
+                    )
+                )
+            }
+            return child
+        }
     }
 
     /// Caller holds `lock`.

@@ -154,6 +154,11 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.resumeThread(threadID: threadID)
     }
 
+    public func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary {
+        try await ensureCutoverAllowed(operation: "starting a side chat")
+        return try await underlying.startSideChat(threadID: threadID, prompt: prompt)
+    }
+
     public func updateComposerConfiguration(
         threadID: String,
         configuration: ComposerConfiguration

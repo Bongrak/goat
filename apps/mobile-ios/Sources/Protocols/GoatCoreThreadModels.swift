@@ -511,6 +511,9 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
     public let pendingApprovalSupportsFeedback: Bool?
     public let attachmentCapabilities: ComposerAttachmentCapabilities
     public let providerSlashCommands: [ComposerProviderSlashCommand]
+    /// RN side chat eligibility: an operable existing thread that is not itself a side chat or subagent
+    /// (use-composer-command-menu.ts:228-245, sideChatCommand.ts:10-22).
+    public let sideChatAllowed: Bool
 
     public init(
         summary: ThreadSummary,
@@ -526,7 +529,8 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         connection: ComposerConnectionState? = nil,
         pendingApprovalSupportsFeedback: Bool? = nil,
         attachmentCapabilities: ComposerAttachmentCapabilities = ComposerAttachmentCapabilities(),
-        providerSlashCommands: [ComposerProviderSlashCommand] = []
+        providerSlashCommands: [ComposerProviderSlashCommand] = [],
+        sideChatAllowed: Bool = false
     ) {
         self.summary = summary
         self.messages = messages
@@ -542,5 +546,6 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         self.pendingApprovalSupportsFeedback = pendingApprovalSupportsFeedback
         self.attachmentCapabilities = attachmentCapabilities
         self.providerSlashCommands = providerSlashCommands
+        self.sideChatAllowed = sideChatAllowed
     }
 }

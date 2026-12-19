@@ -43,6 +43,9 @@ public final class ThreadDetailViewModel {
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
     var isRestoringDraft = false
+    public internal(set) var sideChatAlert: ComposerAlert?
+    public internal(set) var openedSideChat: ThreadSummary?
+    var isStartingSideChat = false
     public internal(set) var runState: ComposerRunState = .idle
     public internal(set) var connection: ComposerConnectionState = .connected
     public internal(set) var resumeFailureTitle: String?
@@ -129,23 +132,6 @@ public final class ThreadDetailViewModel {
             && !isSending
     }
 
-    /// Active `@mention` or `/slash` token at the end of the composer draft.
-    public var activeAutocompleteToken: (trigger: ComposerAutocompleteTrigger, query: String)? {
-        guard let lastWord = draftText.split(whereSeparator: { $0.isWhitespace }).last else {
-            return nil
-        }
-        guard !draftText.hasSuffix(" "), !draftText.hasSuffix("\n") else {
-            return nil
-        }
-        if lastWord.hasPrefix("@") {
-            return (.mention, String(lastWord.dropFirst()))
-        }
-        if lastWord.hasPrefix("/") {
-            return (.slash, String(lastWord.dropFirst()))
-        }
-        return nil
-    }
-
     public func load() async {
         loadGeneration &+= 1
         let gen = loadGeneration
@@ -176,6 +162,7 @@ public final class ThreadDetailViewModel {
         let trimmed = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsSnapshot = stagedAttachments
         guard !trimmed.isEmpty || !attachmentsSnapshot.isEmpty else { return }
+        if let side = ComposerSideChatCommand.parse(rawDraft) { return await startSideChat(side) }
 
         if isMachineOffline {
             await enqueueSnapshotToOutbox(rawDraft: rawDraft, trimmed: trimmed, attachments: attachmentsSnapshot)
@@ -564,7 +551,8 @@ public final class ThreadDetailViewModel {
                 connection: existing.connection,
                 pendingApprovalSupportsFeedback: existing.pendingApprovalSupportsFeedback,
                 attachmentCapabilities: existing.attachmentCapabilities,
-                providerSlashCommands: existing.providerSlashCommands
+                providerSlashCommands: existing.providerSlashCommands,
+                sideChatAllowed: existing.sideChatAllowed
             )
             loadState = .loaded(updated)
             if !scrollState.isPinnedToBottom {
