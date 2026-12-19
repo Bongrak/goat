@@ -21,6 +21,7 @@ public struct ThreadComposerBarView: View {
     @State private var isCameraPresented: Bool = false
     @State private var cameraRefusal: ComposerCameraRefusal?
     @State private var measuredEditorHeight: CGFloat = 0
+    @State private var voice: VoiceInputViewModel
     @State private var wrappedCompactLatchLength: Int?
 
     public init(
@@ -30,9 +31,11 @@ public struct ThreadComposerBarView: View {
         onOpenBoard: (() -> Void)? = nil,
         onFork: (() -> Void)? = nil,
         onClear: (() -> Void)? = nil,
+        voiceInput: VoiceInputViewModel? = nil,
         onMessageSent: @escaping () -> Void
     ) {
         self.viewModel = viewModel
+        _voice = State(initialValue: voiceInput ?? ComposerDictationEngine.makeVoiceInput())
         self.onOpenMediaStudio = onOpenMediaStudio
         self.onOpenStatus = onOpenStatus
         self.onOpenBoard = onOpenBoard
@@ -185,6 +188,7 @@ public struct ThreadComposerBarView: View {
             }
 
             ComposerConnectionNoticeView(connection: viewModel.connection, liveReconnectStartedAt: nil)
+            ComposerDictationStatusRow(voice: voice)
 
             composerCapsule
                 .animation(.snappy(duration: 0.18), value: layoutMode)
@@ -219,7 +223,19 @@ public struct ThreadComposerBarView: View {
                 attachmentButton
                 plainComposerField
                 modelPickerTrigger(iconOnly: !isExpanded)
-                trailingActionButton
+                HStack(spacing: 0) {
+                    ComposerDictationControl(
+                        voice: voice,
+                        onStart: startDictation,
+                        onConfirm: finishDictation,
+                        onCancel: { Task { await voice.cancel() } }
+                    )
+                    if voice.presentation.showsSend {
+                        trailingActionButton
+                    } else if voice.state.phase == .recording {
+                        stopAndSendButton
+                    }
+                }
             }
         }
         .padding(.vertical, ComposerCapsuleStyle.verticalPadding)
@@ -275,6 +291,54 @@ public struct ThreadComposerBarView: View {
         }
         .accessibilityLabel(viewModel.composerPlaceholder)
         #endif
+    }
+
+    private var draftSnapshot: VoiceDraftSnapshot {
+        let count = viewModel.draftText.count
+        return VoiceDraftSnapshot(
+            ownerKey: viewModel.threadID,
+            text: viewModel.draftText,
+            selectionStart: count,
+            selectionEnd: count,
+            revision: 0
+        )
+    }
+
+    private func commitTranscript(_ text: String, _ cursor: Int) {
+        viewModel.draftText = text
+    }
+
+    private func startDictation() {
+        Task {
+            await voice.start(draftSnapshot: draftSnapshot, readDraft: { draftSnapshot }, onCommit: commitTranscript)
+        }
+    }
+
+    private func finishDictation() {
+        Task {
+            _ = await voice.stopAndTranscribe(readCurrentDraft: { draftSnapshot }, onCommit: commitTranscript)
+        }
+    }
+
+    /// While recording the send control becomes arrow.up "Stop and send": transcribe, then send
+    /// (RN `ThreadComposer.tsx:1171-1177`, `controller.ts:420-437`).
+    private var stopAndSendButton: some View {
+        let style = capsuleStyle
+        return Button {
+            Task {
+                _ = await voice.stopAndTranscribe(readCurrentDraft: { draftSnapshot }, onCommit: commitTranscript)
+                await viewModel.sendDraft(action: .primary)
+                onMessageSent()
+            }
+        } label: {
+            actionCircle(
+                fill: style.sendEnabledBackground,
+                systemName: "arrow.up",
+                symbolColor: style.sendEnabledForeground
+            )
+        }
+        .buttonStyle(OpaqueComposerActionButtonStyle())
+        .accessibilityLabel("Stop and send")
     }
 
     private func send(_ action: ComposerSendAction) {
