@@ -335,24 +335,32 @@ public struct QrApprovalSheetView: View {
 
     // RN: QrApprovalSheet.tsx:747-779. Equal Decline and Approve, stuck to the bottom.
     private var actionBar: some View {
-        HStack(spacing: 12) {
-            GoatSecondaryButton(QrApprovalCopy.decline, isFullWidth: true, isDisabled: !viewModel.isDeclineEnabled) {
-                decline()
-            }
-            .accessibilityLabel(QrApprovalCopy.decline)
-            GoatPrimaryButton(approveTitle, isFullWidth: true, isDisabled: !viewModel.canApprove) {
-                approve()
-            }
-            .accessibilityLabel(approveAccessibility)
+        // Native typography: labels never wrap or truncate. Equal-width side by side when both fit on one line
+        // (RN QrApprovalSheet.tsx:747-779), otherwise the same two buttons stack in the same order.
+        QrEqualWidthActionLayout(spacing: 12) {
+            declineButton
+            approveButton
         }
-        // Native typography: the RN two-line wrap of "Approve with Biometrics" becomes one scaled line.
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .modifier(FloatingGlassChrome(palette: palette))
         .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
         .padding(.bottom, 8)
+    }
+
+    private var declineButton: some View {
+        GoatSecondaryButton(QrApprovalCopy.decline, isFullWidth: true, isDisabled: !viewModel.isDeclineEnabled) {
+            decline()
+        }
+        .accessibilityLabel(QrApprovalCopy.decline)
+    }
+
+    private var approveButton: some View {
+        GoatPrimaryButton(approveTitle, isFullWidth: true, isDisabled: !viewModel.canApprove) {
+            approve()
+        }
+        .accessibilityLabel(approveAccessibility)
     }
 
     private var approveTitle: String {

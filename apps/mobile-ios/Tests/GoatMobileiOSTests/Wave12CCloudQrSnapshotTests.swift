@@ -116,7 +116,7 @@ final class Wave12CCloudQrSnapshotTests: XCTestCase {
 
         let accountSize = CGSize(width: 390, height: 720)
         let runSize = CGSize(width: 390, height: 360)
-        let qrSize = CGSize(width: 390, height: 844)
+        let qrSize = CGSize(width: 390, height: 1400)
         return [
             Shot(name: "account-signed-in", size: accountSize, view: AnyView(CloudAccountCardView(viewModel: signedIn))),
             Shot(name: "account-signed-out", size: accountSize, view: AnyView(CloudAccountCardView(viewModel: signedOut))),

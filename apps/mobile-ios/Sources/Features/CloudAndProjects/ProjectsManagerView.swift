@@ -24,7 +24,7 @@ public struct AddProjectSourceView: View {
         NavigationStack(path: $path) {
             AddProjectSourcePage(viewModel: viewModel, onConnectHub: onConnectHub)
                 .navigationDestination(for: AddProjectRoute.self) { route in
-                    addProjectDestination(route, viewModel: viewModel, path: $path)
+                    addProjectDestination(route, viewModel: viewModel, path: $path, onConnectHub: onConnectHub)
                 }
         }
     }
@@ -83,7 +83,7 @@ public struct AddProjectRepositoryView: View {
                 onConnectHub: onConnectHub
             )
             .navigationDestination(for: AddProjectRoute.self) { route in
-                addProjectDestination(route, viewModel: viewModel, path: $path)
+                addProjectDestination(route, viewModel: viewModel, path: $path, onConnectHub: onConnectHub)
             }
         }
     }
@@ -299,6 +299,7 @@ private struct AddProjectScreenChrome: ViewModifier {
         insetGroupedList(content)
             .navigationTitle(title)
             .projectInlineNavigationTitle()
+            .projectNavigationTitleInk(title, palette: palette)
             .scrollContentBackground(.hidden)
             .background(palette.screen.color)
             .tint(palette.primary.color)
@@ -331,6 +332,30 @@ private struct ProjectFailureAlert: ViewModifier {
         } message: {
             Text(viewModel.alert?.message ?? "")
         }
+    }
+}
+
+private struct ProjectNavigationTitleInk: ViewModifier {
+    let title: String
+    let palette: GoatColorPalette
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(title).font(.headline).foregroundStyle(palette.foreground.color)
+            }
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+extension View {
+    fileprivate func projectNavigationTitleInk(_ title: String, palette: GoatColorPalette) -> some View {
+        modifier(ProjectNavigationTitleInk(title: title, palette: palette))
     }
 }
 
@@ -420,25 +445,28 @@ public struct AddProjectDestinationView: View {
     }
 }
 
+// RN: apps/mobile/src/features/projects/AddProjectScreen.tsx:193-208.
 @MainActor
 @ViewBuilder
 func addProjectDestination(
     _ route: AddProjectRoute,
     viewModel: ProjectsManagerViewModel,
-    path: Binding<[AddProjectRoute]>
+    path: Binding<[AddProjectRoute]>,
+    onConnectHub: @escaping () -> Void
 ) -> some View {
     switch route {
     case .newProject:
-        AddProjectNewPage(viewModel: viewModel)
+        AddProjectNewPage(viewModel: viewModel, onConnectHub: onConnectHub)
     case .localFolder:
-        AddProjectLocalPage(viewModel: viewModel)
+        AddProjectLocalPage(viewModel: viewModel, onConnectHub: onConnectHub)
     case .repository(let providerID):
-        AddProjectRepositoryPage(viewModel: viewModel, providerID: providerID, path: path)
+        AddProjectRepositoryPage(viewModel: viewModel, providerID: providerID, path: path, onConnectHub: onConnectHub)
     case .destination(let remoteURL, let repositoryTitle):
         AddProjectDestinationPage(
             viewModel: viewModel,
             remoteURL: remoteURL,
-            repositoryTitle: repositoryTitle
+            repositoryTitle: repositoryTitle,
+            onConnectHub: onConnectHub
         )
     }
 }

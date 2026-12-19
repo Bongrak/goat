@@ -9,7 +9,8 @@ public struct ProjectOverviewView: View {
     public var groupID: String?
     public var threads: [ProjectRemovalThread]
     public var unloadedThreadCount: ProjectUnloadedThreadCount
-    @State private var draftName = ""
+    /// nil until edited; the field shows `draftName ?? displayName` (RN SettingsProjectOverviewRouteScreen.tsx:160, :222).
+    @State private var draftName: String?
     @State private var saving = false
     @State private var confirmRemovalInFlight = false
 
@@ -49,10 +50,6 @@ public struct ProjectOverviewView: View {
             }
             .task {
                 if viewModel.projects.isEmpty { await viewModel.refresh() }
-                if draftName.isEmpty { draftName = group?.displayName ?? "" }
-            }
-            .onChange(of: group?.displayName) { _, updated in
-                draftName = updated ?? ""
             }
         }
     }
@@ -102,14 +99,14 @@ public struct ProjectOverviewView: View {
 
     // RN: SettingsProjectOverviewRouteScreen.tsx:347-370.
     private func projectSection(_ group: ManagedProjectGroup) -> some View {
-        let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = (draftName ?? group.displayName).trimmingCharacters(in: .whitespacesAndNewlines)
         let canSave = !saving && !trimmed.isEmpty && trimmed != group.displayName
         return Section("Project") {
             Text("Name")
                 .font(.subheadline)
                 .foregroundStyle(palette.foregroundMuted.color)
             HStack(spacing: 12) {
-                TextField("Project name", text: $draftName)
+                TextField("Project name", text: nameBinding(group))
                     .font(.body)
                     .foregroundStyle(palette.foreground.color)
                     .accessibilityLabel("Project name")
@@ -229,7 +226,7 @@ public struct ProjectOverviewView: View {
     }
 
     private func save(_ group: ManagedProjectGroup) {
-        let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = (draftName ?? group.displayName).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !saving, !trimmed.isEmpty, trimmed != group.displayName else { return }
         saving = true
         let id = group.id
@@ -237,6 +234,13 @@ public struct ProjectOverviewView: View {
             await viewModel.rename(groupID: id, title: trimmed)
             saving = false
         }
+    }
+
+    private func nameBinding(_ group: ManagedProjectGroup) -> Binding<String> {
+        Binding(
+            get: { draftName ?? group.displayName },
+            set: { draftName = $0 }
+        )
     }
 
     private var removal: ProjectRemovalConfirmation? {

@@ -104,7 +104,8 @@ struct AddProjectRepositoryPage: View {
                     GoatPrimaryButton(
                         actionTitle,
                         isFullWidth: true,
-                        isDisabled: query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        isDisabled: viewModel.isLookingUpRepository
+                            || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ) {
                         continueOrLookup()
                     }
@@ -122,20 +123,29 @@ struct AddProjectRepositoryPage: View {
         }
     }
 
-    // Git URL continues locally (AddProjectScreen.tsx:467-476).
-    // Provider lookup needs ProjectsManagerViewModel.lookupRepository. This view does not call the client.
+    // Git URL continues locally (AddProjectScreen.tsx:467-476); a provider looks the repository up first
+    // (AddProjectScreen.tsx:477-510) and pushes the clone destination with its clone URL and title.
     private func continueOrLookup() {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if providerID == "github",
-           trimmed.range(of: #"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})/+$"#, options: .regularExpression) != nil {
-            inlineError = "Enter the full owner/repository name."
+        guard let providerID else {
+            inlineError = nil
+            let remoteURL = normalizedGitURL(trimmed)
+            path.append(.destination(remoteURL: remoteURL, repositoryTitle: remoteURL))
             return
         }
-        inlineError = nil
-        guard providerID == nil else { return }
-        let remoteURL = normalizedGitURL(trimmed)
-        path.append(.destination(remoteURL: remoteURL, repositoryTitle: remoteURL))
+        guard let environmentID = environment?.id else { return }
+        Task {
+            switch await viewModel.lookupRepository(environmentID: environmentID, providerID: providerID, query: trimmed) {
+            case .found(let repository):
+                inlineError = nil
+                path.append(.destination(remoteURL: repository.remoteURL, repositoryTitle: repository.title))
+            case .failed(let message):
+                inlineError = message
+            case .ignored:
+                break
+            }
+        }
     }
 }
 

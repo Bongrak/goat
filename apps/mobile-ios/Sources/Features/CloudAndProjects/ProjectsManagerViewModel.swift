@@ -15,6 +15,8 @@ public final class ProjectsManagerViewModel {
     public private(set) var removalConfirmation: ProjectRemovalConfirmation?
     public private(set) var removalPending = false
     public private(set) var removalPresentationCount = 0
+    /// One provider lookup at a time (RN AddProjectScreen.tsx:452-458, `pendingLookup`).
+    public internal(set) var isLookingUpRepository = false
 
     private var generation: UInt64 = 0
 
