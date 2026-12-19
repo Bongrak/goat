@@ -37,5 +37,10 @@ Button is no longer nested.
 
 ## Verification
 
-- `swift test` (package, macOS host): 1717 tests, 38 skipped, 0 failures.
+- `swift test` (package, macOS host): 1718 tests, 38 skipped, 0 failures.
 - NOT RUN: interactive simulator capture through Phone Use (`device_access_disabled`); a run against a live host.
+
+## Review round 1 (codex gpt-6.1-terra xhigh, head 34ee945bdd): FAIL, fixed
+
+- P1: a project change at the default window kept pageRequestKey while pagerScope changed, so the list sat on a
+  stale page reading Loading. The key now carries the project (red baeeac1ff0, fix eb14b92000).
