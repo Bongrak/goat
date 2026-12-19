@@ -231,7 +231,7 @@ fun PairingRouteScreen(
             }
             MobileAccountSignInCard(
                 session = account,
-                disabled = busyForCard,
+                disabled = state.accountActionsDisabled,
                 onContinueWithGoogle = { scope.launch { host.beginAccountSignIn() } },
                 onContinueSignIn = { scope.launch { host.continueAccountSignIn() } },
                 onCancelSignIn = { scope.launch { host.cancelAccountSignIn() } },
