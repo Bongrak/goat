@@ -17,6 +17,23 @@ import SwiftUI
 public enum GoatAppDestinations {
     public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
         registerSettings(into: registry, workspace: workspace)
+        registerAddEnvironment(into: registry, workspace: workspace)
+    }
+
+    // MARK: - Add Environment (RN `SettingsEnvironmentNew`, lane S1b)
+
+    /// RN pushes Add Environment as a card (`Stack.tsx`, no presentation set). Every entry point (Settings rows
+    /// with their intent, the account menu's Pair a machine, the Machines sheet, empty states) goes through
+    /// `WorkspaceViewModel.presentPairing(route:)` or this route, so one page draws them all.
+    static func registerAddEnvironment(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
+        registry.register(.settingsEnvironmentNew) { [weak workspace] route in
+            if let workspace {
+                WorkspaceAddEnvironmentPage(
+                    workspace: workspace,
+                    route: AddEnvironmentRoute(settingsParams: settingsRequest(for: route)?.params ?? [:])
+                )
+            }
+        }
     }
 
     // MARK: - Settings (RN Settings tab and its pages)
@@ -68,15 +85,16 @@ public enum GoatAppDestinations {
     }
 
     /// Opens a Settings request: a page this app registered pushes (or presents, for Legal) through the navigator;
-    /// Add Environment opens pairing until its own screen is registered (as the Settings lane's sheet did); any
-    /// other route opens only once its screen is registered, so an unbuilt one does nothing instead of tripping
-    /// the navigator's unregistered-route assertion.
+    /// Add Environment opens through `presentPairing(route:)` with the request's intent; any other route opens
+    /// only once its screen is registered, so an unbuilt one does nothing instead of tripping the navigator's
+    /// unregistered-route assertion.
     static func openSettingsRoute(_ request: SettingsRouteRequest, pages: SettingsPageDestinations, workspace: WorkspaceViewModel) {
         let navigator = workspace.navigator
-        if let route = goatRoute(for: request), navigator.canOpen(route.name) {
+        if request.name == .settingsEnvironmentNew {
+            // Carries the Settings intent (hub, change-hub, add-server) into the pairing model.
+            workspace.presentPairing(route: AddEnvironmentRoute(settingsParams: request.params))
+        } else if let route = goatRoute(for: request), navigator.canOpen(route.name) {
             navigator.navigate(route)
-        } else if request.name == .settingsEnvironmentNew {
-            workspace.presentPairing()
         }
     }
 
@@ -116,5 +134,74 @@ public enum GoatAppDestinations {
         default:
             return nil
         }
+    }
+}
+
+/// The Add Environment card. It reuses the pairing model `presentPairing(route:)` created, or makes one for the
+/// route when the navigator opened it directly (account menu, links). Finishing pops the card and refreshes.
+private struct WorkspaceAddEnvironmentPage: View {
+    let workspace: WorkspaceViewModel
+    @State private var model: PairingViewModel
+
+    init(workspace: WorkspaceViewModel, route: AddEnvironmentRoute) {
+        self.workspace = workspace
+        _model = State(initialValue: workspace.activePairingViewModel
+            ?? PairingViewModel(client: workspace.client, identity: workspace.identity, route: route))
+    }
+
+    var body: some View {
+        let owner = workspace
+        let model = model
+        return AddEnvironmentView(viewModel: model, presentation: .card)
+            .onAppear { [weak owner] in
+                model.onFinished = { [weak owner] in
+                    guard let workspace = owner else { return }
+                    if workspace.navigator.path.last?.name == .settingsEnvironmentNew {
+                        workspace.navigator.goBack()
+                    }
+                    workspace.dismissPairing()
+                    Task { await workspace.refresh() }
+                }
+            }
+            .onDisappear {
+                if workspace.navigator.path.last?.name != .settingsEnvironmentNew,
+                   workspace.activePairingViewModel === model {
+                    workspace.dismissPairing()
+                }
+            }
+    }
+}
+
+extension AddEnvironmentRoute {
+    /// RN route params of `SettingsEnvironmentNew` (`connectionsNewRouteHelpers.ts:15-28`): `intent` is
+    /// `hub`, `change-hub` or `add-server`; `routeFor` makes it an added route; `pen` is an OS camera link.
+    init(settingsParams params: [String: String]) {
+        let intent: ConnectHubIntent? = switch params["intent"] {
+        case "hub": .hub
+        case "change-hub": .changeHub
+        case "add-server": .addServer
+        default: nil
+        }
+        self.init(
+            intent: intent,
+            routeFor: params["routeFor"],
+            replaceEnvironmentId: params["replaceEnvironmentId"],
+            penDeepLink: params["pen"]
+        )
+    }
+
+    /// The same params, for opening the route.
+    var settingsParams: [String: String] {
+        var params: [String: String] = [:]
+        switch intent {
+        case .hub: params["intent"] = "hub"
+        case .changeHub: params["intent"] = "change-hub"
+        case .addServer: params["intent"] = "add-server"
+        case .addRoute, nil: break
+        }
+        params["routeFor"] = routeFor
+        params["replaceEnvironmentId"] = replaceEnvironmentId
+        params["pen"] = penDeepLink
+        return params
     }
 }

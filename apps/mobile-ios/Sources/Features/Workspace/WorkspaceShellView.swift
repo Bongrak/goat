@@ -16,6 +16,8 @@ public struct WorkspaceShellView: View {
     #endif
     @Bindable public var viewModel: WorkspaceViewModel
     @State private var keyboard = WorkspaceKeyboardState()
+    @State private var fleetUI = FleetUIStore()
+    @State private var pairAfterMachinesDismiss = false
 
     public init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -67,40 +69,36 @@ public struct WorkspaceShellView: View {
             keyboard.handle(.enteredBackground)
         }
         #endif
-        .sheet(
-            item: Binding(
-                get: { viewModel.activePairingViewModel },
-                set: { next in
-                    if next == nil {
-                        viewModel.dismissPairing()
+        // Add Environment is the RN `SettingsEnvironmentNew` card, opened through the navigator
+        // (`WorkspaceViewModel.presentPairing(route:)`, registered in `GoatAppDestinations`).
+        .sheet(isPresented: $viewModel.isMachinePickerPresented, onDismiss: {
+            // Pair machine closes Machines first, then opens Add Environment (FleetSwitcherSheet.tsx:135-138).
+            if pairAfterMachinesDismiss {
+                pairAfterMachinesDismiss = false
+                viewModel.presentPairing()
+            }
+        }) {
+            // Machines sheet (lane S1b). Library lists no "All machines" row (LibraryTabScreen.tsx:711).
+            let allowAll = viewModel.selectedTab != .library
+            FleetSwitcherSheetView(
+                machines: FleetMachineSummary.fleet(
+                    from: viewModel.snapshot?.machines ?? [],
+                    threads: viewModel.snapshot?.threads ?? []
+                ),
+                selectedEnvironmentId: allowAll
+                    ? fleetUI.selectedEnvironmentId
+                    : fleetUI.selectedEnvironmentId ?? viewModel.snapshot?.activeMachine?.id,
+                pinnedIds: fleetUI.pinnedIds,
+                recentIds: fleetUI.recentIds,
+                allowAllOption: allowAll,
+                onSelectMachine: { environmentID in
+                    fleetUI.select(environmentID)
+                    if let environmentID {
+                        Task { await viewModel.selectMachine(id: environmentID) }
                     }
-                }
-            )
-        ) { pairingViewModel in
-            PairingSheetView(
-                viewModel: pairingViewModel,
-                onPaired: {
-                    Task { await viewModel.refresh() }
-                }
-            )
-            .environment(\.goatPalette, palette)
-        }
-        .sheet(isPresented: $viewModel.isMachinePickerPresented) {
-            MachineSwitcherSheetView(
-                machines: viewModel.snapshot?.machines ?? [],
-                activeMachineID: viewModel.snapshot?.activeMachine?.id,
-                onSelect: { machine in
-                    Task { await viewModel.selectMachine(id: machine.id) }
                 },
-                onReconnect: { machine in
-                    Task { await viewModel.reconnectMachine(id: machine.id) }
-                },
-                onRemove: { machine in
-                    Task { await viewModel.removeMachine(id: machine.id) }
-                },
-                onPairNew: {
-                    viewModel.presentPairing()
-                }
+                onTogglePin: { fleetUI.togglePin($0) },
+                onPairMachine: { pairAfterMachinesDismiss = true }
             )
             .environment(\.goatPalette, palette)
         }
@@ -204,3 +202,4 @@ private struct WorkspaceDockBar<Dock: View>: ViewModifier {
         }
     }
 }
+

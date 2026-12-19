@@ -438,16 +438,18 @@ public final class WorkspaceViewModel {
         return true
     }
 
-    public func presentPairing() {
+    /// Opens Add Environment (RN `SettingsEnvironmentNew`, a card) with the route's intent. The page is drawn
+    /// by the registration in `GoatAppDestinations`; without it (unit tests) only the pairing model is created.
+    public func presentPairing(route: AddEnvironmentRoute = AddEnvironmentRoute()) {
         guard !isBlockedByCutover else { return }
         if activePairingViewModel == nil {
-            activePairingViewModel = PairingViewModel(
-                client: client,
-                identity: identity,
-                cutoverGate: cutoverGate,
-                initialCutoverState: cutoverState
-            )
+            activePairingViewModel = PairingViewModel(client: client, identity: identity, route: route)
         }
+        guard navigator.canOpen(.settingsEnvironmentNew),
+              navigator.path.last?.name != .settingsEnvironmentNew,
+              let page = GoatRoute.settingsPageRoute(.settingsEnvironmentNew, GoatRouteParams(route.settingsParams))
+        else { return }
+        navigator.navigate(page)
     }
 
     public func dismissPairing() {
