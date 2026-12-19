@@ -126,4 +126,23 @@ struct SettingsBotModelsTests {
         await full.addBackup(third, consented: false)
         #expect(writes == 0)
     }
+
+    @Test func consentCannotBeReusedAfterThePrimaryModelChanges() async {
+        final class Reader { var changed = false }
+        let reader = Reader()
+        var writes = 0
+        let original = SettingsBotModelChoice(instanceID: "one", model: "main", label: "Main", providerLabel: "One")
+        let current = SettingsBotModelChoice(instanceID: "three", model: "new", label: "New", providerLabel: "Three")
+        let backup = SettingsBotModelChoice(instanceID: "two", model: "backup", label: "Backup", providerLabel: "Two")
+        let model = SettingsBotModelsModel(load: {
+            .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                  selected: reader.changed ? current : original, choices: [original, current, backup],
+                  backupsSupported: true, fallbacks: [])
+        }, saveFallbacks: { _, _, _ in writes += 1 })
+        await model.refresh()
+        reader.changed = true
+        await model.refresh()
+        await model.addBackup(backup, consented: true, consentFrom: original)
+        #expect(writes == 0)
+    }
 }
