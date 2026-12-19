@@ -174,26 +174,48 @@ data class VoicePresentation(
     val showConfirm: Boolean,
     val confirmEnabled: Boolean,
     val status: String?,
+    val showStopAndSend: Boolean = false,
 )
 
-/** Port of resolveVoiceComposerPresentation (voiceInputPresentation.ts). */
-fun voicePresentation(state: VoiceInputState): VoicePresentation {
+/**
+ * Default Android transcriber gate matching RN apps/mobile/src/native/voiceTranscription.ts:3-12.
+ * Production Android has no local or PCM WAV remote transcriber, so this returns null.
+ */
+fun defaultVoiceTranscriber(): VoiceTranscriber? = null
+
+/**
+ * Availability gate matching RN VoiceAvailabilityObserver.tsx:38-65 and
+ * useVoiceInputController.ts:86-88.
+ */
+fun resolveVoiceInputAvailability(
+    hasTranscriber: Boolean,
+    otherSessionActive: Boolean = false,
+): Boolean = hasTranscriber && !otherSessionActive
+
+/** Port of resolveVoiceComposerPresentation (voiceInputPresentation.ts) plus RN ThreadComposer.tsx:1171-1178. */
+fun voicePresentation(
+    state: VoiceInputState,
+    isAvailable: Boolean = true,
+    canStopAndSend: Boolean = true,
+): VoicePresentation {
     return when (state.phase) {
         VoicePhase.IDLE -> VoicePresentation(
-            showMic = true,
+            showMic = isAvailable,
             showSend = true,
             showCancel = false,
             showConfirm = false,
             confirmEnabled = false,
             status = null,
+            showStopAndSend = false,
         )
         VoicePhase.ERROR -> VoicePresentation(
-            showMic = true,
+            showMic = isAvailable,
             showSend = true,
             showCancel = false,
             showConfirm = false,
             confirmEnabled = false,
             status = state.error,
+            showStopAndSend = false,
         )
         VoicePhase.PREPARING -> VoicePresentation(
             showMic = false,
@@ -202,6 +224,7 @@ fun voicePresentation(state: VoiceInputState): VoicePresentation {
             showConfirm = true,
             confirmEnabled = false,
             status = "Preparing",
+            showStopAndSend = false,
         )
         VoicePhase.RECORDING -> VoicePresentation(
             showMic = false,
@@ -210,6 +233,7 @@ fun voicePresentation(state: VoiceInputState): VoicePresentation {
             showConfirm = true,
             confirmEnabled = true,
             status = "Recording " + formatVoiceRecordingTime(state.elapsedSeconds) + destinationSuffix(state.location),
+            showStopAndSend = canStopAndSend,
         )
         VoicePhase.TRANSCRIBING -> VoicePresentation(
             showMic = false,
@@ -218,6 +242,7 @@ fun voicePresentation(state: VoiceInputState): VoicePresentation {
             showConfirm = true,
             confirmEnabled = false,
             status = "Transcribing" + destinationSuffix(state.location),
+            showStopAndSend = false,
         )
     }
 }

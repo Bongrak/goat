@@ -23,9 +23,16 @@ class VoiceInputViewModel(
     private val locale: String = "auto",
     private val location: VoiceLocation = VoiceLocation.ThisDevice,
     private val teardownScope: CoroutineScope = applicationScope,
+    private val onSend: (() -> Unit)? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(VoiceInputState())
     val state: StateFlow<VoiceInputState> = _state.asStateFlow()
+
+    val isAvailable: Boolean
+        get() = resolveVoiceInputAvailability(
+            hasTranscriber = transcriber != null,
+            otherSessionActive = isAnotherSessionActive(),
+        )
 
     private var pendingOperations = 0
 
@@ -35,9 +42,16 @@ class VoiceInputViewModel(
     @Volatile
     private var capturedDraft: VoiceDraftSnapshot? = null
 
+    @Volatile
+    private var pendingSendOp: Int = -1
+
+    @Volatile
+    private var pendingSendAction: (() -> Unit)? = null
+
     fun start() {
         val phase = _state.value.phase
         if (phase != VoicePhase.IDLE && phase != VoicePhase.ERROR) return
+        clearPendingSend()
         val initiating = draft.capture()
         if (initiating == null) {
             enterError(VoiceInputMessages.DRAFT_UNAVAILABLE, VoiceErrorAction.RETRY)
@@ -73,6 +87,21 @@ class VoiceInputViewModel(
 
     fun stopAndCommit() {
         if (_state.value.phase != VoicePhase.RECORDING) return
+        clearPendingSend()
+        finishRecording()
+    }
+
+    /**
+     * Finish dictation and send the composer draft with the committed transcript once idle.
+     * Matches RN ThreadComposer.tsx:725-727, 1171-1178 and useVoiceInputController.ts:98-109.
+     */
+    fun stopAndSend(send: (() -> Unit)? = onSend) {
+        if (_state.value.phase != VoicePhase.RECORDING || send == null) return
+        armPendingSend(operationToken, send)
+        finishRecording()
+    }
+
+    private fun finishRecording() {
         val op = operationToken
         val captured = capturedDraft
         val active = transcriber
@@ -85,11 +114,13 @@ class VoiceInputViewModel(
             )
         }
         if (active == null) {
+            clearPendingSend()
             if (isCurrent(op)) enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
             return
         }
         launchOperation {
             var uri: String? = null
+            var sendAfterFinish: (() -> Unit)? = null
             try {
                 uri = try {
                     active.stop()
@@ -100,6 +131,7 @@ class VoiceInputViewModel(
                 }
                 if (!isCurrent(op)) return@launchOperation
                 if (uri == null || captured == null) {
+                    clearPendingSend()
                     enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
                     return@launchOperation
                 }
@@ -108,6 +140,7 @@ class VoiceInputViewModel(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
+                    clearPendingSend()
                     if (isCurrent(op)) enterError(transcriptionMessage(error), VoiceErrorAction.RETRY)
                     return@launchOperation
                 }
@@ -115,16 +148,24 @@ class VoiceInputViewModel(
                 when (val commit = resolveVoiceTranscriptCommit(captured, draft.capture(), transcript, locale)) {
                     is VoiceTranscriptCommit.Committed -> {
                         draft.commit(commit.text, commit.caret)
-                        if (isCurrent(op)) enterIdle()
+                        if (isCurrent(op)) {
+                            sendAfterFinish = consumePendingSend(op)
+                            enterIdle()
+                        }
                     }
-                    VoiceTranscriptCommit.Stale ->
+                    VoiceTranscriptCommit.Stale -> {
+                        clearPendingSend()
                         enterError(VoiceInputMessages.STALE, VoiceErrorAction.RETRY)
-                    VoiceTranscriptCommit.Empty ->
+                    }
+                    VoiceTranscriptCommit.Empty -> {
+                        clearPendingSend()
                         enterError(VoiceInputMessages.NO_SPEECH, VoiceErrorAction.RETRY)
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Throwable) {
+                clearPendingSend()
                 if (isCurrent(op)) enterError(VoiceInputMessages.FINISH_FAILED, VoiceErrorAction.RETRY)
             } finally {
                 try {
@@ -133,10 +174,18 @@ class VoiceInputViewModel(
                     releaseRecording(active, uri)
                 }
             }
+            sendAfterFinish?.invoke()
+        }
+    }
+
+    fun setOwnerFocused(focused: Boolean) {
+        if (!focused) {
+            clearPendingSend()
         }
     }
 
     fun cancel() {
+        clearPendingSend()
         when (_state.value.phase) {
             VoicePhase.IDLE -> return
             VoicePhase.ERROR -> enterIdle()
@@ -156,6 +205,7 @@ class VoiceInputViewModel(
     }
 
     fun onAppBackground() {
+        clearPendingSend()
         when (_state.value.phase) {
             VoicePhase.PREPARING -> {
                 operationToken += 1
@@ -187,6 +237,7 @@ class VoiceInputViewModel(
     }
 
     override fun onCleared() {
+        clearPendingSend()
         operationToken += 1
         if (_state.value.phase == VoicePhase.RECORDING) {
             transcriber?.let { active -> launchOperation { stopRecorder(active) } }
@@ -328,6 +379,27 @@ class VoiceInputViewModel(
                 }
             }
         }
+    }
+
+    private fun armPendingSend(op: Int, action: () -> Unit) {
+        pendingSendOp = op
+        pendingSendAction = action
+    }
+
+    private fun consumePendingSend(op: Int): (() -> Unit)? {
+        val action = if (pendingSendOp == op) pendingSendAction else null
+        clearPendingSend()
+        return action
+    }
+
+    private fun clearPendingSend() {
+        pendingSendOp = -1
+        pendingSendAction = null
+    }
+
+    private fun isAnotherSessionActive(): Boolean {
+        val current = owner.get()
+        return current != null && current !== this
     }
 
     private fun acquireSession(): Boolean = owner.compareAndSet(null, this)
