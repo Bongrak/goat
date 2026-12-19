@@ -150,4 +150,32 @@ final class S8bAttachmentSafetyTests: XCTestCase {
         restarted.draftText = "after the entry is gone"
         XCTAssertFalse(fileExists(durable), "released once no outbox entry reads it")
     }
+
+    func testAStaleRefreshAfterQueueingKeepsTheEntryAndItsFile() async throws {
+        let store = makeStore()
+        let client = TestGoatCoreClient()
+        let vm = ThreadDetailViewModel(threadID: "thr-keychain", machineID: "mac-studio", client: client, draftStore: store)
+        await vm.load()
+        // A refresh read before the queue lands after it (fix-check P1).
+        let stale = try await client.loadThreadDetail(threadID: "thr-keychain", machineID: "mac-studio")
+
+        vm.draftText = "queue this"
+        vm.stagedAttachments = [try stagedFile("e.txt")]
+        let durable = try XCTUnwrap(store.draft(for: ComposerDraftStore.key(environmentID: "mac-studio", threadID: "thr-keychain"))?.attachmentItems.first)
+        vm.stagedAttachments = [durable]
+        await vm.queueCurrentDraftToOutbox()
+        let queuedID = try XCTUnwrap(vm.outboxEntries.last?.id)
+
+        vm.applyLoadedDetail(stale)
+        XCTAssertTrue(vm.outboxEntries.contains { $0.id == queuedID }, "the stale snapshot does not drop the queued entry")
+        vm.draftText = "next draft"
+        XCTAssertTrue(fileExists(durable), "the queued entry's file stays pinned")
+
+        // A snapshot that lists the entry takes over; cancelling it releases the file.
+        await vm.load()
+        XCTAssertEqual(vm.outboxEntries.filter { $0.id == queuedID }.count, 1)
+        await vm.cancelOutboxEntry(id: queuedID)
+        vm.draftText = "after cancel"
+        XCTAssertFalse(fileExists(durable))
+    }
 }
