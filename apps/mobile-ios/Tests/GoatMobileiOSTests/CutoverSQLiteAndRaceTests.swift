@@ -232,7 +232,7 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
     }
 
     @MainActor
-    func testThreadDetailAndWorkspaceBiometricRevalidationPreserveConcurrentDenial() async {
+    func testThreadDetailBiometricRevalidationKeepsConcurrentDenialAndWorkspaceApprovesWithoutPrompt() async {
         // 1. ThreadDetailViewModel concurrent denial during Face ID prompt
         let client1 = PreviewGoatCoreClient()
         let authorizer1 = PausableBiometricAuthorizer()
@@ -255,22 +255,17 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
         let afterDetail = try? await client1.loadThreadDetail(threadID: "thr-keychain", machineID: "mac-studio")
         XCTAssertEqual(afterDetail?.messages.first?.inlineApproval?.resolutionLabel, "Denied")
 
-        // 2. WorkspaceViewModel concurrent denial during Face ID prompt
+        // 2. WorkspaceViewModel (the Inbox approval path) has no biometric prompt: RN asks for Face ID only in the
+        //    QR approval sheet (audit U2-26, coordinator ruling 2026-12-19). The approval resolves at once and the
+        //    authorizer is never asked; a prompt would leave this call waiting on the paused authorizer.
         let client2 = PreviewGoatCoreClient()
         let authorizer2 = PausableBiometricAuthorizer()
         let workspaceVM = WorkspaceViewModel(client: client2, identity: .preview, biometricAuthorizer: authorizer2)
         await workspaceVM.refresh()
-
-        let wsApprove = Task { @MainActor in
-            await workspaceVM.resolveDecision(id: "dec-1", action: .approve)
-        }
-        await authorizer2.waitUntilPromptShown()
-        try? await client2.resolveDecision(decisionID: "dec-1", action: .deny)
-        authorizer2.finish(with: .authorized)
-        await wsApprove.value
+        await workspaceVM.resolveDecision(id: "dec-1", action: .approve)
 
         let afterWS = try? await client2.loadThreadDetail(threadID: "thr-keychain", machineID: "mac-studio")
-        XCTAssertEqual(afterWS?.messages.first?.inlineApproval?.resolutionLabel, "Denied")
+        XCTAssertEqual(afterWS?.messages.first?.inlineApproval?.resolutionLabel, "Approved")
     }
 
     @MainActor
