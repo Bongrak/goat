@@ -118,12 +118,16 @@ final class FileScreenViewModel {
         guard presentation.isImage || presentation.isVideo else { return nil }
         let ext = (path as NSString).pathExtension
         let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
-        let full = scope.cwd.map { ($0 as NSString).appendingPathComponent(path) } ?? path
+        // RN `mediaFileReference(resource.path, cwd)`: Copy relative path only for a file inside the workspace root.
+        let reference = FileMediaReference.reference(
+            path: FileMediaReference.resolvedPath(path, workspaceRoot: scope.cwd),
+            workspaceRoot: scope.cwd
+        )
         let source = FileMediaActionsSource(
             name: (path as NSString).lastPathComponent,
             mimeType: mime,
-            fullPath: full,
-            relativePath: path,
+            fullPath: reference.path,
+            relativePath: reference.relativePath,
             environmentId: scope.environmentId
         )
         // RN starts from the session's read grant; `load` reads it from the host before the menu offers the actions.
