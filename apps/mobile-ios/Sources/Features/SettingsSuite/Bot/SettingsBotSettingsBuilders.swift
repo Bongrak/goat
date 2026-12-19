@@ -14,7 +14,8 @@ extension SettingsPageDestinations {
                 ),
                 profile: { id in SettingsBotProfileModel(
                     load: { try await client.loadBotProfileSettings(environmentID: id) },
-                    rename: { try await client.renameBotProfile(environmentID: $0, botID: $1, name: $2) }
+                    rename: { try await client.renameBotProfile(environmentID: $0, botID: $1, name: $2) },
+                    setArchived: { try await client.setBotProfileArchived(environmentID: $0, botID: $1, archived: $2) }
                 ) }
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(

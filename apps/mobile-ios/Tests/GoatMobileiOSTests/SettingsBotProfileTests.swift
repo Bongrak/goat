@@ -50,7 +50,7 @@ struct SettingsBotProfileTests {
     @Test func memberArchiveNeedsConfirmationAndRestoreDoesNot() async {
         var actions: [String] = []
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: true, canManage: true, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false),
                 .init(id: "member", name: "Member", isMain: false, archived: false),
                 .init(id: "old", name: "Old", isMain: false, archived: true)

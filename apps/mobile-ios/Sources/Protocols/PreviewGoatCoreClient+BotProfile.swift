@@ -4,12 +4,27 @@ extension PreviewGoatCoreClient {
     public func loadBotProfileSettings(environmentID: String) async throws -> SettingsBotProfileSnapshot {
         try checkForcedError()
         return lock.withLock {
-            .init(environmentID: environmentID, connected: true, writable: true,
-                  bots: [.init(id: "main", name: previewBotName, isMain: true, archived: false)])
+            .init(environmentID: environmentID, connected: true, writable: true, canManage: true, bots: previewBotProfiles)
         }
     }
     public func renameBotProfile(environmentID: String, botID: String, name: String) async throws {
         try checkForcedError()
-        lock.withLock { previewBotName = name }
+        try lock.withLock {
+            guard let index = previewBotProfiles.firstIndex(where: { $0.id == botID }) else {
+                throw GoatCoreError.coreBindingNotAttached(operation: "preview bot not found")
+            }
+            let bot = previewBotProfiles[index]
+            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived)
+        }
+    }
+    public func setBotProfileArchived(environmentID: String, botID: String, archived: Bool) async throws {
+        try checkForcedError()
+        try lock.withLock {
+            guard let index = previewBotProfiles.firstIndex(where: { $0.id == botID && !$0.isMain }) else {
+                throw GoatCoreError.coreBindingNotAttached(operation: "preview member bot not found")
+            }
+            let bot = previewBotProfiles[index]
+            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived)
+        }
     }
 }

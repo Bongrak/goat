@@ -7,4 +7,7 @@ public extension GoatCoreClientProtocol {
     func renameBotProfile(environmentID: String, botID: String, name: String) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "renameBotProfile")
     }
+    func setBotProfileArchived(environmentID: String, botID: String, archived: Bool) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "setBotProfileArchived")
+    }
 }

@@ -3,7 +3,10 @@ import SwiftUI
 struct SettingsBotProfileHost: View {
     @State private var model: SettingsBotProfileModel
     init(makeModel: () -> SettingsBotProfileModel) { _model = State(initialValue: makeModel()) }
-    var body: some View { SettingsBotProfileSection(model: model) }
+    var body: some View {
+        SettingsBotProfileSection(model: model)
+        SettingsBotMembersSection(model: model)
+    }
 }
 
 // RN: SettingsGoatBotRouteScreen.tsx:369-410; MobileBotProfile.tsx.

@@ -6,12 +6,16 @@ import Observation
 final class SettingsBotProfileModel {
     private let load: @MainActor () async throws -> SettingsBotProfileSnapshot
     private let rename: @MainActor (String, String, String) async throws -> Void
+    private let archive: @MainActor (String, String, Bool) async throws -> Void
     private(set) var snapshot: SettingsBotProfileSnapshot?
     private(set) var error: String?
     private(set) var busy = false
     init(load: @escaping @MainActor () async throws -> SettingsBotProfileSnapshot,
-         rename: @escaping @MainActor (String, String, String) async throws -> Void) {
-        self.load = load; self.rename = rename
+         rename: @escaping @MainActor (String, String, String) async throws -> Void,
+         setArchived: @escaping @MainActor (String, String, Bool) async throws -> Void = { _, _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "setBotProfileArchived")
+         }) {
+        self.load = load; self.rename = rename; self.archive = setArchived
     }
     func refresh() async {
         do { snapshot = try await load(); error = nil }
@@ -24,6 +28,16 @@ final class SettingsBotProfileModel {
         busy = true
         do { try await rename(snapshot.environmentID, botID, name); await refresh() }
         catch { self.error = "Couldn't save bot profile. Try again." }
+        busy = false
+    }
+    func setArchived(botID: String, archived: Bool, confirmed: Bool) async {
+        guard let snapshot, snapshot.connected, snapshot.canManage, !busy,
+              (!archived || confirmed), snapshot.bots.contains(where: {
+                  $0.id == botID && !$0.isMain && $0.archived != archived
+              }) else { return }
+        busy = true
+        do { try await archive(snapshot.environmentID, botID, archived); await refresh() }
+        catch { self.error = "Couldn't change bot archive status. Try again." }
         busy = false
     }
 }

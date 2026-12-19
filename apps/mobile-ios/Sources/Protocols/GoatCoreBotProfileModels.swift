@@ -15,8 +15,10 @@ public struct SettingsBotProfileSnapshot: Equatable, Sendable {
     public let environmentID: String
     public let connected: Bool
     public let writable: Bool
+    public let canManage: Bool
     public let bots: [SettingsBotProfile]
-    public init(environmentID: String, connected: Bool, writable: Bool, bots: [SettingsBotProfile]) {
-        self.environmentID = environmentID; self.connected = connected; self.writable = writable; self.bots = bots
+    public init(environmentID: String, connected: Bool, writable: Bool, canManage: Bool = false, bots: [SettingsBotProfile]) {
+        self.environmentID = environmentID; self.connected = connected; self.writable = writable
+        self.canManage = canManage; self.bots = bots
     }
 }

@@ -5,7 +5,10 @@ import Foundation
 /// Production app launch (`GoatMobileiOSApp` / `GoatAppRootView`) ALWAYS defaults to `UnconfiguredGoatCoreClient`
 /// until `M3-INT` attaches live UniFFI + `GoatMobileKit` handles.
 public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
-    var previewBotName = "GOAT Bot"
+    var previewBotProfiles: [SettingsBotProfile] = [
+        .init(id: "main", name: "GOAT Bot", isMain: true, archived: false),
+        .init(id: "member", name: "Research", isMain: false, archived: false),
+    ]
     let lock = NSLock()
     var snapshot: WorkspaceSnapshot
     var page2Threads: [ThreadSummary]
