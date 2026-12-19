@@ -19,12 +19,27 @@ extension ThreadDetailViewModel {
     }
 
     /// Unlocks answered requests once a loaded thread no longer lists them as open, and drops their drafts (RN prunes the
-    /// drafts of resolved requests, `use-selected-thread-requests.ts:94-108`).
+    /// drafts of resolved requests, `use-selected-thread-requests.ts:94-108`). A request that closed without an answer
+    /// (Stop, a timeout) first returns its typed answers to the thread's draft (`user-input-drafts.ts:115-160`). RN knows
+    /// that from the request's status; the native model knows only that this screen's answer was accepted or the host
+    /// reports an answer, so a request answered on another device whose answer the client does not report also returns
+    /// its typed text, which keeps it rather than losing it.
     func releaseResolvedDecisions() {
         let openQuestions = Set(ThreadPendingRequests.questions(in: messages).map(\.decisionID))
         let open = Set(ThreadPendingRequests.approvals(in: messages).map(\.decisionID)).union(openQuestions)
+        let closedDrafts = pendingQuestionDrafts.filter { !openQuestions.contains($0.key) }
+        for (decisionID, drafts) in closedDrafts.sorted(by: { $0.key < $1.key }) {
+            let ask = messages.compactMap(\.askRequest).first { $0.decisionID == decisionID }
+            let answered = ask?.answeredText != nil
+                || ThreadDecisionInFlightBridge.shared.isAwaitingResolution(decisionID, scopeKey: loadTaskKey)
+            guard !answered else { continue }
+            let order = ask?.questions.map(\.id) ?? drafts.keys.sorted()
+            for questionID in order {
+                draftText = ThreadUserInputDraft.appendingAnswer(drafts[questionID]?.customAnswer, to: draftText)
+            }
+        }
         ThreadDecisionInFlightBridge.shared.releaseResolved(scopeKey: loadTaskKey, stillOpen: open)
-        if pendingQuestionDrafts.keys.contains(where: { !openQuestions.contains($0) }) {
+        if !closedDrafts.isEmpty {
             pendingQuestionDrafts = pendingQuestionDrafts.filter { openQuestions.contains($0.key) }
         }
     }
@@ -35,7 +50,8 @@ extension ThreadDetailViewModel {
 
     /// Sends every answer in one call. A failure keeps the request open and raises "Could not send answer"
     /// (RN `use-selected-thread-requests.ts:461-484`). An accepted answer keeps its drafts, so the locked card shows what
-    /// was sent until the request resolves (`:471-473`). Returns whether the host took the answer.
+    /// was sent until the host's update drops the request (`:471-473`); nothing closes it locally. Returns whether the host
+    /// took the answer.
     @discardableResult
     public func answerPendingQuestion(decisionID: String, answers: [String: ThreadUserInputAnswer]) async -> Bool {
         guard !isDecisionBusy(decisionID), let ask = openQuestion(decisionID), ask.canRespond else { return false }
@@ -43,7 +59,6 @@ extension ThreadDetailViewModel {
         guard ask.questions.allSatisfy({ !$0.required || answers[$0.id] != nil }) else { return false }
         return await runDecision(decisionID) {
             try await self.client.answerDecision(decisionID: decisionID, answers: answers)
-            self.patchInlineAskAnswer(decisionID: decisionID, answer: ThreadUserInputDraft.summary(of: answers, questions: ask.questions))
         } failed: { error in
             ThreadPendingRequestError(title: "Could not send answer", message: error.localizedDescription)
         }

@@ -165,6 +165,43 @@ final class ThreadPendingQuestionsTests: XCTestCase {
         XCTAssertNil(viewModel.pendingQuestionDrafts["dec-q"], "resolution drops the drafts")
     }
 
+
+    /// Review P1 on #6667: a question that closes without our answer (Stop, a timeout, another device) must not lose the
+    /// typed text. RN moves unsent answers into the thread's draft before pruning (`use-selected-thread-requests.ts:91-107`,
+    /// `user-input-drafts.ts:115-160`, joined by a blank line, `userInputDraft.ts:20-32`).
+    @MainActor
+    func testAQuestionClosedElsewhereReturnsTheTypedAnswerToTheComposer() async throws {
+        let (viewModel, client) = await loadedViewModel(request: request())
+        guard case .loaded(let before) = viewModel.loadState else { return XCTFail("thread did not load") }
+        viewModel.draftText = "Also check the widget."
+        viewModel.pendingQuestionDrafts["dec-q"] = [
+            "scope": ThreadUserInputDraftAnswer(selectedOptionValues: ["app"]),
+            "note": ThreadUserInputDraftAnswer(customAnswer: "  Ship it Friday  "),
+        ]
+        client.frozenThreadDetail = before.replacing(
+            messages: before.messages.map { $0.replacing(askRequest: .some(nil)) },
+            activeModelLabel: before.activeModelLabel, composerConfig: before.composerConfig,
+            outboxEntries: before.outboxEntries, isStreamingActive: before.isStreamingActive, runState: before.runState
+        )
+        await viewModel.refreshSilently()
+        XCTAssertEqual(viewModel.draftText, "Also check the widget.\n\nShip it Friday")
+        XCTAssertNil(viewModel.pendingQuestionDrafts["dec-q"])
+    }
+
+    /// RN keeps the accepted request on screen, locked, until the projection drops it (`:471-473`): no local close.
+    @MainActor
+    func testAnAcceptedAnswerIsNotClosedLocally() async throws {
+        let (viewModel, client) = await loadedViewModel(request: request())
+        guard case .loaded(let before) = viewModel.loadState else { return XCTFail("thread did not load") }
+        client.frozenThreadDetail = before
+        let sent = await viewModel.answerPendingQuestion(decisionID: "dec-q", answers: ["scope": .choices(["app"]), "timing": .text("testflight")])
+        XCTAssertTrue(sent)
+        XCTAssertNil(viewModel.messages.first?.askRequest?.answeredText, "the host's update closes it, not the phone")
+        client.frozenThreadDetail = nil
+        await viewModel.refreshSilently()
+        XCTAssertFalse(viewModel.isDecisionBusy("dec-q"), "the host's update closes it and releases the lock")
+    }
+
     @MainActor
     func testSubmitSendsEveryAnswerInOneCallAndClosesTheRequest() async {
         let (viewModel, client) = await loadedViewModel(request: request())
