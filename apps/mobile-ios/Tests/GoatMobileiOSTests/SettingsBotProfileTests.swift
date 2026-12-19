@@ -290,4 +290,20 @@ struct SettingsBotProfileTests {
         #expect(received?.avatar == "goat")
         #expect(received?.avatarCrop == "circle")
     }
+
+    @Test func avatarPreviewLoadsThroughTheHomeClient() async throws {
+        var requested: [String] = []
+        let model = SettingsBotProfileModel(load: {
+            .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ])
+        }, rename: { _, _, _ in }, loadAvatar: { environment, path in
+            requested = [environment, path]
+            return Data([1, 2])
+        })
+        await model.refresh()
+        let data = try await model.loadAvatar(path: "/avatar/image")
+        #expect(requested == ["home", "/avatar/image"])
+        #expect(data == Data([1, 2]))
+    }
 }
