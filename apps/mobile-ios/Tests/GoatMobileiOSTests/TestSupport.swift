@@ -487,6 +487,21 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.closeTerminalSession(sessionID: sessionID)
     }
 
+    /// Filesystem read grant reported to the Files viewers (`canReadFiles`); tests turn it off.
+    var fileReadAllowed = true
+
+    func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind {
+        try await inner.fileKind(scope: scope, path: path)
+    }
+
+    func fileAssetURL(scope: FilesScope, path: String) async throws -> URL {
+        try await inner.fileAssetURL(scope: scope, path: path)
+    }
+
+    func canReadFiles(scope: FilesScope) async throws -> Bool {
+        fileReadAllowed
+    }
+
     func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot {
         try await inner.loadPullRequests(filter: filter)
     }

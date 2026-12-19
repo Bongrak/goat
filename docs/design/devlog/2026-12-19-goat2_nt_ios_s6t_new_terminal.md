@@ -43,3 +43,27 @@
   - Round 2 on `0da3a785210ebcef14c10242809803fb6dd0d1e2`: **APPROVE** (0 P0, 0 P1, 0 P2, 0 P3).
 - Visual polish (`NewTerminalSheetView.swift` principal toolbar title in Light mode + `NewTerminalSheetComponents.swift` capsule layout rounding) verified via fresh Light/Dark simulator snapshot renders (`12 PNGs` emitted, 0 failures).
 - `NOT RUN:` live paired GOAT host E2E (pending M3-INT production bindings for the 3 new `GoatCoreClientProtocol` methods and shell lane `WorkspaceShellView.newTerminalAction` hook).
+
+## Follow-up Delta (after `#6638` landed on `origin/goat2_native_ios_trunk` at `8822a81b55`)
+
+- **Branch:** `goat2_nt_ios_s6t_new_terminal_followup`
+- **Presentation fix (`ModalSheet.tsx:26-32`):**
+  - Removed `@State private var detent`, `.presentationDetents([.medium, .large], selection: $detent)`, and `.presentationDragIndicator(.visible)` from `apps/mobile-ios/Sources/Features/TerminalLauncher/NewTerminalSheetView.swift`.
+  - Enforced full-height form sheet only (`.presentationDetents([.large])`, `.presentationDragIndicator(.hidden)`, `#if os(iOS) .presentationSizing(.form) #endif`).
+- **Swipe-to-dismiss while creating (`ModalSheet.tsx:29`, `NewTerminalSheet.tsx:99-107`, `NewTerminalSheet.test.tsx:302-313`):**
+  - Verified RN keeps `allowSwipeDismissal={ios}` unconditionally `true` even while `threadEnvironment.create` is in flight; closing suppresses late navigation via `mountedRef` (`markDismissed()` natively).
+  - Codified in `NewTerminalSheetPresentation.allowsInteractiveDismiss(isCreating:)` (returns `true`) wired to `.interactiveDismissDisabled(...)`, with red-first unit tests in `TerminalLauncherLogicTests.testNewTerminalSheetPresentationMatchesRNFormSheetContract`.
+- **iPad RN reference images audit (`dac66fe8f7ebea6a618da4638d1894e1e085e87a` `rn-golden/35886fd52328/INDEX.md`):**
+  - Audited `NewTaskEnvironment`, `NewTaskProject`, `GitOverview`, `GitCommit`, `GitBranches`, `ThreadModelPicker`, `ThreadSettingsSheet`, `ThreadAgents`, and `CustomSnooze` on `ios-pad` alongside `ModalSheet.tsx`, `AdaptiveSheetContainer.tsx`, and `adaptive-viewport.ts:365-377`.
+  - **Fixed in this PR:** Added `#if os(iOS) .presentationSizing(.form) #endif` plus centered `560pt` readable column (`NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth:)`, `min(560, pane - 32)` at `>= 600pt`) for `ScrollView` content and `NewTerminalFooterBar` so wide iPad panes do not stretch rows edge-to-edge.
+  - **Documented native-look / non-parity differences:**
+    1. Header bar: RN `ModalSheet.tsx:40-53` uses a left-aligned 18pt title and a 36pt circular bordered `xmark` button (and iPad native-stack sheets show circular `xmark` buttons on leading or trailing edges); native iOS uses standard inline `NavigationStack` centered `.principal` title + trailing plain `xmark` toolbar button (matching `FleetSwitcherSheetView.swift`).
+    2. Grabber: iPad `Stack.tsx` detent sheets (`GitOverview`, `GitCommit`, `GitBranches`, `NewTaskProject`, `ThreadModelPicker`, `ThreadAgents`) display a top grabber because they use `sheetAllowedDetents`, whereas `ModalSheet` (`NewTerminalSheet`) uses `presentationStyle="formSheet"` with no detents and no grabber — now matched natively.
+    3. Search field & card chrome: Native uses shared `GoatSearchField` and flat opaque Recessed Precision `14pt`-radius cards matching `NewTerminalSheet.tsx` directly (rather than grouped uppercase-header card forms used in Git/Branch sheets).
+- **Verification:**
+  - Red-first: `swift test -j 4 -Xswiftc -warnings-as-errors --filter TerminalLauncherLogicTests` failed with `cannot find 'NewTerminalSheetPresentation' in scope` before implementation.
+  - `swift build --build-tests -Xswiftc -warnings-as-errors`: green (`0` warnings).
+  - `swift test -j 4 -Xswiftc -warnings-as-errors`: `1595` XCTests (`33` skipped, `0` failures) + `210` Swift Testing tests (`36` suites, `0` failures).
+  - Generic iOS Simulator `xcodebuild` (`arm64`, `-warnings-as-errors`): `BUILD SUCCEEDED`.
+  - Headless Light & Dark iPhone + iPad renders (`NewTerminalSheetSnapshotTests`): `1` test, `0` failures, visually inspected (12 PNGs).
+  - `NOT RUN:` live paired GOAT host E2E (pending M3-INT production bindings and live shell-hook merge).
