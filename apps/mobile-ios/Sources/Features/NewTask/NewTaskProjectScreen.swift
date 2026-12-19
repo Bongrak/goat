@@ -9,6 +9,8 @@ public struct NewTaskProjectScreen: View {
     private let onBack: () -> Void
     private let onOpenDraft: (GoatRoute) -> Void
     private let onAddProject: (() -> Void)?
+    /// The draft this picker was pushed from; nil when the shell opened it (then a pick opens a new draft).
+    private let retargetDraftId: String??
 
     @State private var searchText = ""
     @State private var isShowingFolderPrompt = false
@@ -21,8 +23,10 @@ public struct NewTaskProjectScreen: View {
         defaultMachine: Bool = false,
         onBack: @escaping () -> Void,
         onOpenDraft: @escaping (GoatRoute) -> Void,
-        onAddProject: (() -> Void)? = nil
+        onAddProject: (() -> Void)? = nil,
+        retargetDraftId: String?? = .none
     ) {
+        self.retargetDraftId = retargetDraftId
         self.flow = flow
         self.defaultMachine = defaultMachine
         self.onBack = onBack
@@ -43,6 +47,19 @@ public struct NewTaskProjectScreen: View {
     }
 
     private var flowAlertPresented: Binding<Bool> {
+        flowAlertBinding
+    }
+
+    /// RN button titles (`usePromptLinkResolver.ts:329-333`).
+    static func title(of action: NewTaskFlowAlert.Action) -> String {
+        switch action {
+        case .cancel: return "Cancel"
+        case .useWithoutProject: return "Use without project"
+        case .clone: return "Clone"
+        }
+    }
+
+    private var flowAlertBinding: Binding<Bool> {
         Binding(
             get: { flow.alert != nil },
             set: { presented in
@@ -119,7 +136,16 @@ public struct NewTaskProjectScreen: View {
             }
         }
         .alert(flow.alert?.title ?? "", isPresented: flowAlertPresented) {
-            Button("OK", role: .cancel) { flow.alert = nil }
+            if let actions = flow.alert?.actions, !actions.isEmpty {
+                // RN usePromptLinkResolver.ts missing-repository dialog.
+                ForEach(actions, id: \.self) { action in
+                    Button(Self.title(of: action), role: action == .cancel ? .cancel : nil) {
+                        flow.answerMissingRepository(action)
+                    }
+                }
+            } else {
+                Button("OK", role: .cancel) { flow.alert = nil }
+            }
         } message: {
             if let message = flow.alert?.message {
                 Text(message)
@@ -279,7 +305,8 @@ public struct NewTaskProjectScreen: View {
             haptics?.selectionTick()
             if let route = flow.chooseProject(
                 environmentId: row.selectionTarget.environmentId,
-                projectId: row.selectionTarget.id
+                projectId: row.selectionTarget.id,
+                retargeting: retargetDraftId ?? flow.activeDraftId
             ) {
                 onOpenDraft(route)
             } else {
@@ -409,7 +436,7 @@ public struct NewTaskProjectScreen: View {
         guard !isStartingLocation else { return }
         isStartingLocation = true
         defer { isStartingLocation = false }
-        let outcome = await flow.startWithoutProject(environmentId: environmentId)
+        let outcome = await flow.startWithoutProject(environmentId: environmentId, retargeting: retargetDraftId)
         handleStartOutcome(outcome)
     }
 
@@ -417,7 +444,7 @@ public struct NewTaskProjectScreen: View {
         guard !isStartingLocation else { return }
         isStartingLocation = true
         defer { isStartingLocation = false }
-        let outcome = await flow.startFromFolder(path: path, environmentId: environmentId)
+        let outcome = await flow.startFromFolder(path: path, environmentId: environmentId, retargeting: retargetDraftId)
         handleStartOutcome(outcome)
     }
 

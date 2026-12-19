@@ -256,7 +256,16 @@ public final class NewTaskDraftViewModel {
     public var isFleetDraft: Bool { fleetTarget != nil }
 
     /// A draft that could not be read or saved (RN shows the persistence failure; nothing claims it was saved).
-    public var persistenceError: String? { nil }
+    public var persistenceError: String? {
+        _ = storeRevision
+        return flow.store.lastWriteError
+    }
+
+    /// Writes the drafts again after a failed save (the banner's Retry); the error stays until a write succeeds.
+    public func retryPersistence() {
+        flow.store.flush()
+        syncFromStore()
+    }
 
     /// A fleet draft communicates through its relaying paired host; that host's connection and scopes apply.
     public var transportEnvironment: NewTaskEnvironmentOption? {

@@ -127,6 +127,15 @@ public struct NewTaskDraftScreen: View {
 
     private func bottomDock(placement: NewTaskDraftPresentation.ContextPlacement) -> some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let persistenceError = viewModel.persistenceError {
+                NewTaskDraftRetryBanner(message: persistenceError) { viewModel.retryPersistence() }
+            }
+            if let loadError = viewModel.flow.contextLoadError {
+                NewTaskDraftRetryBanner(message: loadError) {
+                    Task { await viewModel.flow.refreshContext() }
+                }
+            }
+
             if let notice = viewModel.draftNotice {
                 NewTaskDraftNoticeBanner(notice: notice) {
                     viewModel.dismissNotice()

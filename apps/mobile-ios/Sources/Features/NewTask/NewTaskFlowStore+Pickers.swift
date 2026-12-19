@@ -16,10 +16,11 @@ extension NewTaskFlowStore {
     /// Starts a "No project" thread on `environmentId` via `client.openScratchLocation`
     /// (`NewTaskRouteScreen.tsx:517-538`).
     @discardableResult
-    public func startWithoutProject(environmentId: String) async -> NewTaskPickerSelectionOutcome {
+    public func startWithoutProject(environmentId: String, retargeting draftId: String?? = .none) async -> NewTaskPickerSelectionOutcome {
+        let target = draftId ?? activeDraftId
         do {
             let location = try await client.openScratchLocation(environmentId: environmentId)
-            if let route = chooseProject(environmentId: location.environmentId, projectId: location.projectId) {
+            if let route = chooseProject(environmentId: location.environmentId, projectId: location.projectId, retargeting: target) {
                 return .opened(route)
             }
             return .retargeted
@@ -43,8 +44,10 @@ extension NewTaskFlowStore {
     @discardableResult
     public func startFromFolder(
         path rawPath: String,
-        environmentId: String
+        environmentId: String,
+        retargeting draftId: String?? = .none
     ) async -> NewTaskPickerSelectionOutcome {
+        let target = draftId ?? activeDraftId
         let normalizedPath: String
         switch normalizeNewTaskStartFolderPath(rawPath) {
         case .success(let validPath):
@@ -60,7 +63,7 @@ extension NewTaskFlowStore {
         do {
             let location = try await client.openScratchLocation(environmentId: environmentId)
             let folderProjectId = newTaskFolderStartLocationID(path: normalizedPath)
-            if let draftId = activeDraftId, store.record(draftId) != nil {
+            if let draftId = target, store.record(draftId) != nil {
                 store.retarget(draftId, environmentId: location.environmentId, projectId: folderProjectId)
                 return .retargeted
             }

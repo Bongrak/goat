@@ -66,14 +66,43 @@ extension NewTaskDraftViewModel {
         config: ComposerConfiguration,
         trimmedText: String
     ) async -> GoatThreadRef? {
+        alert = nil
+        isSubmitting = true
+        // An earlier attempt whose answer was lost is settled first (plan R2-1). If the outbox committed it, that
+        // message is done: the draft drops it and keeps newer edits, which go out under new ids. If the outbox cannot
+        // say, nothing is sent, so the same message id is never bound to different text.
+        var record = record
+        if let previous = record.pendingSubmission {
+            do {
+                if let committed = try await flow.client.newThreadEnqueueStatus(messageId: previous.messageId) {
+                    let unchanged = record.revision == previous.revision
+                    flow.store.completeSubmission(draftId, messageId: previous.messageId)
+                    syncFromStore()
+                    if unchanged {
+                        isSubmitting = false
+                        onOpenThread(committed)
+                        return committed
+                    }
+                    guard let current = flow.store.record(draftId) else {
+                        isSubmitting = false
+                        return nil
+                    }
+                    record = current
+                }
+            } catch {
+                isSubmitting = false
+                alert = NewTaskDraftAlert(
+                    title: "Could not queue task",
+                    message: Self.resolvedErrorMessage(error, fallback: "The task could not be saved to the outbox.")
+                )
+                return nil
+            }
+        }
         let existing = record.pendingSubmission
         let threadId = existing?.threadId ?? makeID()
         let commandId = existing?.commandId ?? makeID()
         let messageId = existing?.messageId ?? makeID()
         let createdAt = existing?.createdAt ?? now()
-
-        alert = nil
-        isSubmitting = true
 
         let pending: NewTaskPendingSubmission
         do {
@@ -109,7 +138,7 @@ extension NewTaskDraftViewModel {
             workspace: workspace,
             currentCheckoutBranch: currentCheckoutBranch,
             configuration: config,
-            text: trimmedText,
+            text: record.text.trimmingCharacters(in: .whitespacesAndNewlines),
             attachments: record.attachmentItems
         )
 

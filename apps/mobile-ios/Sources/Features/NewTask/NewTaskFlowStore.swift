@@ -88,10 +88,13 @@ public final class NewTaskFlowStore {
             await inFlightLoad.value
             return
         }
-        let load = Task { await self.performContextLoad() }
+        let load = Task { @MainActor in
+            await self.performContextLoad()
+            // Cleared by the load itself, so a call after it ends starts a new load instead of joining a finished one.
+            self.inFlightLoad = nil
+        }
         inFlightLoad = load
         await load.value
-        inFlightLoad = nil
     }
 
     private func performContextLoad() async {
@@ -119,6 +122,12 @@ public final class NewTaskFlowStore {
     /// Called when a new-task screen appears: loads when nothing loaded yet or the last load did not finish.
     public func reloadIfNeeded() async {
         guard needsContextReload, !isLoadingContext else { return }
+        await loadContext()
+    }
+
+    /// A fresh snapshot: waits for a running load, then loads again so the answer is newer than any earlier request.
+    public func refreshContext() async {
+        if let inFlightLoad { await inFlightLoad.value }
         await loadContext()
     }
 
@@ -152,7 +161,9 @@ public final class NewTaskFlowStore {
     }
 
     public func project(for record: NewTaskDraftRecord) -> NewTaskProjectOption? {
+        // RN new-task-flow-provider.tsx:164-172: the catalog project, else the start location the id names.
         context?.project(environmentId: record.environmentId, projectId: record.projectId)
+            ?? newTaskStartLocation(environmentId: record.environmentId, projectId: record.projectId)
     }
 
     public func environment(for record: NewTaskDraftRecord) -> NewTaskEnvironmentOption? {
@@ -189,7 +200,7 @@ public final class NewTaskFlowStore {
     /// Choose project for the draft the picker was opened from (`draftId`), or a new draft when it was opened from
     /// the shell.
     public func chooseProject(environmentId: String, projectId: String, retargeting draftId: String?) -> GoatRoute? {
-        if let draftId = activeDraftId, store.record(draftId) != nil {
+        if let draftId, store.record(draftId) != nil {
             store.retarget(draftId, environmentId: environmentId, projectId: projectId)
             return nil
         }
@@ -240,10 +251,12 @@ public final class NewTaskFlowStore {
         return checkoutsInFlight.contains(draftId)
     }
 
-    /// RN `selectBranch` (`NewTaskContextPickerScreens.tsx:396-463`). Worktree picks and picks needing no checkout are
-    /// saved at once. A local checkout runs in a task this store holds, so it finishes and is saved to the draft even
-    /// when the branch screen is gone. Returns true when the draft now uses the branch; false when refused (no write
-    /// scope, already checking out) or failed (`checkoutErrors`).
+    /// RN `selectBranch` (`NewTaskContextPickerScreens.tsx:396-463`). Worktree picks are saved at once. A fleet machine
+    /// never checks out: a pick that needs one is refused with RN's alert. Every local pick asks Git again
+    /// (`checkout-new-task-branch.ts:36-86`, the list's current and worktree flags can be stale), in a task this store
+    /// holds, so it finishes and is saved to the draft even when the branch screen is gone. Write scope is read fresh
+    /// from the host before a checkout. Returns true when the draft now uses the branch; false when refused or failed
+    /// (`checkoutErrors`).
     @discardableResult
     public func selectBranch(_ branch: NewTaskBranchRef, draftId: String) async -> Bool {
         guard let record = store.record(draftId), !checkoutsInFlight.contains(draftId) else { return false }
@@ -253,12 +266,23 @@ public final class NewTaskFlowStore {
             branchWorktreePath: branch.worktreePath,
             workspaceMode: mode
         )
-        guard needsCheckout else {
+        if mode == .worktree {
             saveBranch(branch, draftId: draftId)
             return true
         }
         let environmentId = record.environmentId
-        guard canWriteSourceControl(environmentId) else { return false }
+        if let environmentId, let fleet = (client as? any GoatCoreNewTaskFleetClient)?.fleetTarget(environmentId: environmentId) {
+            guard !needsCheckout else {
+                alert = NewTaskFlowAlert(
+                    title: "\(fleet.machineLabel) stays on its branch",
+                    message: "Start in a new worktree from this branch, or switch branches on \(fleet.machineLabel) first."
+                )
+                return false
+            }
+            saveBranch(branch, draftId: draftId)
+            return true
+        }
+        if needsCheckout && !canWriteSourceControl(environmentId) { return false }
         checkoutsInFlight.insert(draftId)
         checkoutErrors[draftId] = nil
         let project = project(for: record)
@@ -269,7 +293,12 @@ public final class NewTaskFlowStore {
                     branch: branch,
                     project: project,
                     workspaceMode: mode,
-                    canWriteSourceControl: { @MainActor [weak self] in self?.canWriteSourceControl(environmentId) ?? false },
+                    canWriteSourceControl: { @MainActor [weak self] in
+                        guard let self else { return false }
+                        // RN reads the live scope; the snapshot is refreshed before the write.
+                        await self.refreshContext()
+                        return self.canWriteSourceControl(environmentId)
+                    },
                     client: client
                 )
             } catch {

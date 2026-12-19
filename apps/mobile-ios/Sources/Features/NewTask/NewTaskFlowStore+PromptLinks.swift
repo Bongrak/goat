@@ -48,6 +48,8 @@ extension NewTaskFlowStore {
         if request.prompt != nil { actions.append(.useWithoutProject) }
         if canOpenAddProject() { actions.append(.clone) }
         alert = NewTaskFlowAlert(title: "You don't have \(repository.fullName)", actions: actions)
+        // RN asks with a global dialog; here Choose project shows the choices, and is where the person goes next.
+        openRoute(.newTaskProject(defaultMachine: true))
     }
 
     /// RN `findPromptLinkProjects`: live checkouts of the repository, connected machines first.

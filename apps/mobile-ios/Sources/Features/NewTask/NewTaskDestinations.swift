@@ -77,7 +77,9 @@ struct NewTaskDraftRouteView: View {
 public enum NewTaskDestinations {
     /// The draft a picker route was pushed from: the Thread draft directly below it, or nil when the shell opened it.
     static func precedingDraftId(before name: GoatRouteName, in path: [GoatRoute]) -> String? {
-        nil
+        guard let index = path.lastIndex(where: { $0.name == name }), index > path.startIndex,
+              case .thread(.draft(let draft)) = path[path.index(before: index)] else { return nil }
+        return NewTaskFlowStore.draftID(for: draft)
     }
 
     @discardableResult
@@ -130,14 +132,17 @@ public enum NewTaskDestinations {
                 )
             }
         }
-        registry.register(.newTaskProject) { route in
+        registry.register(.newTaskProject) { [weak navigator] route in
             if case .newTaskProject(let defaultMachine) = route {
-                NewTaskProjectScreen(
+                // Only the draft this picker was pushed from is retargeted (RN NewTaskRouteScreen.tsx:475-514).
+                let stack = navigator.map { nav in nav.presentations.last.map { [$0.root] + $0.path } ?? nav.path } ?? []
+                NewTaskProjectRouteView(
                     flow: flow,
                     defaultMachine: defaultMachine,
+                    retargetDraftId: precedingDraftId(before: .newTaskProject, in: stack),
+                    projectsClient: client.projectsManagerClient,
                     onBack: goBack,
-                    onOpenDraft: open,
-                    onAddProject: flow.canOpenAddProject() ? { open(.addProject) } : nil
+                    open: open
                 )
             }
         }
@@ -172,9 +177,30 @@ public enum NewTaskDestinations {
             open(flow.openDraft(from: handoff))
         }
         navigator.promptLinkHandler = { [weak flow] link in flow?.receivePromptLink(link) }
+        // Back, swipe and every other removal of the branch picker wait while its checkout runs (plan R2-5).
+        let previousGuard = navigator.removalGuard
+        navigator.removalGuard = { [weak flow] route in
+            if previousGuard?(route) == true { return true }
+            return route.name == .newTaskBranch && !(flow?.checkoutsInFlight.isEmpty ?? true)
+        }
+        reloadOnWorkspaceChange(workspace, flow: flow)
         Task { await flow.reconcilePendingSubmissions() }
         Task { await flow.loadContext() }
         return flow
+    }
+
+    /// RN subscribes to projects and connections; here every new workspace snapshot (connections, machines) reloads
+    /// the new-task snapshot, so a link waiting for a connecting machine and a cloning draft move on.
+    static func reloadOnWorkspaceChange(_ workspace: WorkspaceViewModel, flow: NewTaskFlowStore) {
+        withObservationTracking {
+            _ = workspace.snapshot
+        } onChange: { [weak workspace, weak flow] in
+            Task { @MainActor in
+                guard let workspace, let flow else { return }
+                await flow.loadContext()
+                reloadOnWorkspaceChange(workspace, flow: flow)
+            }
+        }
     }
 
     /// RN `handleStartNewTask` inputs (`AdaptiveWorkspaceLayout.tsx:504-546`) over the loaded projects. Native
@@ -197,7 +223,10 @@ public enum NewTaskDestinations {
             scopes[key, default: []].append(project)
         }
         let current = currentThreadProject(workspace: workspace, projects: projects)
+        // An opened thread remembers its project in the preferences (RN useRememberThreadProject); a start this
+        // device made remembers it in the draft store until that thread is opened.
         let last = preferences.document.lastThreadProject
+            ?? flow.store.lastThreadProject.map { SettingsThreadProjectRef(environmentId: $0.environmentId, projectId: $0.projectId) }
         return newTaskDestinationRoute(NewTaskDestinationInput(
             projects: projects,
             scopes: order.compactMap { scopes[$0] },
