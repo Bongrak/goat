@@ -22,4 +22,10 @@ public extension GoatCoreClientProtocol {
     func setBotSettingsConnectorEnabled(id: String, enabled: Bool) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "setBotSettingsConnectorEnabled")
     }
+    func performBotChannelOperation(_ operation: SettingsBotChannelOperation) async throws -> SettingsBotChannelOperationResult {
+        throw GoatCoreError.coreBindingNotAttached(operation: "performBotChannelOperation")
+    }
+    func performSettingsConnectorAction(_ action: SettingsConnectorAction) async throws -> URL? {
+        throw GoatCoreError.coreBindingNotAttached(operation: "performSettingsConnectorAction")
+    }
 }

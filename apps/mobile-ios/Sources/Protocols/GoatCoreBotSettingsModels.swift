@@ -30,19 +30,65 @@ public enum SettingsBotChannelPlatform: String, CaseIterable, Sendable {
     public var label: String { rawValue.capitalized }
 }
 
+public struct SettingsBotChannelLinkedUser: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let displayName: String?
+    public let goatAccountID: String
+    public init(id: String, displayName: String?, goatAccountID: String) {
+        self.id = id; self.displayName = displayName; self.goatAccountID = goatAccountID
+    }
+}
+
 public struct SettingsBotChannelConnection: Identifiable, Equatable, Sendable {
     public let id: String
     public let platform: SettingsBotChannelPlatform
     public let name: String
     public let status: String
-    public init(id: String, platform: SettingsBotChannelPlatform, name: String, status: String) {
-        self.id = id; self.platform = platform; self.name = name; self.status = status
+    public let linkedUsers: [SettingsBotChannelLinkedUser]
+    public init(id: String, platform: SettingsBotChannelPlatform, name: String, status: String, linkedUsers: [SettingsBotChannelLinkedUser] = []) {
+        self.id = id; self.platform = platform; self.name = name; self.status = status; self.linkedUsers = linkedUsers
     }
+}
+
+public struct SettingsSlackToolOptIns: Equatable, Sendable {
+    public var members: Bool
+    public var history: Bool
+    public var search: Bool
+    public var historyChannelIDs: [String]
+    public init(members: Bool, history: Bool, search: Bool, historyChannelIDs: [String]) {
+        self.members = members; self.history = history; self.search = search; self.historyChannelIDs = historyChannelIDs
+    }
+}
+
+public struct SettingsLegacySlackConfiguration: Equatable, Sendable {
+    public let connectionID: String
+    public let hasAppToken: Bool
+    public let hasBotToken: Bool
+    public let status: String
+    public let teamID: String?
+    public let botUserID: String?
+    public let access: String
+    public let linkedUsers: [SettingsBotChannelLinkedUser]
+    public let toolOptIns: SettingsSlackToolOptIns
+    public init(connectionID: String, hasAppToken: Bool, hasBotToken: Bool, status: String, teamID: String?, botUserID: String?, access: String, linkedUsers: [SettingsBotChannelLinkedUser], toolOptIns: SettingsSlackToolOptIns) {
+        self.connectionID = connectionID; self.hasAppToken = hasAppToken; self.hasBotToken = hasBotToken
+        self.status = status; self.teamID = teamID; self.botUserID = botUserID; self.access = access
+        self.linkedUsers = linkedUsers; self.toolOptIns = toolOptIns
+    }
+}
+
+public enum SettingsBotLegacySlackState: Equatable, Sendable {
+    case checking(computer: String)
+    case unsupported(computer: String)
+    case desktopOnly(computer: String)
+    case ready(computer: String, config: SettingsLegacySlackConfiguration?)
+    case error(computer: String, message: String)
 }
 
 public enum SettingsBotChannelsSnapshot: Equatable, Sendable {
     case noComputer
     case offline(computer: String)
+    case legacySlack(SettingsBotLegacySlackState)
     case available(computer: String, connections: [SettingsBotChannelConnection])
 }
 
@@ -54,12 +100,16 @@ public struct SettingsBotConnector: Identifiable, Equatable, Sendable {
     public let onboardingState: String
     public let health: String
     public let healthDetail: String?
-    public init(id: String, displayName: String, enabled: Bool, onboardingState: String, health: String, healthDetail: String? = nil) {
+    public let oauthSupported: Bool
+    public let surfaceHash: String?
+    public init(id: String, displayName: String, enabled: Bool, onboardingState: String, health: String, healthDetail: String? = nil, oauthSupported: Bool = false, surfaceHash: String? = nil) {
         self.id = id; self.displayName = displayName; self.enabled = enabled
         self.onboardingState = onboardingState; self.health = health; self.healthDetail = healthDetail
+        self.oauthSupported = oauthSupported; self.surfaceHash = surfaceHash
     }
 }
 public enum SettingsBotConnectorsSnapshot: Equatable, Sendable {
     case noComputer
     case available(connectors: [SettingsBotConnector])
+    case detailed(connectors: [SettingsBotConnector], bots: [SettingsConnectorBot], grants: [SettingsConnectorGrant], approvals: [SettingsConnectorApproval], builtIns: [SettingsConnectorBuiltIn])
 }

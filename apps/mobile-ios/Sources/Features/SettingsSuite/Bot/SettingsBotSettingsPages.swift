@@ -52,11 +52,17 @@ struct SettingsBotHomePage: View {
 
 /// SettingsChannelsRouteScreen.tsx:76-195.
 struct SettingsBotChannelsPage: View {
+    @Environment(\.openURL) private var openURL
+    @State private var authorization = SettingsChannelAuthorization()
     @Bindable var model: SettingsBotChannelsModel
+    var callbackScheme: String = "goat2"
     var body: some View {
         List {
             if let notice = model.notice {
                 Section { Text(notice); if model.canRetry { Button("Try again") { Task { await model.refresh() } } } }
+            }
+            if case let .legacySlack(state) = model.snapshot {
+                SettingsLegacySlackSections(model: model, state: state)
             }
             if case let .available(computer, connections) = model.snapshot {
                 Section {
@@ -68,10 +74,36 @@ struct SettingsBotChannelsPage: View {
                         ForEach(model.platforms, id: \.self) { Text($0.label).tag(Optional($0)) }
                     }
                 }
+                if let actionError = model.actionError { Text(actionError) }
+                if let actionFeedback = model.actionFeedback { Text(actionFeedback) }
                 ForEach(model.platforms.filter { model.filter == nil || model.filter == $0 }, id: \.self) { platform in
                     Section(platform.label) {
+                        if model.canConnect(platform) {
+                            Button("Connect \(platform.label)") { Task { await model.connect(platform) } }.disabled(model.busy)
+                        }
                         ForEach(connections.filter { $0.platform == platform }) { connection in
-                            HStack { Text(connection.name); Spacer(); Text(connection.status.capitalized) }
+                            VStack(alignment: .leading) {
+                                HStack { Text(connection.name); Spacer(); Text(connection.status.capitalized) }
+                                Button("Test ping") { Task { await model.run(.testPing(platform: platform, connectionID: connection.id)) } }
+                                    .disabled(model.busy)
+                                Button("Reconnect") { Task { await model.run(.reconnect(platform: platform, connectionID: connection.id)) } }
+                                    .disabled(model.busy)
+                                Button("Make link code") { Task { await model.run(.issueLinkCode(platform: platform, connectionID: connection.id)) } }
+                                    .disabled(model.busy)
+                                if model.linkCodeConnectionID == connection.id, let code = model.lastLinkCode { Text("Link code: \(code.code) · \(code.expiresAt)") }
+                                Text("\(connection.linkedUsers.count) linked accounts").font(.footnote)
+                                ForEach(connection.linkedUsers) { user in
+                                    HStack {
+                                        VStack(alignment: .leading) {
+                                            Text(user.displayName ?? user.id)
+                                            Text("GOAT account \(user.goatAccountID)").font(.footnote)
+                                        }
+                                        Spacer()
+                                        Button("Unlink") { Task { await model.run(.unlinkUser(platform: platform, connectionID: connection.id, externalUserID: user.id)) } }
+                                            .disabled(model.busy)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -82,12 +114,21 @@ struct SettingsBotChannelsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle("Channels")
-        .task { await model.refresh() }
+        .task {
+            model.setAuthorizationHandlers(authorize: { try await authorization.authorize($0, callbackScheme: callbackScheme) }, openTelegram: { url in
+                let accepted = await withCheckedContinuation { continuation in
+                    openURL(url) { continuation.resume(returning: $0) }
+                }
+                if !accepted { throw GoatCoreError.rpcFailure(message: "Could not open Telegram") }
+            })
+            await model.refresh()
+        }
     }
 }
 
 /// SettingsConnectorsRouteScreen.tsx:498-613.
 struct SettingsBotConnectorsPage: View {
+    @Environment(\.openURL) private var openURL
     @Bindable var model: SettingsBotConnectorsModel
     var body: some View {
         List {
@@ -98,20 +139,9 @@ struct SettingsBotConnectorsPage: View {
                 case .noComputer:
                     Text("Pair a computer to manage personal connectors, OAuth sign-in, and standing grants.")
                 case let .available(connectors):
-                    Section("Installed connectors (\(connectors.count))") {
-                        Button("Refresh") { Task { await model.refresh() } }
-                        if connectors.isEmpty {
-                            Text("No connectors installed on this computer yet. Add official MCP or Google Workspace connectors from GOAT Desktop.")
-                        }
-                        ForEach(connectors) { connector in
-                            VStack(alignment: .leading) {
-                                HStack { Text(connector.displayName); Spacer(); Text(connector.onboardingState) }
-                                if let detail = connector.healthDetail { Text(detail).font(.footnote) }
-                                Button(connector.enabled ? "Disable" : "Enable") { Task { await model.toggle(connector) } }
-                                    .disabled(model.busy || connector.onboardingState == "pending_approval")
-                            }
-                        }
-                    }
+                    SettingsConnectorDetails(model: model, connectors: connectors, bots: [], grants: [], approvals: [], builtIns: [])
+                case let .detailed(connectors, bots, grants, approvals, builtIns):
+                    SettingsConnectorDetails(model: model, connectors: connectors, bots: bots, grants: grants, approvals: approvals, builtIns: builtIns)
                 }
             } else { ProgressView() }
         }
@@ -120,6 +150,14 @@ struct SettingsBotConnectorsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle("Connectors")
-        .task { await model.refresh() }
+        .task {
+            model.setOpenURL { url in
+                let accepted = await withCheckedContinuation { continuation in
+                    openURL(url) { continuation.resume(returning: $0) }
+                }
+                if !accepted { throw GoatCoreError.rpcFailure(message: "Could not open browser") }
+            }
+            await model.refresh()
+        }
     }
 }

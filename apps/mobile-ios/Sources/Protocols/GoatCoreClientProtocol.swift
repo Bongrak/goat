@@ -84,6 +84,8 @@ public protocol GoatCoreClientProtocol: Sendable {
     func setBotSettingsConnectorEnabled(id: String, enabled: Bool) async throws
     func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer]
     func setBotAlertSettings(environmentID: String, choice: SettingsBotAlertChoice) async throws
+    func performBotChannelOperation(_ operation: SettingsBotChannelOperation) async throws -> SettingsBotChannelOperationResult
+    func performSettingsConnectorAction(_ action: SettingsConnectorAction) async throws -> URL?
 }
 
 public extension GoatCoreClientProtocol {

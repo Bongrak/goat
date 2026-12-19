@@ -17,6 +17,18 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var appearancePreference: AppearancePreference = .system
     var storageBreakdown: StorageCacheBreakdown
     let devSurfaces = PreviewDevSurfaceBacking()
+    var previewChannelSnapshot: SettingsBotChannelsSnapshot = .available(computer: "Studio", connections: [
+        .init(id: "slack", platform: .slack, name: "Slack", status: "connected"),
+    ])
+    var previewConnectors: [SettingsBotConnector] = [
+        .init(id: "mail", displayName: "Mail", enabled: true, onboardingState: "connected", health: "ok", oauthSupported: true),
+    ]
+    var previewConnectorBots: [SettingsConnectorBot] = [
+        .init(id: "bot", name: "GOAT Bot", defaultAccess: .readWrite, connectorAccess: [:]),
+    ]
+    var previewConnectorGrants: [SettingsConnectorGrant] = []
+    var previewConnectorApprovals: [SettingsConnectorApproval] = []
+    var previewConnectorSecrets: [String: String] = [:]
     var botAlertComputers: [SettingsBotAlertComputer] = [
         .init(id: "studio", label: "Studio", connected: true, supportsAttention: true,
               writable: true, alerts: .needsYou),

@@ -4,12 +4,25 @@ import Observation
 /// SettingsChannelsRouteScreen.tsx:76-129, 131-195.
 @Observable @MainActor
 final class SettingsBotChannelsModel {
+    private let callbackScheme: String
     private let load: @MainActor () async throws -> SettingsBotChannelsSnapshot
+    private let perform: @MainActor (SettingsBotChannelOperation) async throws -> SettingsBotChannelOperationResult
+    private var authorize: @MainActor (URL) async throws -> URL = { _ in throw GoatCoreError.rpcFailure(message: "System authentication unavailable") }
+    private var openTelegram: @MainActor (URL) async throws -> Void = { _ in throw GoatCoreError.rpcFailure(message: "Telegram unavailable") }
+    private(set) var actionError: String?
+    private(set) var actionFeedback: String?
+    private(set) var lastLinkCode: (code: String, expiresAt: String, deepLinkURL: URL?)?
+    private(set) var linkCodeConnectionID: String?
+    private(set) var busy = false
     private(set) var snapshot: SettingsBotChannelsSnapshot?
     private(set) var error: String?
     private(set) var loading = true
     var filter: SettingsBotChannelPlatform?
-    init(load: @escaping @MainActor () async throws -> SettingsBotChannelsSnapshot) { self.load = load }
+    init(load: @escaping @MainActor () async throws -> SettingsBotChannelsSnapshot,
+         callbackScheme: String = "goat2",
+         run: @escaping @MainActor (SettingsBotChannelOperation) async throws -> SettingsBotChannelOperationResult = { _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "performBotChannelOperation")
+         }) { self.load = load; self.perform = run; self.callbackScheme = callbackScheme }
     var canRetry: Bool { error != nil }
     var showsPlatforms: Bool { if case .available = snapshot { return true }; return false }
     var platforms: [SettingsBotChannelPlatform] { SettingsBotChannelPlatform.allCases }
@@ -18,9 +31,73 @@ final class SettingsBotChannelsModel {
         switch snapshot {
         case .noComputer: return "Pair a computer to connect Slack, Discord, or Telegram. Channels run on the computer GOAT Bot works from."
         case let .offline(computer): return "\(computer) is offline. Channel settings show here when it's back."
+        case let .legacySlack(.desktopOnly(computer)): return "Slack on \(computer) is set up in the GOAT desktop app: Settings › Channels › Slack."
+        case let .legacySlack(.unsupported(computer)): return "\(computer) can't run Slack. Update GOAT on it to connect Slack."
+        case .legacySlack(.checking): return "Checking..."
+        case let .legacySlack(.error(_, message)): return message
+        case .legacySlack(.ready): return nil
         case .none: return "Checking..."
         case .available: return nil
         }
+    }
+    func setAuthorizationHandlers(authorize: @escaping @MainActor (URL) async throws -> URL,
+                                  openTelegram: @escaping @MainActor (URL) async throws -> Void) {
+        self.authorize = authorize; self.openTelegram = openTelegram
+    }
+    func canConnect(_ platform: SettingsBotChannelPlatform) -> Bool {
+        platform == .telegram || ["goat2", "goat2-dev", "goat2-preview"].contains(callbackScheme)
+    }
+    func connect(_ platform: SettingsBotChannelPlatform) async {
+        guard !busy, canConnect(platform) else { return }
+        busy = true; actionError = nil; actionFeedback = nil
+        do {
+            let start = try await perform(.startOAuth(platform: platform, callbackOrigin: platform == .telegram ? nil : "\(callbackScheme)://oauth/callback"))
+            guard case let .oauthStart(url, state, _) = start else { throw GoatCoreError.rpcFailure(message: "Missing onboarding URL") }
+            if platform == .telegram {
+                guard let scheme = url.scheme?.lowercased(), scheme == "tg" ||
+                        (scheme == "https" && ["t.me", "telegram.me"].contains(url.host?.lowercased() ?? "")) else {
+                    throw GoatCoreError.rpcFailure(message: "Invalid Telegram URL")
+                }
+                try await openTelegram(url)
+                actionFeedback = "Opened Telegram. Tap Start there, then refresh to see your chat."
+            } else {
+                guard url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
+                    throw GoatCoreError.rpcFailure(message: "Invalid authorization URL")
+                }
+                let callback = try await authorize(url)
+                let parsed = try SettingsChannelOAuthCallback.parse(callback, expectedScheme: callbackScheme, expectedState: state)
+                let result = try await perform(.completeOAuth(platform: platform, state: parsed.state, handoffCode: parsed.handoff))
+                guard case .connection = result else { throw GoatCoreError.rpcFailure(message: "Missing connection result") }
+                await refresh()
+                actionFeedback = "Connected."
+            }
+        } catch { actionError = "The action could not be completed. Try again." }
+        busy = false
+    }
+    func run(_ operation: SettingsBotChannelOperation) async {
+        guard !busy else { return }
+        busy = true; actionError = nil; actionFeedback = nil
+        switch operation {
+        case .issueLinkCode, .legacyIssueLinkCode: lastLinkCode = nil; linkCodeConnectionID = nil
+        default: break
+        }
+        do {
+            switch try await perform(operation) {
+            case .oauthStart, .connection: throw GoatCoreError.rpcFailure(message: "Unexpected channel result")
+            case let .message(message): actionFeedback = message
+            case let .linkCode(code, expiresAt, deepLinkURL):
+                lastLinkCode = (code, expiresAt, deepLinkURL)
+                switch operation {
+                case let .issueLinkCode(_, connectionID), let .legacyIssueLinkCode(connectionID): linkCodeConnectionID = connectionID
+                default: break
+                }
+            }
+            switch operation {
+            case .unlinkUser, .legacyUnlinkUser, .legacySetToolOptIns: await refresh()
+            default: break
+            }
+        } catch { actionError = "The action could not be completed. Try again." }
+        busy = false
     }
     func refresh() async {
         loading = true; error = nil
@@ -79,6 +156,8 @@ final class SettingsBotConnectorsModel {
     private let canOpen: @MainActor (SettingsRouteName) -> Bool
     private let onOpen: @MainActor (SettingsRouteRequest) -> Void
     private let setEnabled: @MainActor (String, Bool) async throws -> Void
+    private let performAction: @MainActor (SettingsConnectorAction) async throws -> URL?
+    private var openURL: @MainActor (URL) async throws -> Void
     private(set) var snapshot: SettingsBotConnectorsSnapshot?
     private(set) var error: String?
     private(set) var busy = false
@@ -87,8 +166,35 @@ final class SettingsBotConnectorsModel {
          onOpen: @escaping @MainActor (SettingsRouteRequest) -> Void,
          setEnabled: @escaping @MainActor (String, Bool) async throws -> Void = { _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "setBotSettingsConnectorEnabled")
+         }, perform: @escaping @MainActor (SettingsConnectorAction) async throws -> URL? = { _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "performSettingsConnectorAction")
+         }, openURL: @escaping @MainActor (URL) async throws -> Void = { _ in
+             throw GoatCoreError.rpcFailure(message: "System browser unavailable")
          }) {
-        self.load = load; self.canOpen = canOpen; self.onOpen = onOpen; self.setEnabled = setEnabled
+        self.load = load; self.canOpen = canOpen; self.onOpen = onOpen; self.setEnabled = setEnabled; self.performAction = perform; self.openURL = openURL
+    }
+    func setOpenURL(_ handler: @escaping @MainActor (URL) async throws -> Void) { openURL = handler }
+    func canOpenBuiltIn(platform: String) -> Bool {
+        canOpen(platform == "github" ? .settingsEnvironmentSourceControl : .settingsChannels)
+    }
+    func openBuiltIn(platform: String) {
+        guard canOpenBuiltIn(platform: platform) else { return }
+        onOpen(SettingsRouteRequest(platform == "github" ? .settingsEnvironmentSourceControl : .settingsChannels))
+    }
+    func perform(_ action: SettingsConnectorAction) async {
+        guard !busy else { return }
+        busy = true; error = nil
+        do {
+            let url = try await performAction(action)
+            if case .startOAuth = action {
+                guard let url, url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
+                    throw GoatCoreError.rpcFailure(message: "Invalid authorization URL")
+                }
+                try await openURL(url)
+            }
+            await refresh()
+        } catch { self.error = "The action could not be completed. Try again." }
+        busy = false
     }
     var canOpenChannels: Bool { canOpen(.settingsChannels) }
     func openChannels() { if canOpenChannels { onOpen(SettingsRouteRequest(.settingsChannels)) } }

@@ -317,4 +317,12 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await underlying.setBotSettingsConnectorEnabled(id: id, enabled: enabled)
     }
 
+    public func performBotChannelOperation(_ operation: SettingsBotChannelOperation) async throws -> SettingsBotChannelOperationResult {
+        try await ensureCutoverAllowed(operation: "managing bot channels")
+        return try await underlying.performBotChannelOperation(operation)
+    }
+    public func performSettingsConnectorAction(_ action: SettingsConnectorAction) async throws -> URL? {
+        try await ensureCutoverAllowed(operation: "managing connectors")
+        return try await underlying.performSettingsConnectorAction(action)
+    }
 }

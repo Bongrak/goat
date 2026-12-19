@@ -85,3 +85,21 @@ extension SettingsChannelActionsTests {
         #expect(model.actionError != nil)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func oauthCompletesOnlyAfterValidCallback() async {
+        var operations: [SettingsBotChannelOperation] = []
+        let connection = SettingsBotChannelConnection(id: "team", platform: .slack, name: "Team", status: "connected")
+        let model = SettingsBotChannelsModel(load: { .available(computer: "Studio", connections: [connection]) }, run: { operation in
+            operations.append(operation)
+            if case .startOAuth = operation {
+                return .oauthStart(url: URL(string: "https://example.com/oauth")!, state: "expected-state-123456", botHandle: nil)
+            }
+            return .connection(connection)
+        })
+        model.setAuthorizationHandlers(authorize: { _ in URL(string: "goat2://oauth/callback?state=expected-state-123456&handoff=example")! }, openTelegram: { _ in })
+        await model.connect(.slack)
+        #expect(operations == [.startOAuth(platform: .slack, callbackOrigin: "goat2://oauth/callback"), .completeOAuth(platform: .slack, state: "expected-state-123456", handoffCode: "example")])
+        #expect(model.actionError == nil)
+    }
+}

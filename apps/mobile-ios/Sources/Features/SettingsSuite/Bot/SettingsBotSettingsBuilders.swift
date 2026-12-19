@@ -14,11 +14,13 @@ extension SettingsPageDestinations {
                 )
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
-                load: { try await client.loadBotSettingsChannels() }
-            )) { SettingsBotChannelsPage(model: $0) }) },
+                load: { try await client.loadBotSettingsChannels() }, callbackScheme: context.identity.urlScheme,
+                run: { try await client.performBotChannelOperation($0) }
+            )) { SettingsBotChannelsPage(model: $0, callbackScheme: context.identity.urlScheme) }) },
             .settingsConnectors: { _, open in AnyView(SettingsStatefulPage(SettingsBotConnectorsModel(
                 load: { try await client.loadBotSettingsConnectors() }, canOpen: context.canOpenExternal,
-                onOpen: open, setEnabled: { try await client.setBotSettingsConnectorEnabled(id: $0, enabled: $1) }
+                onOpen: open, setEnabled: { try await client.setBotSettingsConnectorEnabled(id: $0, enabled: $1) },
+                perform: { try await client.performSettingsConnectorAction($0) }
             )) { SettingsBotConnectorsPage(model: $0) }) },
         ]
     }
