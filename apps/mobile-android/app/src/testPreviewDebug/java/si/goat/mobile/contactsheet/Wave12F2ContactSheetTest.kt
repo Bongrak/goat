@@ -8,6 +8,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import java.io.File
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +22,7 @@ import si.goat.mobile.features.goatbotfull.GoatBotChatScreen
 import si.goat.mobile.features.goatbotfull.GoatBotFullFixtures
 import si.goat.mobile.features.goatbotfull.GoatBotFullViewModel
 import si.goat.mobile.features.goatbotfull.PreviewGoatBotFullService
+import si.goat.mobile.features.settingssuite.AssetLicenseManifestSource
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsActions
 import si.goat.mobile.features.settingssuite.SettingsCrashLogSnapshot
@@ -30,6 +32,9 @@ import si.goat.mobile.features.settingssuite.SettingsDiagnosticsViewModel
 import si.goat.mobile.features.settingssuite.SettingsEnvironmentDetailScreen
 import si.goat.mobile.features.settingssuite.SettingsHubScreen
 import si.goat.mobile.features.settingssuite.SettingsLegalScreen
+import si.goat.mobile.features.settingssuite.SettingsLicenseCatalog
+import si.goat.mobile.features.settingssuite.SettingsLicenseScreen
+import si.goat.mobile.features.settingssuite.SettingsOpenSourceLicensesScreen
 import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsScheduledTaskBranchScreen
 import si.goat.mobile.features.settingssuite.SettingsScheduledTaskModelScreen
@@ -44,7 +49,7 @@ import si.goat.mobile.ui.theme.GoatTheme
 /**
  * Headless Light and Dark renders of the screens and states the Wave 12F follow-up added or changed outside
  * the generic page renderer (Settings list with its Back, Diagnostics, Legal, environment detail, scheduled
- * task editor and pickers, empty Machines, GOAT Bot empty chat, Home sheet and composer menu). The generic
+ * task editor and pickers, licenses and a notice, empty Machines, GOAT Bot empty chat, Home sheet and composer menu). The generic
  * pages render in Wave12FHeadlessEvidenceRenderTest. Images land in build/outputs/w12f2-evidence/.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -80,6 +85,18 @@ class Wave12F2ContactSheetTest {
                 SettingsDiagnosticsScreen(SettingsDiagnosticsViewModel(crashes = null), actions)
             }
             capture("legal", dark) { SettingsLegalScreen(actions = actions) }
+            capture("licenses", dark) {
+                val context = LocalContext.current
+                SettingsOpenSourceLicensesScreen(manifestSource = AssetLicenseManifestSource(context), actions = actions)
+            }
+            capture("license-notice", dark) {
+                val context = LocalContext.current
+                SettingsLicenseScreen(
+                    entryKey = SettingsLicenseCatalog.entryKey("package", "org.jetbrains.kotlin:kotlin-stdlib", "2.0.21"),
+                    manifestSource = AssetLicenseManifestSource(context),
+                    actions = actions,
+                )
+            }
             capture("environment-detail", dark) {
                 SettingsEnvironmentDetailScreen(environmentId = "env-studio", coreClient = PreviewGoatCoreClient(), actions = actions)
             }
@@ -106,7 +123,7 @@ class Wave12F2ContactSheetTest {
                 GoatBotChatScreen(viewModel = botViewModel(empty = false), onBack = {}, onOpenArtifact = null)
             }
         }
-        assertTrue(written.size == 26 && written.all { it.length() > 0 })
+        assertTrue(written.size == 30 && written.all { it.length() > 0 })
     }
 
     private fun settingsViewModel() = SettingsSuiteViewModel(PreviewSettingsSuiteService()).also { it.load() }
