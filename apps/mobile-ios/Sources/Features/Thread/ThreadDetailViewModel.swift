@@ -206,6 +206,9 @@ public final class ThreadDetailViewModel {
         }
 
         let dispatchMode = ComposerSendPresentation.dispatchMode(trailingControlInput, action: action)
+        // The saved copies stay while this send reads them, whatever is typed meanwhile.
+        pinDraftAttachments(attachmentsSnapshot)
+        defer { unpinDraftAttachments(attachmentsSnapshot) }
         isSending = true
         sendErrorMessage = nil
         draftText = ""
@@ -254,6 +257,8 @@ public final class ThreadDetailViewModel {
                     attachments: attachmentsSnapshot
                 )
                 outboxEntries.append(queued)
+                // The outbox entry reads them until it is sent or cancelled.
+                pinDraftAttachments(attachmentsSnapshot)
                 sendErrorMessage = "Host offline. Queued in outbox for retry."
             } catch {
                 restoreFailedDraft(rawDraft: rawDraft, attachments: attachmentsSnapshot, error: error)
@@ -289,6 +294,7 @@ public final class ThreadDetailViewModel {
     ) async {
         isSending = true
         sendErrorMessage = nil
+        pinDraftAttachments(attachments)
         // Clear draft & attachments BEFORE suspending so newer edits typed mid-flight are never wiped.
         draftText = ""
         stagedAttachments = []
@@ -300,9 +306,11 @@ public final class ThreadDetailViewModel {
                 text: trimmed,
                 attachments: attachments
             )
+            // Stays pinned: the outbox entry reads the files until it is sent or cancelled.
             outboxEntries.append(entry)
         } catch {
             restoreFailedDraft(rawDraft: rawDraft, attachments: attachments, error: error)
+            unpinDraftAttachments(attachments)
         }
     }
 
@@ -321,6 +329,7 @@ public final class ThreadDetailViewModel {
             outboxEntries.removeAll { $0.id == id }
             upsertMessage(sent, countAsUnread: false)
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
+            unpinDraftAttachments(attachmentsSnapshot)
         } catch {
             sendErrorMessage = error.localizedDescription
         }
@@ -338,6 +347,7 @@ public final class ThreadDetailViewModel {
             try await client.cancelOutboxMessage(entryID: id)
             outboxEntries.removeAll { $0.id == id }
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
+            unpinDraftAttachments(attachmentsSnapshot)
         } catch {
             sendErrorMessage = error.localizedDescription
         }

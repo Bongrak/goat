@@ -66,6 +66,8 @@ final class ComposerMentionSearch {
     private(set) var isLoading = false
     private(set) var errorMessage: String?
     private var lastQuery: String?
+    /// Only the newest load or retry writes results, errors and the loading flag.
+    private var generation: UInt64 = 0
     @ObservationIgnored private let search: @Sendable (String) async throws -> [FileSearchMatchItem]
 
     init(search: @escaping @Sendable (String) async throws -> [FileSearchMatchItem]) {
@@ -75,20 +77,28 @@ final class ComposerMentionSearch {
     var canRetry: Bool { errorMessage != nil && lastQuery != nil }
 
     func load(_ query: String?) async {
+        generation &+= 1
+        let current = generation
         lastQuery = query
         // Results of an earlier query are never selectable while the new one loads.
         candidates = []
         errorMessage = nil
-        guard let query else { return }
+        guard let query else {
+            isLoading = false
+            return
+        }
         isLoading = true
-        defer { isLoading = false }
         do {
             let matches = try await search(query)
+            guard current == generation else { return }
+            isLoading = false
             guard !Task.isCancelled else { return }
             candidates = ComposerMentionSource.fileCandidates(matches)
         } catch is CancellationError {
-            return
+            if current == generation { isLoading = false }
         } catch {
+            guard current == generation else { return }
+            isLoading = false
             guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }

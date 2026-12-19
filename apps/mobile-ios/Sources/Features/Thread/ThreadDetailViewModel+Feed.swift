@@ -172,7 +172,8 @@ extension ThreadDetailViewModel {
                 composerConfig: composerConfig,
                 outboxEntries: outboxEntries,
                 isStreamingActive: stillStreaming,
-                runState: clearAllStreamingFlags ? nil : existing.runState
+                // The run state stays until the host reports it; the view model keeps the same one.
+                runState: existing.runState
             )
         )
     }
@@ -304,6 +305,13 @@ extension ThreadDetailViewModel {
         error: any Error
     ) {
         sendErrorMessage = error.localizedDescription
+        // Text and attachments come back as one save: restoring the text alone would save a draft without the
+        // attachments and prune their saved copies.
+        isRestoringDraft = true
+        defer {
+            isRestoringDraft = false
+            persistDraft()
+        }
         if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             draftText = rawDraft
         } else {

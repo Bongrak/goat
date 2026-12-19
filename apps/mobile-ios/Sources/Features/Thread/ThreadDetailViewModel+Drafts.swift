@@ -42,4 +42,13 @@ extension ThreadDetailViewModel {
             }
         }
     }
+
+    /// Keeps saved attachment copies while a send or an outbox entry reads them.
+    func pinDraftAttachments(_ attachments: [ComposerAttachmentItem]) {
+        draftStore?.pinAttachments(attachments.map(\.id), for: draftKey)
+    }
+
+    func unpinDraftAttachments(_ attachments: [ComposerAttachmentItem]) {
+        draftStore?.unpinAttachments(attachments.map(\.id), for: draftKey)
+    }
 }
