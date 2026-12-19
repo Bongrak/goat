@@ -107,6 +107,18 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await underlying.dismissDecisionQuestion(decisionID: decisionID)
     }
 
+    public func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {
+        try await ensureCutoverAllowed(operation: "loading kept item")
+        return try await underlying.loadKeptItemOutput(threadID: threadID, itemID: itemID)
+    }
+
+    public func loadWorkspaceMedia(threadID: String, path: String) async throws -> URL {
+        try await ensureCutoverAllowed(operation: "loading workspace media")
+        return try await underlying.loadWorkspaceMedia(threadID: threadID, path: path)
+    }
+
+    public var canLoadWorkspaceMedia: Bool { underlying.canLoadWorkspaceMedia }
+
     public func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {
         try await ensureCutoverAllowed(operation: "loading thread detail")
         return try await underlying.loadThreadDetail(threadID: threadID, machineID: machineID)

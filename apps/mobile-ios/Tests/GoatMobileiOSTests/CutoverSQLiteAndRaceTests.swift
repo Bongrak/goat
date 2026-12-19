@@ -232,32 +232,10 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
     }
 
     @MainActor
-    func testThreadDetailBiometricRevalidationKeepsConcurrentDenialAndWorkspaceApprovesWithoutPrompt() async {
-        // 1. ThreadDetailViewModel concurrent denial during Face ID prompt
-        let client1 = PreviewGoatCoreClient()
-        let authorizer1 = PausableBiometricAuthorizer()
-        let detailVM = ThreadDetailViewModel(
-            threadID: "thr-keychain",
-            machineID: "mac-studio",
-            client: client1,
-            biometricAuthorizer: authorizer1
-        )
-        await detailVM.load()
-
-        let detailApprove = Task { @MainActor in
-            await detailVM.resolveInlineApproval(decisionID: "dec-1", action: .approve)
-        }
-        await authorizer1.waitUntilPromptShown()
-        try? await client1.resolveDecision(decisionID: "dec-1", action: .deny)
-        authorizer1.finish(with: .authorized)
-        await detailApprove.value
-
-        let afterDetail = try? await client1.loadThreadDetail(threadID: "thr-keychain", machineID: "mac-studio")
-        XCTAssertEqual(afterDetail?.messages.first?.inlineApproval?.resolutionLabel, "Denied")
-
-        // 2. WorkspaceViewModel (the Inbox approval path) has no biometric prompt: RN asks for Face ID only in the
-        //    QR approval sheet (audit U2-26, coordinator ruling 2026-12-19). The approval resolves at once and the
-        //    authorizer is never asked; a prompt would leave this call waiting on the paused authorizer.
+    /// Neither the thread approval path (RN use-selected-thread-requests.ts:335-362) nor the Workspace (Inbox) path asks
+    /// for biometric confirmation (audit U2-26, coordinator ruling 2026-12-19). The Workspace approval resolves at once
+    /// and the paused authorizer is never asked; a prompt would leave this call waiting on it.
+    func testWorkspaceApprovesWithoutBiometricPrompt() async {
         let client2 = PreviewGoatCoreClient()
         let authorizer2 = PausableBiometricAuthorizer()
         let workspaceVM = WorkspaceViewModel(client: client2, identity: .preview, biometricAuthorizer: authorizer2)

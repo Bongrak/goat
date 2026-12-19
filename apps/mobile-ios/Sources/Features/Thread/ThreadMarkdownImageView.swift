@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Markdown images in the feed (RN `MarkdownImage.tsx:244-262`, `useThreadFeedMarkdown.tsx:296-298`): a paragraph that is
-/// only images draws them; tapping a web image opens the full-screen preview, and a workspace image opens its file.
+/// only images draws them; tapping one opens the full-screen media viewer. A workspace image loads through the client and
+/// never opens the file screen.
 struct ThreadMarkdownImage: Equatable {
     let alt: String
     let source: String
@@ -29,98 +30,149 @@ struct ThreadMarkdownImage: Equatable {
         guard let url = URL(string: source), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
         return url
     }
-}
 
-/// One image in a reply: a thumbnail up to 240pt tall that opens the preview, or the file for a workspace image.
-struct ThreadMarkdownImageView: View {
-    @Environment(\.goatPalette) private var palette
-    @Environment(\.goatOpenFeedFile) private var openFeedFile
-    let image: ThreadMarkdownImage
-    @State private var isPreviewing = false
-
-    var body: some View {
-        if let url = image.webURL {
-            Button { isPreviewing = true } label: {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let loaded):
-                        loaded.resizable().scaledToFit()
-                    case .failure:
-                        Text("Image unavailable").font(.footnote).foregroundStyle(palette.foregroundMuted.color).padding(12)
-                    default:
-                        ProgressView().padding(24)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: 240, alignment: .leading)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(image.alt.isEmpty ? "Markdown image" : image.alt)
-            .accessibilityAddTraits(.isImage)
-            .threadMediaPreview(isPresented: $isPreviewing, url: url, title: image.alt)
-        } else if case .file(let path, let line) = ThreadFeedLink.classify(image.source), let openFeedFile {
-            Button { openFeedFile(path, line) } label: {
-                Label(image.alt.isEmpty ? path : image.alt, systemImage: "photo")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.focus.color)
-            }
-            .buttonStyle(.plain)
-        } else {
-            // No way to load or open it here: the alt text keeps its place, without a tap.
-            Text(image.alt.isEmpty ? image.source : image.alt)
-                .font(.subheadline)
-                .foregroundStyle(palette.foregroundMuted.color)
-        }
-    }
-}
-
-/// Full-screen image preview (RN `MediaImagePreview`): the image fitted on black, pinch to zoom, double tap to reset,
-/// Close at the top trailing edge.
-struct ThreadMediaPreviewView: View {
-    @Environment(\.dismiss) private var dismiss
-    let url: URL
-    let title: String
-    @State private var scale: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            AsyncImage(url: url) { phase in
-                if case .success(let loaded) = phase {
-                    loaded.resizable().scaledToFit()
-                        .scaleEffect(min(max(scale * pinch, 1), 6))
-                        .gesture(MagnifyGesture().updating($pinch) { value, state, _ in state = value.magnification }
-                            .onEnded { value in scale = min(max(scale * value.magnification, 1), 6) })
-                        .onTapGesture(count: 2) { withAnimation(.snappy) { scale = 1 } }
-                        .accessibilityLabel(title.isEmpty ? "Image" : title)
-                } else if case .failure = phase {
-                    Text("Image unavailable").foregroundStyle(.white.opacity(0.7))
+    /// Every `![alt](source)` of a message outside fenced code, first occurrence per source (RN `markdownImageSources`,
+    /// `lib/markdownImageSources.ts:3-25`). Reference-style images are not drawn by the feed, so they are not collected.
+    static func all(in markdown: String) -> [ThreadMarkdownImage] {
+        guard markdown.contains("!["), let regex = try? NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(([^)\s]+)\)"#) else { return [] }
+        var images: [ThreadMarkdownImage] = []
+        var seen = Set<String>()
+        var fence: Substring?
+        for line in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = line.drop { $0 == " " }
+            let marker = trimmed.prefix { $0 == "`" || $0 == "~" }
+            if marker.count >= 3, Set(marker).count == 1 {
+                if let open = fence {
+                    if marker.first == open.first, marker.count >= open.count { fence = nil }
                 } else {
-                    ProgressView().tint(.white)
+                    fence = marker
                 }
+                continue
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Circle().fill(.white.opacity(0.16)))
+            guard fence == nil, line.contains("![") else { continue }
+            let text = String(line) as NSString
+            for match in regex.matches(in: String(line), range: NSRange(location: 0, length: text.length)) {
+                let source = text.substring(with: match.range(at: 2))
+                guard seen.insert(source).inserted else { continue }
+                images.append(ThreadMarkdownImage(alt: text.substring(with: match.range(at: 1)), source: source))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close")
-            .padding(12)
         }
+        return images
     }
 }
 
-extension View {
-    func threadMediaPreview(isPresented: Binding<Bool>, url: URL, title: String) -> some View {
-        #if os(iOS)
-        fullScreenCover(isPresented: isPresented) { ThreadMediaPreviewView(url: url, title: title) }
-        #else
-        sheet(isPresented: isPresented) { ThreadMediaPreviewView(url: url, title: title) }
-        #endif
+private struct ThreadMessageImageGroupKey: EnvironmentKey {
+    static let defaultValue: [ThreadMarkdownImage] = []
+}
+
+private struct ThreadWorkspaceMediaLoaderKey: EnvironmentKey {
+    static let defaultValue: (@MainActor @Sendable (String) async throws -> URL)? = nil
+}
+
+extension EnvironmentValues {
+    /// The images of the message being drawn; the media viewer pages them all (RN `MessageImageGalleryScope`).
+    var threadMessageImageGroup: [ThreadMarkdownImage] {
+        get { self[ThreadMessageImageGroupKey.self] }
+        set { self[ThreadMessageImageGroupKey.self] = newValue }
+    }
+
+    /// Loads a workspace image or video for the feed; nil while the client cannot serve workspace media.
+    var threadWorkspaceMediaLoader: (@MainActor @Sendable (String) async throws -> URL)? {
+        get { self[ThreadWorkspaceMediaLoaderKey.self] }
+        set { self[ThreadWorkspaceMediaLoaderKey.self] = newValue }
+    }
+}
+
+/// The images of one paragraph (RN `MarkdownImage` with `withGallery`, `MarkdownImage.tsx:244-262`): each draws a thumbnail up to
+/// 240pt tall; a tap opens the viewer at that image with the message's images as its gallery, and a long-press shows the
+/// media actions. A workspace image the client cannot load shows its alt text without a tap; an image never opens the
+/// file screen.
+struct ThreadMarkdownImageGallery: View {
+    @Environment(\.threadWorkspaceMediaLoader) private var workspaceLoader
+    @Environment(\.threadMessageImageGroup) private var messageImages
+    let images: [ThreadMarkdownImage]
+
+    var body: some View {
+        ThreadMarkdownImageGalleryContent(
+            images: images, group: messageImages.isEmpty ? images : messageImages, loader: ThreadMediaLoader(loadWorkspace: workspaceLoader)
+        )
+    }
+}
+
+private struct ThreadMediaPresentation: Equatable {
+    let items: [ThreadMediaItem]
+    let index: Int
+}
+
+private struct ThreadMarkdownImageGalleryContent: View {
+    @Environment(\.goatPalette) private var palette
+    let images: [ThreadMarkdownImage]
+    let group: [ThreadMarkdownImage]
+    @StateObject var loader: ThreadMediaLoader
+    @State private var presented: ThreadMediaPresentation?
+
+    init(images: [ThreadMarkdownImage], group: [ThreadMarkdownImage], loader: ThreadMediaLoader) {
+        self.images = images
+        self.group = group
+        self._loader = StateObject(wrappedValue: loader)
+    }
+
+    private var items: [ThreadMediaItem] {
+        ThreadMediaItem.gallery(images, canLoadWorkspace: loader.loadWorkspace != nil)
+    }
+
+    var body: some View {
+        let items = items
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(images.enumerated()), id: \.offset) { offset, image in
+                if let item = items.first(where: { $0.id == offset }) {
+                    thumbnail(item, image: image)
+                } else {
+                    Text(image.alt.isEmpty ? image.source : image.alt)
+                        .font(.subheadline)
+                        .foregroundStyle(palette.foregroundMuted.color)
+                }
+            }
+        }
+        .threadMediaViewer(
+            isPresented: Binding(get: { presented != nil }, set: { if !$0 { presented = nil } }),
+            items: presented?.items ?? [], index: presented?.index ?? 0, loader: loader
+        )
+    }
+
+    private func thumbnail(_ item: ThreadMediaItem, image: ThreadMarkdownImage) -> some View {
+        Button {
+            if let gallery = ThreadMediaItem.viewerGallery(selected: image, group: group, canLoadWorkspace: loader.loadWorkspace != nil) {
+                presented = ThreadMediaPresentation(items: gallery.items, index: gallery.index)
+            }
+        } label: {
+            Group {
+                if let url = loader.url(for: item) {
+                    AsyncImage(url: url) { phase in
+                        switch phase {
+                        case .success(let loaded): loaded.resizable().scaledToFit()
+                        case .failure: unavailable
+                        default: ProgressView().padding(24)
+                        }
+                    }
+                } else if loader.hasFailed(item) {
+                    unavailable
+                } else {
+                    ProgressView().padding(24)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: 240, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .contextMenu { ThreadMediaActions(item: item, url: loader.url(for: item)) }
+        .accessibilityLabel(item.title.isEmpty ? "Markdown image" : item.title)
+        .accessibilityHint("Touch and hold for media actions")
+        .accessibilityAddTraits(.isImage)
+        .task { await loader.load(item) }
+    }
+
+    private var unavailable: some View {
+        Text("Image unavailable").font(.footnote).foregroundStyle(palette.foregroundMuted.color).padding(12)
     }
 }

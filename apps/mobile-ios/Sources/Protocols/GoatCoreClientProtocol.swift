@@ -30,6 +30,13 @@ public protocol GoatCoreClientProtocol: Sendable {
     /// Closes a question without an answer (RN `dismissThreadUserInput`: `thread.user-input.dismiss`,
     /// `packages/client-runtime/src/operations/commands.ts:216-218` and `:956-965`).
     func dismissDecisionQuestion(decisionID: String) async throws
+    func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String
+    /// A local file URL holding a workspace image or video the feed shows (RN `useMarkdownImageSource` and
+    /// `resolveMarkdownMediaPreview`, `thread-feed/useThreadFeedMarkdown.tsx:196-206, 290-298`). `path` is the
+    /// workspace-relative or absolute path the reply named.
+    func loadWorkspaceMedia(threadID: String, path: String) async throws -> URL
+    /// False while no binding can serve workspace media; the feed then draws the alt text without a tap.
+    var canLoadWorkspaceMedia: Bool { get }
     // Thread Detail & Composer
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot
     func sendMessage(
@@ -201,6 +208,16 @@ public extension GoatCoreClientProtocol {
     }
 
 
+
+    func loadKeptItemOutput(threadID: String, itemID: String) async throws -> String {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadKeptItemOutput")
+    }
+
+    func loadWorkspaceMedia(threadID: String, path: String) async throws -> URL {
+        throw GoatCoreError.coreBindingNotAttached(operation: "loadWorkspaceMedia")
+    }
+
+    var canLoadWorkspaceMedia: Bool { false }
 }
 
 /// Honest production default used before `M1-INT` UniFFI + `M2-A` `GoatMobileKit` are linked into the app target.

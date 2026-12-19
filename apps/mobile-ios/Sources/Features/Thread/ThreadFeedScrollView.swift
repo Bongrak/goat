@@ -123,6 +123,12 @@ public struct ThreadFeedScrollView: View {
         .environment(\.goatOpenFeedFile, ThreadFeedNavigation.openFile(
             navigator: navigator, thread: GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
         ))
+        .environment(\.threadWorkspaceMediaLoader, ThreadFeedNavigation.workspaceMediaLoader(client: viewModel.client, threadID: viewModel.threadID))
+        // Use template puts RN's prompt in the draft (ThreadDetailScreen.tsx:1372-1381); focusing the composer needs a
+        // composer-lane hook.
+        .environment(\.threadUseArtifactTemplate, { [viewModel] template in
+            viewModel.draftText = template.appending(to: viewModel.draftText)
+        })
     }
 
     /// Holds the toggled row in place while the opened or closed rows lay out (RN pauses end-following for
@@ -143,6 +149,15 @@ public struct ThreadFeedScrollView: View {
 /// Where the feed's links go. Each returns nil when neither the caller nor the app's navigator can open the
 /// destination, and the control is then drawn without a tap.
 enum ThreadFeedNavigation {
+    /// Loads workspace images and video for the media viewer, or nil while the client cannot serve them (P5B1-04).
+    @MainActor
+    static func workspaceMediaLoader(
+        client: any GoatCoreClientProtocol, threadID: String
+    ) -> (@MainActor @Sendable (String) async throws -> URL)? {
+        guard client.canLoadWorkspaceMedia else { return nil }
+        return { path in try await client.loadWorkspaceMedia(threadID: threadID, path: path) }
+    }
+
     @MainActor
     static func openFile(navigator: GoatNavigator?, thread: GoatThreadRef) -> (@MainActor @Sendable (String, Int?) -> Void)? {
         guard let navigator, navigator.canOpen(.threadFile) else { return nil }
@@ -167,7 +182,12 @@ enum ThreadFeedNavigation {
     ) -> ((ThreadFeedCheckpoint) -> Void)? {
         if let caller { return caller }
         guard let navigator, navigator.canOpen(.threadReview) else { return nil }
-        return { _ in _ = navigator.navigate(.threadReview(thread)) }
+        // RN selects the checkpoint's review section, then opens the review (ThreadFeed.tsx:159-170). A checkpoint without
+        // its turn count names no section, so an earlier selection is cleared rather than reused.
+        return { checkpoint in
+            ThreadReviewSelection.shared.select(sectionID: checkpoint.turnCount.map { "turn:\($0)" }, for: thread)
+            _ = navigator.navigate(.threadReview(thread))
+        }
     }
 }
 
@@ -300,6 +320,9 @@ public struct ThreadFeedRowView: View {
                         )
                     },
                     threadId: viewModel.threadID,
+                    resolveOutput: { [client = viewModel.client, threadID = viewModel.threadID] itemID in
+                        try? await client.loadKeptItemOutput(threadID: threadID, itemID: itemID)
+                    },
                     onOpen: onOpenArtifact
                 )
             }

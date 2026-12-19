@@ -44,6 +44,8 @@ public struct ThreadMarkdownRendererView: View {
     private let onOpenThreadReference: ((String) -> Void)?
     /// The streaming tail ends inside an open fence; its last code block has not closed yet.
     private let trailingFenceOpen: Bool
+    /// False joins a paragraph's single line breaks with a space (RN FileMarkdownPreview); the feed keeps them.
+    private var preserveSoftBreaks = true
 
     public init(markdown: String) {
         self.markdown = markdown
@@ -52,6 +54,12 @@ public struct ThreadMarkdownRendererView: View {
         self.insideBorderedSurface = false
         self.onOpenThreadReference = nil
         self.trailingFenceOpen = false
+    }
+
+    /// Markdown outside the feed, e.g. the Files preview, which joins soft breaks as RN's FileMarkdownPreview does.
+    public init(markdown: String, preserveSoftBreaks: Bool) {
+        self.init(markdown: markdown)
+        self.preserveSoftBreaks = preserveSoftBreaks
     }
 
     public init(
@@ -85,7 +93,7 @@ public struct ThreadMarkdownRendererView: View {
     }
 
     public var body: some View {
-        let blocks = precomputedBlocks ?? MarkdownBlockParser.parseCached(markdown)
+        let blocks = precomputedBlocks ?? MarkdownBlockParser.parseCached(markdown, preserveSoftBreaks: preserveSoftBreaks)
         let lastFenceOpen = precomputedBlocks == nil ? ThreadRichFenceRoute.endsInsideOpenFence(markdown) : trailingFenceOpen
         let lastBlockID = blocks.last?.id
         let proseColor = isMutedProse ? palette.foregroundMuted.color : palette.foreground.color
@@ -108,9 +116,21 @@ public struct ThreadMarkdownRendererView: View {
 
                 case .paragraph(_, let text):
                     if let images = ThreadMarkdownImage.imagesOnly(in: text) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                                ThreadMarkdownImageView(image: image)
+                        ThreadMarkdownImageGallery(images: images)
+                    } else if let segments = ThreadArtifactTemplate.segments(in: text) {
+                        // RN splits artifact templates out as cards (AssistantMarkdownBlocks.tsx:186-196).
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                                switch segment {
+                                case .template(let template):
+                                    ThreadArtifactTemplateCard(template: template)
+                                case .markdown(let markdown):
+                                    ThreadInlineProseView(
+                                        source: markdown, baseFont: ThreadRNFeedStyle.bodyFont, baseColor: proseColor,
+                                        lineSpacing: ThreadRNFeedStyle.bodyLineSpacing, insideBorderedSurface: insideBorderedSurface,
+                                        onOpenThreadReference: onOpenThreadReference
+                                    )
+                                }
                             }
                         }
                     } else {
