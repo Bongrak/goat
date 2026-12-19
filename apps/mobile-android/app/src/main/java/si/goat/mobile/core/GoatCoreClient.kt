@@ -1,6 +1,7 @@
 package si.goat.mobile.core
 
 import kotlinx.coroutines.flow.StateFlow
+import si.goat.mobile.features.pullrequests.data.PullRequestCoreCalls
 
 /**
  * Boundary between the thin Jetpack Compose UI shell and the Rust UniFFI runtime (`M1-INT`)
@@ -10,7 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
  * behind this interface so Compose holds presentation state only and `M3-INT` plugs in live
  * UniFFI handles with zero screen rewrites.
  */
-interface GoatCoreClient {
+interface GoatCoreClient : PullRequestCoreCalls {
     val penChannel: PenChannel
 
     /** Host calls of the RN pairing and connection pages; not attached until the live client provides them. */
