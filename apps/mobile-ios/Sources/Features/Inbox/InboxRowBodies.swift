@@ -211,7 +211,7 @@ struct InboxExpandedBody: View {
                     title: waitingTitle(idle: "Submit answers"),
                     isEnabled: hasAnswer && item.canOperate && !item.isPaused
                 ) {
-                    Task { _ = await viewModel.submitAnswers(item: item, routes: routes) }
+                    Task { _ = await viewModel.submitAnswers(item: item, routes: routes, onAnswered: onRefresh) }
                 }
                 cannotOperateNote("This connection cannot submit answers.")
             }

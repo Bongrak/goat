@@ -247,8 +247,11 @@ public final class InboxViewModel {
             return false
         }
         guard let answerUserInput = routes.answerUserInput else { return false }
+        // RN keeps the card on "Waiting for thread update…" until the projection drops the answered request
+        // (useDecisionInbox.ts:385-420), so the queue reloads before the request leaves flight.
         let sent = await perform(itemID: item.id) {
             try await answerUserInput(item.id, answers)
+            await onAnswered()
         }
         if sent {
             for question in item.questions {
