@@ -79,6 +79,7 @@ public final class ThreadDetailViewModel {
         self.renderContract = renderContract
         self.biometricAuthorizer = biometricAuthorizer
         restoreDraft()
+        observeDraftStoreErrors()
     }
 
     /// Composite machine + thread identity used by SwiftUI `.task(id:)` so switching to an identical
@@ -165,7 +166,7 @@ public final class ThreadDetailViewModel {
         let trimmed = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let attachmentsSnapshot = stagedAttachments
         guard !trimmed.isEmpty || !attachmentsSnapshot.isEmpty else { return }
-        if canOpenSideChat, let side = ComposerSideChatCommand.parse(rawDraft) { return await startSideChat(side) }
+        if let side = ComposerSideChatCommand.parse(rawDraft) { return await startSideChat(side) }
 
         if isMachineOffline {
             await enqueueSnapshotToOutbox(rawDraft: rawDraft, trimmed: trimmed, attachments: attachmentsSnapshot)

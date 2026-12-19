@@ -57,6 +57,7 @@ public final class ComposerDraftStore: @unchecked Sendable {
     private var drafts: [String: ComposerDraftRecord] = [:]
     private var writeScheduled = false
     private var _lastWriteError: String?
+    private var _attachmentError: String?
     public let hydrationFailed: Bool
 
     public init(fileURL: URL, scheduler: @escaping Scheduler = ComposerDraftStore.dispatchScheduler) {
@@ -86,7 +87,15 @@ public final class ComposerDraftStore: @unchecked Sendable {
         "\(environmentID ?? "default")::\(threadID)"
     }
 
-    public var lastWriteError: String? { lock.withLock { _lastWriteError } }
+    /// The latest read, write or attachment-copy failure; nil once saving works again.
+    public var lastWriteError: String? { lock.withLock { _lastWriteError ?? _attachmentError } }
+
+    /// Posted (object: the store) whenever lastWriteError may have changed, from any thread.
+    public static let errorDidChangeNotification = Notification.Name("ComposerDraftStoreErrorDidChange")
+
+    private func postErrorChange() {
+        NotificationCenter.default.post(name: Self.errorDidChangeNotification, object: self)
+    }
 
     public func draft(for key: String) -> ComposerDraftRecord? {
         lock.withLock { drafts[key] }
@@ -96,10 +105,12 @@ public final class ComposerDraftStore: @unchecked Sendable {
     public func setDraft(_ text: String, attachments: [ComposerAttachmentItem], for key: String, now: Date = Date()) {
         let shouldSchedule = lock.withLock { () -> Bool in
             if text.isEmpty && attachments.isEmpty {
-                try? FileManager.default.removeItem(at: keyDirectory(key))
+                // Saved attachment bytes stay: a send clears the draft before dispatch or the outbox reads them.
+                // They are pruned when this thread saves its next draft.
                 guard drafts.removeValue(forKey: key) != nil else { return false }
             } else {
                 let previous = drafts[key]?.attachments ?? []
+                _attachmentError = nil
                 drafts[key] = ComposerDraftRecord(
                     text: text,
                     attachments: attachments.map { durableAttachment($0, key: key, previous: previous) },
@@ -114,6 +125,7 @@ public final class ComposerDraftStore: @unchecked Sendable {
         if shouldSchedule {
             scheduler(Self.debounceSeconds) { [weak self] in self?.flush() }
         }
+        postErrorChange()
     }
 
     private var attachmentsRoot: URL {
@@ -155,7 +167,7 @@ public final class ComposerDraftStore: @unchecked Sendable {
             try FileManager.default.copyItem(at: source, to: target)
             return ComposerDraftRecord.Attachment(item, localURI: target.absoluteString)
         } catch {
-            _lastWriteError = "A draft attachment could not be saved: \(error.localizedDescription)"
+            _attachmentError = "A draft attachment could not be saved: \(error.localizedDescription)"
             return ComposerDraftRecord.Attachment(item)
         }
     }
@@ -189,5 +201,6 @@ public final class ComposerDraftStore: @unchecked Sendable {
                 _lastWriteError = "Composer drafts could not be saved: \(error.localizedDescription)"
             }
         }
+        postErrorChange()
     }
 }

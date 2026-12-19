@@ -42,6 +42,12 @@ extension ThreadDetailViewModel {
 
     func startSideChat(_ command: ComposerSideChatCommand) async {
         let unavailable = "Side chat unavailable"
+        // RN handles /side and /btw locally and never sends them into the parent thread; without a way to open
+        // the side chat here, it is refused (RN title).
+        guard canOpenSideChat else {
+            sideChatAlert = ComposerAlert(title: unavailable, message: "")
+            return
+        }
         if connection.phase != .connected || isMachineOffline {
             sideChatAlert = ComposerAlert(title: unavailable, message: "Connect to this environment with permission to operate threads.")
             return

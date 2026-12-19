@@ -27,4 +27,19 @@ extension ThreadDetailViewModel {
     public func flushDraft() {
         draftStore?.flush()
     }
+
+    /// Mirrors background save failures into the composer without waiting for another edit.
+    func observeDraftStoreErrors() {
+        guard let draftStore else { return }
+        NotificationCenter.default.addObserver(
+            forName: ComposerDraftStore.errorDidChangeNotification,
+            object: draftStore,
+            queue: nil
+        ) { [weak self] _ in
+            let message = draftStore.lastWriteError
+            Task { @MainActor [weak self] in
+                self?.draftPersistenceError = message
+            }
+        }
+    }
 }
