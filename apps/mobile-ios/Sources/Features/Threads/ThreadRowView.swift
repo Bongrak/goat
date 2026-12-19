@@ -183,7 +183,7 @@ struct ThreadRowView: View {
                     .font(.footnote)
                     .foregroundStyle(palette.foregroundMuted.color)
                     .goatTabularDigits()
-            } else if !isSlim, let status = ThreadRowStatusPresentation.presentation(for: thread.status) {
+            } else if !isSlim, let status = ThreadRowStatusPresentation.presentation(for: ThreadRowVoiceOver.status(row)) {
                 HStack(spacing: 4) {
                     Text(status.label)
                         .font(.footnote.weight(.bold))
@@ -231,7 +231,7 @@ struct ThreadRowView: View {
     /// The origin and preview lines line up under the title, past the provider mark when there is one.
     private var leadingInset: CGFloat { ThreadRowLeadingMark.providerID(for: thread) == nil ? 0 : 22 }
 
-    private var isUnread: Bool { thread.unreadCount > 0 }
+    private var isUnread: Bool { ThreadRowVoiceOver.isUnread(row) }
 
     /// RN's row pull request badge (`thread-list-v2-items.tsx:1199-1238`): glyph and monospaced label in the state's
     /// tint; its own tap target inside the row.
@@ -256,13 +256,8 @@ struct ThreadRowView: View {
     }
 
     private var accessibilityLabel: String {
-        var parts = [thread.title, thread.rowProjectLabel ?? "", thread.machineName]
-        if let status = ThreadRowStatusPresentation.presentation(for: thread.status) { parts.append(status.label) }
-        if row.pinned { parts.append("Pinned") }
-        if isUnread { parts.append("Unread") }
         let time = ThreadRelativeTime.label(since: thread.updatedAt, now: Date())
-        parts.append(row.snoozed ? (snoozeWakeLabel ?? time) : time)
-        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+        return ThreadRowVoiceOver.label(row, timeLabel: row.snoozed ? (snoozeWakeLabel ?? time) : time)
     }
 
     /// RN `swipeAccessibilityHint` (`thread-list-v2-items.tsx:970-977`).
