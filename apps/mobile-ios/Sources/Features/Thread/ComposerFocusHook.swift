@@ -21,26 +21,38 @@ public struct ComposerFocusRequest: Equatable, Sendable {
 /// Resolves a focus request's desired selection into a clamped UTF-16 offset for `UITextView.selectedRange`.
 public enum ComposerFocusSelectionResolver {
     public static func utf16Offset(for selection: ComposerFocusRequest.Selection, text: String) -> Int? {
-        _ = selection
-        _ = text
-        return nil
+        let length = (text as NSString).length
+        switch selection {
+        case .preserve:
+            return nil
+        case .end:
+            return length
+        case .utf16Offset(let offset):
+            return min(max(offset, 0), length)
+        }
     }
 }
 
 extension ThreadDetailViewModel {
     /// Requests that the composer editor become first responder and place the caret per `selection`.
     public func requestComposerFocus(selection: ComposerFocusRequest.Selection = .end) {
-        _ = selection
+        composerFocusSequence &+= 1
+        composerFocusRequest = ComposerFocusRequest(id: composerFocusSequence, selection: selection)
     }
 
     /// Marks the focus request with `id` as handled without clearing a newer request queued meanwhile.
     public func consumeComposerFocusRequest(id: UInt64) {
-        _ = id
+        guard composerFocusRequest?.id == id else { return }
+        composerFocusRequest = nil
     }
 
     /// Feed lane convenience for "Use template": appends the template prompt and focuses the composer at the end
     /// (RN `ThreadDetailScreen.tsx:1372-1381`).
     public func applyArtifactTemplate(_ template: ThreadArtifactTemplate) {
-        _ = template
+        let next = template.appending(to: draftText)
+        if next != draftText {
+            draftText = next
+        }
+        requestComposerFocus(selection: .end)
     }
 }
