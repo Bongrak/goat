@@ -799,6 +799,11 @@ pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
         // - Verdict 49: scheduled task creation, permanent deletion, bot waits, and team routine catalog stay desktop-only
         | ClientFrame::CreateScheduledTask { .. }
         | ClientFrame::DeleteScheduledTask { .. }
+        // - Webhook routine request history (payloads), test, replay and URL token rotation
+        | ClientFrame::ListWebhookDeliveries { .. }
+        | ClientFrame::TestWebhookTask { .. }
+        | ClientFrame::ReplayWebhookDelivery { .. }
+        | ClientFrame::RotateWebhookToken { .. }
         | ClientFrame::ListBotWaits { .. }
         | ClientFrame::CancelBotWait { .. }
         | ClientFrame::ListTeamRoutines { .. }
