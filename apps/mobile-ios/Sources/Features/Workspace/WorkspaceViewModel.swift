@@ -296,37 +296,12 @@ public final class WorkspaceViewModel {
     }
 
     public func resolveDecision(id: String, action: InboxDecisionAction) async {
-        guard let item = snapshot?.inboxItems.first(where: { $0.id == id }) else {
+        guard snapshot?.inboxItems.contains(where: { $0.id == id }) == true else {
             connectionBannerMessage = "Cannot resolve unknown decision \(id)."
             return
         }
-        // Allow session approves too, so it takes the same biometric gate (s7 hook, approveForSession).
-        if action.isApproval && item.requiresBiometricApproval {
-            let authOutcome = await biometricAuthorizer.authorizeApproval(
-                reason: "Authenticate to approve: \(item.title)"
-            )
-            switch authOutcome {
-            case .authorized:
-                break
-            case .cancelled:
-                connectionBannerMessage = "Approval cancelled."
-                return
-            case .denied(let reason), .unavailable(let reason):
-                connectionBannerMessage = reason
-                return
-            }
-            // Revalidate against live snapshot after biometric prompt before dispatching resolution.
-            do {
-                let liveSnapshot = try await client.loadWorkspaceSnapshot()
-                guard liveSnapshot.inboxItems.first(where: { $0.id == id }) == item else {
-                    connectionBannerMessage = "Decision \(id) changed or was already resolved before approval completed."
-                    return
-                }
-            } catch {
-                connectionBannerMessage = error.localizedDescription
-                return
-            }
-        }
+        // Inbox approvals have no biometric prompt: the shipping RN app asks for Face ID only in the QR approval
+        // sheet, never for runtime approvals (audit U2-26, coordinator ruling 2026-12-19).
         do {
             try await client.resolveDecision(decisionID: id, action: action)
             await refresh()

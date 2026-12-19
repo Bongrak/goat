@@ -75,6 +75,9 @@ public enum GoatAppDestinations {
         registry.register(.goatBot) { [weak workspace] route in
             if let workspace { GoatBotRouteScreen(route: route, workspace: workspace) }
         }
+        registry.register(.settingsDecisionInbox) { [weak workspace] _ in
+            if let workspace { DecisionInboxRouteScreen(workspace: workspace) }
+        }
     }
 
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision

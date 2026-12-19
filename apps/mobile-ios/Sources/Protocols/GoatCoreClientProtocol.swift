@@ -30,11 +30,6 @@ public protocol GoatCoreClientProtocol: Sendable {
     /// Closes a question without an answer (RN `dismissThreadUserInput`: `thread.user-input.dismiss`,
     /// `packages/client-runtime/src/operations/commands.ts:216-218` and `:956-965`).
     func dismissDecisionQuestion(decisionID: String) async throws
-    func snoozeInboxItem(itemID: String, durationLabel: String) async throws
-    func unsnoozeInboxItem(itemID: String) async throws
-    func markInboxItemRead(itemID: String) async throws
-    func markAllInboxRead() async throws
-
     // Thread Detail & Composer
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot
     func sendMessage(
@@ -166,22 +161,6 @@ public struct UnconfiguredGoatCoreClient: GoatCoreClientProtocol {
 
     public func answerDecision(decisionID: String, answer: String) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "answerDecision(\(decisionID))")
-    }
-
-    public func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "snoozeInboxItem(\(itemID))")
-    }
-
-    public func unsnoozeInboxItem(itemID: String) async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "unsnoozeInboxItem(\(itemID))")
-    }
-
-    public func markInboxItemRead(itemID: String) async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "markInboxItemRead(\(itemID))")
-    }
-
-    public func markAllInboxRead() async throws {
-        throw GoatCoreError.coreBindingNotAttached(operation: "markAllInboxRead")
     }
 
     public func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {

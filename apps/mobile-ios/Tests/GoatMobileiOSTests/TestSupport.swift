@@ -219,22 +219,6 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
     var answeredDecisions: [RecordedAnswers] { lock.withLock { _answeredDecisions } }
     var dismissedDecisionIDs: [String] { lock.withLock { _dismissedDecisionIDs } }
 
-    func snoozeInboxItem(itemID: String, durationLabel: String) async throws {
-        try await inner.snoozeInboxItem(itemID: itemID, durationLabel: durationLabel)
-    }
-
-    func unsnoozeInboxItem(itemID: String) async throws {
-        try await inner.unsnoozeInboxItem(itemID: itemID)
-    }
-
-    func markInboxItemRead(itemID: String) async throws {
-        try await inner.markInboxItemRead(itemID: itemID)
-    }
-
-    func markAllInboxRead() async throws {
-        try await inner.markAllInboxRead()
-    }
-
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot {
         if let frozen = frozenThreadDetail { return frozen }
         return try await inner.loadThreadDetail(threadID: threadID, machineID: machineID)

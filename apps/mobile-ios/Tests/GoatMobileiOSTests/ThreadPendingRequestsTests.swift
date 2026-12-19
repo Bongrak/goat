@@ -78,20 +78,17 @@ final class ThreadPendingRequestsTests: XCTestCase {
     }
 
     @MainActor
-    func testInboxAllowSessionTakesTheBiometricGate() async throws {
+    func testInboxAllowSessionHasNoBiometricPrompt() async throws {
+        // Coordinator ruling (audit U2-26): RN asks for Face ID only in the QR approval sheet, never for an Inbox
+        // approval, so Allow session resolves at once even for an item the preview marks biometric.
         let client = PreviewGoatCoreClient()
         let snapshot = try await client.loadWorkspaceSnapshot()
         let item = try XCTUnwrap(snapshot.inboxItems.first { $0.requiresBiometricApproval })
         let inbox = InboxViewModel()
-        let resolved = await inbox.resolve(
-            item: item,
-            action: .approveForSession,
-            using: client,
-            authorizer: PendingTestAuthorizer(outcome: .denied("Biometric check failed"))
-        )
-        XCTAssertFalse(resolved, "a denied biometric check must stop Allow session")
+        let resolved = await inbox.respondApprovalNow(item: item, action: .approveForSession, client: client)
+        XCTAssertTrue(resolved, "Allow session in the Inbox resolves without a biometric prompt")
         let after = try await client.loadWorkspaceSnapshot()
-        XCTAssertTrue(after.inboxItems.contains { $0.id == item.id })
+        XCTAssertFalse(after.inboxItems.contains { $0.id == item.id })
     }
 
     func testFeedMergeKeepsTheTurnsArtifacts() {
