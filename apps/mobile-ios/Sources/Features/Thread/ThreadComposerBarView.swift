@@ -24,6 +24,8 @@ public struct ThreadComposerBarView: View {
     @State private var isCameraPresented: Bool = false
     @State private var cameraRefusal: ComposerCameraRefusal?
     @State private var measuredEditorHeight: CGFloat = 0
+    @State private var cursorUTF16: Int = 0
+    @State private var cursorRequest: Int?
     @State private var voice: VoiceInputViewModel
     @State private var wrappedCompactLatchLength: Int?
 
@@ -129,6 +131,15 @@ public struct ThreadComposerBarView: View {
         )
     }
 
+    /// The caret for @ detection: the UITextView selection on iOS, the end of the draft for the macOS TextField.
+    private var mentionCursor: Int {
+        #if os(iOS)
+        min(cursorUTF16, (viewModel.draftText as NSString).length)
+        #else
+        (viewModel.draftText as NSString).length
+        #endif
+    }
+
     private var slashContext: ComposerSlashContext {
         viewModel.slashContext(
             canOpenStatus: onOpenStatus != nil,
@@ -198,6 +209,12 @@ public struct ThreadComposerBarView: View {
 
     private var composerStack: some View {
         VStack(alignment: .leading, spacing: 8) {
+            ComposerMentionMenu(viewModel: viewModel, cursorUTF16: mentionCursor) { text, cursor in
+                viewModel.draftText = text
+                cursorUTF16 = cursor
+                cursorRequest = cursor
+            }
+
             if !slashSuggestions.isEmpty {
                 ComposerAutocompletePanel(items: slashSuggestions.map(ThreadDetailViewModel.autocompleteItem(for:))) { item in
                     pickSlashCommand(id: item.id)
@@ -290,6 +307,9 @@ public struct ThreadComposerBarView: View {
             placeholderColor: UIColor(palette.iconMuted.color),
             tintColor: UIColor(palette.focus.color),
             enterBehavior: viewModel.preferences.enterBehavior,
+            onSelectionChange: { cursorUTF16 = $0 },
+            cursorRequest: cursorRequest,
+            onCursorApplied: { cursorRequest = nil },
             onSubmit: { alternate in
                 guard viewModel.canSendDraft else { return }
                 send(alternate ? .alternate : .primary)
