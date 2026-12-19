@@ -167,6 +167,8 @@ public enum GoatAppDestinations {
                 MediaStudioRouteView(environmentId: environmentId, workspace: workspace)
             }
         }
+        // New thread draft and NewTask routes (lane S8c, Stack.tsx:820-891).
+        NewTaskDestinations.register(into: registry, workspace: workspace)
         // Thread model & reasoning picker routes (lane s8, P8B1-01, Stack.tsx:977-984).
         registry.register(.threadSettingsSheet) { [weak workspace] route in
             if let workspace, case .threadSettingsSheet(let ref) = route {
