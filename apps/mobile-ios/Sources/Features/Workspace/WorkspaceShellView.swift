@@ -8,6 +8,8 @@ public struct WorkspaceShellView: View {
     @Bindable public var viewModel: WorkspaceViewModel
     @Namespace private var museDockNamespace
     @State private var destinationAfterDismiss: AccountMenuDestination?
+    /// A Settings hand-off to a shell sheet (pairing, machines) that runs once the Settings sheet has closed.
+    @State private var actionAfterDismiss: (@MainActor () -> Void)?
 
     public init(viewModel: WorkspaceViewModel) {
         self.viewModel = viewModel
@@ -74,6 +76,10 @@ public struct WorkspaceShellView: View {
         .sheet(
             item: $viewModel.accountMenuDestination,
             onDismiss: {
+                if let action = actionAfterDismiss {
+                    actionAfterDismiss = nil
+                    action()
+                }
                 if let next = destinationAfterDismiss {
                     destinationAfterDismiss = nil
                     viewModel.accountMenuDestination = next
@@ -85,8 +91,16 @@ public struct WorkspaceShellView: View {
                 case .settings:
                     SettingsTabRootView(
                         client: viewModel.client,
-                        preferences: SettingsPreferences(storage: UserDefaultsPreferenceStorage()),
-                        onExternalRoute: { _ in }
+                        preferences: .app,
+                        onOpenFleet: {
+                            actionAfterDismiss = { viewModel.isMachinePickerPresented = true }
+                            viewModel.accountMenuDestination = nil
+                        },
+                        onExternalRoute: { request in
+                            guard request.name == .settingsEnvironmentNew else { return }
+                            actionAfterDismiss = { viewModel.presentPairing() }
+                            viewModel.accountMenuDestination = nil
+                        }
                     )
                 case .pullRequests:
                     WorkspacePullRequestsSheet(client: viewModel.client) { detail in

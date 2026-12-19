@@ -10,10 +10,11 @@ public struct SettingsArchivedThread: Identifiable, Equatable, Sendable {
     public var machineID: String
     public var machineLabel: String
     public var branch: String?
-    public var archivedAt: Date
+    /// Nil when the client does not report when the thread was archived (ThreadSummary has no archive date).
+    public var archivedAt: Date?
     public var remoteMachineName: String?
 
-    public init(id: String, title: String, projectTitle: String, machineID: String, machineLabel: String, branch: String?, archivedAt: Date, remoteMachineName: String?) {
+    public init(id: String, title: String, projectTitle: String, machineID: String, machineLabel: String, branch: String?, archivedAt: Date?, remoteMachineName: String?) {
         self.id = id
         self.title = title
         self.projectTitle = projectTitle
@@ -64,20 +65,38 @@ public protocol SettingsArchivedThreadsSourcing: AnyObject {
     func unarchive(threadID: String) async throws
 }
 
-/// Production source. The list stays empty until the client can ask for archived threads only.
-/// Unarchive still calls setThreadArchived(threadID:isArchived: false) when a row exists.
+/// Production source: the client's thread search with archived threads included, keeping the archived ones.
+/// Pages until the client reports no more (RN reads the archive snapshot per environment, useArchivedThreadSnapshots.ts).
 @MainActor
 public final class GoatClientArchivedThreadsSource: SettingsArchivedThreadsSourcing {
     private let client: any GoatCoreClientProtocol
+    private let pageSize: Int
+    private let maxPages: Int
 
-    public init(client: any GoatCoreClientProtocol) {
+    public init(client: any GoatCoreClientProtocol, pageSize: Int = 100, maxPages: Int = 20) {
         self.client = client
+        self.pageSize = pageSize
+        self.maxPages = maxPages
     }
 
     public func load(query: String, machineID: String?) async throws -> [SettingsArchivedThread] {
-        _ = query
-        _ = machineID
-        return []
+        var archived: [SettingsArchivedThread] = []
+        var cursor: String?
+        for _ in 0..<maxPages {
+            let page = try await client.searchThreads(query: ThreadSearchQuery(
+                query: query, machineID: machineID, includeArchived: true, cursor: cursor, limit: pageSize
+            ))
+            archived += page.items.filter(\.isArchived).map { summary in
+                SettingsArchivedThread(
+                    id: summary.id, title: summary.title, projectTitle: summary.projectName,
+                    machineID: summary.machineID, machineLabel: summary.machineName, branch: nil,
+                    archivedAt: nil, remoteMachineName: nil
+                )
+            }
+            guard page.hasMore, let next = page.nextCursor else { break }
+            cursor = next
+        }
+        return archived
     }
 
     public func unarchive(threadID: String) async throws {
@@ -182,8 +201,8 @@ public final class SettingsArchivedThreadsViewModel {
             return fields.contains { $0.lowercased().contains(query) }
         }
         return matched.sorted { left, right in
-            if left.archivedAt != right.archivedAt {
-                return sortNewestFirst ? left.archivedAt > right.archivedAt : left.archivedAt < right.archivedAt
+            if let leftDate = left.archivedAt, let rightDate = right.archivedAt, leftDate != rightDate {
+                return sortNewestFirst ? leftDate > rightDate : leftDate < rightDate
             }
             if left.title != right.title { return left.title < right.title }
             return left.id < right.id

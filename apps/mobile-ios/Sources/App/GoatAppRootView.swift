@@ -25,11 +25,13 @@ public struct GoatAppRootView: View {
     }
 
     public var body: some View {
-        let resolvedScheme = workspaceViewModel.appearancePreference.colorScheme ?? systemColorScheme
-        let palette = GoatColorPalette.resolved(for: resolvedScheme)
+        // Settings > Appearance (device preferences): color scheme and the theme per appearance.
+        let appearance = SettingsPreferences.app.document.appearance
+        let resolvedScheme = appearance.colorScheme ?? systemColorScheme
+        let palette = GoatColorPalette.resolved(theme: appearance.theme(for: resolvedScheme), for: resolvedScheme)
         WorkspaceShellView(viewModel: workspaceViewModel)
             .environment(\.goatPalette, palette)
-            .preferredColorScheme(workspaceViewModel.appearancePreference.colorScheme)
+            .preferredColorScheme(appearance.colorScheme)
             .tint(palette.focus.color)
     }
 }

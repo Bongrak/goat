@@ -68,10 +68,9 @@ public struct SettingsMicrophonePage: View {
             }
         }
         #if os(iOS)
-        .environment(\.editMode, Binding(
-            get: { model.isEditing ? .active : .inactive },
-            set: { model.isEditing = $0 == .active }
-        ))
+        // RN rows are always draggable (reorderable={ready}); Edit only reveals Forget
+        // (SettingsMicrophoneRouteScreen.tsx:239-258). Keeping edit mode on shows the system reorder handles.
+        .environment(\.editMode, .constant(.active))
         #endif
         .task { await model.refresh() }
     }
