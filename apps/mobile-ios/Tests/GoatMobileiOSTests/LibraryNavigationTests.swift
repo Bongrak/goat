@@ -11,12 +11,13 @@ final class LibraryNavigationTests: XCTestCase {
         return workspace
     }
 
-    func testProjectRowsTargetRNProjectFilesAndStayInertWhileItIsUnregistered() {
+    func testProjectRowsTargetRNProjectFilesNowRegistered() {
         let project = LibraryProject(id: "goat2", machineID: "mac-studio", title: "goat2", workspaceRoot: "~/Developer/goat2", activeThreadCount: 4)
         XCTAssertEqual(LibraryTabModel.projectFilesRoute(project), .projectFiles(environmentId: "mac-studio", projectId: "goat2"))
         let workspace = registeredWorkspace()
-        XCTAssertFalse(workspace.navigator.canOpen(.projectFiles), "No files browser takes a project root yet, so rows offer no tap")
-        XCTAssertFalse(workspace.navigator.canOpen(.settingsEnvironmentNew), "Add Environment unregistered: pair buttons are hidden")
+        // On the trunk ProjectFiles (#6561) and Add Environment (#6536) are registered, so rows and pair buttons open.
+        XCTAssertTrue(workspace.navigator.canOpen(.projectFiles), "Project rows push RN ProjectFiles")
+        XCTAssertTrue(workspace.navigator.canOpen(.settingsEnvironmentNew), "Pair buttons open Add Environment")
     }
 
     func testArtifactViewerIsRegisteredAndPushesWithRNParams() {
