@@ -75,19 +75,18 @@ title = "Privacy"
     ),
 )
 
+// RN SettingsAboutRouteScreen.tsx:147-160 (app-update rows excluded by owner exception).
 internal fun about(snapshot: SettingsSuiteSnapshot) = page(
     SettingsRoute.ABOUT,
     listOf(
         section(
-info("about.version", "Version", snapshot.about.versionLabel),
-info("about.update", "Updates", snapshot.about.updateStatus),
-SettingsControl.Navigate("about.storage", "Storage on this device", SettingsRoute.CLIENT_STORAGE),
-SettingsControl.Action(SettingsControlIds.ABOUT_DIAGNOSTICS, "Diagnostics", effect = SettingsActionEffect.External("about.diagnostics")),
-SettingsControl.Navigate("about.licenses", "Open source licenses", SettingsRoute.OPEN_SOURCE_LICENSES),
-SettingsControl.Navigate("about.legal", "Legal", SettingsRoute.LEGAL),
-SettingsControl.Action(SettingsControlIds.ABOUT_CHECK_UPDATES, "Check for app updates"),
-title = "App"
-),
+            SettingsControl.Navigate("about.storage", "Storage on this device", SettingsRoute.CLIENT_STORAGE),
+            SettingsControl.Action(SettingsControlIds.ABOUT_DIAGNOSTICS, "Diagnostics", effect = SettingsActionEffect.External("about.diagnostics")),
+            SettingsControl.Navigate("about.licenses", "Open source licenses", SettingsRoute.OPEN_SOURCE_LICENSES),
+            SettingsControl.Navigate("about.legal", "Legal", SettingsRoute.LEGAL),
+            info("about.version", "Version", snapshot.about.versionLabel),
+            title = "App",
+        ),
     ),
 )
 
@@ -132,15 +131,3 @@ internal fun licenses(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi): Sett
 *rows.toTypedArray()
 )), emptyTitle = if (rows.isEmpty()) empty else null)
 }
-
-internal fun legal() = page(
-    SettingsRoute.LEGAL,
-    listOf(
-        section(
-SettingsControl.Action("legal.home", "Legal", effect = SettingsActionEffect.External("url:https://goat-si.github.io/goat/legal")),
-SettingsControl.Action("legal.privacy", "Privacy policy", effect = SettingsActionEffect.External("url:https://goat-si.github.io/goat/privacy-policy")),
-SettingsControl.Action("legal.terms", "Terms of service", effect = SettingsActionEffect.External("url:https://goat-si.github.io/goat/terms-of-service")),
-SettingsControl.Action("legal.security", "Security policy", effect = SettingsActionEffect.External("url:https://goat-si.github.io/goat/security-policy"))
-),
-    ),
-)

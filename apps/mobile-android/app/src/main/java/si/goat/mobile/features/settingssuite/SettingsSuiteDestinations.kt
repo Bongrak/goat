@@ -49,6 +49,9 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
             actions = rememberSettingsActions(),
         )
     }
+    register(GoatRouteName.SettingsLegal) {
+        SettingsLegalScreen(actions = rememberSettingsActions())
+    }
 }
 
 /** Pages drawn by this suite. Legal is a full-screen modal of its own and registers separately. */

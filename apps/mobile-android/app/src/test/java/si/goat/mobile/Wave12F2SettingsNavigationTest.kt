@@ -71,7 +71,7 @@ class Wave12F2SettingsNavigationTest {
         val expected = SettingsRoute.entries.filter { it != SettingsRoute.LEGAL }.map(SettingsSuiteRoutes::nameOf) +
             listOf(GoatRouteName.Settings, GoatRouteName.SettingsProjectGrouping, GoatRouteName.GoatBot)
         expected.forEach { assertTrue("$it registered", registry.isRegistered(it)) }
-        assertFalse("Legal stays closed until its modal exists", registry.isRegistered(GoatRouteName.SettingsLegal))
+        assertTrue("Legal modal is registered", registry.isRegistered(GoatRouteName.SettingsLegal))
         assertFalse(registry.isRegistered(GoatRouteName.SettingsUsage))
     }
 

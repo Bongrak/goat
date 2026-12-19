@@ -18,13 +18,23 @@ import org.junit.Test
 import si.goat.mobile.core.PreviewGoatCoreClient
 import si.goat.mobile.features.settings.M4CResult
 import si.goat.mobile.features.settings.M4CServiceError
+import si.goat.mobile.features.settingssuite.LegalDocumentUrl
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
+import si.goat.mobile.features.settingssuite.SettingsActionEffect
+import si.goat.mobile.features.settingssuite.SettingsControl
+import si.goat.mobile.features.settingssuite.SettingsControlIds
 import si.goat.mobile.features.settingssuite.SettingsCrashRecord
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsCopy
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsCrashState
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsSnapshot
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsViewModel
+import si.goat.mobile.features.settingssuite.SettingsLegalCopy
+import si.goat.mobile.features.settingssuite.SettingsLegalUiState
+import si.goat.mobile.features.settingssuite.SettingsPageUi
+import si.goat.mobile.features.settingssuite.SettingsPages
+import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsStartupCrashLogStatus
+import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
 import si.goat.mobile.features.settingssuite.SettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
@@ -33,7 +43,9 @@ import si.goat.mobile.features.settingssuite.settingsActions
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatNavigationState
 import si.goat.mobile.navigation.GoatNavigator
+import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
+import si.goat.mobile.navigation.GoatRoutePresentation
 
 /** Wave 12F2 worker w2 system tests: N3-04/U4-23, N3-05, N3-11 (licenses), N3-03 (system empty states). */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -164,5 +176,88 @@ class Wave12F2SystemTest {
             "No JavaScript error has closed the app in the last 7 days. The launch crash log could not be read.",
             SettingsDiagnosticsCopy.emptyCrashLogDetail(SettingsStartupCrashLogStatus.UNREADABLE),
         )
+    }
+
+    @Test
+    fun n305LegalModalRegisteredFourLinkPageRemovedAndAboutOrderMatchesRn() = runTest(dispatcher) {
+        val registry = GoatDestinationRegistry().apply { registerSettingsSuite(PreviewGoatCoreClient()) }
+        assertTrue(registry.isRegistered(GoatRouteName.SettingsLegal))
+        assertEquals(GoatRoutePresentation.FullScreenModal, GoatRoute.SettingsLegal.presentation)
+
+        val navigator = GoatNavigator(GoatNavigationState(), registry, onUnregisteredRoute = {})
+        val actions = settingsActions(navigator) {}
+        assertTrue(actions.canOpen(SettingsTarget.Legal))
+        assertTrue(actions.canOpen(SettingsTarget.Page(SettingsRoute.LEGAL)))
+        actions.open(SettingsTarget.Page(SettingsRoute.LEGAL))
+        advanceUntilIdle()
+        assertEquals(listOf(GoatRoute.SettingsLegal), navigator.stack.map { it.route })
+
+        val snapshot = SettingsSuiteFixtures.snapshot()
+        val legalPage = SettingsPages.build(SettingsRoute.LEGAL, snapshot, SettingsPageUi())
+        assertTrue("Invented 4-link legal page must be deleted", legalPage.sections.isEmpty())
+
+        val about = SettingsPages.build(SettingsRoute.ABOUT, snapshot, SettingsPageUi())
+        assertEquals(listOf("App"), about.sections.map { it.title })
+        val labels = about.sections.single().controls.map { control ->
+            when (control) {
+                is SettingsControl.Navigate -> control.label
+                is SettingsControl.Action -> control.label
+                is SettingsControl.Info -> control.label
+                else -> control.id
+            }
+        }
+        assertEquals(
+            listOf(
+                "Storage on this device",
+                "Diagnostics",
+                "Open source licenses",
+                "Legal",
+                "Version",
+            ),
+            labels,
+        )
+        val diagnostics = about.sections.single().controls[1] as SettingsControl.Action
+        assertEquals(SettingsControlIds.ABOUT_DIAGNOSTICS, diagnostics.id)
+        assertEquals(SettingsActionEffect.External(SettingsControlIds.ABOUT_DIAGNOSTICS), diagnostics.effect)
+    }
+
+    @Test
+    fun n305LegalUrlAllowListAndWebViewStateTransitionsMatchRn() {
+        assertEquals("https://goat-si.github.io/goat/legal", LegalDocumentUrl.LEGAL_URL)
+        assertTrue(LegalDocumentUrl.isLegalDocumentUrl("https://goat-si.github.io/goat/legal"))
+        assertTrue(LegalDocumentUrl.isLegalDocumentUrl("https://goat-si.github.io/goat/privacy-policy/"))
+        assertTrue(LegalDocumentUrl.isLegalDocumentUrl("https://goat-si.github.io/goat/terms-of-service?ref=app"))
+        assertTrue(LegalDocumentUrl.isLegalDocumentUrl("https://goat-si.github.io/goat/security-policy#top"))
+        assertFalse(LegalDocumentUrl.isLegalDocumentUrl("https://example.com/legal"))
+        assertFalse(LegalDocumentUrl.isLegalDocumentUrl("javascript:alert(1)"))
+        assertTrue(LegalDocumentUrl.isAllowedExternalScheme("https://example.com"))
+        assertTrue(LegalDocumentUrl.isAllowedExternalScheme("mailto:support@trygoat.ai"))
+        assertFalse(LegalDocumentUrl.isAllowedExternalScheme("javascript:alert(1)"))
+
+        var ui = SettingsLegalUiState()
+        assertTrue(ui.isInitialLoading)
+        assertEquals(LegalDocumentUrl.LEGAL_URL, ui.safeExternalUrl)
+
+        ui = ui.onLoadStart().onLoadProgress(0.4f)
+        assertTrue(ui.showProgressStrip)
+        ui = ui.onLoadEnd(LegalDocumentUrl.PRIVACY_POLICY_URL)
+        assertFalse(ui.isInitialLoading)
+        assertFalse(ui.showProgressStrip)
+        assertEquals(LegalDocumentUrl.PRIVACY_POLICY_URL, ui.safeExternalUrl)
+
+        // Non-legal HTTP error is ignored; legal HTTP error shows RN status copy.
+        ui = ui.onHttpError(500, "https://example.com/other")
+        assertEquals(null, ui.loadError)
+        ui = ui.onHttpError(503, LegalDocumentUrl.LEGAL_URL)
+        assertEquals("The server returned status 503.", ui.loadError)
+        assertEquals("Couldn't load Legal", SettingsLegalCopy.errorTitle())
+
+        val retried = ui.retry()
+        assertEquals(null, retried.loadError)
+        assertEquals(1, retried.reloadKey)
+        assertTrue(retried.isInitialLoading)
+
+        val fallbackErr = retried.onError("")
+        assertEquals("The page could not be loaded.", fallbackErr.loadError)
     }
 }

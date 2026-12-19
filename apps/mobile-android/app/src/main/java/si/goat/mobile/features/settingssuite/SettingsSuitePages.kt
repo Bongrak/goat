@@ -165,7 +165,7 @@ object SettingsPages {
         SettingsRoute.ABOUT -> about(snapshot)
         SettingsRoute.CLIENT_STORAGE -> storage(snapshot)
         SettingsRoute.OPEN_SOURCE_LICENSES -> licenses(snapshot, ui)
-        SettingsRoute.LEGAL -> legal()
+        SettingsRoute.LEGAL -> page(SettingsRoute.LEGAL, emptyList())
     }
 }
 
