@@ -35,7 +35,12 @@ final class FileViewerSnapshotTests: XCTestCase {
                 var ready = fixture == "error"
                 for _ in 0..<100 where !ready {
                     if fixture == "html", let webView = descendant(controller.view, of: WKWebView.self) {
-                        ready = !webView.isLoading && webView.estimatedProgress >= 1
+                        if !webView.isLoading,
+                           let text = try? await webView.evaluateJavaScript("document.body ? document.body.innerText : ''") as? String,
+                           text.contains("Project notes") {
+                            _ = try await webView.takeSnapshot(configuration: nil)
+                            ready = true
+                        }
                     } else if fixture == "pdf", let pdfView = descendant(controller.view, of: PDFView.self) {
                         ready = pdfView.document != nil
                     }
