@@ -45,3 +45,43 @@ extension SettingsChannelActionsTests {
         #expect(!model.showsPlatforms)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func legacySlackToolOptInsAreForwarded() async {
+        var operations: [SettingsBotChannelOperation] = []
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { operation in
+            operations.append(operation)
+            return .message("Saved")
+        })
+        let options = SettingsSlackToolOptIns(members: true, history: true, search: false, historyChannelIDs: ["C123"])
+        await model.run(.legacySetToolOptIns(connectionID: "slack", toolOptIns: options))
+        #expect(operations == [.legacySetToolOptIns(connectionID: "slack", toolOptIns: options)])
+    }
+}
+
+extension SettingsChannelActionsTests {
+    @Test func oauthRejectsWrongStateBeforeCompletion() async {
+        var operations: [SettingsBotChannelOperation] = []
+        let model = SettingsBotChannelsModel(load: { .available(computer: "Studio", connections: []) }, run: { operation in
+            operations.append(operation)
+            return .oauthStart(url: URL(string: "https://example.com/oauth")!, state: "expected-state-123456", botHandle: nil)
+        })
+        model.setAuthorizationHandlers(authorize: { _ in URL(string: "goat2://oauth/callback?state=wrong&handoff=token")! }, openTelegram: { _ in })
+        await model.connect(.slack)
+        #expect(operations.count == 1)
+        #expect(model.actionError != nil)
+    }
+}
+
+extension SettingsChannelActionsTests {
+    @Test func telegramRejectsUntrustedDeepLink() async {
+        var opened: [URL] = []
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { _ in
+            .oauthStart(url: URL(string: "https://example.com/bot")!, state: "state", botHandle: nil)
+        })
+        model.setAuthorizationHandlers(authorize: { _ in throw GoatCoreError.rpcFailure(message: "Unexpected") }, openTelegram: { opened.append($0) })
+        await model.connect(.telegram)
+        #expect(opened.isEmpty)
+        #expect(model.actionError != nil)
+    }
+}

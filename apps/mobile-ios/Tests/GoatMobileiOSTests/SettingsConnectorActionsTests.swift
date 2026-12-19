@@ -48,3 +48,24 @@ extension SettingsConnectorActionsTests {
         #expect(model.error != nil)
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func previewChangesBotAccessAndConnectorEnabledState() async throws {
+        let client = PreviewGoatCoreClient()
+        try await client.setBotSettingsConnectorEnabled(id: "mail", enabled: false)
+        _ = try await client.performSettingsConnectorAction(.setBotAccess(botID: "bot", connectorID: "mail", access: .readOnly))
+        guard case let .detailed(connectors, bots, _, _, _) = try await client.loadBotSettingsConnectors() else {
+            Issue.record("Expected preview connector details")
+            return
+        }
+        #expect(connectors.first?.enabled == false)
+        #expect(bots.first?.connectorAccess["mail"] == .readOnly)
+    }
+
+    @Test func unconfiguredClientRejectsConnectorActions() async {
+        let client: any GoatCoreClientProtocol = UnconfiguredGoatCoreClient()
+        await #expect(throws: GoatCoreError.self) {
+            _ = try await client.performSettingsConnectorAction(.revokeGrant(id: "grant"))
+        }
+    }
+}
