@@ -42,6 +42,14 @@ final class SettingsBotHomeModel {
         self.load = load; self.changeHome = changeHome
     }
     var targets: [SettingsBotHomeTarget] { snapshot?.targets.filter { $0.supportsHome && $0.supportsBot } ?? [] }
+    var homeStatus: String {
+        guard let snapshot else { return "Loading…" }
+        guard let id = snapshot.homeID else { return "Not chosen yet" }
+        guard let target = snapshot.targets.first(where: { $0.id == id }) else {
+            return "Not connected (\(id.prefix(8)))"
+        }
+        return target.connected ? target.label : "Waiting for \(target.label)"
+    }
     func refresh() async {
         do { snapshot = try await load(); error = nil } catch { self.error = "The action could not be completed. Try again." }
     }

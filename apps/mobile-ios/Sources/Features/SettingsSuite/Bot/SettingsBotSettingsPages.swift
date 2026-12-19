@@ -12,7 +12,7 @@ struct SettingsBotHomePage: View {
                 if snapshot.supported {
                     Section {
                         Text("The computer where GOAT Bot answers and receives work.")
-                        Text(snapshot.targets.first(where: { $0.id == snapshot.homeID })?.label ?? "Not chosen yet")
+                        Text(model.busy ? "Saving…" : model.homeStatus)
                     }
                     Section("Computers") {
                         ForEach(model.targets) { target in

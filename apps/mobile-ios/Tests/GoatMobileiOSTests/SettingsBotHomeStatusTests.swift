@@ -6,18 +6,20 @@ import Testing
 @Suite("Settings GOAT Bot home status")
 struct SettingsBotHomeStatusTests {
     @Test func unclaimedAndConnectedHomeHaveDistinctStatus() async {
-        var claimed = false
         let target = SettingsBotHomeTarget(id: "a", label: "Studio", connected: true,
                                            supportsHome: true, supportsBot: true, writable: true)
         let model = SettingsBotHomeModel(
-            load: { .init(supported: true, homeID: claimed ? "a" : nil, targets: [target]) },
+            load: { .init(supported: true, homeID: nil, targets: [target]) },
             changeHome: { _ in }
         )
         await model.refresh()
         #expect(model.homeStatus == "Not chosen yet")
-        claimed = true
-        await model.refresh()
-        #expect(model.homeStatus == "Studio")
+        let claimed = SettingsBotHomeModel(
+            load: { .init(supported: true, homeID: "a", targets: [target]) },
+            changeHome: { _ in }
+        )
+        await claimed.refresh()
+        #expect(claimed.homeStatus == "Studio")
     }
 
     @Test func unrecognizedClaimIsNotPresentedAsUnchosen() async {
