@@ -40,7 +40,6 @@ struct WorkspacePadShell: View {
                         }
                         .goatRouteDestinations()
                 }
-                .workspaceFilesInspector(viewModel)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { detailWidth in
                     // The system sizes the sidebar; measure it while it shows beside the page.
                     guard splitVisibility.wrappedValue == .all, !viewModel.isFilesInspectorPresented,
@@ -49,6 +48,9 @@ struct WorkspacePadShell: View {
                 }
             }
             .navigationSplitViewStyle(.balanced)
+            // The split view's own trailing column, as RN's UIKit inspector column is the split controller's
+            // (`createWorkspaceStackNavigator.ios.tsx:364-382`): pages pushed in the detail column do not hide it.
+            .workspaceFilesInspector(viewModel)
         }
     }
 
