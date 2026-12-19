@@ -11,7 +11,34 @@ extension SettingsPageDestinations {
                 alerts: SettingsBotAlertsModel(
                     load: { try await client.loadBotAlertSettings() },
                     save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }
-                )
+                ),
+                profile: { id in SettingsBotProfileModel(
+                    load: { try await client.loadBotProfileSettings(environmentID: id) },
+                    rename: { try await client.renameBotProfile(environmentID: $0, botID: $1, name: $2) },
+                    setArchived: { try await client.setBotProfileArchived(environmentID: $0, botID: $1, archived: $2) },
+                    resetMemory: { try await client.resetSettingsBotMemory(environmentID: $0, botID: $1) },
+                    resetSession: { try await client.resetSettingsBotSession(environmentID: $0, threadID: $1) },
+                    setMemoryIsolation: { try await client.setSettingsBotMemoryIsolation(environmentID: $0, botID: $1, excluded: $2) },
+                    uploadAvatar: { try await client.uploadSettingsBotAvatar(environmentID: $0, data: $1, mimeType: $2) },
+                    updateProfile: { try await client.updateSettingsBotProfile(environmentID: $0, botID: $1, name: $2, avatarImageURL: $3) },
+                    generateAvatar: { try await client.generateSettingsBotAvatar(environmentID: $0, prompt: $1, model: $2) },
+                    adoptAvatar: { try await client.adoptSettingsBotAvatar(environmentID: $0, mediaID: $1) },
+                    saveProfile: { try await client.saveSettingsBotProfile(environmentID: $0, botID: $1, update: $2) },
+                    loadAvatar: { try await client.loadSettingsBotAvatar(environmentID: $0, path: $1) }
+                ) },
+                models: { id in SettingsBotModelsModel(
+                    load: { try await client.loadSettingsBotModels(environmentID: id) },
+                    saveFallbacks: { try await client.setSettingsBotFallbacks(environmentID: $0, botID: $1, fallbacks: $2) },
+                    selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) },
+                    saveRouting: { try await client.setSettingsBotRouting(environmentID: $0, update: $1) }
+                ) },
+                proactive: { id in SettingsBotProactiveModel(
+                    load: { try await client.loadSettingsBotProactive(environmentID: id) },
+                    save: { try await client.saveSettingsBotProactive(environmentID: $0, settings: $1) },
+                    run: { try await client.runSettingsBotProactive(environmentID: $0) },
+                    token: { try await client.setSettingsBotProactiveDiscordToken(environmentID: $0, token: $1) },
+                    unmute: { try await client.unmuteSettingsBotProactiveSource(environmentID: $0, kind: $1, sourceID: $2) }
+                ) }
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
                 load: { try await client.loadBotSettingsChannels() }, callbackScheme: context.identity.urlScheme,
@@ -32,7 +59,30 @@ enum SettingsBotPreviewFixtures {
         let client = PreviewGoatCoreClient()
         let home = SettingsBotHomeModel(load: { try await client.loadBotSettingsHome() }, changeHome: { _ in },
             alerts: SettingsBotAlertsModel(load: { try await client.loadBotAlertSettings() },
-                save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }))
+                save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }),
+            profile: { id in SettingsBotProfileModel(
+                load: { try await client.loadBotProfileSettings(environmentID: id) },
+                rename: { try await client.renameBotProfile(environmentID: $0, botID: $1, name: $2) },
+                setArchived: { try await client.setBotProfileArchived(environmentID: $0, botID: $1, archived: $2) },
+                setMemoryIsolation: { try await client.setSettingsBotMemoryIsolation(environmentID: $0, botID: $1, excluded: $2) },
+                uploadAvatar: { try await client.uploadSettingsBotAvatar(environmentID: $0, data: $1, mimeType: $2) },
+                updateProfile: { try await client.updateSettingsBotProfile(environmentID: $0, botID: $1, name: $2, avatarImageURL: $3) },
+                saveProfile: { try await client.saveSettingsBotProfile(environmentID: $0, botID: $1, update: $2) },
+                loadAvatar: { try await client.loadSettingsBotAvatar(environmentID: $0, path: $1) }
+            ) },
+            models: { id in SettingsBotModelsModel(
+                load: { try await client.loadSettingsBotModels(environmentID: id) },
+                saveFallbacks: { try await client.setSettingsBotFallbacks(environmentID: $0, botID: $1, fallbacks: $2) },
+                selectModel: { try await client.setSettingsBotModel(environmentID: $0, botID: $1, selection: $2) },
+                saveRouting: { try await client.setSettingsBotRouting(environmentID: $0, update: $1) }
+            ) },
+            proactive: { id in SettingsBotProactiveModel(
+                load: { try await client.loadSettingsBotProactive(environmentID: id) },
+                save: { try await client.saveSettingsBotProactive(environmentID: $0, settings: $1) },
+                run: { try await client.runSettingsBotProactive(environmentID: $0) },
+                token: { try await client.setSettingsBotProactiveDiscordToken(environmentID: $0, token: $1) },
+                unmute: { try await client.unmuteSettingsBotProactiveSource(environmentID: $0, kind: $1, sourceID: $2) }
+            ) })
         let channels = SettingsBotChannelsModel(load: { try await client.loadBotSettingsChannels() })
         let connectors = SettingsBotConnectorsModel(load: { try await client.loadBotSettingsConnectors() }, canOpen: { _ in false }, onOpen: { _ in })
         await home.refresh(); await channels.refresh(); await connectors.refresh()

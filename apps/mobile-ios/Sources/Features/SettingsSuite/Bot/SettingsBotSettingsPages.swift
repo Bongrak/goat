@@ -10,6 +10,10 @@ struct SettingsBotHomePage: View {
             if let error = model.error { Section { Text(error); Button("Try again") { Task { await model.refresh() } } } }
             if let snapshot = model.snapshot {
                 if snapshot.supported {
+                    if snapshot.resolutionKnown, let id = snapshot.homeID,
+                       snapshot.targets.contains(where: { $0.id == id }), let profile = model.profile {
+                        SettingsBotProfileHost(makeModel: { profile(id) }).id(id)
+                    }
                     Section {
                         Text("The computer where GOAT Bot answers and receives work.")
                         Text(model.busy ? "Saving…" : model.homeStatus)
@@ -28,8 +32,15 @@ struct SettingsBotHomePage: View {
                             }.disabled(!model.canSelectHome(target.id))
                         }
                     }
+                    if snapshot.resolutionKnown, let id = snapshot.homeID,
+                       snapshot.targets.contains(where: { $0.id == id }), let models = model.models {
+                        SettingsBotModelsHost(makeModel: { models(id) }).id(id)
+                    }
                 } else {
                     Text(snapshot.targets.isEmpty ? "Pair a machine to choose where GOAT Bot runs." : "Update GOAT on your computer to choose where GOAT Bot runs.")
+                }
+                if let id = snapshot.resolvedProactiveTargetID, let proactive = model.proactive {
+                    SettingsBotProactiveHost(makeModel: { proactive(id) }).id(id)
                 }
             } else if model.error == nil { ProgressView() }
             Section("Visibility") {
