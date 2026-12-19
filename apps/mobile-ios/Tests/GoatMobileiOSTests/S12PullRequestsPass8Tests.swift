@@ -181,9 +181,9 @@ final class S12PullRequestsPass8Tests: XCTestCase {
             baseBranch: "main",
             layers: [
                 PullRequestStackLayer(
-                    number: 101,
                     projectId: "proj-a",
                     repository: "goat-si/goat",
+                    number: 101,
                     title: "Base layer",
                     headBranch: "feat/base",
                     headSha: "sha-101",
@@ -194,9 +194,9 @@ final class S12PullRequestsPass8Tests: XCTestCase {
                     isCurrent: false
                 ),
                 PullRequestStackLayer(
-                    number: 102,
                     projectId: "proj-a",
                     repository: "goat-si/goat",
+                    number: 102,
                     title: "Top layer",
                     headBranch: "feat/top",
                     headSha: "sha-102",
@@ -226,9 +226,9 @@ final class S12PullRequestsPass8Tests: XCTestCase {
             baseBranch: "main",
             layers: [
                 PullRequestStackLayer(
-                    number: 101,
                     projectId: "proj-a",
                     repository: "goat-si/goat",
+                    number: 101,
                     title: "Closed base",
                     headBranch: "feat/base",
                     headSha: "sha-101",
