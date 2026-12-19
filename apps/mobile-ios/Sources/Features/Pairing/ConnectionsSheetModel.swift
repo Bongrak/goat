@@ -69,10 +69,13 @@ public final class ConnectionsSheetModel {
         }
     }
 
-    /// RN's non-relay confirm (`use-remote-environment-registry.ts:236-240`), the same prompt Settings uses.
+    /// RN's confirm (`use-remote-environment-registry.ts:236-240`) up to its first sentence: "Switch it off instead to
+    /// keep it saved." names the enable switch, which this sheet cannot offer until the client has one.
     public func requestRemove(_ id: String) {
         guard let record = records.first(where: { $0.id == id }) else { return }
-        removePrompt = SettingsMachineRemoval.prompt(for: record)
+        var prompt = SettingsMachineRemoval.prompt(for: record)
+        prompt.message = "Forget \(record.label) and its cached threads on this device."
+        removePrompt = prompt
     }
 
     public func cancelRemove() { removePrompt = nil }
@@ -91,5 +94,13 @@ public final class ConnectionsSheetModel {
     }
 
     public func dismissError() { actionError = nil }
+
+    /// The workspace's machines (what `loadMachines` reads), adopted whenever they change: a machine paired through +
+    /// appears and a status change shows without another load. An open row closes when its machine leaves.
+    public func adopt(_ machines: [MachineSummary]) {
+        records = machines.map(SettingsMachineRecord.init(summary:))
+        phase = .loaded
+        if let expandedID, !records.contains(where: { $0.id == expandedID }) { self.expandedID = nil }
+    }
 }
 

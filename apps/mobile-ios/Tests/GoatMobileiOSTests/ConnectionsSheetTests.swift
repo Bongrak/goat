@@ -99,10 +99,8 @@ final class ConnectionsSheetTests: XCTestCase {
         let model = await loaded(spy)
         model.requestRemove("mac-studio")
         XCTAssertEqual(model.removePrompt?.title, "Remove from this device?")
-        XCTAssertEqual(
-            model.removePrompt?.message,
-            "Forget mac-studio and its cached threads on this device. Switch it off instead to keep it saved."
-        )
+        // RN's first sentence; "Switch it off instead" waits for the enable switch this sheet cannot offer yet.
+        XCTAssertEqual(model.removePrompt?.message, "Forget mac-studio and its cached threads on this device.")
         XCTAssertEqual(spy.removed, [])
         model.cancelRemove()
         XCTAssertNil(model.removePrompt)
@@ -132,6 +130,34 @@ final class ConnectionsSheetTests: XCTestCase {
         XCTAssertEqual(model.records.count, 2)
         XCTAssertEqual(model.expandedID, "mac-studio")
         XCTAssertEqual(model.actionError, "Host unreachable")
+    }
+
+    /// The sheet follows the workspace: a machine paired through + appears, a status change shows, and an open row
+    /// closes when its machine leaves.
+    func testTheSheetFollowsTheWorkspaceMachines() async {
+        let model = await loaded(SpyMachines([]))
+        XCTAssertTrue(model.showsEmpty)
+        let paired = MachineSummary(id: "mac-studio", name: "mac-studio", transportLabel: "LAN", status: .connecting, activeThreadCount: 0)
+        model.adopt([paired])
+        XCTAssertEqual(model.records.map(\.id), ["mac-studio"])
+        XCTAssertEqual(model.addTitle, "Change hub")
+        model.toggle("mac-studio")
+        model.adopt([MachineSummary(id: "mac-studio", name: "mac-studio", transportLabel: "LAN", status: .online, activeThreadCount: 0)])
+        XCTAssertEqual(model.records.first?.status, .online)
+        XCTAssertEqual(model.expandedID, "mac-studio", "an open row stays open while its machine is listed")
+        model.adopt([])
+        XCTAssertNil(model.expandedID)
+        XCTAssertTrue(model.showsEmpty)
+    }
+
+    func testTheSheetStartsFromTheWorkspaceSnapshotWithoutLoading() async throws {
+        let navigator = GoatNavigator(registry: GoatDestinationRegistry(), effects: .none, onUnregisteredRoute: { _ in })
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview, navigator: navigator)
+        await workspace.refresh()
+        let machines = try XCTUnwrap(workspace.snapshot?.machines)
+        let model = GoatAppDestinations.connectionsModel(workspace: workspace)
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertEqual(model.records.map(\.id), machines.map(\.id))
     }
 
     func testTheLinkOpensTheSheetAndPlusOpensPairAMachineOverIt() throws {
