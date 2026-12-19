@@ -22,6 +22,10 @@ import si.goat.mobile.ui.theme.GoatTokens
 
 @Composable
 internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteViewModel, actions: SettingsActions) {
+    if (page.route == SettingsRoute.ACCOUNT) {
+        SettingsAccountScreen(viewModel = viewModel, actions = actions)
+        return
+    }
     val colors = GoatTheme.colors
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         if (shouldShowEmptyState(page)) item {

@@ -37,6 +37,12 @@ data class SettingsSuiteUiState(
     val statusBannerMessage: String? = null,
     /** Counts completed account deletions; the delete page leaves when it changes (RN goBack after completion). */
     val deletionCompletions: Int = 0,
+    val accountBusyAction: SettingsAccountBusyAction? = null,
+    val revokingDeviceId: String? = null,
+    val revokingWebSessionId: String? = null,
+    val revokingAllWebSessions: Boolean = false,
+    val webSessionNotice: String? = null,
+    val deviceRevokeNotice: String? = null,
 ) {
     val isMutating: Boolean get() = activeMutations > 0
 
@@ -152,20 +158,43 @@ class SettingsSuiteViewModel(
             setShowAnsweredDecisions(mutation.value)
             return
         }
-        state.update { it.copy(activeMutations = it.activeMutations + 1) }
+        val busyAction = when ((mutation as? SettingsMutation.RunConfirmed)?.confirmation) {
+            is SettingsConfirmation.SignOut -> SettingsAccountBusyAction.LOGOUT
+            is SettingsConfirmation.UnbindMesh -> SettingsAccountBusyAction.UNBIND
+            else -> null
+        }
+        val revokingDevice = ((mutation as? SettingsMutation.RunConfirmed)?.confirmation as? SettingsConfirmation.RevokeDevice)
+        state.update {
+            it.copy(
+                activeMutations = it.activeMutations + 1,
+                accountBusyAction = busyAction ?: it.accountBusyAction,
+                revokingDeviceId = revokingDevice?.deviceId ?: it.revokingDeviceId,
+            )
+        }
         viewModelScope.launch {
             try {
                 writeMutex.withLock {
                     when (val result = service.apply(mutation)) {
                         is M4CResult.Success -> {
                             ++loadGeneration
-                            state.update { it.copy(loadState = SettingsSuiteLoadState.Loaded(result.value)) }
+                            state.update {
+                                it.copy(
+                                    loadState = SettingsSuiteLoadState.Loaded(result.value),
+                                    deviceRevokeNotice = if (revokingDevice != null) "Revoked ${revokingDevice.name}." else it.deviceRevokeNotice,
+                                )
+                            }
                         }
                         is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
                     }
                 }
             } finally {
-                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+                state.update {
+                    it.copy(
+                        activeMutations = it.activeMutations - 1,
+                        accountBusyAction = if (busyAction != null) null else it.accountBusyAction,
+                        revokingDeviceId = if (revokingDevice != null) null else it.revokingDeviceId,
+                    )
+                }
             }
         }
     }
@@ -276,6 +305,65 @@ class SettingsSuiteViewModel(
                     actionErrorMessage = "Could not finish deleting your account. Please try again.",
                     statusBannerMessage = null,
                 )
+            }
+        }
+    }
+
+    /** Refreshes account status through the service (RN SettingsAccountRouteScreen.tsx:139-163). */
+    fun refreshAccountStatus() = apply(SettingsMutation.Act(SettingsControlIds.ACCOUNT_REFRESH))
+
+    /** Revokes a single active temporary web session (RN ActiveWebSessionsSection.tsx:166-186). */
+    fun revokeWebSession(sessionId: String) {
+        val current = state.value
+        if (current.revokingWebSessionId != null || current.revokingAllWebSessions) return
+        state.update { it.copy(activeMutations = it.activeMutations + 1, revokingWebSessionId = sessionId, webSessionNotice = null) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.revokeWebSession(sessionId)) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            val queued = result.value.webSessionsPendingRevokeNotice
+                            state.update {
+                                it.copy(
+                                    loadState = SettingsSuiteLoadState.Loaded(result.value),
+                                    webSessionNotice = if (queued) null else "Temporary web session revoked.",
+                                )
+                            }
+                        }
+                        is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1, revokingWebSessionId = null) }
+            }
+        }
+    }
+
+    /** Revokes all active temporary web sessions (RN ActiveWebSessionsSection.tsx:188-208). */
+    fun revokeAllWebSessions() {
+        val current = state.value
+        if (current.revokingWebSessionId != null || current.revokingAllWebSessions) return
+        state.update { it.copy(activeMutations = it.activeMutations + 1, revokingAllWebSessions = true, webSessionNotice = null) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.revokeAllWebSessions()) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            val queued = result.value.webSessionsPendingRevokeNotice
+                            state.update {
+                                it.copy(
+                                    loadState = SettingsSuiteLoadState.Loaded(result.value),
+                                    webSessionNotice = if (queued) null else "All temporary web sessions revoked.",
+                                )
+                            }
+                        }
+                        is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1, revokingAllWebSessions = false) }
             }
         }
     }

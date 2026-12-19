@@ -11,6 +11,13 @@ interface SettingsSuiteService {
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadDiagnostics"))
     suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadLicenses"))
+
+    /** RN ActiveWebSessionsSection.tsx:173 (`revokeActiveWebSession(target, { sessionId })`). */
+    suspend fun revokeWebSession(sessionId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("revokeWebSession"))
+    /** RN ActiveWebSessionsSection.tsx:195 (`revokeActiveWebSession(target, { all: true })`). */
+    suspend fun revokeAllWebSessions(): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("revokeAllWebSessions"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -28,6 +35,12 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadLicenses"))
+
+    override suspend fun revokeWebSession(sessionId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("revokeWebSession"))
+
+    override suspend fun revokeAllWebSessions(): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("revokeAllWebSessions"))
 }
 
 class PreviewSettingsSuiteService(
@@ -88,6 +101,21 @@ class PreviewSettingsSuiteService(
 
     override suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
         M4CResult.Success(licensesSnapshot)
+
+    override suspend fun revokeWebSession(sessionId: String): M4CResult<SettingsSuiteSnapshot> {
+        if (current.webSessions.none { it.sessionId == sessionId }) {
+            return M4CResult.Failure(M4CServiceError.NotFound("Web session"))
+        }
+        val next = current.copy(webSessions = current.webSessions.filter { it.sessionId != sessionId })
+        current = next
+        return M4CResult.Success(next)
+    }
+
+    override suspend fun revokeAllWebSessions(): M4CResult<SettingsSuiteSnapshot> {
+        val next = current.copy(webSessions = emptyList())
+        current = next
+        return M4CResult.Success(next)
+    }
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =
@@ -328,6 +356,16 @@ object SettingsSuiteFixtures {
             ),
             hubInputs = SettingsHubInputs(pairedCount = 2, fleetCount = 2),
             memory = listOf(SettingsMemoryItem("mem-1", "Prefers concise diffs", "machine")),
+            webSessions = listOf(
+                SettingsWebSession(
+                    sessionId = "web-1",
+                    origin = "https://app.goat.si",
+                    browserLabel = "Chrome on macOS",
+                    ipRegion = "San Francisco, US",
+                    connected = true,
+                    remainingLabel = "42m left",
+                ),
+            ),
         )
     }
 
@@ -425,4 +463,5 @@ object SettingsSuiteFixtures {
  * handlers in PreviewSettingsSuiteService.apply. Each returns null for a mutation it does not own. Add one line per area file.
  */
 internal val PREVIEW_AREA_MUTATIONS: List<(SettingsSuiteSnapshot, SettingsMutation) -> M4CResult<SettingsSuiteSnapshot>?> = listOf(
+    ::handleAccountAreaMutation,
 )

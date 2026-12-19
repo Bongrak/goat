@@ -1,6 +1,60 @@
 package si.goat.mobile.features.settingssuite
 
+import java.util.Locale
+import si.goat.mobile.features.settings.M4CResult
+
 // Account, deletion, machines and hub devices pages (RN SettingsAccountRouteScreen, SettingsAccountDeleteRouteScreen, SettingsEnvironmentsRouteScreen, SettingsHubNodesRouteScreen).
+
+/** Formatting and state helpers matching RN SettingsAccountRouteScreen.tsx:40-108,261-266. */
+internal object SettingsAccountFormat {
+    fun providerLabel(provider: String): String = when (provider.trim().lowercase(Locale.ROOT)) {
+        "google" -> "Google"
+        "github" -> "GitHub"
+        "apple" -> "Apple"
+        else -> "Google"
+    }
+
+    fun afterDeletionUnbindOnly(account: SettingsAccountState): Boolean =
+        account.statusLoaded &&
+            !account.signedIn &&
+            !account.deletionPending &&
+            account.meshBound &&
+            account.deleted &&
+            account.deletedMeshStillBound
+
+    fun warningLine(step: SettingsDeletionStep): String {
+        val label = SettingsAccountDeletion.stepLabel(step.step)
+        val detail = step.detail?.takeIf { it.isNotBlank() } ?: SettingsAccountDeletion.stepStatus(step.status)
+        return "$label: $detail"
+    }
+}
+
+internal fun handleAccountAreaMutation(
+    snapshot: SettingsSuiteSnapshot,
+    mutation: SettingsMutation,
+): M4CResult<SettingsSuiteSnapshot>? = when (mutation) {
+    is SettingsMutation.Act -> when (mutation.id) {
+        SettingsControlIds.ACCOUNT_REFRESH -> M4CResult.Success(
+            snapshot.copy(
+                account = snapshot.account.copy(statusLoading = false, statusLoaded = true, statusError = null),
+            ),
+        )
+        else -> null
+    }
+    is SettingsMutation.RunConfirmed -> when (mutation.confirmation) {
+        is SettingsConfirmation.UnbindMesh -> M4CResult.Success(
+            snapshot.copy(
+                account = snapshot.account.copy(
+                    signedIn = false,
+                    meshBound = false,
+                    deletedMeshStillBound = false,
+                ),
+            ),
+        )
+        else -> null
+    }
+    else -> null
+}
 
 internal fun deletion(snapshot: SettingsSuiteSnapshot): SettingsPage {
     val pending = snapshot.account.deletionPending
@@ -54,63 +108,225 @@ internal fun deletion(snapshot: SettingsSuiteSnapshot): SettingsPage {
     return SettingsPage(SettingsRoute.ACCOUNT_DELETE, SettingsAccountDeletion.title(pending), blocks)
 }
 
-internal fun account(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi): SettingsPage {
-    val account = snapshot.account
-    if (!account.signedIn && !account.deletionPending) {
+internal fun account(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi): SettingsPage =
+    accountModel(snapshot, ui, busyAction = null)
+
+/** RN SettingsAccountRouteScreen.tsx:269-548 model across unpaired, loading, error, pending-deletion, deleted, signed-in, and danger-zone states. */
+internal fun accountModel(
+    snapshot: SettingsSuiteSnapshot,
+    ui: SettingsPageUi,
+    busyAction: SettingsAccountBusyAction? = null,
+): SettingsPage {
+    val primaryEnv = SettingsAccountDeletion.primaryEnvironment(snapshot.environments)
+    if (primaryEnv == null) {
         return page(
             SettingsRoute.ACCOUNT,
             listOf(
                 section(
-info("account.signedOut", "Not signed in", "Sign in on your GOAT desktop app to connect your cloud account and relay."),
-footer = "Cloud relay remains disconnected on this machine until you sign in again."
-),
+                    SettingsControl.Action(
+                        id = "account.pairMachine",
+                        label = "Pair a machine",
+                        effect = SettingsActionEffect.Navigate(SettingsRoute.PAIRED_HOSTS),
+                    ),
+                ),
             ),
+            emptyTitle = "No paired machine connected",
+            emptyDetail = "Pair a GOAT 2 computer first to view your account, manage mesh binding, or delete your account.",
         )
     }
-    val signOut = SettingsConfirmation.SignOut(account.displayName.ifBlank { account.email }, account.machineName)
-    val unbind = SettingsConfirmation.UnbindMesh(account.machineName)
-    return page(
-        SettingsRoute.ACCOUNT,
-        listOf(
-            section(
-info("account.name", "Name", account.displayName),
-info("account.email", "Email", account.email),
-info("account.provider", "Provider", account.providerLabel),
-info("account.plan", "Plan", account.plan.label),
-info("account.id", "Account ID", account.maskedAccountId(ui.revealAccountId)),
-info("account.mesh", "Mesh binding", if (account.meshBound) "Bound to account" else "Not bound")
-),
-            section(
-SettingsControl.Action(SettingsControlIds.ACCOUNT_SIGN_OUT, "Sign out", effect = SettingsActionEffect.Confirm(signOut), destructive = true),
-SettingsControl.Action(SettingsControlIds.ACCOUNT_REFRESH, "Refresh status"),
-title = "Session",
-footer = "Signs out this machine only. Local projects and threads stay."
-),
-            section(
-*deviceControls(snapshot),
-title = "Paired devices",
-footer = "1-tap revocation immediately removes a device and rotates account keys."
-),
-            section(
-SettingsControl.Action(SettingsControlIds.ACCOUNT_UNBIND, "Unbind mesh from account", effect = SettingsActionEffect.Confirm(unbind), destructive = true),
-SettingsControl.Navigate(SettingsControlIds.ACCOUNT_DELETE, "Delete account", SettingsRoute.ACCOUNT_DELETE, "Permanently delete your GOAT Cloud account, relay access, and bindings."),
-title = "Danger zone"
-),
-        ),
-    )
+    val account = snapshot.account
+    val machineLabel = primaryEnv.label.ifBlank { account.machineName }
+    val sections = buildList {
+        if (account.statusLoading && !account.statusLoaded) {
+            add(section(info("account.loading", "Checking account status\u2026", ""), title = "Account"))
+        }
+        account.statusError?.let { errorMsg ->
+            add(
+                section(
+                    info("account.error", errorMsg.ifBlank { "Could not load account status." }, ""),
+                    SettingsControl.Action(
+                        id = SettingsControlIds.ACCOUNT_REFRESH,
+                        label = "Retry",
+                        enabled = !account.statusLoading,
+                    ),
+                ),
+            )
+        }
+        if (account.statusLoaded && account.deletionPending) {
+            val pendingControls = buildList {
+                account.pendingDeletionEmail?.takeIf { it.isNotBlank() }?.let { email ->
+                    add(info("account.pending.email", "Email", email))
+                }
+                account.pendingDeletionAccountId?.takeIf { it.isNotBlank() }?.let { rawId ->
+                    add(info("account.pending.id", "Account ID", SettingsAccountState.maskAccountId(rawId)))
+                }
+                add(
+                    SettingsControl.Action(
+                        id = "account.retryDeletion",
+                        label = "Retry completing deletion",
+                        destructive = true,
+                        effect = SettingsActionEffect.Navigate(SettingsRoute.ACCOUNT_DELETE),
+                    ),
+                )
+            }
+            add(
+                section(
+                    *pendingControls.toTypedArray(),
+                    title = "Account deletion pending",
+                    footer = "A previous account deletion did not finish remotely. Your local state was preserved so you can retry safely.",
+                ),
+            )
+        }
+        if (account.deleted && !account.signedIn && !account.deletionPending) {
+            val warnings = account.partialWarnings.mapIndexed { idx, warn ->
+                info("account.deleted.warn.$idx", SettingsAccountFormat.warningLine(warn), "")
+            }
+            add(
+                section(
+                    *warnings.toTypedArray(),
+                    title = "Account deleted",
+                    footer = "Your GOAT Cloud account has been permanently deleted. Local projects and threads on your computer were kept.",
+                ),
+            )
+        }
+        if (account.statusLoaded && account.signedIn && !account.deletionPending) {
+            val identity = buildList {
+                add(info("account.name", "Name", account.displayName))
+                if (account.email.isNotBlank()) add(info("account.email", "Email", account.email))
+                add(info("account.id", "Account ID", account.maskedAccountId(ui.revealAccountId)))
+                add(info("account.provider", "Provider", SettingsAccountFormat.providerLabel(account.providerLabel)))
+                if (account.hasEarlyAccess) {
+                    add(info("account.earlyAccess", "Early access & relay", account.plan.label))
+                }
+                add(info("account.mesh", "Mesh binding", if (account.meshBound) "Bound to account" else "Not bound"))
+                add(info("account.machine", "Paired machine", machineLabel))
+            }
+            add(section(*identity.toTypedArray()))
+
+            val signOut = SettingsConfirmation.SignOut(account.displayName.ifBlank { account.email.ifBlank { "this account" } }, machineLabel)
+            add(
+                section(
+                    SettingsControl.Action(
+                        id = SettingsControlIds.ACCOUNT_SIGN_OUT,
+                        label = if (busyAction == SettingsAccountBusyAction.LOGOUT) "Signing out\u2026" else "Sign out",
+                        subtitle = "Signs out this machine only; local projects and threads stay.",
+                        effect = SettingsActionEffect.Confirm(signOut),
+                        destructive = true,
+                        enabled = busyAction == null,
+                    ),
+                    SettingsControl.Action(
+                        id = SettingsControlIds.ACCOUNT_REFRESH,
+                        label = "Refresh status",
+                        enabled = !account.statusLoading && busyAction == null,
+                    ),
+                    title = "Session",
+                ),
+            )
+
+            add(
+                section(
+                    *webSessionControls(snapshot),
+                    title = "Active web sessions",
+                    footer = "Temporary read-only browser logins approved from this phone.",
+                ),
+            )
+
+            add(
+                section(
+                    *deviceControls(snapshot),
+                    title = "Paired devices",
+                    footer = "1-tap revocation immediately removes a device and rotates account keys.",
+                ),
+            )
+        } else if (account.statusLoaded && !account.signedIn && !account.deletionPending) {
+            add(
+                section(
+                    info(
+                        "account.signedOut",
+                        "Not signed in",
+                        "Sign in on your GOAT desktop app to connect your cloud account and relay.",
+                    ),
+                    footer = if (account.deletionHold) {
+                        "Cloud relay remains disconnected on this machine until you sign in again."
+                    } else {
+                        null
+                    },
+                ),
+            )
+        }
+
+        if (account.statusLoaded && !account.deletionPending && (account.signedIn || account.meshBound)) {
+            val afterDeletionUnbindOnly = SettingsAccountFormat.afterDeletionUnbindOnly(account)
+            val unbind = SettingsConfirmation.UnbindMesh(machineLabel)
+            val dangerControls = buildList {
+                if (account.meshBound) {
+                    val unbindLabel = when {
+                        busyAction == SettingsAccountBusyAction.UNBIND -> "Unbinding mesh\u2026"
+                        afterDeletionUnbindOnly -> "Finish unbinding mesh"
+                        else -> "Unbind mesh from account"
+                    }
+                    val unbindSubtitle = if (afterDeletionUnbindOnly) {
+                        "Your cloud account is deleted. Finish clearing the remaining mesh binding on this computer."
+                    } else {
+                        "Detaches your mesh from this cloud account and signs out this machine."
+                    }
+                    add(
+                        SettingsControl.Action(
+                            id = SettingsControlIds.ACCOUNT_UNBIND,
+                            label = unbindLabel,
+                            subtitle = unbindSubtitle,
+                            effect = SettingsActionEffect.Confirm(unbind),
+                            destructive = true,
+                            enabled = busyAction == null,
+                        ),
+                    )
+                }
+                if (!afterDeletionUnbindOnly) {
+                    add(
+                        SettingsControl.Navigate(
+                            id = SettingsControlIds.ACCOUNT_DELETE,
+                            label = "Delete account",
+                            route = SettingsRoute.ACCOUNT_DELETE,
+                            value = "Permanently delete your GOAT Cloud account, relay access, and bindings.",
+                        ),
+                    )
+                }
+            }
+            if (dangerControls.isNotEmpty()) {
+                add(section(*dangerControls.toTypedArray(), title = "Danger zone"))
+            }
+        }
+    }
+    return page(SettingsRoute.ACCOUNT, sections)
+}
+
+internal fun webSessionControls(snapshot: SettingsSuiteSnapshot): Array<SettingsControl> {
+    if (snapshot.webSessions.isEmpty()) {
+        return arrayOf(info("account.webSessions.empty", "No active temporary web sessions.", ""))
+    }
+    return snapshot.webSessions.map { session ->
+        val details = listOfNotNull(session.browserLabel, session.ipRegion)
+            .filter { it.isNotBlank() }
+            .joinToString(" \u00b7 ")
+            .ifBlank { "Temporary browser" }
+        val status = (if (session.connected) "Connected" else "Idle") + " \u00b7 " + session.remainingLabel
+        info("account.webSession." + session.sessionId, session.origin, "$details \u00b7 $status")
+    }.toTypedArray()
 }
 
 internal fun deviceControls(snapshot: SettingsSuiteSnapshot): Array<SettingsControl> {
-    if (snapshot.devices.isEmpty()) {
+    val active = snapshot.devices.filter { !it.isCurrent && !it.revoked }
+    if (active.isEmpty()) {
         return arrayOf(info("account.devices.empty", "Paired devices", "No other paired phones or mesh computers listed."))
     }
-    return snapshot.devices.map { device ->
+    val ordered = active.filter { it.isMeshComputer } + active.filter { !it.isMeshComputer }
+    return ordered.map { device ->
         SettingsControl.Action(
             id = "account.revoke." + device.id,
-            label = if (device.revoked) "Revoked" else "Revoke",
-            subtitle = device.displayName + " · " + device.subtitle(),
+            label = "Revoke",
+            subtitle = device.displayName + " \u00b7 " + device.subtitle(),
             destructive = true,
-            enabled = !device.revoked,
+            enabled = true,
             effect = SettingsActionEffect.Confirm(SettingsConfirmation.RevokeDevice(device.id, device.displayName)),
         )
     }.toTypedArray()

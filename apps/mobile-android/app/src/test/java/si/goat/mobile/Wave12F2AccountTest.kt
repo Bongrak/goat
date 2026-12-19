@@ -1,25 +1,47 @@
 package si.goat.mobile
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import si.goat.mobile.features.settings.M4CResult
+import si.goat.mobile.features.settings.M4CServiceError
+import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
+import si.goat.mobile.features.settingssuite.SettingsAccountBusyAction
+import si.goat.mobile.features.settingssuite.SettingsAccountFormat
+import si.goat.mobile.features.settingssuite.SettingsActionEffect
 import si.goat.mobile.features.settingssuite.SettingsActions
+import si.goat.mobile.features.settingssuite.SettingsConfirmation
 import si.goat.mobile.features.settingssuite.SettingsControl
 import si.goat.mobile.features.settingssuite.SettingsControlIds
+import si.goat.mobile.features.settingssuite.SettingsDeletionStep
+import si.goat.mobile.features.settingssuite.SettingsMutation
 import si.goat.mobile.features.settingssuite.SettingsPageUi
 import si.goat.mobile.features.settingssuite.SettingsPages
+import si.goat.mobile.features.settingssuite.SettingsPairedDevice
 import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
+import si.goat.mobile.features.settingssuite.SettingsSuiteLoadState
+import si.goat.mobile.features.settingssuite.SettingsSuiteService
+import si.goat.mobile.features.settingssuite.SettingsSuiteSnapshot
+import si.goat.mobile.features.settingssuite.SettingsSuiteViewModel
 import si.goat.mobile.features.settingssuite.SettingsTarget
+import si.goat.mobile.features.settingssuite.SettingsWebSession
+import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
+import si.goat.mobile.features.settingssuite.accountModel
 import si.goat.mobile.features.settingssuite.shouldShowEmptyState
 import si.goat.mobile.features.settingssuite.visibleControls
 
@@ -91,5 +113,154 @@ class Wave12F2AccountTest {
         // Non-empty page with data rows -> never shows empty state.
         val pairedMachines = SettingsPages.build(SettingsRoute.PAIRED_HOSTS, base, SettingsPageUi())
         assertFalse(shouldShowEmptyState(pairedMachines))
+    }
+
+    @Test
+    fun n306AccountStatesLabelsAndDangerZoneGatingMatchRn() {
+        val base = SettingsSuiteFixtures.snapshot()
+
+        // 1. Unpaired (no GOAT 2 environment).
+        val unpairedPage = SettingsPages.build(SettingsRoute.ACCOUNT, base.copy(environments = emptyList()), SettingsPageUi())
+        assertEquals("No paired machine connected", unpairedPage.emptyTitle)
+        assertTrue(unpairedPage.emptyDetail.orEmpty().contains("Pair a GOAT 2 computer first"))
+        assertTrue(shouldShowEmptyState(unpairedPage))
+        val pairBtn = unpairedPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Action>().single()
+        assertEquals("Pair a machine", pairBtn.label)
+        assertEquals(SettingsActionEffect.Navigate(SettingsRoute.PAIRED_HOSTS), pairBtn.effect)
+
+        // 2. Loading & Error states.
+        val loadingSnap = base.copy(account = base.account.copy(statusLoading = true, statusLoaded = false, statusError = null))
+        val loadingPage = SettingsPages.build(SettingsRoute.ACCOUNT, loadingSnap, SettingsPageUi())
+        assertTrue(loadingPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Info>().any { it.label == "Checking account status\u2026" })
+
+        val errorSnap = base.copy(account = base.account.copy(statusLoading = false, statusLoaded = false, statusError = "Could not load account status."))
+        val errorPage = SettingsPages.build(SettingsRoute.ACCOUNT, errorSnap, SettingsPageUi())
+        assertTrue(errorPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Info>().any { it.label == "Could not load account status." })
+        assertTrue(errorPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Action>().any { it.label == "Retry" })
+
+        // 3. Pending deletion recovery card hides Danger zone and opens SettingsAccountDelete.
+        val pendingSnap = base.copy(
+            account = base.account.copy(
+                signedIn = false,
+                deletionPending = true,
+                pendingDeletionEmail = "avery@example.com",
+                pendingDeletionAccountId = "acct_avery_chen_001234",
+            ),
+        )
+        val pendingPage = SettingsPages.build(SettingsRoute.ACCOUNT, pendingSnap, SettingsPageUi())
+        val pendingSection = pendingPage.sections.first { it.title == "Account deletion pending" }
+        val retryAction = pendingSection.controls.filterIsInstance<SettingsControl.Action>().single()
+        assertEquals("Retry completing deletion", retryAction.label)
+        assertEquals(SettingsActionEffect.Navigate(SettingsRoute.ACCOUNT_DELETE), retryAction.effect)
+        assertFalse(pendingPage.sections.any { it.title == "Danger zone" })
+
+        // 4. Deleted banner with partial warnings + afterDeletionUnbindOnly Danger zone gating.
+        val deletedStillBound = base.copy(
+            account = base.account.copy(
+                signedIn = false,
+                deletionPending = false,
+                deleted = true,
+                meshBound = true,
+                deletedMeshStillBound = true,
+                partialWarnings = listOf(SettingsDeletionStep("mesh_unbind", "failed", "Host offline")),
+            ),
+        )
+        assertTrue(SettingsAccountFormat.afterDeletionUnbindOnly(deletedStillBound.account))
+        val deletedPage = SettingsPages.build(SettingsRoute.ACCOUNT, deletedStillBound, SettingsPageUi())
+        val deletedBanner = deletedPage.sections.first { it.title == "Account deleted" }
+        assertTrue(deletedBanner.controls.filterIsInstance<SettingsControl.Info>().any { it.label == "Mesh binding: Host offline" })
+        val afterDeleteDanger = deletedPage.sections.first { it.title == "Danger zone" }.controls
+        assertEquals("Finish unbinding mesh", (afterDeleteDanger.single() as SettingsControl.Action).label)
+        assertFalse("Delete account hidden in afterDeletionUnbindOnly", afterDeleteDanger.any { it.id == SettingsControlIds.ACCOUNT_DELETE })
+
+        // 5. Signed-in rows: masked vs revealed Account ID, Provider, Early access & relay, Mesh binding, Paired machine.
+        val maskedPage = SettingsPages.build(SettingsRoute.ACCOUNT, base, SettingsPageUi(revealAccountId = false))
+        val maskedInfos = maskedPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Info>()
+        assertEquals("acct_\u2022\u2022\u2022\u20221234", maskedInfos.first { it.label == "Account ID" }.value)
+        assertEquals("Google", maskedInfos.first { it.label == "Provider" }.value)
+        assertEquals("Pro", maskedInfos.first { it.label == "Early access & relay" }.value)
+        assertFalse(maskedInfos.any { it.label == "Plan" })
+        assertEquals("Bound to account", maskedInfos.first { it.label == "Mesh binding" }.value)
+        assertEquals("Studio Mac", maskedInfos.first { it.label == "Paired machine" }.value)
+
+        val revealedPage = SettingsPages.build(SettingsRoute.ACCOUNT, base, SettingsPageUi(revealAccountId = true))
+        val revealedId = revealedPage.sections.flatMap { it.controls }.filterIsInstance<SettingsControl.Info>().first { it.label == "Account ID" }.value
+        assertEquals("acct_avery_chen_001234", revealedId)
+
+        // 6. Danger zone hides Unbind mesh when unbound.
+        val unboundPage = SettingsPages.build(SettingsRoute.ACCOUNT, base.copy(account = base.account.copy(meshBound = false)), SettingsPageUi())
+        val unboundDanger = unboundPage.sections.first { it.title == "Danger zone" }.controls
+        assertFalse(unboundDanger.any { it.id == SettingsControlIds.ACCOUNT_UNBIND })
+        assertTrue(unboundDanger.any { it.id == SettingsControlIds.ACCOUNT_DELETE })
+
+        // 7. Busy labels for sign out and unbind mesh.
+        val signingOut = accountModel(base, SettingsPageUi(), busyAction = SettingsAccountBusyAction.LOGOUT)
+        val signOutBtn = signingOut.sections.first { it.title == "Session" }.controls.first { it.id == SettingsControlIds.ACCOUNT_SIGN_OUT } as SettingsControl.Action
+        assertEquals("Signing out\u2026", signOutBtn.label)
+        assertFalse(signOutBtn.enabled)
+
+        val unbinding = accountModel(base, SettingsPageUi(), busyAction = SettingsAccountBusyAction.UNBIND)
+        val unbindBtn = unbinding.sections.first { it.title == "Danger zone" }.controls.first { it.id == SettingsControlIds.ACCOUNT_UNBIND } as SettingsControl.Action
+        assertEquals("Unbinding mesh\u2026", unbindBtn.label)
+        assertFalse(unbindBtn.enabled)
+
+        // 8. Paired devices exclude current and revoked devices and order mesh computers before phones.
+        val withDevices = base.copy(
+            devices = listOf(
+                SettingsPairedDevice("phone-1", "Pixel 9", "android", isMeshComputer = false, isCurrent = false, connected = true),
+                SettingsPairedDevice("cur", "Studio Mac", "macos", isMeshComputer = true, isCurrent = true),
+                SettingsPairedDevice("node-2", "Linux Box", "linux", isMeshComputer = true, isCurrent = false),
+                SettingsPairedDevice("revoked-1", "Old Phone", "ios", isMeshComputer = false, isCurrent = false, revoked = true),
+            ),
+        )
+        val devicesSection = SettingsPages.build(SettingsRoute.ACCOUNT, withDevices, SettingsPageUi()).sections.first { it.title == "Paired devices" }
+        val deviceIds = devicesSection.controls.map { it.id }
+        assertEquals(listOf("account.revoke.node-2", "account.revoke.phone-1"), deviceIds)
+    }
+
+    @Test
+    fun n306WebSessionsRevokeAndBusyStatesWorkThroughService() = runTest(dispatcher) {
+        val unconfigured = UnconfiguredSettingsSuiteService()
+        assertTrue((unconfigured.revokeWebSession("web-1") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+        assertTrue((unconfigured.revokeAllWebSessions() as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+
+        val initial = SettingsSuiteFixtures.snapshot().copy(
+            webSessions = listOf(
+                SettingsWebSession("w1", "https://app.goat.si", "Chrome", "US", connected = true, remainingLabel = "15m left"),
+                SettingsWebSession("w2", "https://beta.goat.si", "Firefox", "KR", connected = false, remainingLabel = "2h left"),
+            ),
+        )
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(initial))
+        vm.load()
+        advanceUntilIdle()
+        vm.revokeWebSession("w1")
+        advanceUntilIdle()
+        val afterOne = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.webSessions
+        assertEquals(listOf("w2"), afterOne.map { it.sessionId })
+        assertEquals("Temporary web session revoked.", vm.uiState.value.webSessionNotice)
+
+        vm.revokeAllWebSessions()
+        advanceUntilIdle()
+        val afterAll = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.webSessions
+        assertTrue(afterAll.isEmpty())
+        assertEquals("All temporary web sessions revoked.", vm.uiState.value.webSessionNotice)
+
+        // Busy state while SignOut confirmation is in flight.
+        val gate = CompletableDeferred<M4CResult<SettingsSuiteSnapshot>>()
+        val delegate = PreviewSettingsSuiteService(initial)
+        val slowService = object : SettingsSuiteService by delegate {
+            override suspend fun apply(mutation: SettingsMutation): M4CResult<SettingsSuiteSnapshot> = gate.await()
+        }
+        val slowVm = SettingsSuiteViewModel(slowService)
+        slowVm.load()
+        advanceUntilIdle()
+        val signOut = SettingsConfirmation.SignOut("Avery Chen", "Studio Mac")
+        slowVm.request(signOut)
+        slowVm.confirm(signOut)
+        runCurrent()
+        assertEquals(SettingsAccountBusyAction.LOGOUT, slowVm.uiState.value.accountBusyAction)
+        gate.complete(M4CResult.Success(initial.copy(account = initial.account.copy(signedIn = false))))
+        advanceUntilIdle()
+        assertNull(slowVm.uiState.value.accountBusyAction)
     }
 }

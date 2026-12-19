@@ -286,6 +286,23 @@ enum class SettingsAccountPlan(val label: String) {
     WAITLIST("Waitlist"),
 }
 
+data class SettingsDeletionStep(
+    val step: String,
+    val status: String,
+    val detail: String? = null,
+)
+
+data class SettingsWebSession(
+    val sessionId: String,
+    val origin: String,
+    val browserLabel: String? = null,
+    val ipRegion: String? = null,
+    val connected: Boolean = true,
+    val remainingLabel: String = "Active",
+)
+
+enum class SettingsAccountBusyAction { LOGOUT, UNBIND }
+
 data class SettingsAccountState(
     val signedIn: Boolean,
     val displayName: String,
@@ -299,12 +316,29 @@ data class SettingsAccountState(
     val activeRunsCount: Int,
     val deleted: Boolean = false,
     val deletionInFlight: Boolean = false,
+    val statusLoading: Boolean = false,
+    val statusLoaded: Boolean = true,
+    val statusError: String? = null,
+    val pendingDeletionEmail: String? = null,
+    val pendingDeletionAccountId: String? = null,
+    val deletionHold: Boolean = false,
+    val deletedMeshStillBound: Boolean = false,
+    val partialWarnings: List<SettingsDeletionStep> = emptyList(),
+    val deletionSteps: List<SettingsDeletionStep> = emptyList(),
+    val hasEarlyAccess: Boolean = true,
 ) {
     fun maskedAccountId(revealed: Boolean): String {
         if (revealed) return accountId
-        val trimmed = accountId.trim()
-        if (trimmed.length <= 10) return trimmed
-        return trimmed.take(minOf(5, trimmed.length - 4)) + "\u2022\u2022\u2022\u2022" + trimmed.takeLast(4)
+        return maskAccountId(accountId)
+    }
+
+    companion object {
+        /** Masks an account ID matching RN goat2AccountClient.ts:123-127. */
+        fun maskAccountId(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.length <= 10) return trimmed
+            return trimmed.take(minOf(5, trimmed.length - 4)) + "\u2022\u2022\u2022\u2022" + trimmed.takeLast(4)
+        }
     }
 }
 
@@ -426,4 +460,8 @@ data class SettingsSuiteSnapshot(
     val caches: List<SettingsEnvironmentCache> = emptyList(),
     val about: SettingsAboutState = SettingsAboutState(),
     val licenses: List<SettingsLicense> = emptyList(),
+    val webSessions: List<SettingsWebSession> = emptyList(),
+    val webSessionsLoading: Boolean = false,
+    val webSessionsError: String? = null,
+    val webSessionsPendingRevokeNotice: Boolean = false,
 )
