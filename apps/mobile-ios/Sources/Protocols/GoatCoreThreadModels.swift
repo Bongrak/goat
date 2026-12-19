@@ -421,6 +421,8 @@ public struct ComposerModelOption: Identifiable, Sendable, Equatable, Hashable {
     public let supportedRuntimeModes: [ComposerRuntimeMode]
     /// RN `ServerProviderEntry.showInteractionModeToggle`, projected onto the model the picker is showing.
     public let showsInteractionModeToggle: Bool
+    /// RN `ModelOption.isDefault` (`ThreadSettingsModelStage.tsx:190`).
+    public let isDefault: Bool
 
     public init(
         id: String,
@@ -429,7 +431,8 @@ public struct ComposerModelOption: Identifiable, Sendable, Equatable, Hashable {
         supportsReasoningEffort: Bool = true,
         optionDescriptors: [ProviderOptionDescriptor] = [],
         supportedRuntimeModes: [ComposerRuntimeMode] = [],
-        showsInteractionModeToggle: Bool = false
+        showsInteractionModeToggle: Bool = false,
+        isDefault: Bool = false
     ) {
         self.id = id
         self.displayName = displayName
@@ -438,6 +441,7 @@ public struct ComposerModelOption: Identifiable, Sendable, Equatable, Hashable {
         self.optionDescriptors = optionDescriptors
         self.supportedRuntimeModes = supportedRuntimeModes
         self.showsInteractionModeToggle = showsInteractionModeToggle
+        self.isDefault = isDefault
     }
 }
 

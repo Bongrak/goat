@@ -9,8 +9,8 @@ struct ComposerEffortStageView: View {
     @State private var previewIndex: Int?
 
     private var title: String {
-        if let previewIndex, state.sliderSteps.indices.contains(previewIndex) {
-            return state.sliderSteps[previewIndex].rawValue
+        if let previewIndex, state.displayedSliderSteps.indices.contains(previewIndex) {
+            return state.displayedSliderSteps[previewIndex].label
         }
         return state.effortTitle
     }

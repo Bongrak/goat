@@ -1,5 +1,25 @@
 import Foundation
 
+/// One step along the reasoning effort slider (RN `EffortStep`, `thread-settings-traits-model.ts:22-26`).
+public struct ComposerEffortStep: Identifiable, Sendable, Equatable, Hashable {
+    /// Synthetic slider step id for Ultracode when folded into the slider (`ULTRACODE_STEP_ID`).
+    public static let ultracodeID = "__ultracode"
+
+    public let id: String
+    public let label: String
+    public let isDefault: Bool
+
+    public init(id: String, label: String, isDefault: Bool = false) {
+        self.id = id
+        self.label = label
+        self.isDefault = isDefault
+    }
+
+    public static let legacyPlaceholderSteps: [ComposerEffortStep] = ReasoningEffortLevel.allCases.map {
+        ComposerEffortStep(id: $0.rawValue.lowercased(), label: $0.rawValue, isDefault: false)
+    }
+}
+
 /// Bolt count for a derived speed row.
 /// RN `ThreadSettingsControls.tsx:139-152` (`bolt` / `bolt.fill` / two `bolt.fill`).
 public enum ComposerSpeedTier: String, Sendable, Equatable, Hashable {
