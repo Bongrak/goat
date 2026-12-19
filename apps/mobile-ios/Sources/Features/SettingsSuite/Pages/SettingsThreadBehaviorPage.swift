@@ -138,5 +138,7 @@ struct SettingsAutoSettleMismatchRow: View {
             Button("Apply auto-settle defaults", action: apply)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Text shares the row with the button: only the button acts (pass-12, RN runs only the pressed control).
+        .buttonStyle(.settingsRowAction)
     }
 }

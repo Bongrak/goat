@@ -320,5 +320,7 @@ struct UsageResetCreditsRow: View {
                     .foregroundStyle(palette.foregroundMuted.color)
             }
         }
+        // Text shares the row with the button: only the button acts (pass-12, RN runs only the pressed control).
+        .buttonStyle(.settingsRowAction)
     }
 }

@@ -263,6 +263,8 @@ struct SettingsAccountEmptyRow: View {
             Text(detail).font(.subheadline).foregroundStyle(palette.foregroundMuted.color)
             Button(action, action: pair).font(.body)
         }
+        // Text shares the row with the button: only the button acts (pass-12, RN runs only the pressed control).
+        .buttonStyle(.settingsRowAction)
     }
 }
 
@@ -279,5 +281,7 @@ struct SettingsAccountErrorRow: View {
             Button(retryTitle, action: retry)
                 .disabled(retryDisabled)
         }
+        // Text shares the row with the button: only the button acts (pass-12, RN runs only the pressed control).
+        .buttonStyle(.settingsRowAction)
     }
 }

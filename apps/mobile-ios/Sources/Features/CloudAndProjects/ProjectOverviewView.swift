@@ -408,5 +408,7 @@ struct ProjectCheckoutRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(minHeight: GoatTokens.Layout.minTouchTarget)
+        // A tap on the checkout text must not remove it (pass-12 P12O1-03; RN runs only the pressed control).
+        .buttonStyle(.settingsRowAction)
     }
 }

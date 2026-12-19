@@ -114,5 +114,7 @@ struct SettingsArchiveErrorRow: View {
             }
             Button("Try again", action: retry)
         }
+        // Text shares the row with the button: only the button acts (pass-12, RN runs only the pressed control).
+        .buttonStyle(.settingsRowAction)
     }
 }
