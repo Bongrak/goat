@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.*
@@ -34,8 +35,16 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, actions: SettingsAction
     LaunchedEffect(Unit) { if (state.loadState is SettingsSuiteLoadState.Idle) viewModel.load() }
     val colors = GoatTheme.colors
     var scopeOpen by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).navigationBarsPadding().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val dock = LocalSettingsWorkspaceDock.current
+    val showsBack = settingsHubShowsBack(dock)
+    val bottomInsets = if (dock.visible) Modifier else Modifier.navigationBarsPadding()
+    Column(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).then(bottomInsets).imePadding()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = GoatTokens.HeaderRowHeight).padding(start = if (showsBack) 0.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (showsBack) {
+                IconButton(onClick = actions.back) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = colors.foreground)
+                }
+            }
             Text("Settings", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, color = colors.foreground)
             Box {
                 IconButton(onClick = { scopeOpen = true }) { Icon(Icons.Outlined.FilterList, contentDescription = "Filter settings environments and projects") }
@@ -77,7 +86,7 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, actions: SettingsAction
                     SettingsChecklistStep.PROVIDERS -> snapshot.providers.any { it.signedIn }
                     SettingsChecklistStep.COMPUTER_USE -> SettingsChecklist.computerUseCompleted(computerUse)
                 }
-                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                LazyColumn(contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + dock.bottomClearance), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     if (SettingsChecklist.visibleWhenQuery(state.query) && steps.isNotEmpty()) item {
                         var reviewOpen by remember { mutableStateOf(false) }
                         val doneCount = steps.count(::completed)

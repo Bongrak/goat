@@ -7,9 +7,11 @@ import org.junit.Test
 import si.goat.mobile.core.PreviewGoatCoreClient
 import si.goat.mobile.features.settingssuite.SettingsChecklistStep
 import si.goat.mobile.features.settingssuite.SettingsTarget
+import si.goat.mobile.features.settingssuite.SettingsWorkspaceDock
 import si.goat.mobile.features.settingssuite.openableChecklistSteps
 import si.goat.mobile.features.settingssuite.registerSettingsSuite
 import si.goat.mobile.features.settingssuite.settingsActions
+import si.goat.mobile.features.settingssuite.settingsHubShowsBack
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatNavigationState
 import si.goat.mobile.navigation.GoatNavigator
@@ -39,5 +41,17 @@ class Wave12F2Pass4Test {
         val with = openableChecklistSteps(steps, null, settingsActions(withPairingNav) {})
         assertEquals(steps, with.map { it.first })
         assertEquals(SettingsTarget.PairMachine, with.first().second)
+    }
+
+    @Test
+    fun n305SettingsListShowsBackOnlyWhileNoWorkspaceDockIsDrawnAndBackLeavesSettings() {
+        assertTrue(settingsHubShowsBack(SettingsWorkspaceDock()))
+        assertFalse(settingsHubShowsBack(SettingsWorkspaceDock(visible = true)))
+
+        val nav = navigator(withPairing = false)
+        assertTrue(nav.selectSettingsTab())
+        assertTrue(nav.isSettingsOpen)
+        settingsActions(nav) {}.back()
+        assertTrue(nav.stack.isEmpty())
     }
 }
