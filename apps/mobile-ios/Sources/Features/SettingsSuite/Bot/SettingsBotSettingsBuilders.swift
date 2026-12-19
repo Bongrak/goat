@@ -1,0 +1,46 @@
+import SwiftUI
+
+extension SettingsPageDestinations {
+    @MainActor
+    public static func botSettingsBuilders(_ context: SettingsPageContext) -> [SettingsRouteName: Builder] {
+        let client = context.client
+        return [
+            .settingsGoatBot: { _, _ in AnyView(SettingsStatefulPage(SettingsBotHomeModel(
+                load: { try await client.loadBotSettingsHome() },
+                changeHome: { try await client.changeBotSettingsHome(environmentID: $0) },
+                alerts: SettingsBotAlertsModel(
+                    load: { try await client.loadBotAlertSettings() },
+                    save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }
+                )
+            )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
+            .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
+                load: { try await client.loadBotSettingsChannels() }, callbackScheme: context.identity.urlScheme,
+                run: { try await client.performBotChannelOperation($0) }
+            )) { SettingsBotChannelsPage(model: $0, callbackScheme: context.identity.urlScheme) }) },
+            .settingsConnectors: { _, open in AnyView(SettingsStatefulPage(SettingsBotConnectorsModel(
+                load: { try await client.loadBotSettingsConnectors() }, canOpen: context.canOpenExternal,
+                onOpen: open, callbackScheme: context.identity.urlScheme, setEnabled: { try await client.setBotSettingsConnectorEnabled(id: $0, enabled: $1) },
+                perform: { try await client.performSettingsConnectorAction($0) }
+            )) { SettingsBotConnectorsPage(model: $0) }) },
+        ]
+    }
+}
+
+@MainActor
+enum SettingsBotPreviewFixtures {
+    static func snapshotPages() async -> [(String, AnyView)] {
+        let client = PreviewGoatCoreClient()
+        let home = SettingsBotHomeModel(load: { try await client.loadBotSettingsHome() }, changeHome: { _ in },
+            alerts: SettingsBotAlertsModel(load: { try await client.loadBotAlertSettings() },
+                save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }))
+        let channels = SettingsBotChannelsModel(load: { try await client.loadBotSettingsChannels() })
+        let connectors = SettingsBotConnectorsModel(load: { try await client.loadBotSettingsConnectors() }, canOpen: { _ in false }, onOpen: { _ in })
+        await home.refresh(); await channels.refresh(); await connectors.refresh()
+        let preferences = SettingsPreferences(storage: MemoryPreferenceStorage())
+        return [
+            ("settings-bot-home", AnyView(NavigationStack { SettingsBotHomePage(model: home, preferences: preferences) })),
+            ("settings-bot-channels", AnyView(NavigationStack { SettingsBotChannelsPage(model: channels) })),
+            ("settings-bot-connectors", AnyView(NavigationStack { SettingsBotConnectorsPage(model: connectors) })),
+        ]
+    }
+}

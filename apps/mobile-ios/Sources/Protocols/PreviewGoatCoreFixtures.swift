@@ -43,7 +43,7 @@ public enum PreviewGoatCoreFixtures {
         ]
     }
 
-    public static var sampleSnapshot: WorkspaceSnapshot {
+    public static var sampleMachines: [MachineSummary] {
         let primaryMachine = MachineSummary(
             id: "mac-studio",
             name: "mac-studio",
@@ -74,10 +74,16 @@ public enum PreviewGoatCoreFixtures {
             hostAddress: "relay.pen.goat.si",
             latencyMillis: 88
         )
+        return [primaryMachine, tailscaleMachine, relayMachine]
+    }
+
+    public static var sampleSnapshot: WorkspaceSnapshot {
+        let machines = sampleMachines
+        let primaryMachine = machines[0]
         return WorkspaceSnapshot(
             accountInitials: "J",
             activeMachine: primaryMachine,
-            machines: [primaryMachine, tailscaleMachine, relayMachine],
+            machines: machines,
             bots: sampleBots,
             threads: sampleThreads,
             inboxItems: sampleInboxItems,
@@ -147,111 +153,11 @@ public enum PreviewGoatCoreFixtures {
     }
 
     public static var sampleThreads: [ThreadSummary] {
-        [
-            ThreadSummary(
-                id: "thr-ios-scaffold",
-                title: "M3-A SwiftUI Core Interactive MVP",
-                projectName: "goat",
-                machineName: "mac-studio",
-                previewText: "SQLite WAL quiesce verified across 50 cycles; streaming feed anchored.",
-                updatedRelativeLabel: "2m",
-                runState: .running,
-                unreadCount: 1,
-                isPinned: true,
-                isArchived: false,
-                isOwnedAgent: true,
-                machineID: "mac-studio"
-            ),
-            ThreadSummary(
-                id: "thr-keychain",
-                title: "Keychain Cutover Contract",
-                projectName: "goat",
-                machineName: "mac-studio",
-                previewText: "Protected data gate waits for unlock before reading legacy items.",
-                updatedRelativeLabel: "18m",
-                runState: .needsApproval,
-                unreadCount: 1,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: true,
-                machineID: "mac-studio"
-            ),
-            ThreadSummary(
-                id: "thr-pen-route",
-                title: "Direct Tailscale Route Diagnostics",
-                projectName: "pen-node",
-                machineName: "macbookpro2",
-                previewText: "RTT dropped from 88ms relay to 19ms direct peer handshake.",
-                updatedRelativeLabel: "41m",
-                runState: .idle,
-                unreadCount: 0,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: true,
-                machineID: "macbookpro2"
-            ),
-            ThreadSummary(
-                id: "thr-ci-nightly",
-                title: "Nightly Simulator Build Regression",
-                projectName: "goat",
-                machineName: "cc-linux-01",
-                previewText: "Release signing entitlement check failed on unlinked profile.",
-                updatedRelativeLabel: "1h",
-                runState: .failed,
-                unreadCount: 2,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: false,
-                machineID: "cc-linux-01"
-            ),
-            ThreadSummary(
-                id: "thr-archived-m2a",
-                title: "M2-B App Identity & Entitlements Archive",
-                projectName: "goat",
-                machineName: "mac-studio",
-                previewText: "Completed PR #6419 verification and archived.",
-                updatedRelativeLabel: "2d",
-                runState: .idle,
-                unreadCount: 0,
-                isPinned: false,
-                isArchived: true,
-                isOwnedAgent: true,
-                machineID: "mac-studio"
-            ),
-        ]
+        previewThreads(sampleThreadRecords)
     }
 
     public static var samplePage2Threads: [ThreadSummary] {
-        [
-            ThreadSummary(
-                id: "thr-page2-markdown",
-                title: "Markdown Diff Renderer Benchmarks",
-                projectName: "goat",
-                machineName: "mac-studio",
-                previewText: "Zero dropped frames across 400-line unified diff render.",
-                updatedRelativeLabel: "3d",
-                runState: .idle,
-                unreadCount: 0,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: true,
-                machineID: "mac-studio"
-            ),
-            ThreadSummary(
-                id: "thr-page2-push",
-                title: "Safe Generic Lock-Screen Push Audit",
-                projectName: "pen-node",
-                machineName: "macbookpro2",
-                previewText: "Confirmed APNs payloads default to safe_generic.",
-                updatedRelativeLabel: "4d",
-                runState: .idle,
-                unreadCount: 0,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: true,
-                machineID: "macbookpro2"
-            ),
-        ]
+        previewThreads(samplePage2ThreadRecords)
     }
 
     public static var sampleInboxItems: [InboxDecisionItem] {
@@ -378,8 +284,10 @@ public enum PreviewGoatCoreFixtures {
                     role: .user,
                     authorLabel: "You",
                     body: "Verify 0xdead10cc quiesce and ProMotion 120Hz feed anchor.",
-                    timestampLabel: "12:41",
-                    isStreaming: false
+                    timestampLabel: "",
+                    isStreaming: false,
+                    createdAt: feedReferenceDate,
+                    updatedAt: feedReferenceDate
                 ),
                 ThreadMessageItem(
                     id: "msg-2",
@@ -396,8 +304,10 @@ public enum PreviewGoatCoreFixtures {
                     assert(policy.mmapSizeBytes == 0)
                     ```
                     """,
-                    timestampLabel: "12:42",
+                    timestampLabel: "",
                     isStreaming: false,
+                    createdAt: feedReferenceDate.addingTimeInterval(58),
+                    updatedAt: feedReferenceDate.addingTimeInterval(64),
                     toolCalls: [
                         ThreadToolCallCard(
                             id: "tc-1",
@@ -426,8 +336,10 @@ public enum PreviewGoatCoreFixtures {
                     role: .assistant,
                     authorLabel: "GOAT",
                     body: "Ready to finalize the Threads tab default grouping.",
-                    timestampLabel: "12:43",
+                    timestampLabel: "",
                     isStreaming: true,
+                    createdAt: feedReferenceDate.addingTimeInterval(160),
+                    updatedAt: feedReferenceDate.addingTimeInterval(160),
                     askRequest: ThreadAskRequestCard(
                         decisionID: "dec-ask-2",
                         question: "Pick the default layout for the Threads tab:",
@@ -442,8 +354,10 @@ public enum PreviewGoatCoreFixtures {
                     role: .assistant,
                     authorLabel: "Reviewer",
                     body: "Confirm U9ATA49N28 Keychain access group configuration before cutover.",
-                    timestampLabel: "12:24",
+                    timestampLabel: "",
                     isStreaming: false,
+                    createdAt: feedReferenceDate.addingTimeInterval(-1_020),
+                    updatedAt: feedReferenceDate.addingTimeInterval(-1_020),
                     inlineApproval: ThreadInlineApprovalCard(
                         decisionID: "dec-1",
                         title: "Approve production signing verification",
