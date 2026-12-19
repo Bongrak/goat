@@ -1,6 +1,5 @@
 package si.goat.mobile.navigation
 
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.exponentialDecay
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -33,7 +32,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,7 +55,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -75,8 +74,8 @@ internal fun detentFractions(detents: List<GoatSheetDetent>): List<Float> =
     detents.filterIsInstance<GoatSheetDetent.Fraction>().map { it.value.coerceIn(0f, 1f) }.distinct().sorted()
 
 /**
- * RN `formSheet` on Android, drawn as a Material 3 bottom sheet: drag handle, 28dp top corners, scrim,
- * predictive back. Material 3 1.3's ModalBottomSheet has one fixed half-height partial state, so the sheet
+ * RN `formSheet` on Android, drawn as a Material 3 bottom sheet: drag handle, 28dp top corners, scrim, and
+ * the predictive back gesture moving it down ([backProgress] from GoatBackRouter). Material 3 1.3's ModalBottomSheet has one fixed half-height partial state, so the sheet
  * rests at RN's detents through [AnchoredDraggableState]. Content scrolls before it drags the sheet, as in M3.
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -84,6 +83,9 @@ internal fun detentFractions(detents: List<GoatSheetDetent>): List<Float> =
 internal fun GoatDetentSheet(
     presentation: GoatRoutePresentation.FormSheet,
     title: String?,
+    isTop: Boolean,
+    backProgress: Float,
+    dismissRequests: Int,
     onDismissed: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -101,7 +103,6 @@ internal fun GoatDetentSheet(
             decayAnimationSpec = exponentialDecay(),
         )
     }
-    var backProgress by remember { mutableFloatStateOf(0f) }
     var dismissed by remember { mutableStateOf(false) }
     // A drag to hidden, a scrim tap and Back all end here; the navigator pops the sheet once.
     val dismissOnce: () -> Unit = {
@@ -188,15 +189,15 @@ internal fun GoatDetentSheet(
         dismissOnce()
     }
 
-    // Active from the first frame, so Back during the opening animation closes the sheet, not the page under it.
-    PredictiveBackHandler(enabled = !dismissed) { events ->
-        try {
-            events.collect { backProgress = it.progress }
-            backProgress = 0f
+    // Back on the top sheet (GoatBackRouter bumps dismissRequests) closes it with its own animation. A sheet
+    // that was covered takes the current count as its baseline, so an earlier Back for the sheet above it is
+    // not replayed when it comes back on top.
+    var handledRequests by remember { mutableIntStateOf(dismissRequests) }
+    SideEffect { if (!isTop) handledRequests = dismissRequests }
+    LaunchedEffect(isTop, dismissRequests) {
+        if (isTop && dismissRequests != handledRequests) {
+            handledRequests = dismissRequests
             hide()
-        } catch (cancelled: CancellationException) {
-            backProgress = 0f
-            throw cancelled
         }
     }
 }

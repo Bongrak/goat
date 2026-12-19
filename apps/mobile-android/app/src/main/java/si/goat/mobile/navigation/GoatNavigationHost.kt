@@ -1,6 +1,6 @@
 package si.goat.mobile.navigation
 
-import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -18,22 +18,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import kotlin.coroutines.cancellation.CancellationException
 import si.goat.mobile.ui.theme.GoatTheme
 
 private const val HOME_KEY = "goat-home"
@@ -41,8 +40,9 @@ private const val HOME_KEY = "goat-home"
 /**
  * Draws RN's Android root stack: Home (the workspace, always composed underneath, as RN keeps it mounted),
  * the topmost card or full-screen modal over it, and the sheets above that. Each entry keeps its
- * rememberSaveable state and its own view models while it is on the stack. System Back and the predictive
- * back gesture pop one entry; a cancelled gesture leaves the stack as it was.
+ * rememberSaveable state and its own view models while it is on the stack. Back goes through
+ * [GoatBackRouter]: the top entry's own handlers, then a pop of that entry, then Home's handlers; a cancelled
+ * predictive back gesture leaves the stack as it was.
  */
 @Composable
 fun GoatNavigationHost(
@@ -52,35 +52,45 @@ fun GoatNavigationHost(
 ) {
     val stack = navigator.stack
     val holder = rememberSaveableStateHolder()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activityBack = checkNotNull(LocalOnBackPressedDispatcherOwner.current) { "GoatNavigationHost needs an activity" }
+    val router = remember(navigator, lifecycleOwner) { GoatBackRouter(navigator, lifecycleOwner.lifecycle) }
+    DisposableEffect(activityBack, router) {
+        activityBack.onBackPressedDispatcher.addCallback(lifecycleOwner, router)
+        onDispose { router.remove() }
+    }
+    SideEffect { router.refreshEnabled() }
     val liveKeys = stack.mapTo(HashSet()) { it.key }
     val composedKeys = remember { HashSet<Long>() }
     LaunchedEffect(liveKeys) {
         (composedKeys - liveKeys).forEach { holder.removeState(it) }
         composedKeys.retainAll(liveKeys)
         composedKeys.addAll(liveKeys)
+        router.retain(liveKeys)
     }
 
     val opaqueIndex = stack.indexOfLast { it.route.presentation !is GoatRoutePresentation.FormSheet }
     val top = stack.getOrNull(opaqueIndex)
     val below = stack.take(opaqueIndex.coerceAtLeast(0)).lastOrNull { it.route.presentation !is GoatRoutePresentation.FormSheet }
     val sheets = stack.drop(opaqueIndex + 1)
-    var backProgress by remember { mutableFloatStateOf(0f) }
-    var poppedByGesture by remember { mutableStateOf(false) }
-    LaunchedEffect(top?.key) { poppedByGesture = false }
+    val backProgress = router.popProgress
+    LaunchedEffect(top?.key) { router.poppedByGesture = false }
 
     CompositionLocalProvider(LocalGoatNavigator provides navigator) {
         Box(modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().then(if (top != null) Modifier.clearAndSetSemantics {} else Modifier)) {
-                holder.SaveableStateProvider(HOME_KEY) { home() }
+                CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides router.homeOwner) {
+                    holder.SaveableStateProvider(HOME_KEY) { home() }
+                }
             }
             // While the back gesture runs, the screen it returns to shows under the moving card.
             if (top != null && backProgress > 0f && below != null) {
-                EntryContent(below, navigator, holder, fill = true)
+                EntryContent(below, navigator, holder, router, fill = true)
             }
             AnimatedContent(
                 targetState = top,
                 contentKey = { it?.key },
-                transitionSpec = { stackTransition(skip = poppedByGesture) },
+                transitionSpec = { stackTransition(skip = router.poppedByGesture) },
                 label = "goat-stack",
             ) { entry ->
                 if (entry != null) {
@@ -95,45 +105,46 @@ fun GoatNavigationHost(
                             }
                         },
                     ) {
-                        EntryContent(entry, navigator, holder, fill = true)
+                        EntryContent(entry, navigator, holder, router, fill = true)
                     }
                 }
             }
             sheets.forEach { entry ->
                 key(entry.key) {
+                    val isTop = entry.key == stack.last().key
                     GoatDetentSheet(
                         presentation = entry.route.presentation as GoatRoutePresentation.FormSheet,
                         title = entry.route.title,
+                        isTop = isTop,
+                        backProgress = if (isTop) backProgress else 0f,
+                        dismissRequests = router.sheetDismissRequests,
                         onDismissed = { navigator.dismissEntry(entry.key) },
                     ) {
-                        EntryContent(entry, navigator, holder, fill = false)
+                        EntryContent(entry, navigator, holder, router, fill = false)
                     }
                 }
-            }
-        }
-        // Declared after Home so it outranks the workspace's own Back rules while a page is open.
-        PredictiveBackHandler(enabled = top != null && sheets.isEmpty()) { events ->
-            try {
-                events.collect { backProgress = it.progress }
-                poppedByGesture = true
-                navigator.goBack()
-                backProgress = 0f
-            } catch (cancelled: CancellationException) {
-                backProgress = 0f
-                throw cancelled
             }
         }
     }
 }
 
 @Composable
-private fun EntryContent(entry: GoatStackEntry, navigator: GoatNavigator, holder: SaveableStateHolder, fill: Boolean) {
+private fun EntryContent(
+    entry: GoatStackEntry,
+    navigator: GoatNavigator,
+    holder: SaveableStateHolder,
+    router: GoatBackRouter,
+    fill: Boolean,
+) {
     val owner = remember(entry.key) {
         object : ViewModelStoreOwner {
             override val viewModelStore: ViewModelStore = navigator.state.viewModelStore(entry.key)
         }
     }
-    CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+    CompositionLocalProvider(
+        LocalViewModelStoreOwner provides owner,
+        LocalOnBackPressedDispatcherOwner provides router.ownerFor(entry.key),
+    ) {
         holder.SaveableStateProvider(entry.key) {
             if (fill) {
                 Box(Modifier.fillMaxSize().background(GoatTheme.colors.screen)) { navigator.registry.Content(entry.route) }

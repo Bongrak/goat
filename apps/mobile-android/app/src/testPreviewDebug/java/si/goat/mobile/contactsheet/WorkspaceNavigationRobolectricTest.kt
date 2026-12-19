@@ -4,9 +4,14 @@ import android.content.Intent
 import android.view.View
 import androidx.activity.BackEventCompat
 import androidx.test.core.app.ApplicationProvider
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,6 +77,66 @@ class WorkspaceNavigationRobolectricTest {
         aCancelledBackGestureKeepsThePageAndACompletedOnePopsIt()
         anOpenThreadSurvivesRecreationAndBackReturnsToTheList()
         aSheetRouteOpensAtItsDetentAndBackOrTheScrimClosesIt()
+        backReachesThePageBeforeThePopAndHomeLastWhateverTheCompositionOrder()
+        afterRecreationBackClosesTheDiffBeforeThePullRequestsPage()
+    }
+
+    private fun backReachesThePageBeforeThePopAndHomeLastWhateverTheCompositionOrder() {
+        val controller = launch()
+        val activity = controller.get()
+        var innerOpen by mutableStateOf(true)
+        var homeBacks = 0
+        val registry = GoatDestinationRegistry().apply {
+            register(GoatRouteName.PullRequests) {
+                BackHandler(enabled = innerOpen) { innerOpen = false }
+                Text("Page body")
+            }
+        }
+        val navigator = GoatNavigator(GoatNavigationState(), registry)
+        // On the stack before the first composition, as after recreation: the page composes before the host's
+        // Back callback is added.
+        navigator.navigate(GoatRoute.PullRequests)
+        activity.setContent {
+            GoatNativeTheme(darkTheme = false, dynamicColor = false) {
+                GoatNavigationHost(navigator) {
+                    BackHandler { homeBacks += 1 }
+                    Text("Workspace body")
+                }
+            }
+        }
+        ui.settle()
+        val dispatcher = activity.onBackPressedDispatcher
+        dispatcher.onBackPressed()
+        ui.settle()
+        assertEquals(false, innerOpen)
+        assertEquals(1, navigator.stack.size)
+        dispatcher.onBackPressed()
+        ui.settle()
+        assertTrue(navigator.stack.isEmpty())
+        assertEquals(0, homeBacks)
+        dispatcher.onBackPressed()
+        ui.settle()
+        assertEquals(1, homeBacks)
+        controller.pause().stop().destroy()
+        removeWindowsExcept(keep = null)
+    }
+
+    private fun afterRecreationBackClosesTheDiffBeforeThePullRequestsPage() {
+        val controller = launch()
+        ui.click("Library")
+        ui.click("Pull Requests")
+        ui.click("#6436")
+        ui.click("Inspect Diff (18 files)")
+        ui.assertShows("Changed files")
+        controller.recreate()
+        removeWindowsExcept(keep = controller.get().window.decorView)
+        ui.settle()
+        ui.assertShows("Changed files")
+        controller.get().onBackPressedDispatcher.onBackPressed()
+        ui.settle()
+        ui.assertShows("fix(relay): tighten reconnect backoff jitter")
+        controller.pause().stop().destroy()
+        removeWindowsExcept(keep = null)
     }
 
     private fun aSheetRouteOpensAtItsDetentAndBackOrTheScrimClosesIt() {
