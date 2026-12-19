@@ -6,7 +6,9 @@ import UniformTypeIdentifiers
 /// `@`/`/` autocomplete, and offline outbox queueing.
 public struct ThreadComposerBarView: View {
     @Environment(\.goatPalette) private var palette
+    @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable public var viewModel: ThreadDetailViewModel
     public let onMessageSent: () -> Void
     /// Destinations outside the composer go out as closures until the shell route table lands (coordinator ruling);
@@ -16,11 +18,15 @@ public struct ThreadComposerBarView: View {
     private let onOpenBoard: (() -> Void)?
     private let onFork: (() -> Void)?
     private let onClear: (() -> Void)?
+    /// Opens the side chat child a /side or /btw command started (navigator route once the trunk has #6525).
+    private let onOpenSideChat: ((ThreadSummary) -> Void)?
     @State private var isFileImporterPresented: Bool = false
     @State private var isPhotoPickerPresented: Bool = false
     @State private var isCameraPresented: Bool = false
     @State private var cameraRefusal: ComposerCameraRefusal?
     @State private var measuredEditorHeight: CGFloat = 0
+    @State private var cursorUTF16: Int = 0
+    @State private var cursorRequest: Int?
     @State private var voice: VoiceInputViewModel
     @State private var wrappedCompactLatchLength: Int?
 
@@ -32,8 +38,10 @@ public struct ThreadComposerBarView: View {
         onFork: (() -> Void)? = nil,
         onClear: (() -> Void)? = nil,
         voiceInput: VoiceInputViewModel? = nil,
+        onOpenSideChat: ((ThreadSummary) -> Void)? = nil,
         onMessageSent: @escaping () -> Void
     ) {
+        self.onOpenSideChat = onOpenSideChat
         self.viewModel = viewModel
         _voice = State(initialValue: voiceInput ?? ComposerDictationEngine.makeVoiceInput())
         self.onOpenMediaStudio = onOpenMediaStudio
@@ -47,6 +55,17 @@ public struct ThreadComposerBarView: View {
     private var isThreadLoaded: Bool {
         if case .loaded = viewModel.loadState { return true }
         return false
+    }
+
+    /// The thread's environment: the scope the view model was opened with, else the loaded summary's machine.
+    private var threadEnvironmentID: String? {
+        if let machineID = viewModel.machineID { return machineID }
+        if case .loaded(let detail) = viewModel.loadState { return detail.summary.machineID }
+        return nil
+    }
+
+    private var mediaStudioAction: (() -> Void)? {
+        ComposerMediaStudioEntry.action(explicit: onOpenMediaStudio, navigator: navigator, environmentID: threadEnvironmentID)
     }
 
     private var capsuleStyle: ComposerCapsuleStyle {
@@ -91,6 +110,26 @@ public struct ThreadComposerBarView: View {
         } message: {
             Text(viewModel.sendErrorMessage ?? "")
         }
+        .alert(
+            viewModel.sideChatAlert?.title ?? "",
+            isPresented: Binding(
+                get: { viewModel.sideChatAlert != nil },
+                set: { if !$0 { viewModel.dismissSideChatAlert() } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.sideChatAlert?.message ?? "")
+        }
+        .onChange(of: viewModel.openedSideChat?.id) { _, childID in
+            guard childID != nil, let child = viewModel.openedSideChat else { return }
+            onOpenSideChat?(child)
+            viewModel.consumeOpenedSideChat()
+        }
+        .onAppear { viewModel.canOpenSideChat = onOpenSideChat != nil }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { viewModel.flushDraft() }
+        }
         .onChange(of: viewModel.draftText) { _, newDraft in
             updateWrapLatch(draftLength: newDraft.count, editorHeight: measuredEditorHeight)
         }
@@ -103,6 +142,15 @@ public struct ThreadComposerBarView: View {
                 cameraRefusal: $cameraRefusal
             )
         )
+    }
+
+    /// The caret for @ detection: the UITextView selection on iOS, the end of the draft for the macOS TextField.
+    private var mentionCursor: Int {
+        #if os(iOS)
+        min(cursorUTF16, (viewModel.draftText as NSString).length)
+        #else
+        (viewModel.draftText as NSString).length
+        #endif
     }
 
     private var slashContext: ComposerSlashContext {
@@ -136,7 +184,7 @@ public struct ThreadComposerBarView: View {
             ComposerAttachmentMenuModel.Context(
                 fileAttachments: viewModel.attachmentCapabilities.fileAttachments,
                 isDraft: false,
-                hasMediaStudio: onOpenMediaStudio != nil,
+                hasMediaStudio: mediaStudioAction != nil,
                 offersPersistence: ComposerProviderOptions.showsPersistence(descriptors),
                 persistenceEnabled: ComposerProviderOptions.isPersistent(
                     descriptors: descriptors,
@@ -161,7 +209,7 @@ public struct ThreadComposerBarView: View {
         case .chooseFiles:
             isFileImporterPresented = true
         case .mediaStudio:
-            onOpenMediaStudio?()
+            mediaStudioAction?()
         case .persistence:
             let model = viewModel.availableModels.first { $0.id == viewModel.composerConfig.modelID }
             let next = ComposerAttachmentMenuModel.togglingPersistence(
@@ -174,13 +222,19 @@ public struct ThreadComposerBarView: View {
 
     private var composerStack: some View {
         VStack(alignment: .leading, spacing: 8) {
+            ComposerMentionMenu(viewModel: viewModel, cursorUTF16: mentionCursor) { text, cursor in
+                viewModel.draftText = text
+                cursorUTF16 = cursor
+                cursorRequest = cursor
+            }
+
             if !slashSuggestions.isEmpty {
                 ComposerAutocompletePanel(items: slashSuggestions.map(ThreadDetailViewModel.autocompleteItem(for:))) { item in
                     pickSlashCommand(id: item.id)
                 }
             }
 
-            if let error = viewModel.sendErrorMessage {
+            if let error = viewModel.sendErrorMessage ?? viewModel.draftPersistenceError {
                 Text(error)
                     .font(GoatTokens.Typography.caption)
                     .foregroundStyle(palette.danger.color)
@@ -266,6 +320,9 @@ public struct ThreadComposerBarView: View {
             placeholderColor: UIColor(palette.iconMuted.color),
             tintColor: UIColor(palette.focus.color),
             enterBehavior: viewModel.preferences.enterBehavior,
+            onSelectionChange: { cursorUTF16 = $0 },
+            cursorRequest: cursorRequest,
+            onCursorApplied: { cursorRequest = nil },
             onSubmit: { alternate in
                 guard viewModel.canSendDraft else { return }
                 send(alternate ? .alternate : .primary)

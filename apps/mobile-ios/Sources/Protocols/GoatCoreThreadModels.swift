@@ -213,12 +213,20 @@ public struct ThreadMessageItem: Identifiable, Sendable, Equatable, Hashable {
     public let role: ThreadMessageRole
     public let authorLabel: String
     public let body: String
+    /// Not shown in the feed: the footer formats `createdAt` / `updatedAt` itself, as RN does
+    /// (`thread-feed/renderMessageEntry.tsx:80`). Kept for other surfaces that still pass a worded time.
     public let timestampLabel: String
     public let isStreaming: Bool
     public let toolCalls: [ThreadToolCallCard]
     public let diffPreview: ThreadDiffPreview?
     public let inlineApproval: ThreadInlineApprovalCard?
     public let askRequest: ThreadAskRequestCard?
+    /// When the host created the message (live client: the item's `created_at_ms`). RN's user footer shows it.
+    public let createdAt: Date?
+    /// When the host last updated the message (live client: `updated_at_ms`). RN's assistant footer shows it.
+    public let updatedAt: Date?
+    /// A message the phone made itself shows its state in place of a time ("Sending…", "Now"); never a host value.
+    public let localTime: ThreadMessageLocalTime?
 
     public init(
         id: String,
@@ -227,6 +235,9 @@ public struct ThreadMessageItem: Identifiable, Sendable, Equatable, Hashable {
         body: String,
         timestampLabel: String,
         isStreaming: Bool,
+        createdAt: Date? = nil,
+        updatedAt: Date? = nil,
+        localTime: ThreadMessageLocalTime? = nil,
         toolCalls: [ThreadToolCallCard] = [],
         diffPreview: ThreadDiffPreview? = nil,
         inlineApproval: ThreadInlineApprovalCard? = nil,
@@ -242,6 +253,39 @@ public struct ThreadMessageItem: Identifiable, Sendable, Equatable, Hashable {
         self.diffPreview = diffPreview
         self.inlineApproval = inlineApproval
         self.askRequest = askRequest
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.localTime = localTime
+    }
+
+    /// A copy with some fields changed; every other field, the times included, carries over.
+    public func replacing(
+        body: String? = nil,
+        isStreaming: Bool? = nil,
+        inlineApproval: ThreadInlineApprovalCard?? = nil,
+        askRequest: ThreadAskRequestCard?? = nil
+    ) -> ThreadMessageItem {
+        ThreadMessageItem(
+            id: id, role: role, authorLabel: authorLabel, body: body ?? self.body, timestampLabel: timestampLabel,
+            isStreaming: isStreaming ?? self.isStreaming, createdAt: createdAt, updatedAt: updatedAt, localTime: localTime,
+            toolCalls: toolCalls, diffPreview: diffPreview,
+            inlineApproval: inlineApproval ?? self.inlineApproval, askRequest: askRequest ?? self.askRequest
+        )
+    }
+}
+
+/// The state a message the phone made itself shows in place of a time.
+public enum ThreadMessageLocalTime: Sendable, Equatable, Hashable {
+    /// The user's message is on its way to the host.
+    case sending
+    /// The reply the phone started streaming has no host time yet.
+    case now
+
+    public var label: String {
+        switch self {
+        case .sending: "Sending…"
+        case .now: "Now"
+        }
     }
 }
 
@@ -615,8 +659,15 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
     public let pendingApprovalSupportsFeedback: Bool?
     public let attachmentCapabilities: ComposerAttachmentCapabilities
     public let providerSlashCommands: [ComposerProviderSlashCommand]
+    /// RN side chat eligibility: an operable existing thread that is not itself a side chat or subagent
+    /// (use-composer-command-menu.ts:228-245, sideChatCommand.ts:10-22).
+    public let sideChatAllowed: Bool
     /// Turn items in feed order with run state; nil when the core sends only `messages` (work-log feed lane s7).
     public let feed: ThreadFeedSource?
+    /// The thread's workspace root (live client: the thread's working directory). The feed resolves relative paths against
+    /// it for Copy full path and Copy relative path (RN `workspaceRoot`, `features/threads/fileChipMenu.ts:28-47`); nil
+    /// when the client does not know it.
+    public let workspaceRoot: String?
 
     public init(
         summary: ThreadSummary,
@@ -633,7 +684,9 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         pendingApprovalSupportsFeedback: Bool? = nil,
         attachmentCapabilities: ComposerAttachmentCapabilities = ComposerAttachmentCapabilities(),
         providerSlashCommands: [ComposerProviderSlashCommand] = [],
-        feed: ThreadFeedSource? = nil
+        sideChatAllowed: Bool = false,
+        feed: ThreadFeedSource? = nil,
+        workspaceRoot: String? = nil
     ) {
         self.summary = summary
         self.messages = messages
@@ -649,6 +702,8 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         self.pendingApprovalSupportsFeedback = pendingApprovalSupportsFeedback
         self.attachmentCapabilities = attachmentCapabilities
         self.providerSlashCommands = providerSlashCommands
+        self.sideChatAllowed = sideChatAllowed
         self.feed = feed
+        self.workspaceRoot = workspaceRoot
     }
 }

@@ -49,7 +49,11 @@ enum ThreadMediaKind: Equatable {
 enum ThreadFeedLinkTarget: Equatable {
     case file(path: String, line: Int?)
     case media(ThreadMediaKind)
+    /// Drawn as text that does not leave the app: RN previews it in the app and the native viewer for its kind is missing,
+    /// or its screen cannot open here.
     case inert
+    /// An ordinary web link.
+    case link
 
     static func resolve(path: String, line: Int?, canOpenFile: Bool, canLoadMedia: Bool) -> ThreadFeedLinkTarget {
         let kind = ThreadMediaKind(path: path)
@@ -57,6 +61,28 @@ enum ThreadFeedLinkTarget: Equatable {
             return canLoadMedia && ThreadMediaKind.hasNativePreview(path: path) ? .media(kind) : .inert
         }
         return canOpenFile ? .file(path: path, line: line) : .inert
+    }
+
+    /// RN document types a direct URL previews in the app (`lib/markdownMedia.ts:26-36`); native has no viewer for them yet.
+    private static let webDocumentExtensions: Set<String> = ["pdf", "csv", "tsv", "doc", "docx", "xls", "xlsx", "ppt", "pptx"]
+
+    /// A direct web link (RN `resolveMarkdownMediaPreview`, `lib/markdownMedia.ts:58-120,158-185`): an image or video the native
+    /// viewer can show opens it; audio, documents and media kinds without a native viewer stay in the app as plain text; a
+    /// media URL on the host's loopback address cannot be reached from the phone (RN routes it through the host,
+    /// `lib/environmentMediaUri.ts:30-70`), so it stays text too. Everything else is a normal link.
+    static func web(_ url: URL) -> ThreadFeedLinkTarget {
+        let ext = (url.path as NSString).pathExtension.lowercased()
+        let kind = ThreadMediaKind(path: url.path)
+        let isMedia = kind != .file || webDocumentExtensions.contains(ext)
+        guard isMedia else { return .link }
+        if isLoopback(url) { return .inert }
+        if (kind == .image || kind == .video) && ThreadMediaKind.hasNativePreview(path: url.path) { return .media(kind) }
+        return .inert
+    }
+
+    static func isLoopback(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")) else { return false }
+        return host == "localhost" || host.hasSuffix(".localhost") || host.hasPrefix("127.") || host == "::1" || host == "0.0.0.0"
     }
 }
 
@@ -177,8 +203,7 @@ struct ThreadMediaItem: Identifiable, Equatable {
     /// 158-185`), or nil when the link stays a web link: a page, or a kind the native viewer cannot show (PDF, audio, SVG).
     static func webPreview(for url: URL) -> ThreadMediaItem? {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", url.host != nil else { return nil }
-        let kind = ThreadMediaKind(path: url.path)
-        guard kind == .image || kind == .video, ThreadMediaKind.hasNativePreview(path: url.path) else { return nil }
+        guard case .media(let kind) = ThreadFeedLinkTarget.web(url) else { return nil }
         return ThreadMediaItem(id: 0, title: url.lastPathComponent, source: .web(url), kind: kind)
     }
 
@@ -214,6 +239,8 @@ struct ThreadMediaItem: Identifiable, Equatable {
 
     private static func item(_ image: ThreadMarkdownImage, id: Int, canLoadWorkspace: Bool) -> ThreadMediaItem? {
         if let url = image.webURL {
+            // A host loopback address is not reachable from the phone; the embed shows its alt text.
+            if ThreadFeedLinkTarget.isLoopback(url) { return nil }
             let kind = ThreadMediaKind(path: url.path)
             switch kind {
             case .file: return ThreadMediaItem(id: id, title: image.alt, source: .web(url), kind: .image)

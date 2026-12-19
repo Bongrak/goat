@@ -154,19 +154,21 @@ private struct ThreadMarkdownImageGalleryContent: View {
             }
         } label: {
             Group {
-                if loader.isRetrying(item) {
-                    unavailable(retrying: true)
-                } else if loader.hasFailed(item) {
+                if loader.hasFailed(item) {
                     unavailable(retrying: false)
                 } else if let url = loader.url(for: item) {
+                    // The image keeps loading while "Retrying image…" shows, so the retry ends when it draws or fails.
                     AsyncImage(url: url) { phase in
                         switch phase {
-                        case .success(let loaded): loaded.resizable().scaledToFit()
+                        case .success(let drawn): drawn.resizable().scaledToFit().onAppear { loader.markLoaded(item) }
                         case .failure: unavailable(retrying: false).onAppear { loader.markFailed(item) }
-                        default: ProgressView().padding(24)
+                        default:
+                            if loader.isRetrying(item) { unavailable(retrying: true) } else { ProgressView().padding(24) }
                         }
                     }
                     .id(loader.revision(for: item))
+                } else if loader.isRetrying(item) {
+                    unavailable(retrying: true)
                 } else {
                     ProgressView().padding(24)
                 }
@@ -177,7 +179,7 @@ private struct ThreadMarkdownImageGalleryContent: View {
         .buttonStyle(.plain)
         .disabled(loader.isRetrying(item))
         .contextMenu {
-            ThreadMediaActions(item: item, url: loader.url(for: item), context: ThreadMediaContext(workspaceRoot: workspaceRoot, openFile: openFile))
+            ThreadMediaActions(item: item, url: loader.actionURL(for: item), context: ThreadMediaContext(workspaceRoot: workspaceRoot, openFile: openFile))
         }
         .accessibilityLabel(loader.hasFailed(item) ? "Retry image" : (item.title.isEmpty ? "Markdown image" : item.title))
         .accessibilityHint("Touch and hold for media actions")

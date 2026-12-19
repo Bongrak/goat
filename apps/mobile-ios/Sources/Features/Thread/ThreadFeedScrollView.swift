@@ -118,6 +118,8 @@ public struct ThreadFeedScrollView: View {
             navigator: navigator, thread: GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
         ))
         .environment(\.threadWorkspaceMediaLoader, ThreadFeedNavigation.workspaceMediaLoader(client: viewModel.client, threadID: viewModel.threadID))
+        // Media and file-link menus resolve relative paths against the thread's root (#6617 review P2).
+        .environment(\.threadWorkspaceRoot, detail.workspaceRoot)
         // Use template puts RN's prompt in the draft (ThreadDetailScreen.tsx:1372-1381); focusing the composer needs a
         // composer-lane hook.
         .environment(\.threadUseArtifactTemplate, { [viewModel] template in

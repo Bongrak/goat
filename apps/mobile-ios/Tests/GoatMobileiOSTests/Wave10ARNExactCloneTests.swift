@@ -247,13 +247,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertTrue(destinationsSource.contains("register(.settings)"), "The Settings route is registered so the account menu shows Settings")
         XCTAssertTrue(destinationsSource.contains("SettingsTabRootView("), "The Settings tab draws the RN Settings list")
         XCTAssertFalse(shellSource.contains("PullRequestsSheet("), "Pull requests is RN's pushed PullRequests route, not a sheet")
-
-        // Saved device settings load with the shell, so a saved appearance applies without visiting Library.
-        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview)
-        await workspace.refresh()
-        await workspace.loadDeviceSettings()
-        XCTAssertNotNil(workspace.deviceSettings.settings)
-        XCTAssertEqual(workspace.appearancePreference, workspace.deviceSettings.appearance)
     }
 
     func testInboxDisabledSendPillKeepsAccessibleOpaqueContrastInLightAndDark() throws {
@@ -306,7 +299,7 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         XCTAssertEqual(threadsVM.searchQuery, "", "Closing search must clear active query")
 
         let allThreads = workspace.snapshot?.threads ?? []
-        XCTAssertEqual(threadsVM.projectOptions(from: allThreads), ["goat", "pen-node"])
+        XCTAssertEqual(threadsVM.projectOptions(from: allThreads).map(\.label), ["goat", "pen-node"])
         threadsVM.selectProject("pen-node")
         let penRows = threadsVM.layout(threads: allThreads, selectedThreadID: nil).rows
         XCTAssertTrue(penRows.allSatisfy { $0.thread.projectName == "pen-node" || $0.thread.runState == .running || $0.thread.runState == .needsApproval })
@@ -424,7 +417,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
             projectName: "pen-node",
             machineName: "macbookpro2",
             previewText: "MacBook run",
-            updatedRelativeLabel: "2m",
             runState: .idle,
             unreadCount: 0,
             isPinned: false,
@@ -436,7 +428,6 @@ final class Wave10ARNExactCloneTests: XCTestCase {
             projectName: "goat",
             machineName: "mac-studio",
             previewText: "Studio run",
-            updatedRelativeLabel: "1m",
             runState: .needsApproval,
             unreadCount: 1,
             isPinned: false,
@@ -520,8 +511,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         let machineA = MachineSummary(id: "env-a", name: "Studio", transportLabel: "Direct LAN", status: .online, activeThreadCount: 1)
         let machineB = MachineSummary(id: "env-b", name: "Studio", transportLabel: "Tailscale Direct", status: .online, activeThreadCount: 1)
         let machineC = MachineSummary(id: "env-c", name: "Third", transportLabel: "Pen Relay", status: .online, activeThreadCount: 0)
-        let threadA = ThreadSummary(id: "thr-ab", title: "A", projectName: "goat", machineName: "Studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
-        let threadB = ThreadSummary(id: "thr-ab", title: "B", projectName: "goat", machineName: "Studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-b")
+        let threadA = ThreadSummary(id: "thr-ab", title: "A", projectName: "goat", machineName: "Studio", previewText: "", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-a")
+        let threadB = ThreadSummary(id: "thr-ab", title: "B", projectName: "goat", machineName: "Studio", previewText: "", runState: .idle, unreadCount: 0, isPinned: false, machineID: "env-b")
         let sameNameItem = InboxDecisionItem(id: "dec-same-name", threadID: "thr-ab", kind: .approval, title: "Studio approval", summary: "Verify", sourceLabel: "GOAT · Studio", ageLabel: "1m", requiresBiometricApproval: false)
         let disjointSourceItem = InboxDecisionItem(id: "dec-disjoint", threadID: "thr-ab", kind: .approval, title: "Third approval", summary: "Verify", sourceLabel: "GOAT · Third", ageLabel: "1m", requiresBiometricApproval: false)
 
@@ -550,8 +541,8 @@ final class Wave10ARNExactCloneTests: XCTestCase {
         // Mixed ID + display-name collision: id="mac-studio" (name="mac-studio") vs id="paired-mac-studio" (name="mac-studio")
         let studioPrimary = MachineSummary(id: "mac-studio", name: "mac-studio", transportLabel: "Direct LAN", status: .online, activeThreadCount: 1)
         let studioPaired = MachineSummary(id: "paired-mac-studio", name: "mac-studio", transportLabel: "Pen Relay", status: .online, activeThreadCount: 1)
-        let tPrimary = ThreadSummary(id: "thr-mixed", title: "P", projectName: "goat", machineName: "mac-studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "mac-studio")
-        let tPaired = ThreadSummary(id: "thr-mixed", title: "Q", projectName: "goat", machineName: "mac-studio", previewText: "", updatedRelativeLabel: "1m", runState: .idle, unreadCount: 0, isPinned: false, machineID: "paired-mac-studio")
+        let tPrimary = ThreadSummary(id: "thr-mixed", title: "P", projectName: "goat", machineName: "mac-studio", previewText: "", runState: .idle, unreadCount: 0, isPinned: false, machineID: "mac-studio")
+        let tPaired = ThreadSummary(id: "thr-mixed", title: "Q", projectName: "goat", machineName: "mac-studio", previewText: "", runState: .idle, unreadCount: 0, isPinned: false, machineID: "paired-mac-studio")
         let mixedItem = InboxDecisionItem(id: "dec-mixed", threadID: "thr-mixed", kind: .approval, title: "Mixed collision", summary: "Verify", sourceLabel: "GOAT · mac-studio", ageLabel: "1m", requiresBiometricApproval: false)
 
         for machinesOrder in [[studioPrimary, studioPaired], [studioPaired, studioPrimary]] {

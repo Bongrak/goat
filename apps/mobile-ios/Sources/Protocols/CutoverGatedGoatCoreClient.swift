@@ -166,6 +166,11 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.resumeThread(threadID: threadID)
     }
 
+    public func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary {
+        try await ensureCutoverAllowed(operation: "starting a side chat")
+        return try await underlying.startSideChat(threadID: threadID, prompt: prompt)
+    }
+
     public func updateComposerConfiguration(
         threadID: String,
         configuration: ComposerConfiguration
@@ -288,6 +293,11 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.canWriteFiles(scope: scope)
     }
 
+    public func canReadFiles(scope: FilesScope) async throws -> Bool {
+        try await ensureCutoverAllowed(operation: "checking file permissions")
+        return try await underlying.canReadFiles(scope: scope)
+    }
+
     public func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot {
         try await ensureCutoverAllowed(operation: "loading files")
         return try await underlying.loadFilesSnapshot(scope: scope, dirPath: dirPath)
@@ -368,6 +378,33 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.runTerminalProjectScript(threadID: threadID, scriptID: scriptID)
     }
 
+    public func loadTerminalLauncherSnapshot() async throws -> TerminalLauncherSnapshot {
+        try await ensureCutoverAllowed(operation: "loading terminal launcher")
+        return try await underlying.loadTerminalLauncherSnapshot()
+    }
+
+    public func createTerminalBackingThread(_ request: CreateTerminalBackingThreadRequest) async throws -> String {
+        try await ensureCutoverAllowed(operation: "creating backing thread for terminal")
+        return try await underlying.createTerminalBackingThread(request)
+    }
+
+    public func openTerminal(
+        environmentID: String,
+        threadID: String?,
+        terminalID: String,
+        cwd: String?,
+        initialInput: String?
+    ) async throws -> TerminalSnapshot {
+        try await ensureCutoverAllowed(operation: "opening terminal")
+        return try await underlying.openTerminal(
+            environmentID: environmentID,
+            threadID: threadID,
+            terminalID: terminalID,
+            cwd: cwd,
+            initialInput: initialInput
+        )
+    }
+
     public func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot {
         try await ensureCutoverAllowed(operation: "loading pull requests")
         return try await underlying.loadPullRequests(filter: filter)
@@ -396,6 +433,19 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
     public func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws {
         try await ensureCutoverAllowed(operation: "saving review comment")
         try await underlying.appendReviewCommentDraft(thread: thread, formattedComment: formattedComment)
+    }
+
+    public func appendReviewCommentDraft(
+        thread: GoatThreadRef,
+        formattedComment: String,
+        attachments: [ThreadReviewCommentImageAttachment]
+    ) async throws {
+        try await ensureCutoverAllowed(operation: "saving review comment")
+        try await underlying.appendReviewCommentDraft(
+            thread: thread,
+            formattedComment: formattedComment,
+            attachments: attachments
+        )
     }
 
     public func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
@@ -431,6 +481,21 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
     public func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot {
         try await ensureCutoverAllowed(operation: "creating worktree")
         return try await underlying.createThreadGitWorktree(thread: thread, input: input)
+    }
+
+    public func linkThreadPullRequest(thread: GoatThreadRef, reference: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "linking pull request")
+        return try await underlying.linkThreadPullRequest(thread: thread, reference: reference)
+    }
+
+    public func unlinkThreadPullRequest(thread: GoatThreadRef, url: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "unlinking pull request")
+        return try await underlying.unlinkThreadPullRequest(thread: thread, url: url)
+    }
+
+    public func setThreadPullRequestWatch(thread: GoatThreadRef, url: String, watching: Bool) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "updating pull request watch")
+        return try await underlying.setThreadPullRequestWatch(thread: thread, url: url, watching: watching)
     }
 
     public func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {

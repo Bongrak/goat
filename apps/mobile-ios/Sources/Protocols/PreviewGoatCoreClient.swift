@@ -19,6 +19,12 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     var resumableThreadIDs: Set<String> = []
     /// Every dispatch mode the composer sent, in order (test spy).
     var recordedDispatchModes: [ComposerDispatchMode] = []
+    /// Threads that may not start a side chat (side chats and subagents themselves).
+    var sideChatDisallowedThreadIDs: Set<String> = []
+    /// Side chat child per parent thread, reused like RN's newest live side child.
+    var sideChatChildByParentID: [String: ThreadSummary] = [:]
+    /// Prompts sent through startSideChat, in order (test spy).
+    var recordedSideChatPrompts: [String] = []
     /// Capture time of the last live snapshot, shown by the offline connection notice.
     var previewSnapshotCapturedAt: Date = Date().addingTimeInterval(-4 * 60)
     var notificationPrivacy: NotificationPrivacyMode = .safeGeneric
@@ -28,6 +34,22 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     let prV2State = PreviewPullRequestV2Backing()
     let reviewAndGit = PreviewReviewAndGitBacking()
     let mediaStudioBacking = PreviewMediaStudioClient()
+    var previewChannelSnapshot: SettingsBotChannelsSnapshot = .available(computer: "Studio", connections: [
+        .init(id: "slack", platform: .slack, name: "Slack", status: "connected"),
+    ])
+    var previewConnectors: [SettingsBotConnector] = [
+        .init(id: "mail", displayName: "Mail", enabled: true, onboardingState: "connected", health: "ok", oauthSupported: true),
+    ]
+    var previewConnectorBots: [SettingsConnectorBot] = [
+        .init(id: "bot", name: "GOAT Bot", defaultAccess: .readWrite, connectorAccess: [:]),
+    ]
+    var previewConnectorGrants: [SettingsConnectorGrant] = []
+    var previewConnectorApprovals: [SettingsConnectorApproval] = []
+    var previewConnectorSecrets: [String: String] = [:]
+    var botAlertComputers: [SettingsBotAlertComputer] = [
+        .init(id: "studio", label: "Studio", connected: true, supportsAttention: true,
+              writable: true, alerts: .needsYou),
+    ]
 
     private var _forcedError: GoatCoreError?
     private var _simulateOfflineForThreadIDs: Set<String> = []
@@ -182,20 +204,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             }
             let threadID = "thr-\(bot.id)-\(snapshot.threads.count + 1)"
             let title = String(trimmed.prefix(48))
-            let thread = ThreadSummary(
-                id: threadID,
-                title: title,
-                projectName: "goat",
-                machineName: bot.machineName,
-                previewText: trimmed,
-                updatedRelativeLabel: "Now",
-                runState: .running,
-                unreadCount: 0,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: bot.isOwnedAgent,
-                machineID: bot.machineName
-            )
+            let thread = PreviewThreadRecord(
+                environmentID: bot.machineName, threadID: threadID, projectID: PreviewGoatCoreFixtures.goatProjectID,
+                title: title, status: .working, isOwnedAgent: bot.isOwnedAgent, updatedAtMs: PreviewGoatCoreFixtures.agoMs(0)
+            ).summary(projects: PreviewGoatCoreFixtures.sampleProjects, machines: snapshot.machines)
             snapshot = copySnapshot(threads: [thread] + snapshot.threads)
             messagesByThreadID[threadID] = [
                 ThreadMessageItem(
@@ -203,8 +215,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                     role: .user,
                     authorLabel: "You",
                     body: trimmed,
-                    timestampLabel: "Now",
-                    isStreaming: false
+                    timestampLabel: "",
+                    isStreaming: false,
+                    createdAt: Date(),
+                    updatedAt: Date()
                 ),
             ]
             if let modelID, let model = PreviewGoatCoreFixtures.sampleModels.first(where: { $0.id == modelID }) {
@@ -241,42 +255,12 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
 
     public func setThreadPinned(threadID: String, isPinned: Bool) async throws -> ThreadSummary {
         try checkForcedError()
-        return try updateThread(id: threadID) { old in
-            ThreadSummary(
-                id: old.id,
-                title: old.title,
-                projectName: old.projectName,
-                machineName: old.machineName,
-                previewText: old.previewText,
-                updatedRelativeLabel: old.updatedRelativeLabel,
-                runState: old.runState,
-                unreadCount: old.unreadCount,
-                isPinned: isPinned,
-                isArchived: old.isArchived,
-                isOwnedAgent: old.isOwnedAgent,
-                machineID: old.machineID
-            )
-        }
+        return try updateThread(id: threadID) { old in old.pinned(isPinned) }
     }
 
     public func setThreadArchived(threadID: String, isArchived: Bool) async throws -> ThreadSummary {
         try checkForcedError()
-        return try updateThread(id: threadID) { old in
-            ThreadSummary(
-                id: old.id,
-                title: old.title,
-                projectName: old.projectName,
-                machineName: old.machineName,
-                previewText: old.previewText,
-                updatedRelativeLabel: old.updatedRelativeLabel,
-                runState: old.runState,
-                unreadCount: old.unreadCount,
-                isPinned: isArchived ? false : old.isPinned,
-                isArchived: isArchived,
-                isOwnedAgent: old.isOwnedAgent,
-                machineID: old.machineID
-            )
-        }
+        return try updateThread(id: threadID) { old in old.archived(isArchived) }
     }
 
     // MARK: - Priority Inbox

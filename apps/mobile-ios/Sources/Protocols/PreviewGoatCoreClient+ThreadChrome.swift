@@ -7,21 +7,26 @@ extension PreviewGoatCoreClient {
     /// commits ahead, a project with scripts, one running terminal and a board.
     public func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
         try checkForcedError()
+        let projectId: String
         let branch: String
         let openCR: ThreadOpenChangeRequest?
         switch threadID {
         case "thr-keychain":
+            projectId = "proj-goat"
             branch = "goat2_nt_ios_s12_pull_requests"
             openCR = ThreadOpenChangeRequest(number: 6528, url: "https://github.com/goat-si/goat/pull/6528")
         case "thr-ci-nightly":
+            projectId = "proj-pen"
             branch = "feat/cellular-backoff"
             openCR = ThreadOpenChangeRequest(number: 6540, url: "https://github.com/goat-si/pen/pull/6540")
         default:
+            projectId = "proj-goat"
             branch = "goat/thread-chrome"
             openCR = nil
         }
         return ThreadChromeSnapshot(
             threadID: threadID,
+            projectId: projectId,
             currentBranch: branch,
             gitStatus: ThreadGitStatusSummary(
                 refName: branch,
