@@ -117,7 +117,10 @@ public enum GoatAppDestinations {
         }
         registry.register(.threadFile) { [weak workspace] route in
             if let workspace, case .threadFile(let context, let path, let line) = route {
-                FileRouteScreen(context: context, path: path, line: line, client: workspace.client)
+                FileRouteScreen(
+                    context: context, path: path, line: line, client: workspace.client,
+                    machineName: workspace.snapshot?.machines.first { $0.id == context.environmentId }?.name
+                )
             }
         }
         registry.register(.threadTerminal) { [weak workspace] route in
