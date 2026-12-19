@@ -108,5 +108,40 @@ final class PairingExitNavigationTests: XCTestCase {
         XCTAssertEqual(navigator.path.map(\.name), [.settingsEnvironmentNew])
         XCTAssertEqual(pairingParams(navigator.path.last)?["pen"], "c")
     }
+    func testACardKeepsItsModelOnlyForTheSameRoute() throws {
+        let workspace = appWorkspace()
+        let opened = AddEnvironmentRoute(intent: .changeHub, routeFor: "env-1")
+        workspace.presentPairing(route: opened)
+        let active = try XCTUnwrap(workspace.activePairingViewModel)
+        let card = try XCTUnwrap(pairingParams(workspace.navigator.path.last))
+        XCTAssertTrue(GoatAppDestinations.pairingModel(for: AddEnvironmentRoute(settingsParams: card), presentation: .card, workspace: workspace) === active)
+
+        XCTAssertTrue(open("goat2://pair", in: workspace.navigator), "the open card takes the link")
+        let linked = try XCTUnwrap(pairingParams(workspace.navigator.path.last))
+        let model = GoatAppDestinations.pairingModel(for: AddEnvironmentRoute(settingsParams: linked), presentation: .card, workspace: workspace)
+        XCTAssertFalse(model === active, "a link never runs what the card was opened for")
+        XCTAssertEqual(model.route.intent, .addServer)
+        XCTAssertNil(model.route.routeFor)
+    }
+
+    func testTheSameInviteDeliveredAgainRefillsTheForm() throws {
+        let navigator = appWorkspace().navigator
+        XCTAssertTrue(open("goat2://settings/environment-new", in: navigator))
+        XCTAssertTrue(open("goat2://pair?pen=a", in: navigator))
+        let first = navigator.path.last
+        XCTAssertTrue(open("goat2://pair?pen=a", in: navigator))
+        XCTAssertNotEqual(navigator.path.last, first, "RN linkDelivery: the form shows the invite again")
+        XCTAssertEqual(pairingParams(navigator.path.last)?["pen"], "a")
+    }
+
+    func testACardPushedInsideASheetGoesBackOnDone() throws {
+        let navigator = appWorkspace().navigator
+        XCTAssertTrue(open("goat2://pair", in: navigator))
+        XCTAssertTrue(navigator.navigate(try XCTUnwrap(GoatRoute.settingsPageRoute(.settingsEnvironmentNew))))
+        XCTAssertEqual(navigator.presentations.last?.path.map(\.name), [.settingsEnvironmentNew])
+        navigator.leavePairing()
+        XCTAssertEqual(navigator.presentations.count, 1)
+        XCTAssertEqual(navigator.presentations.last?.path, [], "RN leaveSettingsPage: back")
+    }
 }
 

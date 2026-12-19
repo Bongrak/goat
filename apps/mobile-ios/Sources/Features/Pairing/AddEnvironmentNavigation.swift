@@ -19,7 +19,14 @@ extension GoatNavigator {
     /// closes the sheet and leaves the tab as it was. With columns and the Settings list right below the sheet, RN
     /// resets to Settings > Environments. Add Environment as a Settings card goes back to the Settings list.
     public func leavePairing() {
-        if let top = presentations.last, top.path.isEmpty, top.root.name.isPairingSheet {
+        if let last = presentations.indices.last {
+            let layer = presentations[last]
+            if let top = layer.path.last {
+                // A card pushed inside a sheet has no Settings list right below it: back.
+                if top.name == .settingsEnvironmentNew { goBack() }
+                return
+            }
+            guard layer.root.name.isPairingSheet else { return }
             let listBelow = usesColumns && isSettingsOpen && presentations.count == 1 && path.isEmpty
             presentations.removeLast()
             if listBelow, canOpen(.settingsEnvironments), let page = GoatRoute.settingsPageRoute(.settingsEnvironments) {
@@ -27,7 +34,7 @@ extension GoatNavigator {
             }
             return
         }
-        if presentations.isEmpty, path.last?.name == .settingsEnvironmentNew {
+        if path.last?.name == .settingsEnvironmentNew {
             leaveSettingsPage(fallback: .settingsEnvironments)
         }
     }
@@ -41,7 +48,10 @@ extension GoatNavigator {
         case .route(let route), .settingsPage(let route): linked = route
         default: return false
         }
-        guard linked.name.isPairingForm, let params = linked.pairingParams else { return false }
+        guard linked.name.isPairingForm, var params = linked.pairingParams else { return false }
+        // RN adds `linkDelivery` so the same invite delivered again still refills the form.
+        PairingLinkDelivery.count += 1
+        params.values["linkDelivery"] = String(PairingLinkDelivery.count)
         if let last = presentations.indices.last {
             let layer = presentations[last]
             let open = layer.path.last ?? layer.root
@@ -57,6 +67,12 @@ extension GoatNavigator {
         path[path.count - 1] = replaced
         return true
     }
+}
+
+/// RN `pairingFormLinkDelivery` (`appLinking.ts:183`).
+@MainActor
+enum PairingLinkDelivery {
+    static var count = 0
 }
 
 extension GoatRouteName {

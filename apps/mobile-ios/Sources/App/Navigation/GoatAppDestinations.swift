@@ -208,6 +208,19 @@ public enum GoatAppDestinations {
         navigator.navigate(route)
     }
 
+    /// The pairing model for a form. The card reuses the model `presentPairing(route:)` made only for that same
+    /// route; a link that refilled the form (RN `pairingFormLinkAction`) or brought an invite gets a new model, so a
+    /// link never runs what the card was opened for (a hub change, an added route). Sheets always start their own.
+    static func pairingModel(
+        for route: AddEnvironmentRoute, presentation: AddEnvironmentView.Presentation, workspace: WorkspaceViewModel
+    ) -> PairingViewModel {
+        if presentation == .card, route.penDeepLink == nil, let active = workspace.activePairingViewModel,
+           AddEnvironmentRoute(settingsParams: active.route.settingsParams) == route {
+            return active
+        }
+        return PairingViewModel(client: workspace.client, identity: workspace.identity, route: route)
+    }
+
     // MARK: - Add Environment (RN `SettingsEnvironmentNew`, lane S1b)
 
     /// RN pushes Add Environment as a card (`Stack.tsx`, no presentation set). Every entry point (Settings rows
@@ -249,10 +262,7 @@ private struct WorkspaceAddEnvironmentPage: View {
     init(workspace: WorkspaceViewModel, route: AddEnvironmentRoute, presentation: AddEnvironmentView.Presentation = .card) {
         self.workspace = workspace
         self.presentation = presentation
-        let active = presentation == .card ? workspace.activePairingViewModel : nil
-        let reusable = active.flatMap { route.penDeepLink == nil || $0.route.penDeepLink == route.penDeepLink ? $0 : nil }
-        _model = State(initialValue: reusable
-            ?? PairingViewModel(client: workspace.client, identity: workspace.identity, route: route))
+        _model = State(initialValue: GoatAppDestinations.pairingModel(for: route, presentation: presentation, workspace: workspace))
     }
 
     var body: some View {
@@ -268,8 +278,8 @@ private struct WorkspaceAddEnvironmentPage: View {
                 }
             }
             .onDisappear {
-                if workspace.navigator.path.last?.name != .settingsEnvironmentNew,
-                   workspace.activePairingViewModel === model {
+                // The card left the stack: drop the model `presentPairing` kept, including one a link replaced.
+                if presentation == .card, workspace.navigator.path.last?.name != .settingsEnvironmentNew {
                     workspace.dismissPairing()
                 }
             }
