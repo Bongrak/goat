@@ -37,6 +37,9 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.rpcFailure(message: "Connector not found")
             }
             let current = previewConnectors[index]
+            guard !enabled || current.onboardingState != "pending_approval" else {
+                throw GoatCoreError.rpcFailure(message: "Preview connector requires approval")
+            }
             previewConnectors[index] = .init(id: current.id, displayName: current.displayName, enabled: enabled,
                                               onboardingState: current.onboardingState, health: current.health,
                                               healthDetail: current.healthDetail, oauthSupported: current.oauthSupported, surfaceHash: current.surfaceHash, catalogPresetID: current.catalogPresetID)
@@ -127,7 +130,18 @@ extension PreviewGoatCoreClient {
             case let .saveSecret(connectorID, slotName, value):
                 guard previewConnectors.contains(where: { $0.id == connectorID }), !slotName.isEmpty, !value.isEmpty else { throw GoatCoreError.rpcFailure(message: "Invalid secret") }
                 previewConnectorSecrets[connectorID + ":" + slotName] = value
-            case .reconsent, .startOAuth, .completeOAuth, .revokeOAuth:
+            case let .reconsent(id, expectedHash):
+                guard let index = previewConnectors.firstIndex(where: { $0.id == id }),
+                      previewConnectors[index].onboardingState == "needs_reconsent",
+                      !expectedHash.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      previewConnectors[index].surfaceHash == expectedHash.trimmingCharacters(in: .whitespacesAndNewlines) else {
+                    throw GoatCoreError.rpcFailure(message: "Preview re-consent conflict")
+                }
+                let current = previewConnectors[index]
+                previewConnectors[index] = .init(id: current.id, displayName: current.displayName, enabled: current.enabled,
+                    onboardingState: "connected", health: "healthy", healthDetail: nil, oauthSupported: current.oauthSupported,
+                    surfaceHash: current.surfaceHash, catalogPresetID: current.catalogPresetID)
+            case .startOAuth, .completeOAuth, .revokeOAuth:
                 throw GoatCoreError.rpcFailure(message: "OAuth is unavailable in Preview")
             }
             return nil
