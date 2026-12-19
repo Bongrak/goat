@@ -17,7 +17,10 @@ final class ThreadQuestionCardTapTargets {
 
     init() {}
 
+    /// A tap on a custom answer's pill (its field or the padding around it) focuses that field and never closes the
+    /// keyboard; any other tap that reaches the card closes it.
     func resolve(_ location: CGPoint) -> ThreadQuestionCardTap {
-        .closeKeyboard
+        let hit = answerFields.keys.sorted().first { answerFields[$0]?.contains(location) == true }
+        return hit.map { .focusAnswer(questionID: $0) } ?? .closeKeyboard
     }
 }
