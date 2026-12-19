@@ -88,7 +88,7 @@ The 9 `GoatCoreClientProtocol` methods added in `apps/mobile-ios/Sources/Protoco
 | Row | Severity | Commit | Summary |
 |---|---|---|---|
 | `P7T2a-01` | P0 | `6322d8cef2` | Removed fabricated compact iPhone `Changed files` button and `.sheet`; gated auxiliary pane strictly on split-view regular width (`isSplitView && horizontalSizeClass == .regular`). |
-| `P7T2a-02` | P0 | `3ee7529906` | Removed all `openURL` / Safari fallbacks from `GitOverviewSheetView` and `ThreadReviewScreen`; added `ThreadGitPullRequestRouting` routing `View PR` to in-app `.pullRequest` when registered (`canDraw`) and hiding `View PR` until then. |
+| `P7T2a-02` | P0 | `3ee7529906`, trunk-merge follow-up | Removed all `openURL` / Safari fallbacks from `GitOverviewSheetView` and `ThreadReviewScreen`; merged `origin/goat2_native_ios_trunk` (`49640fb07ab6`, S12 `#6574`) and wired `View PR` (Git overview + Review screen), linked PRs, and `ThreadGitChromeBridge` directly through `PullRequestLinkParser.route(fromURL:environmentId:projectId:threadId:)` gated on `navigator.canOpen(.pullRequest)` (hidden when URL does not parse or route cannot open). Checked `ReviewLegacyDiffViewerBridge.swift` consumers: `Features/Workspace/WorkspacePullRequestSheets.swift:20,24,34` is the sole remaining consumer. |
 | `P7T2a-03` | P1 | `921200b0c9` | Ordered `ThreadReviewScreen` trailing toolbar `[ellipsis, git]` (matching RN golden `ThreadReview--empty-no-review-diffs.png`), gated quick action on `isRepo`/`gitPullSupported`/`canWriteSourceControl`, disabled `"Review changes"` when `!isRepo`, and formatted branch/status via `compactMenuBranchLabel` + compact status. |
 | `P7T2a-04` | P1 | `31ff055f7b` | Added split-view leading `"Back to chat"` button (popping stack or selecting `.thread(.existing)`), plus per-file `Viewed` toggle auto-collapsing on mark viewed, scoped per `(thread, sectionID)` (`ThreadReviewSectionKey`). |
 | `P7T2a-05` | P1 | `0df711d4b8` | Added `ThreadReviewCommentViewModel`, auto-focus (`didMoveToWindow` + `@FocusState`), bottom-left `+` (`Add image`) `PhotosPicker` (iOS + macOS), native iOS `UITextView` image paste (`ReviewCommentPasteTextView` with Korean IME `markedTextRange` guard & HEIC->JPEG transcoding), and inline 60×60 attachment strip. |
@@ -107,8 +107,8 @@ The 9 `GoatCoreClientProtocol` methods added in `apps/mobile-ios/Sources/Protoco
 12. `unlinkThreadPullRequest(thread:url:)` — RN: `apps/mobile/src/features/threads/useLinkedPullRequestActions.ts:49,83` (`threadEnvironment.unlinkPullRequest`).
 13. `setThreadPullRequestWatch(thread:url:watching:)` — RN: `apps/mobile/src/features/threads/useLinkedPullRequestActions.ts:50` (`threadEnvironment.watchPullRequest`).
 
-### Pass 7 Verification Proofs (merged trunk `c7e0d268dd`)
+### Pass 7 Verification Proofs (merged trunk `49640fb07ab6`)
 
 - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path apps/mobile-ios --build-tests -Xswiftc -warnings-as-errors`: **passed** (exit 0, 0 warnings).
-- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path apps/mobile-ios -j 4`: **passed** — **1,362 XCTest** (31 skipped, 0 failures) + **182 Swift Testing** (26 suites, 0 failures) = **1,544 tests, 0 failures**.
-- Generic iOS Simulator `xcodebuild` (`-warnings-as-errors`, `ARCHS=arm64 ONLY_ACTIVE_ARCH=YES`), headless Light & Dark snapshot renders on shared iOS Simulator (18 PNGs), and `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: run on final head prior to PR creation.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path apps/mobile-ios -j 4`: **passed** (0 failures across all XCTest + 182 Swift Testing tests in 26 suites).
+- Generic `arm64` iOS Simulator `xcodebuild` (`ARCHS=arm64 ONLY_ACTIVE_ARCH=YES SWIFT_TREAT_WARNINGS_AS_ERRORS=YES CODE_SIGNING_ALLOWED=NO`), headless Light & Dark snapshot renders on `GOAT Dev iPhone` (18 PNGs), and `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` (`0 finding(s)`): verified on final PR head.

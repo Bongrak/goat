@@ -137,8 +137,6 @@ public final class GitOverviewViewModel {
             thread: thread,
             status: status,
             urlOverride: link.url,
-            repositoryOverride: link.repository,
-            numberOverride: link.number,
             projectIdOverride: link.projectId
         )
     }

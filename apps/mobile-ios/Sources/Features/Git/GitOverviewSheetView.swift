@@ -55,7 +55,7 @@ public struct GitOverviewSheetView: View {
                             onOpen: { link in
                                 guard let route = viewModel.resolveLinkedPullRequestRoute(link),
                                       let navigator,
-                                      navigator.registry.canDraw(route)
+                                      ThreadGitPullRequestRouting.canOpen(route: route, navigator: navigator)
                                 else { return }
                                 navigator.dismissPresentation()
                                 navigator.navigate(route)
@@ -233,7 +233,8 @@ public struct GitOverviewSheetView: View {
         case .navigate(let route):
             navigator?.navigate(route)
         case .replaceAndNavigate(let route):
-            guard let navigator, navigator.registry.canDraw(route) else { return }
+            guard let navigator,
+                  ThreadGitPullRequestRouting.canOpen(route: route, navigator: navigator) else { return }
             navigator.dismissPresentation()
             navigator.navigate(route)
         case .dismissAndRunAction(let request):

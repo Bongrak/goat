@@ -27,10 +27,17 @@ final class ThreadGitPass7Tests: XCTestCase {
         XCTAssertNotNil(emptyActions.runGitAction)
         XCTAssertNotNil(emptyActions.pullBranch)
 
-        // Registered `.gitConfirm` & `.pullRequest` -> routes cleanly to both, never Safari.
+        // Registered `.gitConfirm` & S12 `.pullRequest` -> routes cleanly to both, never Safari.
         let registry = GoatDestinationRegistry()
         registry.register(.gitConfirm) { _ in EmptyView() }
-        registry.register(.pullRequest) { _ in EmptyView() }
+        let coordinator = PullRequestCoordinatorStore(
+            client: client,
+            preferences: PullRequestPreferencesStore(
+                storage: MemoryPullRequestStorage(),
+                settingsPreferences: SettingsPreferences(storage: MemoryPreferenceStorage())
+            )
+        )
+        PullRequestsDestinations.register(into: registry, coordinator: coordinator)
         let nav = GoatNavigator(registry: registry)
         let actions = ThreadGitChromeBridge.actions(
             for: thread,
@@ -53,7 +60,10 @@ final class ThreadGitPass7Tests: XCTestCase {
                 environmentId: thread.environmentId,
                 projectId: "proj-goat",
                 repository: "goat-si/goat",
-                number: 77
+                number: 77,
+                host: "github.com",
+                threadId: thread.threadId,
+                navigationUrl: "https://github.com/goat-si/goat/pull/77"
             )
         )
 
@@ -133,7 +143,10 @@ final class ThreadGitPass7Tests: XCTestCase {
                 environmentId: thread.environmentId,
                 projectId: "proj-goat",
                 repository: "goat-si/goat",
-                number: 102
+                number: 102,
+                host: "github.com",
+                threadId: thread.threadId,
+                navigationUrl: "https://github.com/goat-si/goat/pull/102"
             )
         )
 
@@ -252,12 +265,15 @@ final class ThreadGitPass7Tests: XCTestCase {
             .init(repository: "goat-si/goat", number: 42)
         )
         XCTAssertEqual(
+            ThreadGitPullRequestRouting.parseChangeRequestURL("https://forgejo.example.com/goat-si/goat/pulls/19"),
+            .init(repository: "goat-si/goat", number: 19)
+        )
+        XCTAssertEqual(
             ThreadGitPullRequestRouting.parseChangeRequestURL("https://gitlab.example.com/org/sub/repo/-/merge_requests/15/diffs"),
             .init(repository: "org/sub/repo", number: 15)
         )
-        XCTAssertEqual(
-            ThreadGitPullRequestRouting.parseChangeRequestURL("https://bitbucket.org/ws/repo/pull-requests/7"),
-            .init(repository: "ws/repo", number: 7)
+        XCTAssertNil(
+            ThreadGitPullRequestRouting.parseChangeRequestURL("https://example.com/not-a-pr")
         )
     }
 }

@@ -50,16 +50,15 @@ public enum ThreadGitChromeBridge {
         let openChangeRequest: ((String) -> Bool)?
         if navigator.canOpen(.pullRequest), let trimmedProjectId, !trimmedProjectId.isEmpty {
             openChangeRequest = { rawURL in
-                guard let parsed = ThreadGitPullRequestRouting.parseChangeRequestURL(rawURL) else {
-                    return false
-                }
-                let route = GoatRoute.pullRequest(
+                guard let route = PullRequestLinkParser.route(
+                    fromURL: rawURL,
                     environmentId: thread.environmentId,
                     projectId: trimmedProjectId,
-                    repository: parsed.repository,
-                    number: parsed.number
-                )
-                guard navigator.registry.canDraw(route) else { return false }
+                    threadId: thread.threadId
+                ),
+                ThreadGitPullRequestRouting.canOpen(route: route, navigator: navigator) else {
+                    return false
+                }
                 navigator.navigate(route)
                 return true
             }

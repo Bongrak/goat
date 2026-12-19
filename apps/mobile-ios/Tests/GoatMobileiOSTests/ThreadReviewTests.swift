@@ -550,16 +550,49 @@ final class ThreadReviewTests: XCTestCase {
             environmentId: sampleThread.environmentId,
             projectId: "proj-goat",
             repository: "goat-si/goat",
-            number: 42
+            number: 42,
+            host: "github.com",
+            threadId: sampleThread.threadId,
+            navigationUrl: "https://github.com/goat-si/goat/pull/42"
         )
         let unregisteredNav = GoatNavigator(registry: GoatDestinationRegistry())
         await vm.runQuickGitAction(navigator: unregisteredNav)
         XCTAssertTrue(unregisteredNav.path.isEmpty)
 
+        // Register real S12 pull request routes so `navigator.canOpen(.pullRequest)` is true.
         let registry = GoatDestinationRegistry()
-        registry.register(.pullRequest) { _ in EmptyView() }
+        let coordinator = PullRequestCoordinatorStore(
+            client: client,
+            preferences: PullRequestPreferencesStore(
+                storage: MemoryPullRequestStorage(),
+                settingsPreferences: SettingsPreferences(storage: MemoryPreferenceStorage())
+            )
+        )
+        PullRequestsDestinations.register(into: registry, coordinator: coordinator)
         let registeredNav = GoatNavigator(registry: registry)
+        XCTAssertTrue(registeredNav.canOpen(.pullRequest))
+        XCTAssertTrue(ThreadGitPullRequestRouting.canOpen(route: vm.openPullRequestRoute, navigator: registeredNav))
         await vm.runQuickGitAction(navigator: registeredNav)
         XCTAssertEqual(registeredNav.path.last, expectedRoute)
+
+        // Unparseable PR URL hides View PR even when `.pullRequest` is registered.
+        let unparseable = ThreadGitStatusSnapshot(
+            isRepo: true,
+            refName: "feat/ship",
+            isDefaultRef: false,
+            hasPrimaryRemote: true,
+            hasUpstream: true,
+            pr: ThreadGitPullRequestInfo(
+                number: 42,
+                state: "open",
+                url: "https://example.com/not-a-pr",
+                repository: "goat-si/goat"
+            ),
+            projectId: "proj-goat"
+        )
+        client.configurePreviewGitStatus(unparseable, for: sampleThread.threadId)
+        await vm.refresh()
+        XCTAssertNil(vm.openPullRequestRoute)
+        XCTAssertFalse(vm.showsQuickGitAction(canOpenPullRequest: true))
     }
 }

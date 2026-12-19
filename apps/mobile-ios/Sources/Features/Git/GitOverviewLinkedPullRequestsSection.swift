@@ -99,7 +99,7 @@ struct GitOverviewLinkedPullRequestsSection: View {
                         .font(.caption)
                         .foregroundStyle(palette.foregroundMuted.color)
                         .lineLimit(1)
-                    Text("#\(link.number)")
+                    Text("#\(String(link.number))")
                         .font(.caption)
                         .foregroundStyle(palette.foregroundMuted.color)
                         .goatTabularDigits()

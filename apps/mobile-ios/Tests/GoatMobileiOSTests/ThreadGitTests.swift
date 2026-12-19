@@ -333,10 +333,24 @@ final class ThreadGitTests: XCTestCase {
                 environmentId: thread.environmentId,
                 projectId: "proj-goat",
                 repository: "goat-si/goat",
-                number: 9
+                number: 9,
+                host: "github.com",
+                threadId: thread.threadId,
+                navigationUrl: "https://github.com/goat-si/goat/pull/9"
             ))
         )
         XCTAssertEqual(vm.resolveSelection(for: prRow, canOpenPullRequest: false), .none)
+
+        // Unparseable PR URL hides View PR even when `.pullRequest` is registered (P7T2a-02).
+        spy.status = ThreadGitStatusSnapshot(
+            isRepo: true, refName: "feat/ship", isDefaultRef: false,
+            hasPrimaryRemote: true, hasUpstream: true, aheadCount: 1,
+            pr: ThreadGitPullRequestInfo(number: 9, state: "open", url: "https://example.com/not-a-pr"),
+            projectId: "proj-goat"
+        )
+        await vm.refresh()
+        XCTAssertNil(vm.openPullRequestRoute)
+        XCTAssertFalse(vm.visibleMenuRows(canOpenPullRequest: true).contains(where: { $0.item.kind == .openPR }))
 
         let overviewURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

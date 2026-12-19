@@ -467,7 +467,7 @@ public final class ThreadReviewViewModel {
         case .openPR:
             if let route = openPullRequestRoute,
                let navigator,
-               navigator.registry.canDraw(route) {
+               ThreadGitPullRequestRouting.canOpen(route: route, navigator: navigator) {
                 navigator.navigate(route)
             }
         case .runPull:
