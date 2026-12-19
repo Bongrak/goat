@@ -157,21 +157,3 @@ private fun ControlLabel(label: String, subtitle: String?, modifier: Modifier = 
         subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
     }
 }
-
-@Composable
-private fun SettingsPageEmptyCard(title: String?, detail: String?) {
-    val colors = GoatTheme.colors
-    Surface(
-        color = colors.card,
-        shape = RoundedCornerShape(GoatTokens.SheetRadius),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            title?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = colors.foreground) }
-            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
-        }
-    }
-}
