@@ -22,6 +22,8 @@ public final class ThreadDetailViewModel {
     public var sendErrorMessage: String?
     /// Each increase asks the thread screen to dismiss the keyboard (RN `collapseComposer`).
     public internal(set) var keyboardDismissRequests = 0
+    /// Asks only the composer's own text view to give up the keyboard (RN `collapseComposer`).
+    public internal(set) var composerBlurRequests = 0
     public var isModelPickerPresented: Bool = false
     public var stagedAttachments: [ComposerAttachmentItem] = [] {
         didSet { persistDraft() }

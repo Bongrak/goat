@@ -6,4 +6,9 @@ extension ThreadDetailViewModel {
     public func requestKeyboardDismissal() {
         keyboardDismissRequests &+= 1
     }
+
+    /// A feed tap (RN `collapseComposer`, `ThreadDetailScreen.tsx:1368-1371`): blurs the composer editor only.
+    public func requestComposerBlur() {
+        requestKeyboardDismissal()
+    }
 }
