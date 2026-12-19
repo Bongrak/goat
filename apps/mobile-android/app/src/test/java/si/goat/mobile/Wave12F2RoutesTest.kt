@@ -40,6 +40,7 @@ import si.goat.mobile.features.settingssuite.ScheduledTaskWorkspaceStrategy
 import si.goat.mobile.features.settingssuite.SettingsActionEffect
 import si.goat.mobile.features.settingssuite.SettingsEnvironmentDetailViewModel
 import si.goat.mobile.features.settingssuite.SettingsScheduledTaskEditorViewModel
+import si.goat.mobile.features.settingssuite.SettingsSuiteRoutes
 import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 import si.goat.mobile.features.settingssuite.WORKTREE_CLEANUP_OFF
@@ -440,5 +441,52 @@ class Wave12F2RoutesTest {
         assertEquals(1, vm.uiState.value.saveCompletions)
         val catalog = (service.loadScheduledTaskEditorData() as M4CResult.Success).value
         assertTrue(catalog.tasks.any { it.title == "Nightly check" })
+    }
+
+    @Test
+    fun registersScheduledTaskEditRouteAndSupportsRunNowRotateAndDelete() = runTest(dispatcher) {
+        val registry = GoatDestinationRegistry().apply {
+            registerSettingsSuite(PreviewGoatCoreClient())
+        }
+        assertTrue(registry.isRegistered(GoatRouteName.SettingsScheduledTaskEdit))
+        val editRoute = checkNotNull(ScheduledTaskRoutes.editTaskRoute("task-daily-checks", "env-studio"))
+        assertTrue(registry.canDraw(editRoute))
+        assertEquals("task-daily-checks", ScheduledTaskRoutes.taskIdOf(editRoute))
+        assertEquals("env-studio", SettingsSuiteRoutes.environmentIdOf(editRoute))
+        assertEquals(
+            SettingsTarget.ScheduledTaskEdit("task-daily-checks"),
+            SettingsActionEffect.External(ScheduledTaskControlIds.editTaskKey("task-daily-checks")).target(),
+        )
+
+        val service = PreviewSettingsSuiteService()
+        val vm = SettingsScheduledTaskEditorViewModel(service)
+        vm.openEdit("missing-task-id")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.taskMissing)
+
+        vm.openEdit("task-daily-checks", "env-studio")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.taskMissing)
+        assertEquals("Daily repository check", vm.uiState.value.draft?.title)
+
+        vm.runNow()
+        advanceUntilIdle()
+        assertEquals("Started Daily repository check.", vm.uiState.value.statusNotice)
+
+        vm.requestDelete()
+        assertEquals("Delete task?", vm.uiState.value.pendingDeleteTitle)
+        vm.confirmDelete()
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.deleteCompletions)
+
+        vm.openEdit("task-webhook-triage", "env-studio")
+        advanceUntilIdle()
+        val oldUrl = vm.uiState.value.draft?.task?.webhookUrl
+        vm.requestRotateWebhook()
+        assertTrue(vm.uiState.value.pendingRotateConfirm)
+        vm.confirmRotateWebhook()
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.draft?.task?.webhookUrl)
+        assertFalse(oldUrl == vm.uiState.value.draft?.task?.webhookUrl)
     }
 }

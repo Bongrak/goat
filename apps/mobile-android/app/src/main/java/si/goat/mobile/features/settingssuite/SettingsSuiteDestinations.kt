@@ -78,6 +78,14 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
             actions = rememberSettingsActions(),
         )
     }
+    register(GoatRouteName.SettingsScheduledTaskEdit) { route ->
+        SettingsScheduledTaskEditScreen(
+            taskId = ScheduledTaskRoutes.taskIdOf(route),
+            environmentId = SettingsSuiteRoutes.environmentIdOf(route),
+            coreClient = coreClient,
+            actions = rememberSettingsActions(),
+        )
+    }
 }
 
 /**
