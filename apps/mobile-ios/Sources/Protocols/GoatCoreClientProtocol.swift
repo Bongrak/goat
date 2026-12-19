@@ -130,6 +130,9 @@ public protocol GoatCoreClientProtocol: Sendable {
     func createThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
     func checkoutThreadGitBranch(thread: GoatThreadRef, branchName: String) async throws -> ThreadGitStatusSnapshot
     func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot
+    func linkThreadPullRequest(thread: GoatThreadRef, reference: String) async throws -> ThreadGitStatusSnapshot
+    func unlinkThreadPullRequest(thread: GoatThreadRef, url: String) async throws -> ThreadGitStatusSnapshot
+    func setThreadPullRequestWatch(thread: GoatThreadRef, url: String, watching: Bool) async throws -> ThreadGitStatusSnapshot
 
     /// The thread screen's header data (git status, workspace, terminals, board, side chat).
     func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot
@@ -264,6 +267,18 @@ public extension GoatCoreClientProtocol {
 
     func createThreadGitWorktree(thread: GoatThreadRef, input: ThreadGitCreateWorktreeInput) async throws -> ThreadGitStatusSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "createThreadGitWorktree(\(input.newBranch))")
+    }
+
+    func linkThreadPullRequest(thread: GoatThreadRef, reference: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "linkThreadPullRequest(\(reference))")
+    }
+
+    func unlinkThreadPullRequest(thread: GoatThreadRef, url: String) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "unlinkThreadPullRequest(\(url))")
+    }
+
+    func setThreadPullRequestWatch(thread: GoatThreadRef, url: String, watching: Bool) async throws -> ThreadGitStatusSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "setThreadPullRequestWatch(\(url))")
     }
 
     /// Default for clients that only bind the single-answer call. It forwards one typed answer or one single choice

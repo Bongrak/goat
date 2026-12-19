@@ -116,6 +116,8 @@ public enum ThreadGitProviderKind: String, Sendable, Equatable, Hashable, Codabl
 }
 
 public extension ChangeRequestTerminology {
+    var plural: String { "\(singular)s" }
+
     static func forProvider(_ kind: ThreadGitProviderKind?) -> ChangeRequestTerminology {
         switch kind {
         case .gitlab:
@@ -166,6 +168,63 @@ public struct ThreadGitPullRequestInfo: Sendable, Equatable, Hashable {
     }
 }
 
+public struct ThreadGitLinkedPullRequest: Identifiable, Sendable, Equatable, Hashable {
+    public var id: String { url }
+    public let repository: String
+    public let number: Int
+    public let url: String
+    public let title: String?
+    public let state: String?
+    public let isDraft: Bool
+    public let checksState: String?
+    public let additions: Int
+    public let deletions: Int
+    public let isWatching: Bool
+    public let hasConflicts: Bool
+    public let source: String?
+    public let stackSize: Int?
+    public let depth: Int
+    public let projectId: String?
+
+    public var isOpen: Bool {
+        state == nil || state == "open"
+    }
+
+    public init(
+        repository: String,
+        number: Int,
+        url: String,
+        title: String? = nil,
+        state: String? = "open",
+        isDraft: Bool = false,
+        checksState: String? = nil,
+        additions: Int = 0,
+        deletions: Int = 0,
+        isWatching: Bool = false,
+        hasConflicts: Bool = false,
+        source: String? = nil,
+        stackSize: Int? = nil,
+        depth: Int = 0,
+        projectId: String? = nil
+    ) {
+        self.repository = repository
+        self.number = number
+        self.url = url
+        self.title = title
+        self.state = state
+        self.isDraft = isDraft
+        self.checksState = checksState
+        self.additions = additions
+        self.deletions = deletions
+        self.isWatching = isWatching
+        self.hasConflicts = hasConflicts
+        self.source = source
+        self.stackSize = stackSize
+        self.depth = depth
+        self.projectId = projectId
+    }
+}
+
 public struct ThreadGitCapabilities: Sendable, Equatable, Hashable {
     public let canWriteSourceControl: Bool
     public let canChangeThreadBranch: Bool
@@ -173,6 +232,8 @@ public struct ThreadGitCapabilities: Sendable, Equatable, Hashable {
     public let canCreateWorktree: Bool
     public let gitPullSupported: Bool
     public let gitTextGenerationAvailable: Bool
+    public let canLinkPullRequests: Bool
+    public let canWatchPullRequests: Bool
 
     public init(
         canWriteSourceControl: Bool = true,
@@ -180,7 +241,9 @@ public struct ThreadGitCapabilities: Sendable, Equatable, Hashable {
         canManageBranchRefs: Bool = true,
         canCreateWorktree: Bool = true,
         gitPullSupported: Bool = true,
-        gitTextGenerationAvailable: Bool = true
+        gitTextGenerationAvailable: Bool = true,
+        canLinkPullRequests: Bool = false,
+        canWatchPullRequests: Bool = false
     ) {
         self.canWriteSourceControl = canWriteSourceControl
         self.canChangeThreadBranch = canChangeThreadBranch
@@ -188,6 +251,8 @@ public struct ThreadGitCapabilities: Sendable, Equatable, Hashable {
         self.canCreateWorktree = canCreateWorktree
         self.gitPullSupported = gitPullSupported
         self.gitTextGenerationAvailable = gitTextGenerationAvailable
+        self.canLinkPullRequests = canLinkPullRequests
+        self.canWatchPullRequests = canWatchPullRequests
     }
 }
 
@@ -206,6 +271,8 @@ public struct ThreadGitStatusSnapshot: Sendable, Equatable, Hashable {
     public let sourceControlProviderKind: ThreadGitProviderKind?
     public let worktreePath: String?
     public let projectId: String?
+    public let repository: String?
+    public let linkedPullRequests: [ThreadGitLinkedPullRequest]
     public let capabilities: ThreadGitCapabilities
 
     public init(
@@ -223,6 +290,8 @@ public struct ThreadGitStatusSnapshot: Sendable, Equatable, Hashable {
         sourceControlProviderKind: ThreadGitProviderKind? = .github,
         worktreePath: String? = nil,
         projectId: String? = nil,
+        repository: String? = nil,
+        linkedPullRequests: [ThreadGitLinkedPullRequest] = [],
         capabilities: ThreadGitCapabilities = ThreadGitCapabilities()
     ) {
         self.isRepo = isRepo
@@ -239,6 +308,8 @@ public struct ThreadGitStatusSnapshot: Sendable, Equatable, Hashable {
         self.sourceControlProviderKind = sourceControlProviderKind
         self.worktreePath = worktreePath
         self.projectId = projectId
+        self.repository = repository
+        self.linkedPullRequests = linkedPullRequests
         self.capabilities = capabilities
     }
 }

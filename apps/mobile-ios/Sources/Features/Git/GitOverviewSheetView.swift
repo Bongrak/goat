@@ -7,6 +7,8 @@ public struct GitOverviewSheetView: View {
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
 
     @State private var viewModel: GitOverviewViewModel
+    @State private var isLinkPromptPresented = false
+    @State private var linkReferenceInput = ""
     private let loadOnAppear: Bool
 
     public init(thread: GoatThreadRef, client: any GoatCoreClientProtocol) {
@@ -45,6 +47,35 @@ public struct GitOverviewSheetView: View {
                     } else {
                         overviewMenuCard
 
+                        if !viewModel.linkedPullRequests.isEmpty {
+                            GitOverviewLinkedPullRequestsSection(
+                                terminology: viewModel.terminology,
+                                links: viewModel.linkedPullRequests,
+                                canEdit: viewModel.canLinkPullRequests,
+                                canWatch: viewModel.canWatchPullRequests,
+                                canOpenLink: { link in
+                                    ThreadGitPullRequestRouting.canOpen(
+                                        route: viewModel.resolveLinkedPullRequestRoute(link),
+                                        navigator: navigator
+                                    )
+                                },
+                                onOpen: { link in
+                                    guard let route = viewModel.resolveLinkedPullRequestRoute(link),
+                                          let navigator,
+                                          navigator.registry.canDraw(route)
+                                    else { return }
+                                    navigator.dismissPresentation()
+                                    navigator.navigate(route)
+                                },
+                                onToggleWatch: { link in
+                                    Task { _ = await viewModel.toggleWatch(link) }
+                                },
+                                onUnlink: { link in
+                                    Task { _ = await viewModel.unlinkPullRequest(link) }
+                                }
+                            )
+                        }
+
                         if let worktreePath = viewModel.worktreePath {
                             worktreeSection(path: worktreePath)
                         }
@@ -74,6 +105,25 @@ public struct GitOverviewSheetView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(bindableModel.alertMessage ?? "")
+        }
+        .alert(
+            "Link \(viewModel.terminology.singular)",
+            isPresented: $isLinkPromptPresented
+        ) {
+            TextField(
+                "\(viewModel.terminology.singular.capitalized) URL or #42",
+                text: $linkReferenceInput
+            )
+            Button("Cancel", role: .cancel) {
+                linkReferenceInput = ""
+            }
+            Button("Link") {
+                let reference = linkReferenceInput
+                linkReferenceInput = ""
+                Task { _ = await viewModel.linkPullRequest(reference: reference) }
+            }
+        } message: {
+            Text("Paste a \(viewModel.terminology.singular) URL, or enter 123 / #123 for this thread's repository.")
         }
     }
 
@@ -125,6 +175,20 @@ public struct GitOverviewSheetView: View {
                 isDisabled: viewModel.isBusy || !viewModel.isRepo
             ) {
                 navigator?.navigate(.gitBranches(viewModel.thread))
+            }
+
+            if viewModel.canLinkPullRequests {
+                rowHairline
+
+                GitOverviewRow(
+                    symbol: "link",
+                    label: "Link \(viewModel.terminology.singular)",
+                    description: "Attach a \(viewModel.terminology.singular) by URL or number",
+                    isDisabled: viewModel.isBusy
+                ) {
+                    linkReferenceInput = ""
+                    isLinkPromptPresented = true
+                }
             }
         }
         .background(palette.card.color)

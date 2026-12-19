@@ -424,6 +424,21 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.createThreadGitWorktree(thread: thread, input: input)
     }
 
+    public func linkThreadPullRequest(thread: GoatThreadRef, reference: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "linking pull request")
+        return try await underlying.linkThreadPullRequest(thread: thread, reference: reference)
+    }
+
+    public func unlinkThreadPullRequest(thread: GoatThreadRef, url: String) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "unlinking pull request")
+        return try await underlying.unlinkThreadPullRequest(thread: thread, url: url)
+    }
+
+    public func setThreadPullRequestWatch(thread: GoatThreadRef, url: String, watching: Bool) async throws -> ThreadGitStatusSnapshot {
+        try await ensureCutoverAllowed(operation: "updating pull request watch")
+        return try await underlying.setThreadPullRequestWatch(thread: thread, url: url, watching: watching)
+    }
+
     public func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
         try await ensureCutoverAllowed(operation: "loading thread header")
         return try await underlying.loadThreadChrome(threadID: threadID)

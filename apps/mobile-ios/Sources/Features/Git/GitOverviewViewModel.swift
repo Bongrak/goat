@@ -115,6 +115,33 @@ public final class GitOverviewViewModel {
         return raw
     }
 
+    public var canLinkPullRequests: Bool {
+        status?.capabilities.canLinkPullRequests == true
+    }
+
+    public var canWatchPullRequests: Bool {
+        status?.capabilities.canWatchPullRequests == true
+    }
+
+    /// Open linked PRs first, then merged/closed (matches RN `LinkedPullRequestList.tsx:42-44`).
+    public var linkedPullRequests: [ThreadGitLinkedPullRequest] {
+        guard let links = status?.linkedPullRequests, !links.isEmpty else { return [] }
+        let open = links.filter(\.isOpen)
+        let done = links.filter { !$0.isOpen }
+        return open + done
+    }
+
+    public func resolveLinkedPullRequestRoute(_ link: ThreadGitLinkedPullRequest) -> GoatRoute? {
+        ThreadGitPullRequestRouting.route(
+            thread: thread,
+            status: status,
+            urlOverride: link.url,
+            repositoryOverride: link.repository,
+            numberOverride: link.number,
+            projectIdOverride: link.projectId
+        )
+    }
+
     public func load() async {
         if status == nil {
             isLoading = true
@@ -245,6 +272,70 @@ public final class GitOverviewViewModel {
             )
             return nil
         }
+    }
+
+    @discardableResult
+    public func linkPullRequest(reference: String) async -> Bool {
+        let trimmed = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        let singular = terminology.singular
+        guard Self.isValidPullRequestReference(trimmed) else {
+            presentAlert(
+                title: "Couldn't link this \(singular)",
+                message: "Use a \(singular) URL, 123, or #123."
+            )
+            return false
+        }
+        do {
+            status = try await client.linkThreadPullRequest(thread: thread, reference: trimmed)
+            return true
+        } catch {
+            presentAlert(
+                title: "Couldn't link this \(singular)",
+                message: error.localizedDescription
+            )
+            return false
+        }
+    }
+
+    @discardableResult
+    public func unlinkPullRequest(_ link: ThreadGitLinkedPullRequest) async -> Bool {
+        do {
+            status = try await client.unlinkThreadPullRequest(thread: thread, url: link.url)
+            return true
+        } catch {
+            presentAlert(
+                title: "Couldn't unlink this \(terminology.singular)",
+                message: error.localizedDescription
+            )
+            return false
+        }
+    }
+
+    @discardableResult
+    public func toggleWatch(_ link: ThreadGitLinkedPullRequest) async -> Bool {
+        do {
+            status = try await client.setThreadPullRequestWatch(
+                thread: thread,
+                url: link.url,
+                watching: !link.isWatching
+            )
+            return true
+        } catch {
+            presentAlert(
+                title: "Couldn't update watch",
+                message: error.localizedDescription
+            )
+            return false
+        }
+    }
+
+    private static func isValidPullRequestReference(_ trimmed: String) -> Bool {
+        guard !trimmed.isEmpty else { return false }
+        if ThreadGitPullRequestRouting.parseChangeRequestURL(trimmed) != nil {
+            return true
+        }
+        let digits = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
+        return !digits.isEmpty && digits.allSatisfy(\.isNumber) && (Int(digits) ?? 0) > 0
     }
 
     private func failureTitle(for action: ThreadGitStackedAction) -> String {

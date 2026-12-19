@@ -81,4 +81,80 @@ final class ThreadGitPass7Tests: XCTestCase {
             )
         )
     }
+
+    // MARK: - P7T2a-07: GitOverview Link Pull Request & Linked Pull Requests Section
+
+    func testGitOverviewLinkUnlinkWatchAndInAppRouteForLinkedPullRequests() async throws {
+        let client = PreviewGoatCoreClient()
+        let initial = ThreadGitStatusSnapshot(
+            isRepo: true,
+            refName: "feat/pr-links",
+            projectId: "proj-goat",
+            repository: "goat-si/goat",
+            linkedPullRequests: [
+                ThreadGitLinkedPullRequest(
+                    repository: "goat-si/goat",
+                    number: 101,
+                    url: "https://github.com/goat-si/goat/pull/101",
+                    title: "Merged base PR",
+                    state: "merged",
+                    additions: 12,
+                    deletions: 3
+                ),
+                ThreadGitLinkedPullRequest(
+                    repository: "goat-si/goat",
+                    number: 102,
+                    url: "https://github.com/goat-si/goat/pull/102",
+                    title: "Open child PR",
+                    state: "open",
+                    additions: 40,
+                    deletions: 8,
+                    isWatching: false
+                ),
+            ],
+            capabilities: ThreadGitCapabilities(
+                canLinkPullRequests: true,
+                canWatchPullRequests: true
+            )
+        )
+        client.configurePreviewGitStatus(initial, for: thread.threadId)
+        let vm = GitOverviewViewModel(thread: thread, client: client, feedbackStore: ThreadGitActionFeedbackStore())
+        await vm.load()
+
+        XCTAssertTrue(vm.canLinkPullRequests)
+        XCTAssertTrue(vm.canWatchPullRequests)
+        // Open PRs sort ahead of merged/closed PRs (RN LinkedPullRequestList.tsx:42-44).
+        XCTAssertEqual(vm.linkedPullRequests.map(\.number), [102, 101])
+
+        let openLink = try XCTUnwrap(vm.linkedPullRequests.first)
+        XCTAssertEqual(
+            vm.resolveLinkedPullRequestRoute(openLink),
+            .pullRequest(
+                environmentId: thread.environmentId,
+                projectId: "proj-goat",
+                repository: "goat-si/goat",
+                number: 102
+            )
+        )
+
+        // Invalid link reference alerts with exact RN copy.
+        let invalid = await vm.linkPullRequest(reference: "not a valid ref")
+        XCTAssertFalse(invalid)
+        XCTAssertEqual(vm.alertTitle, "Couldn't link this pull request")
+        XCTAssertEqual(vm.alertMessage, "Use a pull request URL, 123, or #123.")
+
+        // Valid #103 reference links cleanly.
+        let linked = await vm.linkPullRequest(reference: "#103")
+        XCTAssertTrue(linked)
+        XCTAssertTrue(vm.linkedPullRequests.contains(where: { $0.number == 103 }))
+
+        // Toggle watch & unlink.
+        let watched = await vm.toggleWatch(openLink)
+        XCTAssertTrue(watched)
+        XCTAssertEqual(vm.linkedPullRequests.first(where: { $0.number == 102 })?.isWatching, true)
+
+        let unlinked = await vm.unlinkPullRequest(openLink)
+        XCTAssertTrue(unlinked)
+        XCTAssertFalse(vm.linkedPullRequests.contains(where: { $0.number == 102 }))
+    }
 }
