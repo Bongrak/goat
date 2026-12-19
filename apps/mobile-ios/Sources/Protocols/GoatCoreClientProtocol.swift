@@ -37,6 +37,10 @@ public protocol GoatCoreClientProtocol: Sendable, GoatCoreBotSettingsCalling {
     func loadWorkspaceMedia(threadID: String, path: String) async throws -> URL
     /// False while no binding can serve workspace media; the feed then draws the alt text without a tap.
     var canLoadWorkspaceMedia: Bool { get }
+    // RN ThreadAgentsSheet.tsx:54-75 and SubagentStopButton.tsx:23-47.
+    func subscribeThreadAgents(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadAgentRoster, any Error>
+    func stopThreadAgent(environmentID: String, target: AgentStopTarget) async throws
+    func canStopThreadAgents(environmentID: String) async throws -> Bool
     // Thread Detail & Composer
     func loadThreadDetail(threadID: String, machineID: String?) async throws -> ThreadDetailSnapshot
     func sendMessage(
@@ -257,6 +261,20 @@ public extension GoatCoreClientProtocol {
     /// Clients without a core binding have no header data: throw like every unbound operation.
     func loadThreadChrome(threadID: String) async throws -> ThreadChromeSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "loadThreadChrome")
+    }
+
+    func subscribeThreadAgents(environmentID: String, threadID: String) -> AsyncThrowingStream<ThreadAgentRoster, any Error> {
+        AsyncThrowingStream { continuation in
+            continuation.finish(throwing: GoatCoreError.coreBindingNotAttached(operation: "subscribeThreadAgents"))
+        }
+    }
+
+    func stopThreadAgent(environmentID: String, target: AgentStopTarget) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "stopThreadAgent")
+    }
+
+    func canStopThreadAgents(environmentID: String) async throws -> Bool {
+        throw GoatCoreError.coreBindingNotAttached(operation: "canStopThreadAgents")
     }
 
     func subscribeTerminalOutput(sessionID: String) async throws -> AsyncThrowingStream<Data, any Error> {
