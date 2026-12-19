@@ -6,6 +6,7 @@ import SwiftUI
 public struct ThreadReviewScreen: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.threadHeaderLayout) private var threadHeaderLayout
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
 
     @State private var viewModel: ThreadReviewViewModel
@@ -33,6 +34,10 @@ public struct ThreadReviewScreen: View {
         horizontalSizeClass == .regular
     }
 
+    private var isSplitView: Bool {
+        threadHeaderLayout?.usesSplitView ?? (navigator?.usesColumns == true)
+    }
+
     public var body: some View {
         HStack(spacing: 0) {
             mainPane
@@ -57,6 +62,7 @@ public struct ThreadReviewScreen: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .navigationBarBackButtonHidden(isSplitView)
         .toolbar {
             toolbarContent
         }
@@ -245,6 +251,14 @@ public struct ThreadReviewScreen: View {
 
     // MARK: - Toolbar
 
+    private var leadingToolbarPlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarLeading
+        #else
+        .navigation
+        #endif
+    }
+
     private var trailingToolbarPlacement: ToolbarItemPlacement {
         #if os(iOS)
         .topBarTrailing
@@ -255,6 +269,18 @@ public struct ThreadReviewScreen: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        if isSplitView {
+            ToolbarItem(placement: leadingToolbarPlacement) {
+                Button {
+                    viewModel.returnToThread(navigator: navigator)
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .foregroundStyle(palette.icon.color)
+                }
+                .accessibilityLabel("Back to chat")
+            }
+        }
+
         if viewModel.showSectionToolbar {
             ToolbarItem(placement: trailingToolbarPlacement) {
                 selectDiffMenu

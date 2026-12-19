@@ -335,6 +335,34 @@ public final class ThreadReviewViewModel {
         selectionStore.toggleFileCollapsed(fileID, sectionID: sectionID)
     }
 
+    public func isFileViewed(_ fileID: String) -> Bool {
+        guard let sectionID = selectedSection?.id else { return false }
+        return selectionStore.isFileViewed(fileID, sectionID: sectionID)
+    }
+
+    public func toggleFileViewed(_ fileID: String) {
+        guard let sectionID = selectedSection?.id else { return }
+        selectionStore.toggleFileViewed(fileID, sectionID: sectionID)
+    }
+
+    /// RN `handleReturnToThread` (`ReviewSheet.tsx:686-695`): pops when a route sits underneath,
+    /// otherwise selects the thread in split view.
+    public func returnToThread(navigator: GoatNavigator?) {
+        guard let navigator else { return }
+        if !navigator.presentations.isEmpty || navigator.path.count > 1 {
+            navigator.goBack()
+            return
+        }
+        if navigator.usesColumns {
+            let threadRoute = GoatRoute.thread(.existing(thread))
+            if navigator.registry.canDraw(threadRoute) {
+                navigator.selectDetail(threadRoute)
+                return
+            }
+        }
+        navigator.goBack()
+    }
+
     public func isLargeDiffRevealed(_ fileID: String) -> Bool {
         selectionStore.isLargeFileRevealed(fileID)
     }

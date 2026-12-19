@@ -89,4 +89,52 @@ final class ThreadReviewPass7Tests: XCTestCase {
         let gitMenuIndex = try XCTUnwrap(toolbarSource.range(of: "gitControlsMenu")?.lowerBound)
         XCTAssertLessThan(selectDiffIndex, gitMenuIndex)
     }
+
+    // MARK: - P7T2a-04: Split-View Back to Chat & Per-File Viewed Toggle (Auto-Collapse)
+
+    func testPerFileViewedToggleAutoCollapsesAndSplitViewBackToChatNavigatesToThread() async throws {
+        let client = PreviewGoatCoreClient()
+        let selectionStore = ThreadReviewSelectionStore()
+        let vm = ThreadReviewViewModel(
+            thread: sampleThread,
+            client: client,
+            preferences: makePreferences(),
+            reviewSelection: ThreadReviewSelection(),
+            selectionStore: selectionStore,
+            commentStore: ThreadReviewCommentSelectionStore(),
+            feedbackStore: ThreadGitActionFeedbackStore()
+        )
+        await vm.load()
+        let firstFile = try XCTUnwrap(vm.visibleFiles.first)
+
+        XCTAssertFalse(vm.isFileViewed(firstFile.id))
+        XCTAssertTrue(vm.isFileExpanded(firstFile.id))
+
+        // Marking a file viewed sets viewed=true AND auto-collapses it (RN reviewFileVisibility.ts:118-128).
+        vm.toggleFileViewed(firstFile.id)
+        XCTAssertTrue(vm.isFileViewed(firstFile.id))
+        XCTAssertFalse(vm.isFileExpanded(firstFile.id))
+
+        // Unmarking viewed keeps collapsed state until user expands manually.
+        vm.toggleFileViewed(firstFile.id)
+        XCTAssertFalse(vm.isFileViewed(firstFile.id))
+        XCTAssertFalse(vm.isFileExpanded(firstFile.id))
+
+        // Split-view Back to chat: pops when stack has a previous entry, else selects `.thread(.existing(thread))`.
+        let registry = GoatDestinationRegistry()
+        registry.register(.thread) { _ in EmptyView() }
+        registry.register(.threadReview) { _ in EmptyView() }
+        let nav = GoatNavigator(registry: registry)
+        nav.usesColumns = true
+        nav.selectDetail(.threadReview(sampleThread))
+        XCTAssertEqual(nav.path, [.threadReview(sampleThread)])
+        vm.returnToThread(navigator: nav)
+        XCTAssertEqual(nav.path, [.thread(.existing(sampleThread))])
+
+        // When pushed onto a thread, returnToThread pops back to that thread.
+        nav.navigate(.threadReview(sampleThread))
+        XCTAssertEqual(nav.path, [.thread(.existing(sampleThread)), .threadReview(sampleThread)])
+        vm.returnToThread(navigator: nav)
+        XCTAssertEqual(nav.path, [.thread(.existing(sampleThread))])
+    }
 }

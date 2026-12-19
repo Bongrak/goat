@@ -11,6 +11,7 @@ public final class ThreadReviewSelectionStore {
 
     public private(set) var selectedSectionIDByThread: [GoatThreadRef: String] = [:]
     public private(set) var collapsedFileIDsBySection: [String: Set<String>] = [:]
+    public private(set) var viewedFileIDsBySection: [String: Set<String>] = [:]
     public private(set) var revealedLargeFileIDs: Set<String> = []
 
     public init() {}
@@ -68,6 +69,24 @@ public final class ThreadReviewSelectionStore {
         setFileCollapsed(fileID, collapsed: !collapsed, sectionID: sectionID)
     }
 
+    public func isFileViewed(_ fileID: String, sectionID: String) -> Bool {
+        viewedFileIDsBySection[sectionID]?.contains(fileID) == true
+    }
+
+    /// Toggles viewed state for `fileID`, auto-collapsing the file when marked viewed
+    /// (RN `reviewFileVisibility.ts:112-131`).
+    public func toggleFileViewed(_ fileID: String, sectionID: String) {
+        var set = viewedFileIDsBySection[sectionID] ?? []
+        let willBeViewed = !set.contains(fileID)
+        if willBeViewed {
+            set.insert(fileID)
+            setFileCollapsed(fileID, collapsed: true, sectionID: sectionID)
+        } else {
+            set.remove(fileID)
+        }
+        viewedFileIDsBySection[sectionID] = set
+    }
+
     public func isLargeFileRevealed(_ fileID: String) -> Bool {
         revealedLargeFileIDs.contains(fileID)
     }
@@ -79,6 +98,7 @@ public final class ThreadReviewSelectionStore {
     public func reset() {
         selectedSectionIDByThread.removeAll()
         collapsedFileIDsBySection.removeAll()
+        viewedFileIDsBySection.removeAll()
         revealedLargeFileIDs.removeAll()
     }
 }
