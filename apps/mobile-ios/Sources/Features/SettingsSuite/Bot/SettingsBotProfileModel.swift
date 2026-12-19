@@ -9,6 +9,9 @@ final class SettingsBotProfileModel {
     private let archive: @MainActor (String, String, Bool) async throws -> Void
     private let reset: @MainActor (String, String) async throws -> Void
     private let clearSession: @MainActor (String, String) async throws -> Void
+    private let changeIsolation: @MainActor (String, String, Bool) async throws -> Void
+    private var savedIsolation: [String: (value: Bool, readSerial: UInt)] = [:]
+    private var readSerial: UInt = 0
     private(set) var snapshot: SettingsBotProfileSnapshot?
     private(set) var error: String?
     private(set) var busy = false
@@ -21,12 +24,20 @@ final class SettingsBotProfileModel {
              throw GoatCoreError.coreBindingNotAttached(operation: "resetSettingsBotMemory")
          }, resetSession: @escaping @MainActor (String, String) async throws -> Void = { _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "resetSettingsBotSession")
+         }, setMemoryIsolation: @escaping @MainActor (String, String, Bool) async throws -> Void = { _, _, _ in
+             throw GoatCoreError.coreBindingNotAttached(operation: "setSettingsBotMemoryIsolation")
          }) {
         self.load = load; self.rename = rename; self.archive = setArchived
-        self.reset = resetMemory; self.clearSession = resetSession
+        self.reset = resetMemory; self.clearSession = resetSession; self.changeIsolation = setMemoryIsolation
     }
     func refresh() async {
-        do { snapshot = try await load(); error = nil }
+        readSerial += 1
+        let started = readSerial
+        do {
+            snapshot = try await load()
+            savedIsolation = savedIsolation.filter { $0.value.readSerial >= started }
+            error = nil
+        }
         catch { self.error = "Couldn't load bot profile. Try again." }
     }
     func saveName(botID: String, name: String) async {
@@ -67,6 +78,15 @@ final class SettingsBotProfileModel {
             try await clearSession(snapshot.environmentID, threadID)
             feedback = "Session reset. The next message starts a fresh context."
         } catch { self.error = "Couldn't reset the session. Try again." }
+        busy = false
+    }
+    func memoryIsSeparate(_ bot: SettingsBotProfile) -> Bool { savedIsolation[bot.id]?.value ?? bot.excludeSharedMemory }
+    func setMemoryIsolation(botID: String, excluded: Bool) async {
+        guard let snapshot, snapshot.connected, snapshot.writable, snapshot.supportsMemoryIsolation, !busy,
+              snapshot.bots.contains(where: { $0.id == botID && !$0.archived }) else { return }
+        busy = true; error = nil
+        do { try await changeIsolation(snapshot.environmentID, botID, excluded); savedIsolation[botID] = (excluded, readSerial) }
+        catch { self.error = "Couldn't change bot memory. Try again." }
         busy = false
     }
 }

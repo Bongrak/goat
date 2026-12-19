@@ -89,6 +89,7 @@ public protocol GoatCoreClientProtocol: Sendable {
     func setBotProfileArchived(environmentID: String, botID: String, archived: Bool) async throws
     func resetSettingsBotMemory(environmentID: String, botID: String) async throws
     func resetSettingsBotSession(environmentID: String, threadID: String) async throws
+    func setSettingsBotMemoryIsolation(environmentID: String, botID: String, excluded: Bool) async throws
 }
 
 public extension GoatCoreClientProtocol {

@@ -5,6 +5,10 @@ import Testing
 @MainActor
 @Suite("Settings GOAT Bot profile")
 struct SettingsBotProfileTests {
+    private final class IsolationPermissions {
+        var supported = false
+        var writable = true
+    }
     @Test func nameSaveCallsClientAndRefreshes() async {
         var names: [String] = []
         let model = SettingsBotProfileModel(
@@ -96,20 +100,19 @@ struct SettingsBotProfileTests {
 
     @Test func memoryIsolationRequiresCapabilityAndEditPermission() async {
         var changes: [Bool] = []
-        var supported = false
-        var writable = true
+        let permissions = IsolationPermissions()
         let model = SettingsBotProfileModel(
-            load: { .init(environmentID: "home", connected: true, writable: writable, supportsMemoryIsolation: supported, bots: [
+            load: { .init(environmentID: "home", connected: true, writable: permissions.writable, supportsMemoryIsolation: permissions.supported, bots: [
                 .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
             ]) }, rename: { _, _, _ in }, setMemoryIsolation: { _, _, value in changes.append(value) }
         )
         await model.refresh()
         await model.setMemoryIsolation(botID: "main", excluded: true)
-        supported = true; writable = false
+        permissions.supported = true; permissions.writable = false
         await model.refresh()
         await model.setMemoryIsolation(botID: "main", excluded: true)
         #expect(changes.isEmpty)
-        writable = true
+        permissions.writable = true
         await model.refresh()
         await model.setMemoryIsolation(botID: "main", excluded: true)
         #expect(changes == [true])

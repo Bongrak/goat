@@ -4,7 +4,8 @@ extension PreviewGoatCoreClient {
     public func loadBotProfileSettings(environmentID: String) async throws -> SettingsBotProfileSnapshot {
         try checkForcedError()
         return lock.withLock {
-            .init(environmentID: environmentID, connected: true, writable: true, canManage: true, bots: previewBotProfiles)
+            .init(environmentID: environmentID, connected: true, writable: true, canManage: true,
+                  supportsMemoryIsolation: true, bots: previewBotProfiles)
         }
     }
     public func renameBotProfile(environmentID: String, botID: String, name: String) async throws {
@@ -14,7 +15,7 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived, sessionThreadID: bot.sessionThreadID)
+            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory)
         }
     }
     public func setBotProfileArchived(environmentID: String, botID: String, archived: Bool) async throws {
@@ -24,7 +25,18 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview member bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived, sessionThreadID: bot.sessionThreadID)
+            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: bot.excludeSharedMemory)
+        }
+    }
+    public func setSettingsBotMemoryIsolation(environmentID: String, botID: String, excluded: Bool) async throws {
+        try checkForcedError()
+        try lock.withLock {
+            guard let index = previewBotProfiles.firstIndex(where: { $0.id == botID && !$0.archived }) else {
+                throw GoatCoreError.coreBindingNotAttached(operation: "preview bot not found")
+            }
+            let bot = previewBotProfiles[index]
+            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: bot.isMain,
+                archived: bot.archived, sessionThreadID: bot.sessionThreadID, excludeSharedMemory: excluded)
         }
     }
 }

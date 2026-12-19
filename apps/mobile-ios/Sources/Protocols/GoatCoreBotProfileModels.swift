@@ -7,9 +7,10 @@ public struct SettingsBotProfile: Identifiable, Equatable, Sendable {
     public let isMain: Bool
     public let archived: Bool
     public let sessionThreadID: String?
-    public init(id: String, name: String, isMain: Bool, archived: Bool, sessionThreadID: String? = nil) {
+    public let excludeSharedMemory: Bool
+    public init(id: String, name: String, isMain: Bool, archived: Bool, sessionThreadID: String? = nil, excludeSharedMemory: Bool = false) {
         self.id = id; self.name = name; self.isMain = isMain; self.archived = archived
-        self.sessionThreadID = sessionThreadID
+        self.sessionThreadID = sessionThreadID; self.excludeSharedMemory = excludeSharedMemory
     }
 }
 
@@ -18,9 +19,11 @@ public struct SettingsBotProfileSnapshot: Equatable, Sendable {
     public let connected: Bool
     public let writable: Bool
     public let canManage: Bool
+    public let supportsMemoryIsolation: Bool
     public let bots: [SettingsBotProfile]
-    public init(environmentID: String, connected: Bool, writable: Bool, canManage: Bool = false, bots: [SettingsBotProfile]) {
+    public init(environmentID: String, connected: Bool, writable: Bool, canManage: Bool = false,
+                supportsMemoryIsolation: Bool = false, bots: [SettingsBotProfile]) {
         self.environmentID = environmentID; self.connected = connected; self.writable = writable
-        self.canManage = canManage; self.bots = bots
+        self.canManage = canManage; self.supportsMemoryIsolation = supportsMemoryIsolation; self.bots = bots
     }
 }

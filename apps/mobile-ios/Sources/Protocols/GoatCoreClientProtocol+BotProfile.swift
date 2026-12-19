@@ -16,4 +16,7 @@ public extension GoatCoreClientProtocol {
     func resetSettingsBotSession(environmentID: String, threadID: String) async throws {
         throw GoatCoreError.coreBindingNotAttached(operation: "resetSettingsBotSession")
     }
+    func setSettingsBotMemoryIsolation(environmentID: String, botID: String, excluded: Bool) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "setSettingsBotMemoryIsolation")
+    }
 }

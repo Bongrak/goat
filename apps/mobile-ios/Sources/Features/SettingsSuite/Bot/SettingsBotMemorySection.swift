@@ -8,6 +8,18 @@ struct SettingsBotMemorySection: View {
         if let snapshot = model.snapshot {
             let bots = snapshot.bots.filter { !$0.archived }
             if !bots.isEmpty {
+                if snapshot.supportsMemoryIsolation {
+                    Section("Memory") {
+                        ForEach(bots) { bot in
+                            Toggle("Keep \(bot.name)'s memory separate", isOn: Binding(
+                                get: { model.memoryIsSeparate(bot) },
+                                set: { value in Task { await model.setMemoryIsolation(botID: bot.id, excluded: value) } }
+                            )).disabled(!snapshot.connected || !snapshot.writable || model.busy)
+                            Text("It won't read USER.md or the shared MEMORY.md. Takes effect with its next message.")
+                                .font(.footnote)
+                        }
+                    }
+                }
                 Section("Session and memory") {
                     ForEach(bots) { bot in
                         if bot.sessionThreadID != nil {
