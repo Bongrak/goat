@@ -67,7 +67,6 @@ public struct ThreadsTabView: View {
         .onChange(of: viewModel.pager.isPending) { _, pending in
             if !pending { viewModel.notePriorityRows(layout.priorityThreadIDs) }
         }
-        .onChange(of: workspace.pendingThreadsComposeNonce) { _, _ in consumeCompose() }
         .task(id: destinations.openTerminal != nil) {
             // Without the ThreadTerminal route there is no roster, so a session's Terminals choice reads as All.
             if destinations.openTerminal == nil && viewModel.showsTerminals { viewModel.toggleTerminals() }
@@ -84,7 +83,6 @@ public struct ThreadsTabView: View {
             if !Task.isCancelled { viewModel.snoozeWakeReached() }
         }
         .task {
-            consumeCompose()
             await viewModel.loadTerminals(client: workspace.client)
         }
     }
@@ -319,15 +317,6 @@ public struct ThreadsTabView: View {
         await viewModel.loadPage(fetch: hostFetch)
         await viewModel.loadLifecycle(threads: threads, client: workspace.client)
         await viewModel.loadTerminals(client: workspace.client)
-    }
-
-    private func consumeCompose() {
-        guard workspace.consumePendingThreadsComposeRequest() else { return }
-        switch viewModel.composeTarget(terminalRouteAvailable: destinations.openTerminal != nil,
-                                       newTerminalAvailable: destinations.newTerminal != nil) {
-        case .newThread: destinations.newThread?()
-        case .newTerminal: destinations.newTerminal?()
-        }
     }
 
     /// Quiet connection subtitle shown only when connectivity is not healthy (`PHIL-02`).
