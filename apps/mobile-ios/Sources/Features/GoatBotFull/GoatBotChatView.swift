@@ -8,6 +8,8 @@ public struct GoatBotChatView: View {
     /// Non-scrolling, non-interactive composition for headless renders.
     let staticLayout: Bool
     @State private var feedWidth: CGFloat = 390
+    /// The briefing's own height, measured; it caps the briefing's scroll so it never takes more than it needs.
+    @State private var briefingHeight: CGFloat = 0
 
     public init(viewModel: GoatBotFullViewModel) {
         self.init(viewModel: viewModel, staticLayout: false)
@@ -65,12 +67,21 @@ public struct GoatBotChatView: View {
     /// what is left, the approvals scroll inside `ThreadComposerColumn`'s cap, and the composer keeps its height. RN lifts
     /// the whole column with KeyboardAvoidingView (GoatBotScreen.tsx:282-289, 949-954) and pins the briefing above the
     /// feed at its own height (up to three items until Show all, MobileProactiveBriefingCard.tsx:98); the feed
-    /// (`flex: 1`) shrinks to nothing first. The briefing is pinned the same way here.
+    /// (`flex: 1`) shrinks to nothing first. Here the feed also gives way first; the briefing keeps its own height
+    /// until only the composer would be left, then scrolls. RN never needs that because its header and chat tabs sit
+    /// in the native navigation bar, while here they take about 100 pt of the screen (a Native look deviation).
     private var liveColumn: some View {
         VStack(spacing: 0) {
             chromeTop
             if let briefing = viewModel.briefing {
-                GoatBotBriefingCardView(briefing: briefing, viewModel: viewModel)
+                ScrollView(.vertical) {
+                    GoatBotBriefingCardView(briefing: briefing, viewModel: viewModel)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { briefingHeight = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: briefingHeight > 0 ? briefingHeight : nil)
+                // Space goes to the briefing before the feed, after the column's minimum (the composer).
+                .layoutPriority(1)
             }
             ThreadComposerColumn {
                 VStack(spacing: 0) {
