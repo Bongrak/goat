@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.detail
 
 import androidx.compose.foundation.background
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,6 +54,7 @@ import si.goat.mobile.features.pullrequests.ui.PullRequestMenuItem
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
+import si.goat.mobile.navigation.GoatThreadDraft
 import si.goat.mobile.navigation.GoatThreadTarget
 import si.goat.mobile.features.pullrequests.sheets.rememberPullRequestReviewDrafts
 import si.goat.mobile.navigation.LocalGoatNavigator
@@ -93,12 +96,12 @@ fun PullRequestDetailRouteScreen(
     val navigator = LocalGoatNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val viewModel = remember(target, coreClient, draftStore) {
+    val viewModel = rememberRetained("PullRequestDetailViewModel:" + listOf<Any?>(target, coreClient, draftStore).joinToString("|")) { retainedScope ->
         PullRequestDetailViewModel(
             target = target,
             coreClient = coreClient,
             draftStore = draftStore,
-            scope = scope,
+            scope = retainedScope,
         )
     }
     DisposableEffect(viewModel) {
@@ -122,6 +125,12 @@ fun PullRequestDetailRouteScreen(
     val canDrawLabels = navigator.canDraw(labelsRoute)
     val canDrawFiles = navigator.canDraw(filesRoute)
     val canDrawThread = navigator.canOpen(GoatRouteName.Thread)
+    // New-thread agent tasks open a draft; that destination belongs to lane A3 and may not be registered.
+    val newThreadRoute = remember(target) {
+        GoatRoute.Thread(GoatThreadTarget.Draft(GoatThreadDraft(environmentId = target.environmentId, projectId = target.projectId)))
+    }
+    val canStartNewThread = navigator.canDraw(newThreadRoute)
+    LaunchedEffect(viewModel, canStartNewThread) { viewModel.setCanStartNewThread(canStartNewThread) }
 
     val openThreadTarget: (GoatThreadTarget?) -> Unit = { threadTarget ->
         if (threadTarget != null) {

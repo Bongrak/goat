@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.sheets
 
+import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -118,6 +119,7 @@ class PullRequestLabelsStateHolder(
                     recompute()
                 }
                 is CoreValueResult.Success -> {
+                    PullRequestRefreshSignals.changed(target)
                     when (val refreshed = coreClient.loadPullRequestLabelCandidates(target.ref)) {
                         is CoreValueResult.Success -> loaded = refreshed.value
                         is CoreValueResult.Failure -> {

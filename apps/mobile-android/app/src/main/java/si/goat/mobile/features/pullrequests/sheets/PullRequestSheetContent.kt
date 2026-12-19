@@ -231,7 +231,7 @@ internal fun PullRequestFormTextField(
     minHeight: Dp,
     maxLength: Int,
     modifier: Modifier = Modifier,
-    onBlur: () -> Unit = {},
+    onBlur: (() -> Unit)? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
@@ -274,6 +274,6 @@ internal fun PullRequestFormTextField(
             .fillMaxWidth()
             .heightIn(min = minHeight)
             .semantics { contentDescription = accessibilityLabel }
-            .onFocusChanged { focusState -> if (!focusState.isFocused) onBlur() },
+            .onFocusChanged { focusState -> if (!focusState.isFocused) onBlur?.invoke() },
     )
 }

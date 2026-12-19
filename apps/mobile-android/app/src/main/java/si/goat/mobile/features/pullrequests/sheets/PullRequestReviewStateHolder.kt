@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.sheets
 
+import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -234,6 +235,7 @@ class PullRequestReviewStateHolder(
                     flushJob = null
                     withContext(ioDispatcher) { drafts.flush() }
                     coreClient.invalidatePullRequests(target.environmentId, target.ref)
+                    PullRequestRefreshSignals.changed(target)
                     busy = false
                     recompute()
                     onDismiss()

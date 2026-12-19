@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.thread
 
 import android.content.ClipData
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -72,8 +73,8 @@ fun ThreadPullRequestsSheet(
     val scope = rememberCoroutineScope()
     val navigator = LocalGoatNavigator.current
     val context = LocalContext.current
-    val holder = remember(ref, coreClient) {
-        ThreadPullRequestsStateHolder(ref = ref, coreClient = coreClient, scope = scope)
+    val holder = rememberRetained("ThreadPullRequestsStateHolder:" + listOf<Any?>(ref, coreClient).joinToString("|")) { retainedScope ->
+        ThreadPullRequestsStateHolder(ref = ref, coreClient = coreClient, scope = retainedScope)
     }
     LaunchedEffect(holder) { holder.load() }
     val state by holder.uiState.collectAsState()

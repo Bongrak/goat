@@ -1,6 +1,8 @@
 package si.goat.mobile.features.pullrequests.activity
 
+import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
 import androidx.compose.foundation.BorderStroke
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,18 +92,21 @@ internal fun PullRequestDiscussionRoute(
     }
 
     val scope = rememberCoroutineScope()
-    val holder = remember(target, discussionId, coreClient) {
+    val holder = rememberRetained("PullRequestDiscussionStateHolder:" + listOf<Any?>(target, discussionId, coreClient).joinToString("|")) { retainedScope ->
         PullRequestDiscussionStateHolder(
             target = target,
             discussionId = discussionId,
             coreClient = coreClient,
-            scope = scope,
+            scope = retainedScope,
         )
     }
 
     val isTopOfStack = navigator.topRoute == route
     var wasTop by remember { mutableStateOf(isTopOfStack) }
 
+    LaunchedEffect(target) {
+        PullRequestRefreshSignals.changes(target).collect { holder.refreshActivity() }
+    }
     LaunchedEffect(target, discussionId) {
         holder.load()
     }

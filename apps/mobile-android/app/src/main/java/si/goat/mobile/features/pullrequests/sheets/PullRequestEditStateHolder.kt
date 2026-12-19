@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.sheets
 
+import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -157,6 +158,7 @@ class PullRequestEditStateHolder(
                     if (field != PullRequestEditField.COMMENT) {
                         coreClient.invalidatePullRequests(target.environmentId, target.ref)
                     }
+                    PullRequestRefreshSignals.changed(target)
                     recompute()
                     onDismiss()
                 }

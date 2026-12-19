@@ -189,7 +189,7 @@ internal fun PullRequestChecksRow(
         )
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = 24.dp)) {
-                if (hasFailing && state.canAsk && canDrawThread) {
+                if (hasFailing && state.canAsk && canDrawThread && state.agentReachable) {
                     PullRequestAgentInlineRow(
                         state = state,
                         task = PullRequestAgentTask.FEEDBACK,
@@ -378,6 +378,7 @@ internal fun PullRequestBranchRow(
         emptyList()
     }
     val canResolve = canDrawThread &&
+        state.agentReachable &&
         state.canAsk &&
         pr.state == PullRequestState.OPEN &&
         pr.mergeability == PullRequestMergeability.CONFLICTING
@@ -498,7 +499,7 @@ internal fun PullRequestAgentInlineRow(
         if (chooseThread && !spec.disabled) {
             PullRequestMenu(
                 expanded = menuOpen,
-                items = PullRequestAgentLogic.androidThreadMenuItems(state.linkedThreads, task, state.canAsk),
+                items = PullRequestAgentLogic.androidThreadMenuItems(state.linkedThreads, task, state.canAskInNewThread),
                 onDismiss = { menuOpen = false },
                 onSelect = { item ->
                     menuOpen = false

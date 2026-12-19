@@ -168,8 +168,8 @@ internal fun PullRequestActionToolbar(
     val colors = GoatTheme.colors
     val canReview = state.permissions.verdicts.isNotEmpty() && canDrawReview
     val pendingReview = canReview && pendingReviewCommentCount > 0
-    val showAgentControls = canDrawThread && (state.canAsk || !state.connected)
-    val canOpenThread = canDrawThread && (state.linkedThreads.isNotEmpty() || showAgentControls)
+    val showAgentControls = canDrawThread && (state.canAsk || !state.connected) && state.agentReachable
+    val canOpenThread = canDrawThread && (state.linkedThreads.isNotEmpty() || (showAgentControls && state.canStartNewThread))
     val shortLabel = state.terminology.shortLabel
     val threadLabel = if (state.linkedThreads.isNotEmpty()) "Continue thread" else "Work on $shortLabel"
     val primaryLabel = if (pendingReview) "Submit review \u00B7 $pendingReviewCommentCount" else threadLabel
@@ -238,7 +238,7 @@ internal fun PullRequestActionToolbar(
                                 items = PullRequestAgentLogic.androidThreadMenuItems(
                                     state.linkedThreads,
                                     pickerTask,
-                                    state.canAsk,
+                                    state.canAskInNewThread,
                                 ),
                                 onDismiss = { agentThreadPickerTask = null },
                                 onSelect = { item ->
@@ -282,7 +282,7 @@ internal fun PullRequestActionToolbar(
                                 items = PullRequestAgentLogic.androidThreadMenuItems(
                                     state.linkedThreads,
                                     PullRequestAgentTask.ASK,
-                                    state.canAsk,
+                                    state.canAskInNewThread,
                                 ),
                                 onDismiss = { primaryThreadMenuOpen = false },
                                 onSelect = { item ->

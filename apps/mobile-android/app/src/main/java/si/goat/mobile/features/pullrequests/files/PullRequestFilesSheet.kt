@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.files
 
 import androidx.compose.foundation.background
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -57,12 +58,12 @@ fun PullRequestFilesSheet(
 ) {
     val scope = rememberCoroutineScope()
     val navigator = LocalGoatNavigator.current
-    val holder = remember(target, commit, coreClient) {
+    val holder = rememberRetained("PullRequestFilesStateHolder:" + listOf<Any?>(target, commit, coreClient).joinToString("|")) { retainedScope ->
         PullRequestFilesStateHolder(
             target = target,
             commit = commit,
             coreClient = coreClient,
-            scope = scope,
+            scope = retainedScope,
         )
     }
     LaunchedEffect(holder) { holder.load() }
@@ -166,12 +167,12 @@ fun PullRequestFilesSection(
 ) {
     val scope = rememberCoroutineScope()
     val navigator = LocalGoatNavigator.current
-    val holder = remember(target, coreClient) {
+    val holder = rememberRetained("PullRequestFilesStateHolder:" + listOf<Any?>(target, coreClient).joinToString("|")) { retainedScope ->
         PullRequestFilesStateHolder(
             target = target,
             commit = null,
             coreClient = coreClient,
-            scope = scope,
+            scope = retainedScope,
             includeBreakdown = true,
         )
     }

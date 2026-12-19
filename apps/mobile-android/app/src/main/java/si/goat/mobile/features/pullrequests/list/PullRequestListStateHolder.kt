@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.list
 
+import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
 import java.util.UUID
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -96,6 +97,12 @@ class PullRequestListStateHolder(
             }
             environmentsLoaded = true
             reloadForCurrentScope(resetPages = true)
+        }
+        scope.launch(dispatcher) {
+            // A write elsewhere (merge, close, edit, review) changes rows this list shows.
+            PullRequestRefreshSignals.anyChange.collect {
+                if (environmentsLoaded) reloadForCurrentScope(resetPages = true)
+            }
         }
     }
 

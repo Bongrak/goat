@@ -79,6 +79,8 @@ data class PullRequestDetailUiState(
     val pendingReactions: Map<PullRequestReactionContent, Boolean> = emptyMap(),
     val pendingConfirmation: PullRequestConfirmation? = null,
     val alert: PullRequestAlert? = null,
+    /** Whether a new-thread draft route can draw (thread drafts belong to lane A3 and may be closed). */
+    val canStartNewThread: Boolean = false,
 ) {
     val connected: Boolean get() = environment?.connected == true
     val guidesEnabled: Boolean get() = environment?.reviewGuidesEnabled == true
@@ -86,6 +88,12 @@ data class PullRequestDetailUiState(
     val permissions: PullRequestPermissions get() = PullRequestPermissions.of(environment, detail)
     val canAsk: Boolean get() = !connected || environment?.canOperate == true
     val canWatch: Boolean get() = environment?.canWatch == true
+
+    /** RN offers "Start a new thread" when it may ask; here also only when that destination can open. */
+    val canAskInNewThread: Boolean get() = canAsk && canStartNewThread
+
+    /** An agent task has somewhere to go: a linked thread, or a new thread that can open. */
+    val agentReachable: Boolean get() = linkedThreads.isNotEmpty() || canStartNewThread
 
     /** RN PullRequestRouteScreen.tsx:413-415 (AndroidScreenHeader title/subtitle). */
     val headerTitle: String

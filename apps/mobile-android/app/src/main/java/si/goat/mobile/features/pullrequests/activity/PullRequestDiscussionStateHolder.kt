@@ -1,5 +1,6 @@
 package si.goat.mobile.features.pullrequests.activity
 
+import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -182,6 +183,7 @@ class PullRequestDiscussionStateHolder(
                         notice = "Reply posted.",
                     )
                 }
+                PullRequestRefreshSignals.changed(target)
                 refreshActivityInternal()
             }
             result
@@ -199,6 +201,7 @@ class PullRequestDiscussionStateHolder(
                 resolved = !thread.isResolved,
             )
             if (result is CoreValueResult.Success) {
+                PullRequestRefreshSignals.changed(target)
                 refreshActivityInternal()
             }
             result

@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.sheets
 
 import androidx.compose.foundation.clickable
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,11 +64,11 @@ internal fun PullRequestReviewersScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = remember(coreClient, target) {
+    val holder = rememberRetained("PullRequestReviewersStateHolder:" + listOf<Any?>(coreClient, target).joinToString("|")) { retainedScope ->
         PullRequestReviewersStateHolder(
             coreClient = coreClient,
             target = target,
-            scope = scope,
+            scope = retainedScope,
         )
     }
     val state by holder.uiState.collectAsState()

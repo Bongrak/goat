@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.sheets
 
 import androidx.compose.foundation.text.KeyboardActions
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -38,24 +39,24 @@ internal fun PullRequestEditScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = remember(coreClient, target, field, comment) {
+    val holder = rememberRetained("PullRequestEditStateHolder:" + listOf<Any?>(coreClient, target, field, comment).joinToString("|")) { retainedScope ->
         PullRequestEditStateHolder(
             coreClient = coreClient,
             target = target,
             field = field,
             comment = comment,
-            scope = scope,
+            scope = retainedScope,
             onDismiss = { navigator.goBack() },
         )
     }
-    val mentions = remember(coreClient, target) {
+    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(coreClient, target).joinToString("|")) { retainedScope ->
         PullRequestMentionsStateHolder(
             coreClient = coreClient,
             environmentId = target.environmentId,
             projectId = target.projectId,
             repository = target.repository,
             host = target.host,
-            scope = scope,
+            scope = retainedScope,
         )
     }
 

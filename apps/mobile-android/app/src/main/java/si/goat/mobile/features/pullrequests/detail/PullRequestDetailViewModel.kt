@@ -1,5 +1,7 @@
 package si.goat.mobile.features.pullrequests.detail
 
+import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,8 +49,24 @@ class PullRequestDetailViewModel(
     private val previousPrompts = mutableMapOf<String, String>()
     private var liveChecksJob: Job? = null
 
+    // Each read takes a number; a response applies only while its read is the newest, so a slow older read
+    // never replaces a newer one (initial load, pull to refresh and post-write reloads can overlap).
+    private val detailReads = AtomicLong(0)
+    private val activityReads = AtomicLong(0)
+
     init {
         loadAll(isRefresh = false)
+        scope.launch(dispatcher) {
+            PullRequestRefreshSignals.changes(target).collect {
+                fetchAll(isRefresh = true)
+                _state.update { it.copy(refreshGeneration = it.refreshGeneration + 1) }
+            }
+        }
+    }
+
+    /** Set by the screen from navigator.canDraw of a new-thread draft route. */
+    fun setCanStartNewThread(canStart: Boolean) {
+        if (_state.value.canStartNewThread != canStart) _state.update { it.copy(canStartNewThread = canStart) }
     }
 
     fun selectTab(tab: PullRequestDetailTab) {
@@ -171,7 +189,8 @@ class PullRequestDetailViewModel(
                     val title = if (isMr) "Couldn't update this merge request" else "Couldn't update this pull request"
                     _state.update { it.copy(alert = PullRequestAlert(title, result.message.ifBlank { "Try again." })) }
                 }
-                is CoreValueResult.Success -> fetchAll(isRefresh = true)
+                // The detail re-reads through its own signal collector; the list re-reads too.
+                is CoreValueResult.Success -> PullRequestRefreshSignals.changed(target)
             }
         }
     }
@@ -191,7 +210,7 @@ class PullRequestDetailViewModel(
                 ),
             )
             _state.update { it.copy(mergeBusy = false) }
-            fetchAll(isRefresh = true)
+            PullRequestRefreshSignals.changed(target)
             if (result is CoreValueResult.Failure) {
                 _state.update {
                     it.copy(
@@ -342,6 +361,8 @@ class PullRequestDetailViewModel(
             return GoatThreadTarget.Existing(GoatThreadRef(target.environmentId, targetThread.id))
         }
 
+        if (!s.canStartNewThread) return null
+
         if (s.connected && s.environment?.canWriteSourceControl != true) {
             _state.update {
                 it.copy(
@@ -382,9 +403,11 @@ class PullRequestDetailViewModel(
     }
 
     private suspend fun fetchAll(isRefresh: Boolean) {
+        val read = detailReads.incrementAndGet()
         if (!isRefresh) _state.update { it.copy(isLoading = true, errorMessage = null, isUnavailable = false) }
         val envResult = coreClient.loadPullRequestEnvironments()
         val env = (envResult as? CoreValueResult.Success)?.value?.firstOrNull { it.id == target.environmentId }
+        if (read != detailReads.get()) return
         _state.update { cur ->
             val nextTab = if (env?.reviewGuidesEnabled != true && cur.selectedTab == PullRequestDetailTab.GUIDE) {
                 PullRequestDetailTab.OVERVIEW
@@ -394,7 +417,9 @@ class PullRequestDetailViewModel(
             cur.copy(environment = env, selectedTab = nextTab)
         }
 
-        when (val detailResult = coreClient.loadPullRequestDetail(target.ref)) {
+        val detailResult = coreClient.loadPullRequestDetail(target.ref)
+        if (read != detailReads.get()) return
+        when (detailResult) {
             is CoreValueResult.Failure -> {
                 _state.update {
                     it.copy(
@@ -438,7 +463,10 @@ class PullRequestDetailViewModel(
     }
 
     private suspend fun reloadActivityOnly() {
-        when (val act = coreClient.loadPullRequestActivity(target.ref)) {
+        val read = activityReads.incrementAndGet()
+        val act = coreClient.loadPullRequestActivity(target.ref)
+        if (read != activityReads.get()) return
+        when (act) {
             is CoreValueResult.Success -> _state.update { cur ->
                 val sig = PullRequestReactionsLogic.signature(act.value.reactions)
                 val keepPending = cur.pendingReactionsSignature == sig

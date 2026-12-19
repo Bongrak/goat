@@ -1,5 +1,10 @@
 package si.goat.mobile.features.pullrequests.detail
 
+import org.junit.After
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +35,18 @@ import si.goat.mobile.ui.features.thread.ThreadDraftStore
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PullRequestDetailViewModelTest {
+    // The view model listens for refresh signals for as long as it lives, so tests give it a scope on the test
+    // scheduler that is not a child of runTest (runTest would wait for that listener) and cancel it afterwards.
+    private val vmScopes = mutableListOf<CoroutineScope>()
+
+    private fun TestScope.vmScope(): CoroutineScope =
+        CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { vmScopes += it }
+
+    @After
+    fun cancelViewModelScopes() {
+        vmScopes.forEach { it.cancel() }
+    }
+
     private val target6537 = PullRequestTarget("env-office", "proj-goat", "goat-si/goat", 6537)
     private val target6550 = PullRequestTarget("env-office", "proj-goat", "goat-si/goat", 6550)
     private val offlineTarget = PullRequestTarget("env-laptop", "proj-goat", "goat-si/goat", 6537)
@@ -41,7 +58,7 @@ class PullRequestDetailViewModelTest {
             target = target6537,
             coreClient = PreviewGoatCoreClient(),
             draftStore = ThreadDraftStore(),
-            scope = this,
+            scope = vmScope(),
             dispatcher = dispatcher,
         )
         advanceUntilIdle()
@@ -65,7 +82,7 @@ class PullRequestDetailViewModelTest {
             target = offlineTarget,
             coreClient = PreviewGoatCoreClient(),
             draftStore = ThreadDraftStore(),
-            scope = this,
+            scope = vmScope(),
             dispatcher = dispatcher,
         )
         advanceUntilIdle()
@@ -90,7 +107,7 @@ class PullRequestDetailViewModelTest {
                 return preview.invalidatePullRequests(environmentId, ref)
             }
         }
-        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), this, dispatcher)
+        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), vmScope(), dispatcher)
         advanceUntilIdle()
         assertEquals(0, vm.state.value.refreshGeneration)
 
@@ -105,7 +122,7 @@ class PullRequestDetailViewModelTest {
     @Test
     fun confirmCloseActionUpdatesDetailState() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val vm = PullRequestDetailViewModel(target6537, PreviewGoatCoreClient(), ThreadDraftStore(), this, dispatcher)
+        val vm = PullRequestDetailViewModel(target6537, PreviewGoatCoreClient(), ThreadDraftStore(), vmScope(), dispatcher)
         advanceUntilIdle()
 
         vm.requestConfirmClose()
@@ -125,7 +142,7 @@ class PullRequestDetailViewModelTest {
     fun agentTaskWithLinkedThreadAppendsToDraftStoreAndOpensExistingThread() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val draftStore = ThreadDraftStore()
-        val vm = PullRequestDetailViewModel(target6537, PreviewGoatCoreClient(), draftStore, this, dispatcher)
+        val vm = PullRequestDetailViewModel(target6537, PreviewGoatCoreClient(), draftStore, vmScope(), dispatcher)
         advanceUntilIdle()
 
         val navTarget = vm.runAgentTask(PullRequestAgentTask.WATCH)
@@ -140,8 +157,9 @@ class PullRequestDetailViewModelTest {
     fun agentTaskWithoutLinkedThreadOpensDraftWithTitleAndPromptExtras() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val draftStore = ThreadDraftStore()
-        val vm = PullRequestDetailViewModel(target6550, PreviewGoatCoreClient(), draftStore, this, dispatcher)
+        val vm = PullRequestDetailViewModel(target6550, PreviewGoatCoreClient(), draftStore, vmScope(), dispatcher)
         advanceUntilIdle()
+        vm.setCanStartNewThread(true)
 
         val navTarget = vm.runAgentTask(PullRequestAgentTask.EXPLAIN)
         assertTrue(navTarget is GoatThreadTarget.Draft)
@@ -163,7 +181,7 @@ class PullRequestDetailViewModelTest {
                 return CoreValueResult.Success(base.map { it.copy(reviewGuidesEnabled = guidesOn) })
             }
         }
-        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), this, dispatcher)
+        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), vmScope(), dispatcher)
         advanceUntilIdle()
 
         vm.selectTab(PullRequestDetailTab.GUIDE)
@@ -180,7 +198,7 @@ class PullRequestDetailViewModelTest {
     @Test
     fun headerActionsOrderMatchesRnAndRespectsPermissionsAndCanDraw() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val vm = PullRequestDetailViewModel(target6537, PreviewGoatCoreClient(), ThreadDraftStore(), this, dispatcher)
+        val vm = PullRequestDetailViewModel(target6537, PreviewGoatCoreClient(), ThreadDraftStore(), vmScope(), dispatcher)
         advanceUntilIdle()
 
         val allEnabled = vm.buildHeaderActions(canDrawReview = true, canDrawEdit = true)
@@ -219,7 +237,7 @@ class PullRequestDetailViewModelTest {
                 return preview.updatePullRequest(input)
             }
         }
-        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), this, dispatcher)
+        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), vmScope(), dispatcher)
         advanceUntilIdle()
 
         val blocks = PullRequestMarkdownLogic.parseBlocks(vm.state.value.effectiveDescriptionBody)
@@ -255,7 +273,7 @@ class PullRequestDetailViewModelTest {
             override suspend fun updatePullRequest(input: PullRequestUpdateInput): CoreValueResult<Unit> =
                 CoreValueResult.Failure("Permission denied")
         }
-        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), this, dispatcher)
+        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), vmScope(), dispatcher)
         advanceUntilIdle()
         assertTrue(vm.state.value.maintainerEditsValue)
 
@@ -281,7 +299,7 @@ class PullRequestDetailViewModelTest {
             override suspend fun loadPullRequestChecks(ref: PullRequestRef): CoreValueResult<List<PullRequestCheck>> =
                 CoreValueResult.Success(liveChecks)
         }
-        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), backgroundScope, dispatcher)
+        val vm = PullRequestDetailViewModel(target6537, client, ThreadDraftStore(), vmScope(), dispatcher)
         runCurrent()
         assertEquals(PullRequestCheckStatus.PENDING, vm.state.value.detail?.checks?.single()?.status)
 

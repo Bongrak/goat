@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.activity
 
 import androidx.compose.foundation.clickable
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -64,13 +65,13 @@ fun PullRequestActivityTab(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val holder = remember(target, coreClient) {
+    val holder = rememberRetained("PullRequestActivityStateHolder:" + listOf<Any?>(target, coreClient).joinToString("|")) { retainedScope ->
         PullRequestActivityStateHolder(
             target = target,
             detail = detail,
             environment = environment,
             coreClient = coreClient,
-            scope = scope,
+            scope = retainedScope,
         )
     }
     holder.updateContext(detail, environment)

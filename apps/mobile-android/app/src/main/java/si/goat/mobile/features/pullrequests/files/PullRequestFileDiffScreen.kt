@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.files
 
 import androidx.compose.foundation.BorderStroke
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,7 +79,7 @@ fun PullRequestFileDiffScreen(
     val scope = rememberCoroutineScope()
     val navigator = LocalGoatNavigator.current
     val context = LocalContext.current
-    val holder = remember(target, commit, coreClient, drafts) {
+    val holder = rememberRetained("PullRequestFileDiffStateHolder:" + listOf<Any?>(target, commit, coreClient, drafts).joinToString("|")) { retainedScope ->
         PullRequestFileDiffStateHolder(
             target = target,
             initialPath = path,
@@ -87,7 +88,7 @@ fun PullRequestFileDiffScreen(
             focusLine = focusLine,
             coreClient = coreClient,
             drafts = drafts,
-            scope = scope,
+            scope = retainedScope,
         )
     }
     LaunchedEffect(holder) { holder.load() }

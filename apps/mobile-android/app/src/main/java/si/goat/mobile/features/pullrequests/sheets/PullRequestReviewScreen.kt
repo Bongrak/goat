@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.sheets
 
 import androidx.compose.foundation.background
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -56,25 +57,25 @@ internal fun PullRequestReviewScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = remember(coreClient, drafts, target, mode) {
+    val holder = rememberRetained("PullRequestReviewStateHolder:" + listOf<Any?>(coreClient, drafts, target, mode).joinToString("|")) { retainedScope ->
         PullRequestReviewStateHolder(
             coreClient = coreClient,
             drafts = drafts,
             target = target,
             mode = mode,
-            scope = scope,
+            scope = retainedScope,
             ioDispatcher = Dispatchers.IO,
             onDismiss = { navigator.goBack() },
         )
     }
-    val mentions = remember(coreClient, target) {
+    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(coreClient, target).joinToString("|")) { retainedScope ->
         PullRequestMentionsStateHolder(
             coreClient = coreClient,
             environmentId = target.environmentId,
             projectId = target.projectId,
             repository = target.repository,
             host = target.host,
-            scope = scope,
+            scope = retainedScope,
         )
     }
     val lifecycleOwner = LocalLifecycleOwner.current

@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.activity
 
 import androidx.compose.foundation.layout.Arrangement
+import si.goat.mobile.features.pullrequests.ui.rememberRetained
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -41,12 +42,12 @@ fun PullRequestGuideTab(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val holder = remember(target, coreClient) {
+    val holder = rememberRetained("PullRequestGuideStateHolder:" + listOf<Any?>(target, coreClient).joinToString("|")) { retainedScope ->
         PullRequestGuideStateHolder(
             target = target,
             environment = environment,
             coreClient = coreClient,
-            scope = scope,
+            scope = retainedScope,
         )
     }
     holder.updateEnvironment(environment)
