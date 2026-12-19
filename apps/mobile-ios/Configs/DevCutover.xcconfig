@@ -7,5 +7,7 @@ PRODUCT_BUNDLE_IDENTIFIER = si.goat.goat2.mobile.dev
 GOAT_DISPLAY_NAME = GOAT 2 Dev
 GOAT_URL_SCHEME = goat2-dev
 GOAT_PEN_CHANNEL = dev
-GOAT_KEYCHAIN_ACCESS_GROUP = $(AppIdentifierPrefix)si.goat.goat2.mobile.dev
+// Info.plist expands build settings (not entitlements-only $(AppIdentifierPrefix)), so use $(DEVELOPMENT_TEAM).
+// SupportingFiles/GOAT2DevCutover.entitlements keeps $(AppIdentifierPrefix)si.goat.goat2.mobile.dev.
+GOAT_KEYCHAIN_ACCESS_GROUP = $(DEVELOPMENT_TEAM).si.goat.goat2.mobile.dev
 GOAT_APP_GROUP_ID = group.si.goat.goat2.mobile.dev

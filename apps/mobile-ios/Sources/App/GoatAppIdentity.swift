@@ -81,34 +81,36 @@ public struct GoatAppIdentity: Sendable, Equatable {
         explicitChannel: String?,
         bundleIdentifier: String
     ) -> GoatPenChannel {
-        if bundleIdentifier == productionCutover.bundleIdentifier {
+        let normalizedBundleID = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalizedBundleID == productionCutover.bundleIdentifier {
             return .release
         }
-        if bundleIdentifier == devCutover.bundleIdentifier {
+        if normalizedBundleID == devCutover.bundleIdentifier {
             return .dev
         }
         if let normalized = explicitChannel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
            let parsed = GoatPenChannel(rawValue: normalized) {
             return parsed
         }
-        return bundleIdentifier.hasSuffix(".dev") ? .dev : .release
+        return normalizedBundleID.hasSuffix(".dev") ? .dev : .release
     }
 
     /// Loads identity from an Info.plist dictionary (defaulting to `Bundle.main`).
     public static func from(infoDictionary: [String: Any]?, bundleIdentifier: String? = nil) -> GoatAppIdentity {
-        let resolvedBundleID = (bundleIdentifier?.isEmpty == false ? bundleIdentifier : nil)
-            ?? (infoDictionary?["CFBundleIdentifier"] as? String)
+        let resolvedBundleID = nonEmptyString(bundleIdentifier)
+            ?? nonEmptyString(infoDictionary?["CFBundleIdentifier"])
             ?? preview.bundleIdentifier
+        let normalizedBundleID = resolvedBundleID.lowercased()
 
         let channel = resolvePenChannel(
             explicitChannel: infoDictionary?["GOATPenChannel"] as? String,
-            bundleIdentifier: resolvedBundleID
+            bundleIdentifier: normalizedBundleID
         )
 
         let defaultTemplate: GoatAppIdentity
-        if resolvedBundleID == productionCutover.bundleIdentifier {
+        if normalizedBundleID == productionCutover.bundleIdentifier {
             defaultTemplate = .productionCutover
-        } else if resolvedBundleID == devCutover.bundleIdentifier {
+        } else if normalizedBundleID == devCutover.bundleIdentifier {
             defaultTemplate = .devCutover
         } else if channel == .dev {
             defaultTemplate = .dev
@@ -118,8 +120,10 @@ public struct GoatAppIdentity: Sendable, Equatable {
 
         let displayName = nonEmptyString(infoDictionary?["CFBundleDisplayName"]) ?? defaultTemplate.displayName
         let urlScheme = nonEmptyString(infoDictionary?["GOATURLScheme"]) ?? defaultTemplate.urlScheme
-        let keychainGroup = nonEmptyString(infoDictionary?["GOATKeychainAccessGroup"])
-            ?? "\(appleTeamID).\(resolvedBundleID)"
+        let keychainGroup = normalizedKeychainAccessGroup(
+            infoDictionary?["GOATKeychainAccessGroup"],
+            bundleIdentifier: resolvedBundleID
+        )
         let appGroup = nonEmptyString(infoDictionary?["GOATAppGroupIdentifier"])
             ?? "group.\(resolvedBundleID)"
 
@@ -135,6 +139,18 @@ public struct GoatAppIdentity: Sendable, Equatable {
 
     public static func current() -> GoatAppIdentity {
         from(infoDictionary: Bundle.main.infoDictionary, bundleIdentifier: Bundle.main.bundleIdentifier)
+    }
+
+    private static func normalizedKeychainAccessGroup(_ raw: Any?, bundleIdentifier: String) -> String {
+        let defaultGroup = "\(appleTeamID).\(bundleIdentifier)"
+        guard let candidate = nonEmptyString(raw) else { return defaultGroup }
+        if candidate.lowercased() == bundleIdentifier.lowercased()
+            || candidate.hasPrefix(".")
+            || candidate.contains("$(")
+        {
+            return defaultGroup
+        }
+        return candidate
     }
 
     private static func nonEmptyString(_ raw: Any?) -> String? {

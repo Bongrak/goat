@@ -47,8 +47,10 @@ struct CutoverTargetsIdentityTests {
 
     @Test("Cutover bundle IDs enforce strict Pen channel isolation against misconfiguration")
     func cutoverBundleIDsLockPenChannel() {
-        // Production cutover can NEVER talk to dev Pen channel, even if explicit plist config is wrong.
+        // Production cutover can NEVER talk to dev Pen channel, even if explicit plist config is wrong
+        // or bundleIdentifier has surrounding whitespace/casing quirks.
         #expect(GoatAppIdentity.resolvePenChannel(explicitChannel: "dev", bundleIdentifier: "si.goat.goat2.mobile") == .release)
+        #expect(GoatAppIdentity.resolvePenChannel(explicitChannel: "dev", bundleIdentifier: " SI.GOAT.GOAT2.MOBILE ") == .release)
         #expect(GoatAppIdentity.resolvePenChannel(explicitChannel: nil, bundleIdentifier: "si.goat.goat2.mobile") == .release)
         let misconfiguredProd = GoatAppIdentity.from(
             infoDictionary: [
@@ -60,6 +62,7 @@ struct CutoverTargetsIdentityTests {
 
         // Dev cutover can NEVER talk to release Pen channel, even if explicit plist config is wrong.
         #expect(GoatAppIdentity.resolvePenChannel(explicitChannel: "release", bundleIdentifier: "si.goat.goat2.mobile.dev") == .dev)
+        #expect(GoatAppIdentity.resolvePenChannel(explicitChannel: "release", bundleIdentifier: " SI.GOAT.GOAT2.MOBILE.DEV ") == .dev)
         #expect(GoatAppIdentity.resolvePenChannel(explicitChannel: nil, bundleIdentifier: "si.goat.goat2.mobile.dev") == .dev)
         let misconfiguredDev = GoatAppIdentity.from(
             infoDictionary: [
@@ -68,6 +71,49 @@ struct CutoverTargetsIdentityTests {
             ]
         )
         #expect(misconfiguredDev.penChannel == .dev)
+    }
+
+    @Test("Prefixless or unexpanded GOATKeychainAccessGroup in Info.plist still resolves with U9ATA49N28 team prefix")
+    func prefixlessKeychainAccessGroupPreservesTeamPrefix() {
+        let prefixlessProd = GoatAppIdentity.from(
+            infoDictionary: [
+                "CFBundleIdentifier": "si.goat.goat2.mobile",
+                "GOATKeychainAccessGroup": "si.goat.goat2.mobile",
+            ]
+        )
+        #expect(prefixlessProd.keychainAccessGroup == "U9ATA49N28.si.goat.goat2.mobile")
+
+        let prefixlessDev = GoatAppIdentity.from(
+            infoDictionary: [
+                "CFBundleIdentifier": "si.goat.goat2.mobile.dev",
+                "GOATKeychainAccessGroup": "si.goat.goat2.mobile.dev",
+            ]
+        )
+        #expect(prefixlessDev.keychainAccessGroup == "U9ATA49N28.si.goat.goat2.mobile.dev")
+
+        let leadingDotDev = GoatAppIdentity.from(
+            infoDictionary: [
+                "CFBundleIdentifier": "si.goat.goat2.mobile.dev",
+                "GOATKeychainAccessGroup": ".si.goat.goat2.mobile.dev",
+            ]
+        )
+        #expect(leadingDotDev.keychainAccessGroup == "U9ATA49N28.si.goat.goat2.mobile.dev")
+
+        let unexpandedPlaceholder = GoatAppIdentity.from(
+            infoDictionary: [
+                "CFBundleIdentifier": "si.goat.goat2.mobile.dev",
+                "GOATKeychainAccessGroup": "$(AppIdentifierPrefix)si.goat.goat2.mobile.dev",
+            ]
+        )
+        #expect(unexpandedPlaceholder.keychainAccessGroup == "U9ATA49N28.si.goat.goat2.mobile.dev")
+
+        let prefixlessNative = GoatAppIdentity.from(
+            infoDictionary: [
+                "CFBundleIdentifier": "si.goat.goat2.native",
+                "GOATKeychainAccessGroup": "si.goat.goat2.native",
+            ]
+        )
+        #expect(prefixlessNative.keychainAccessGroup == "U9ATA49N28.si.goat.goat2.native")
     }
 
     @Test("All four project.yml targets, xcconfigs, and entitlements match RN and keep Preview/Dev isolated")
@@ -80,7 +126,8 @@ struct CutoverTargetsIdentityTests {
             let displayName: String
             let urlScheme: String
             let penChannel: String
-            let keychainGroup: String
+            let xcconfigKeychainGroup: String
+            let entitlementsKeychainGroup: String
             let appGroup: String
         }
 
@@ -93,7 +140,8 @@ struct CutoverTargetsIdentityTests {
                 displayName: "GOAT 2 Native",
                 urlScheme: "goat2-native",
                 penChannel: "release",
-                keychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.native",
+                xcconfigKeychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.native",
+                entitlementsKeychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.native",
                 appGroup: "group.si.goat.goat2.native"
             ),
             TargetSpec(
@@ -104,7 +152,8 @@ struct CutoverTargetsIdentityTests {
                 displayName: "GOAT 2 Native Dev",
                 urlScheme: "goat2-native-dev",
                 penChannel: "dev",
-                keychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.native.dev",
+                xcconfigKeychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.native.dev",
+                entitlementsKeychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.native.dev",
                 appGroup: "group.si.goat.goat2.native.dev"
             ),
             TargetSpec(
@@ -115,7 +164,8 @@ struct CutoverTargetsIdentityTests {
                 displayName: "GOAT 2",
                 urlScheme: "goat2",
                 penChannel: "release",
-                keychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.mobile",
+                xcconfigKeychainGroup: "$(DEVELOPMENT_TEAM).si.goat.goat2.mobile",
+                entitlementsKeychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.mobile",
                 appGroup: "group.si.goat.goat2.mobile"
             ),
             TargetSpec(
@@ -126,17 +176,21 @@ struct CutoverTargetsIdentityTests {
                 displayName: "GOAT 2 Dev",
                 urlScheme: "goat2-dev",
                 penChannel: "dev",
-                keychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.mobile.dev",
+                xcconfigKeychainGroup: "$(DEVELOPMENT_TEAM).si.goat.goat2.mobile.dev",
+                entitlementsKeychainGroup: "$(AppIdentifierPrefix)si.goat.goat2.mobile.dev",
                 appGroup: "group.si.goat.goat2.mobile.dev"
             ),
         ]
 
         let projectYML = try String(contentsOf: Self.mobileIOSRoot.appendingPathComponent("project.yml"), encoding: .utf8)
         for spec in specs {
-            #expect(projectYML.contains("  \(spec.target):"))
-            #expect(projectYML.contains("Debug: \(spec.xcconfig)"))
-            #expect(projectYML.contains("Release: \(spec.xcconfig)"))
-            #expect(projectYML.contains("CODE_SIGN_ENTITLEMENTS: \(spec.entitlements)"))
+            let block = try #require(
+                Self.projectTargetBlock(named: spec.target, in: projectYML),
+                "Missing target block for \(spec.target) in project.yml"
+            )
+            #expect(block.contains("Debug: \(spec.xcconfig)"))
+            #expect(block.contains("Release: \(spec.xcconfig)"))
+            #expect(block.contains("CODE_SIGN_ENTITLEMENTS: \(spec.entitlements)"))
 
             let xcconfigText = try String(contentsOf: Self.mobileIOSRoot.appendingPathComponent(spec.xcconfig), encoding: .utf8)
             let settings = Self.parseXcconfig(xcconfigText)
@@ -144,7 +198,7 @@ struct CutoverTargetsIdentityTests {
             #expect(settings["GOAT_DISPLAY_NAME"] == spec.displayName)
             #expect(settings["GOAT_URL_SCHEME"] == spec.urlScheme)
             #expect(settings["GOAT_PEN_CHANNEL"] == spec.penChannel)
-            #expect(settings["GOAT_KEYCHAIN_ACCESS_GROUP"] == spec.keychainGroup)
+            #expect(settings["GOAT_KEYCHAIN_ACCESS_GROUP"] == spec.xcconfigKeychainGroup)
             #expect(settings["GOAT_APP_GROUP_ID"] == spec.appGroup)
 
             let entData = try Data(contentsOf: Self.mobileIOSRoot.appendingPathComponent(spec.entitlements))
@@ -155,7 +209,7 @@ struct CutoverTargetsIdentityTests {
             let appGroups = try #require(plist["com.apple.security.application-groups"] as? [String])
             let appleSignIn = try #require(plist["com.apple.developer.applesignin"] as? [String])
             // Strict 1:1 isolation: every target gets ONLY its own keychain group and app group.
-            #expect(keychainGroups == [spec.keychainGroup])
+            #expect(keychainGroups == [spec.entitlementsKeychainGroup])
             #expect(appGroups == [spec.appGroup])
             #expect(appleSignIn == ["Default"])
         }
@@ -171,6 +225,26 @@ struct CutoverTargetsIdentityTests {
         )
         #expect(!nativePreviewEnt.contains("si.goat.goat2.mobile"))
         #expect(!nativeDevEnt.contains("si.goat.goat2.mobile"))
+    }
+
+    private static func projectTargetBlock(named target: String, in projectYML: String) -> String? {
+        let lines = projectYML.components(separatedBy: .newlines)
+        guard let targetsStart = lines.firstIndex(where: { $0 == "targets:" }) else { return nil }
+        let targetHeader = "  \(target):"
+        guard let startIndex = lines[(targetsStart + 1)...].firstIndex(where: { $0 == targetHeader }) else {
+            return nil
+        }
+        var endIndex = lines.endIndex
+        for idx in (startIndex + 1)..<lines.endIndex {
+            let line = lines[idx]
+            if line.isEmpty { continue }
+            // Stop at next top-level section (column 0) or sibling target (2-space indent key).
+            if !line.hasPrefix(" ") || (line.hasPrefix("  ") && !line.hasPrefix("   ") && line.hasSuffix(":")) {
+                endIndex = idx
+                break
+            }
+        }
+        return lines[startIndex..<endIndex].joined(separator: "\n")
     }
 
     private static func parseXcconfig(_ text: String) -> [String: String] {
