@@ -53,10 +53,6 @@ public final class WorkspaceViewModel {
         get { selectedThreadRef.flatMap { $0.environmentId.isEmpty ? nil : $0.environmentId } }
         set { if newValue == nil { closeSelectedThread() } }
     }
-    public var pendingBotsComposeNonce: UInt64 = 0
-    public var pendingThreadsComposeNonce: UInt64 = 0
-    public private(set) var hasPendingBotsComposeRequest: Bool = false
-    public private(set) var hasPendingThreadsComposeRequest: Bool = false
     public private(set) var activePairingViewModel: PairingViewModel?
     public var isMachinePickerPresented: Bool = false
     /// Set by the Library tab: a pick in the Machines sheet opened from Library stays Library's own
@@ -83,9 +79,6 @@ public final class WorkspaceViewModel {
     @ObservationIgnored public var newTaskDestination: (@MainActor () -> GoatRoute)?
     /// Library's selected segment, kept here so it survives tab switches (RN keeps the tab mounted).
     public var librarySegment: LibrarySegment = .memory
-    /// Device settings (Appearance, Notification privacy, Storage, Diagnostics) opened from the account menu.
-    public let deviceSettings: LibraryViewModel
-    public var appearancePreference: AppearancePreference = .system
     public private(set) var loadState: WorkspaceLoadState = .idle
     public private(set) var cutoverState: KeychainCutoverMigrationState = .idle
     /// Receives failures RN shows nowhere (see each call site); the default writes them to the system log. A
@@ -97,17 +90,6 @@ public final class WorkspaceViewModel {
 
     static func logFailure(_ operation: String, _ error: any Error) {
         logger.error("\(operation, privacy: .public) failed: \(error.localizedDescription)")
-    }
-
-    public var isPairingSheetPresented: Bool {
-        get { activePairingViewModel != nil }
-        set {
-            if newValue {
-                presentPairing()
-            } else {
-                dismissPairing()
-            }
-        }
     }
 
     private var detailViewModels: [ThreadDetailKey: ThreadDetailViewModel] = [:]
@@ -134,7 +116,6 @@ public final class WorkspaceViewModel {
         self.protectedDataGate = protectedDataGate
         self.navigator = navigator ?? GoatNavigator(registry: GoatDestinationRegistry())
         self.fleetUI = fleetUI ?? FleetUIStore()
-        self.deviceSettings = LibraryViewModel()
         #if canImport(LocalAuthentication)
         self.biometricAuthorizer = biometricAuthorizer ?? LocalAuthenticationBiometricAuthorizer()
         #else
@@ -164,14 +145,6 @@ public final class WorkspaceViewModel {
     public var accountInitials: String {
         // RN's avatar shows "G" until GOAT 2 accounts land (`WorkspaceTabHeader.tsx:74`, `WorkspaceRootScreen.tsx:360`).
         "G"
-    }
-
-    /// Loads saved device settings with the shell so a saved appearance applies at launch.
-    public func loadDeviceSettings() async {
-        await deviceSettings.load(using: client, identity: identity)
-        if let saved = deviceSettings.settings?.appearance {
-            applyAppearance(saved)
-        }
     }
 
     /// Returns a stable `ThreadDetailViewModel` scoped by the thread's owning machine + thread ID
@@ -409,20 +382,6 @@ public final class WorkspaceViewModel {
         }
     }
 
-    /// Consumes a pending Bots compose request exactly once so remounting the tab never replays it.
-    public func consumePendingBotsComposeRequest() -> Bool {
-        guard hasPendingBotsComposeRequest else { return false }
-        hasPendingBotsComposeRequest = false
-        return true
-    }
-
-    /// Consumes a pending Threads compose request exactly once so remounting the tab never replays it.
-    public func consumePendingThreadsComposeRequest() -> Bool {
-        guard hasPendingThreadsComposeRequest else { return false }
-        hasPendingThreadsComposeRequest = false
-        return true
-    }
-
     /// Opens Add Environment (RN `SettingsEnvironmentNew`, a card) with the route's intent. The page is drawn
     /// by the registration in `GoatAppDestinations`; without it (unit tests) only the pairing model is created.
     /// From a tab (the Machines sheet's Pair a machine, empty states) RN calls `openSettings`, which opens the page
@@ -447,10 +406,6 @@ public final class WorkspaceViewModel {
 
     public func dismissPairing() {
         activePairingViewModel = nil
-    }
-
-    public func applyAppearance(_ preference: AppearancePreference) {
-        appearancePreference = preference
     }
 
     private func canonicalMachineID(for candidate: String) -> String {

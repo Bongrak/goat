@@ -102,13 +102,11 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         await workspace.refresh()
 
         XCTAssertNil(workspace.activePairingViewModel)
-        XCTAssertFalse(workspace.isPairingSheetPresented)
 
         workspace.presentPairing()
         guard let firstVM = workspace.activePairingViewModel else {
             return XCTFail("Expected activePairingViewModel after presentPairing()")
         }
-        XCTAssertTrue(workspace.isPairingSheetPresented)
 
         firstVM.hostChanged("192.168.1.42:3773")
         firstVM.codeChanged("ABCD1234")
@@ -123,7 +121,6 @@ final class Wave7CCoreTabsQualityTests: XCTestCase {
         // Dismiss clears it; next presentation allocates a fresh PairingViewModel.
         workspace.dismissPairing()
         XCTAssertNil(workspace.activePairingViewModel)
-        XCTAssertFalse(workspace.isPairingSheetPresented)
 
         workspace.presentPairing()
         XCTAssertNotNil(workspace.activePairingViewModel)
