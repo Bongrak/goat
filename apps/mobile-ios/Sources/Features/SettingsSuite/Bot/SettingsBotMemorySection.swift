@@ -10,6 +10,13 @@ struct SettingsBotMemorySection: View {
             if !bots.isEmpty {
                 Section("Session and memory") {
                     ForEach(bots) { bot in
+                        if bot.sessionThreadID != nil {
+                            Button { Task { await model.resetSession(botID: bot.id) } } label: {
+                                Label(bots.count == 1 ? "Reset session" : "Reset \(bot.name)'s session", systemImage: "arrow.clockwise")
+                            }.disabled(!snapshot.connected || model.busy)
+                        }
+                    }
+                    ForEach(bots) { bot in
                         Button(role: .destructive) {
                             candidate = bot
                         } label: {

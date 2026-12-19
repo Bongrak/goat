@@ -6,8 +6,10 @@ public struct SettingsBotProfile: Identifiable, Equatable, Sendable {
     public let name: String
     public let isMain: Bool
     public let archived: Bool
-    public init(id: String, name: String, isMain: Bool, archived: Bool) {
+    public let sessionThreadID: String?
+    public init(id: String, name: String, isMain: Bool, archived: Bool, sessionThreadID: String? = nil) {
         self.id = id; self.name = name; self.isMain = isMain; self.archived = archived
+        self.sessionThreadID = sessionThreadID
     }
 }
 

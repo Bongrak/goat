@@ -14,7 +14,7 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived)
+            previewBotProfiles[index] = .init(id: bot.id, name: name, isMain: bot.isMain, archived: bot.archived, sessionThreadID: bot.sessionThreadID)
         }
     }
     public func setBotProfileArchived(environmentID: String, botID: String, archived: Bool) async throws {
@@ -24,7 +24,7 @@ extension PreviewGoatCoreClient {
                 throw GoatCoreError.coreBindingNotAttached(operation: "preview member bot not found")
             }
             let bot = previewBotProfiles[index]
-            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived)
+            previewBotProfiles[index] = .init(id: bot.id, name: bot.name, isMain: false, archived: archived, sessionThreadID: bot.sessionThreadID)
         }
     }
 }
