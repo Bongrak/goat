@@ -112,3 +112,14 @@ The 9 `GoatCoreClientProtocol` methods added in `apps/mobile-ios/Sources/Protoco
 - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path apps/mobile-ios --build-tests -Xswiftc -warnings-as-errors`: **passed** (exit 0, 0 warnings).
 - `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path apps/mobile-ios -j 4`: **passed** (0 failures across all XCTest + 182 Swift Testing tests in 26 suites).
 - Generic `arm64` iOS Simulator `xcodebuild` (`ARCHS=arm64 ONLY_ACTIVE_ARCH=YES SWIFT_TREAT_WARNINGS_AS_ERRORS=YES CODE_SIGNING_ALLOWED=NO`), headless Light & Dark snapshot renders on `GOAT Dev iPhone` (18 PNGs), and `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD` (`0 finding(s)`): verified on final PR head.
+
+---
+
+## 2026-12-19 Per-Thread Git Action Progress (`goat2_nt_ios_s10_git_progress`, from trunk `4f0819c573`)
+
+Split part (a) with S6 (Thread Chrome):
+- Added `ThreadGitActionProgress` (`.idle`, `.running(label:startedAt:lastOutputLine:)`, `.success(title:description:prUrl:)`, `.failure(ThreadGitActionFailureMessage)`) and generation/token-guarded 5 s success auto-dismiss on `ThreadGitActionFeedbackStore` (preserving all existing failure APIs for `ThreadGitActionFailureBanner`).
+- Wired `ThreadGitChromeBridge.actions` (`pullBranch`, `runGitAction`), `GitOverviewViewModel`, `GitCommitViewModel`, `GitConfirmViewModel`, and `ThreadReviewViewModel` through `beginRunning` -> `recordSuccess` / `recordFailure` / `dismissIfCurrent`.
+- Added red-first unit tests in `ThreadGitActionProgressTests.swift` covering running/success/5 s auto-dismiss, elapsed formatting, superseded action stale-token rejection, failure-after-success timer cancellation, and `ThreadGitChromeBridge` end-to-end transitions (zero sleeps).
+- Verification: `swift build --build-tests -Xswiftc -warnings-as-errors` (0 warnings), `swift test -j 4` (1,707 XCTest, 39 skipped + 344 Swift Testing in 56 suites = 2,051 tests, 0 failures), generic `arm64` iOS Simulator `xcodebuild` (`SWIFT_TREAT_WARNINGS_AS_ERRORS=YES`, 0 warnings), 10 headless Git Light & Dark PNGs on `GOAT Dev iPhone`, `check-discipline.ts` (`0 finding(s)`).
+- `NOT RUN:` Live paired iOS Simulator E2E against a real GOAT host (M3-INT live bindings); local `x86_64` simulator link (`GhosttyKit.xcframework` is `arm64`-only for simulator; hosted `Native iOS build and tests` covers CI).
