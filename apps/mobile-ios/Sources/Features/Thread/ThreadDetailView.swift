@@ -134,7 +134,9 @@ public struct ThreadDetailView: View {
 
     /// The shell's destinations for this thread's project (View PR needs it, RN `useOpenPullRequest`).
     private var resolvedDestinations: ThreadChromeDestinations {
-        destinations.resolved(projectId: chrome.snapshot.projectId)
+        let threadProjectID: String
+        if case .loaded(let detail) = viewModel.loadState { threadProjectID = detail.summary.projectID } else { threadProjectID = "" }
+        return destinations.resolved(projectId: ThreadHeaderLogic.pullRequestProjectID(snapshot: chrome.snapshot, threadProjectID: threadProjectID))
     }
 
     /// RN `onOpenBoard: board?.open` (`ThreadComposer.tsx:373`): /board exists only while the thread has a board.
@@ -162,7 +164,7 @@ public struct ThreadDetailView: View {
         guard case .loaded(let detail) = viewModel.loadState else { return nil }
         return ThreadHeaderLogic.subtitle(
             snapshot: chrome.snapshot,
-            projectName: detail.summary.projectName,
+            projectLabel: detail.summary.projectLabel,
             machineName: detail.summary.machineName
         )
     }
