@@ -46,6 +46,14 @@ struct UsageAccountRouteTests {
         #expect(await service.loadCount == 1)
         #expect(model.creditStatus == UsageFormatting.resetCreditOutcome(.reset))
     }
+
+    @Test func accountCanCarrySpendCapAndPoolRestoreDetails() {
+        let account = UsageLimitAccount(id: "account", provider: .codex, name: "Codex",
+            windows: [.init(id: "week", label: "Week", usedPercent: 30, kind: "rolling", restoresPercent: 20)],
+            zeroSpendCap: true)
+        #expect(account.zeroSpendCap == true)
+        #expect(account.windows.first?.restoresPercent == 20)
+    }
 }
 
 private actor AccountCreditService: UsageServiceProtocol {
