@@ -154,6 +154,14 @@ legacy `#181818` iOS still uses), and Material You dynamic colour stays opt-in.
   - P2: overflowing dock tabs are 64dp so the label and attention dot fit.
   No third review round (the lane limit is two); the fixes are proven by the gate below.
 
+- 2026-12-19: bounded fix-check of the round-2 fixes (same reviewer) at `a19a298378`: 4 of 5 FIXED;
+  `GoatFloatingDockLayout` still subtracted ancestor-consumed navigation insets twice (the dock got
+  0dp of a 24dp remainder) and hid only on the remaining IME inset, so an ancestor's `imePadding()`
+  left it showing. Fixed: the dock pads with raw navigation insets (`windowInsetsPadding` subtracts
+  consumption itself), visibility reads the raw IME height, content padding keeps the remainder.
+  Red first: the new ancestor-consumption test failed on the old layout ("dock sits 13.0dp above the
+  bottom, expected 37dp") and passes with the fix.
+
 ## Verification (PR 1)
 
 - PR: goat-si/goat#6577, base `goat2_native_android_trunk`, code head `a0f989af3e` (trunk `77e359b447`

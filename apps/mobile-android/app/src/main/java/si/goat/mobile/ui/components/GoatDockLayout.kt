@@ -33,10 +33,11 @@ import si.goat.mobile.ui.theme.GoatLayout
  * the keyboard is visible (RN `WorkspaceMuseDock.tsx:143`). Replaces a `Scaffold` bottom bar and
  * FAB.
  *
- * Insets (edge to edge): only insets an ancestor has not already consumed count. The dock pads
- * itself past the remaining navigation bar; with no dock, [contentPadding] is the remaining
- * navigation bar or keyboard, whichever is taller. The padding handed to [content] is marked
- * consumed, so a nested `imePadding()` or `navigationBarsPadding()` does not add it twice.
+ * Insets (edge to edge): the dock pads itself past the navigation bar with `windowInsetsPadding`,
+ * which already leaves out what an ancestor consumed. Whether the keyboard is up reads its raw
+ * height, so an ancestor's `imePadding()` does not leave the dock showing over the keyboard. With no
+ * dock, [contentPadding] is the navigation bar or keyboard left after ancestor consumption, and it is
+ * marked consumed so a nested `imePadding()` or `navigationBarsPadding()` does not add it twice.
  */
 @Composable
 fun GoatFloatingDockLayout(
@@ -46,11 +47,11 @@ fun GoatFloatingDockLayout(
     content: @Composable (contentPadding: PaddingValues) -> Unit,
 ) {
     var consumed by remember { mutableStateOf(WindowInsets(0, 0, 0, 0)) }
-    val navigation = WindowInsets.navigationBars.exclude(consumed)
-    val keyboard = WindowInsets.ime.exclude(consumed)
-    // The keyboard's real height decides: isImeVisible reads true until the window first
-    // receives insets, which would hide the dock on a fresh window.
-    val keyboardUp = keyboard.getBottom(LocalDensity.current) > 0
+    val navigationBars = WindowInsets.navigationBars
+    val ime = WindowInsets.ime
+    // The keyboard's raw height decides: isImeVisible reads true until the window first receives
+    // insets, and the remaining IME inset is 0 under an ancestor that already applied imePadding().
+    val keyboardUp = ime.getBottom(LocalDensity.current) > 0
     val dockVisible = showDock && !keyboardUp
     SubcomposeLayout(modifier = modifier.onConsumedWindowInsetsChanged { consumed = it }) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -58,7 +59,8 @@ fun GoatFloatingDockLayout(
             subcompose(DockSlot) {
                 Box(
                     modifier = Modifier
-                        .windowInsetsPadding(navigation.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        // Raw insets: windowInsetsPadding subtracts ancestor consumption itself.
+                        .windowInsetsPadding(navigationBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                         .padding(horizontal = GoatLayout.DockHorizontalInset, vertical = GoatLayout.DockVerticalInset),
                 ) { dock() }
             }.map { it.measure(loose) }
@@ -66,7 +68,8 @@ fun GoatFloatingDockLayout(
             emptyList()
         }
         val dockHeight = dockPlaceables.maxOfOrNull { it.height } ?: 0
-        val bottomPadding = if (dockVisible) dockHeight else navigation.union(keyboard).getBottom(this)
+        val remaining = navigationBars.union(ime).exclude(consumed)
+        val bottomPadding = if (dockVisible) dockHeight else remaining.getBottom(this)
         val contentPadding = PaddingValues(bottom = bottomPadding.toDp())
         val contentPlaceables = subcompose(ContentSlot) {
             Box(modifier = Modifier.consumeWindowInsets(contentPadding)) { content(contentPadding) }
