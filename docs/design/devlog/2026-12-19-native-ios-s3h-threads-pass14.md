@@ -34,3 +34,7 @@ and the row data, and popping the thread screen bumps `rowDataToken` as well.
 
 ## Verification
 
+- Merged with trunk f355c1609a. `swift test -j 4` (package, macOS host): 2161 XCTest tests, 55 skipped, 0 failures; 366
+  Swift Testing tests passed. `swift build -Xswiftc -warnings-as-errors`: Build complete. check-discipline: 0 findings.
+- Evidence: headless `ThreadsTabSnapshotTests` on GOAT Dev iPhone, new state `priority-cleared`.
+- NOT RUN: VoiceOver on a device; interactive simulator capture through Phone Use (`device_access_disabled`); a live host.
