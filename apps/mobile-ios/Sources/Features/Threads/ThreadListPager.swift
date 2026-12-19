@@ -21,6 +21,8 @@ public final class ThreadListPager {
 
     /// RN `RUST_SHELL_DEFAULT_PAGE_LIMIT`: host rows each Show more adds.
     public static let pageStep = 50
+    /// RN asks for up to 512 needs-you and 512 running cards on the first browse page (`rustShellQueries.ts:728-741`).
+    public static let activeLimit = 512
 
     public private(set) var scope: Scope?
     public private(set) var threads: [ThreadSummary] = []
@@ -64,8 +66,10 @@ public final class ThreadListPager {
         let limit = requestLimit(pageLimit: pageLimit)
         do {
             let page = try await fetchPage(scope: scope, limit: limit, fetch: fetch)
+            let active = scope.query.isEmpty ? try await fetchActive(scope: scope, fetch: fetch) : []
             guard current == generation else { return }
-            threads = page.items
+            var seen = Set(page.items.map(\.id))
+            threads = page.items + active.filter { seen.insert($0.id).inserted }
             hostCount = page.items.count
             hasMore = page.hasMore
             totalCount = page.totalCount
@@ -79,6 +83,20 @@ public final class ThreadListPager {
             isPending = false
             failed = true
         }
+    }
+
+    /// RN keeps older active work on the first browse page: the needs-you and running indexes, scoped to the
+    /// machine, never while searching (`rustShellQueries.ts:710-757`). Native has no needs-you index, so the host's
+    /// `.needsApproval` run state stands in for it (missing host call: card `needsYou` filter).
+    private func fetchActive(scope: Scope, fetch: Fetch) async throws -> [ThreadSummary] {
+        var rows: [ThreadSummary] = []
+        for state in [ThreadRunState.needsApproval, .running] {
+            let page = try await fetch(ThreadSearchQuery(
+                query: "", machineID: scope.machineID, runState: nil, runStates: [state],
+                ownedAgentsOnly: false, includeArchived: false, cursor: nil, limit: Self.activeLimit))
+            rows += page.items.prefix(Self.activeLimit)
+        }
+        return rows
     }
 
     /// Follows the host cursor until `limit` rows (RN `queryPagedCardsFromRust` walks 256-row native pages).

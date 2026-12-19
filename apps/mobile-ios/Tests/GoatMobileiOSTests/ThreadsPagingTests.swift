@@ -17,8 +17,9 @@ final class ThreadsPagingTests: XCTestCase {
         let host = ThreadsHostDouble { _ in self.page(60, total: 80, more: true) }
         let vm = F.viewModel()
         await vm.loadPage(fetch: host.fetch)
-        XCTAssertEqual(host.queries.map(\.limit), [60])
-        XCTAssertEqual(host.queries.first?.query, "")
+        let browse = host.queries.filter { $0.runStates == nil }
+        XCTAssertEqual(browse.map(\.limit), [60])
+        XCTAssertEqual(browse.first?.query, "")
         let paging = vm.paging(layout: vm.layout(threads: vm.listedThreads(snapshot: nil), selectedThreadID: nil))
         XCTAssertEqual(paging?.label, "Show more (70)", "50 rows past the window plus 20 still on the host")
         XCTAssertFalse(vm.showLessAvailable)
@@ -31,7 +32,8 @@ final class ThreadsPagingTests: XCTestCase {
         vm.showMore()
         XCTAssertEqual(vm.pageLimit, 30)
         await vm.loadPage(fetch: host.fetch)
-        XCTAssertEqual(host.queries.filter { $0.cursor == nil }.map(\.limit), [60, 130], "each load starts with the full budget")
+        XCTAssertEqual(host.queries.filter { $0.cursor == nil && $0.runStates == nil }.map(\.limit), [60, 130],
+                       "each load starts with the full budget")
         XCTAssertTrue(vm.showLessAvailable)
         vm.showLess()
         XCTAssertEqual(vm.pageLimit, 10)

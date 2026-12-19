@@ -26,7 +26,9 @@ public struct ThreadsTabView: View {
         destinationsOverride ?? .workspaceDefaults(workspace)
     }
 
-    private var threads: [ThreadSummary] { viewModel.listedThreads(snapshot: workspace.snapshot) }
+    private var threads: [ThreadSummary] {
+        viewModel.listedThreads(snapshot: workspace.snapshot, selectedThreadID: workspace.selectedThreadID)
+    }
     private var machines: [MachineSummary] { workspace.snapshot?.machines ?? [] }
     /// RN: enabled and connected environments (`ThreadsTerminalsView.tsx:30-40`).
     var connectedMachineIDs: Set<String> { Set(machines.filter { $0.status.countsAsOnline }.map(\.id)) }

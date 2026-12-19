@@ -17,9 +17,25 @@ extension ThreadsViewModel {
         await pager.load(scope: pagerScope, pageLimit: pageLimit, fetch: fetch)
     }
 
-    /// The threads the list partitions: the host page.
-    public func listedThreads(snapshot: WorkspaceSnapshot?) -> [ThreadSummary] {
-        pager.threads
+    /// The threads the list partitions: the host page, then while browsing the held Priority rows, the selected
+    /// thread and queued sends the page missed (RN exemptions, `threadListV2.ts:530-553`). Exemptions keep RN's
+    /// `inScope`: never archived and on the chosen machine; the partition applies the project rule.
+    public func listedThreads(snapshot: WorkspaceSnapshot?, selectedThreadID: String? = nil) -> [ThreadSummary] {
+        var listed = pager.threads
+        guard browsing, let snapshot else { return listed }
+        var seen = Set(listed.map(\.id))
+        let candidates = snapshot.threads.filter { thread in
+            !thread.isArchived && (selectedMachineID == nil || thread.machineID == selectedMachineID)
+        }
+        func add(where include: (ThreadSummary) -> Bool) {
+            for thread in candidates where include(thread) && seen.insert(thread.id).inserted {
+                listed.append(thread)
+            }
+        }
+        add { priorityHolds[$0.id] != nil }
+        if let selectedThreadID { add { $0.id == selectedThreadID } }
+        add { lifecycle.lifecycle(for: $0.id).hasQueuedSend }
+        return listed
     }
 
     private var browsing: Bool {
