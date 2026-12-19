@@ -112,7 +112,7 @@ public struct ComposerProviderSlashCommand: Sendable, Equatable, Hashable {
 
 extension ThreadDetailSnapshot {
     /// The same snapshot with the composer-owned parts replaced; every other field (run state, connection,
-    /// capabilities, slash commands, feed) carries over.
+    /// capabilities, slash commands, side chat eligibility, feed) carries over.
     public func replacing(
         messages: [ThreadMessageItem],
         activeModelLabel: String,
@@ -136,6 +136,7 @@ extension ThreadDetailSnapshot {
             pendingApprovalSupportsFeedback: pendingApprovalSupportsFeedback,
             attachmentCapabilities: attachmentCapabilities,
             providerSlashCommands: providerSlashCommands,
+            sideChatAllowed: sideChatAllowed,
             feed: feed
         )
     }

@@ -163,7 +163,8 @@ public final class WorkspaceViewModel {
             threadID: threadID,
             machineID: resolvedMachineID,
             client: client,
-            biometricAuthorizer: biometricAuthorizer
+            biometricAuthorizer: biometricAuthorizer,
+            draftStore: .live
         )
         detailViewModels[key] = created
         return created
