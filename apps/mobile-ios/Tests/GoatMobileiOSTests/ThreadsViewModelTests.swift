@@ -66,10 +66,19 @@ final class ThreadsViewModelTests: XCTestCase {
     /// U1-11: with Terminals on, RN's dock pill is New terminal (`WorkspaceMuseDock.tsx:149-168`).
     func testDockComposeOpensNewTerminalWhileTerminalsAreShown() {
         let vm = F.viewModel()
-        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: true), .newThread)
+        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: true, newTerminalAvailable: true), .newThread)
         vm.toggleTerminals()
-        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: true), .newTerminal)
-        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: false), .newThread, "no roster without the route")
+        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: true, newTerminalAvailable: true), .newTerminal)
+        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: false, newTerminalAvailable: true), .newThread,
+                       "no roster without the route")
+    }
+
+    /// P7T2b-05: RN's dock is New terminal only with a terminal launcher (`terminalComposer` needs `onNewTerminal`,
+    /// `WorkspaceMuseDock.tsx:149-152`); without one the tap starts New thread, never a no-op.
+    func testDockComposeStaysNewThreadWithoutATerminalLauncher() {
+        let vm = F.viewModel()
+        vm.toggleTerminals()
+        XCTAssertEqual(vm.composeTarget(terminalRouteAvailable: true, newTerminalAvailable: false), .newThread)
     }
 
     func testRenameRejectsEmptyAndRenamesThroughTheClient() async throws {
