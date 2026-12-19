@@ -413,6 +413,25 @@ interface RemoteBrowserClient {
     suspend fun emergencyStop(threadId: String, surface: RemoteBrowserSurface, reason: String)
 }
 
+/**
+ * Structured transport session closure error (RN liveViewControlQueue.ts:68-84).
+ * Retry loops stop immediately for closed sessions instead of retrying on a dead connection.
+ */
+class RemoteBrowserSessionClosedException(
+    message: String = "Session disconnected.",
+    val code: String = "disconnected",
+) : IllegalStateException(message)
+
+/** Strictly checks structured transport closure; never infers disconnect from free-text strings. */
+fun isRemoteBrowserSessionClosedError(error: Throwable): Boolean {
+    var current: Throwable? = error
+    while (current != null) {
+        if (current is RemoteBrowserSessionClosedException) return true
+        current = current.cause
+    }
+    return false
+}
+
 private val NON_WEB_SCHEMES = setOf(
     "about:",
     "blob:",

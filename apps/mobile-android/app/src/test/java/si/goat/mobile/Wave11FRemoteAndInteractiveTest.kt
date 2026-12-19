@@ -2919,3 +2919,381 @@ class Wave11FBoardPostFailureTest {
         assertEquals(2, client.reloads)
     }
 }
+
+/** Review r1 P1-4: a read-only or tombstoned board blocks every write (RN MobileBoardHost.tsx:124,140). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class Wave11FBoardReadOnlyTest {
+    @Before fun setup() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun teardown() { Dispatchers.resetMain() }
+
+    private class CountingClient : ThreadBoardClient {
+        var acks = 0
+        var posts = 0
+        override suspend fun ack(boardId: String, eventId: String, state: BoardReceiptState): BoardWriteResult { acks++; return BoardWriteResult.Ok }
+        override suspend fun post(boardId: String, input: BoardPostInput, clientRequestId: String): BoardWriteResult { posts++; return BoardWriteResult.Ok }
+        override suspend fun updatePlan(boardId: String, input: BoardPlanInput) = BoardWriteResult.Ok
+        override fun reload(boardId: String) = Unit
+    }
+
+    @Test fun t_TB_17_readOnlyBoardBlocksResolvePostAndClear() {
+        val client = CountingClient()
+        val vm = ThreadBoardViewModel(client, "board")
+        val events = listOf(BoardEvent(1, "ask", BoardAuthor.Member("m1"), BoardEventKind.ASK, "Which flavor?"))
+        vm.applySnapshot(events, emptyMap(), listOf(BoardMembership("m1", true)), 1, plan = BoardPlanView(readOnly = true))
+        vm.updateDraft("go")
+        val state = vm.uiState.value
+        assertFalse(state.writable)
+        assertFalse(state.canSend)
+        vm.post()
+        vm.resolve("ask")
+        vm.clearAllStale()
+        assertEquals(0, client.posts)
+        assertEquals(0, client.acks)
+
+        vm.applySnapshot(events, emptyMap(), listOf(BoardMembership("m1", true)), 1, plan = BoardPlanView())
+        assertTrue(vm.uiState.value.writable)
+        vm.resolve("ask")
+        assertEquals(1, client.acks)
+    }
+
+    @Test fun t_TB_18_chipTitlesAreKeyedByThreadKey() {
+        val vm = ThreadBoardViewModel(CountingClient(), "board")
+        vm.applySnapshot(
+            emptyList(), emptyMap(), listOf(BoardMembership("bmb_1", true, threadKey = "thr_builder")), 1,
+            threadTitles = mapOf("thr_builder" to "Builder"),
+        )
+        assertEquals("Builder", vm.uiState.value.memberName("bmb_1"))
+        assertEquals("ghost", vm.uiState.value.memberName("ghost"))
+    }
+}
+
+/** Review r1 P1-1..P1-3: shared per-target control queue, non-blocking stop, open tab lease, epoch/disconnect, curtain precedence. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class Wave11FRemoteBrowserReviewR1Test {
+    @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun tearDown() { Dispatchers.resetMain() }
+
+    private class Client : RemoteBrowserClient {
+        val takes = mutableListOf<String?>()
+        val releases = mutableListOf<String?>()
+        val inputs = mutableListOf<Pair<String?, RemoteBrowserInput>>()
+        var takeGate: CompletableDeferred<RemoteBrowserControlState>? = null
+        var releaseGate: CompletableDeferred<Unit>? = null
+        var stopGate: CompletableDeferred<Unit>? = null
+        var openGate: CompletableDeferred<RemoteBrowserOpenResult>? = null
+        var openResult: RemoteBrowserOpenResult? = null
+        var releaseError: Throwable? = null
+
+        override suspend fun takeControl(
+            threadId: String,
+            surface: RemoteBrowserSurface,
+            tabId: String?,
+        ): RemoteBrowserControlState {
+            takes += tabId
+            takeGate?.let { return it.await() }
+            return RemoteBrowserControlState(threadId, surface, tabId, RemoteBrowserController.YOU, canOperate = true)
+        }
+
+        override suspend fun releaseControl(threadId: String, surface: RemoteBrowserSurface, tabId: String?) {
+            releases += tabId
+            releaseGate?.await()
+            releaseError?.let { throw it }
+        }
+
+        override suspend fun sendInput(
+            threadId: String,
+            surface: RemoteBrowserSurface,
+            tabId: String?,
+            generation: Long,
+            input: RemoteBrowserInput,
+        ) {
+            inputs += tabId to input
+        }
+
+        override suspend fun openAddress(threadId: String, tabId: String?, url: String): RemoteBrowserOpenResult {
+            openGate?.let { return it.await() }
+            return openResult ?: error("open result missing")
+        }
+
+        override suspend fun emergencyStop(threadId: String, surface: RemoteBrowserSurface, reason: String) {
+            stopGate?.await()
+        }
+    }
+
+    private fun clearVm(vm: RemoteBrowserViewModel) {
+        val store = androidx.lifecycle.ViewModelStore()
+        val factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = vm as T
+        }
+        androidx.lifecycle.ViewModelProvider(store, factory)[RemoteBrowserViewModel::class.java]
+        store.clear()
+    }
+
+    private fun frameImage() = RemoteBrowserFrame.Image(
+        seq = 1,
+        width = 100,
+        height = 100,
+        viewportWidth = 100,
+        viewportHeight = 100,
+        bytes = byteArrayOf(1, 2, 3),
+    )
+
+    @Test fun t_RB_22_stopThenClearStillReleasesAndRetries() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        runTest(dispatcher) {
+            val client = Client()
+            client.releaseGate = CompletableDeferred()
+            client.releaseError = IllegalStateException("transient")
+            val vm = RemoteBrowserViewModel(
+                client,
+                RemoteBrowserControlState("thr-stop-clear", RemoteBrowserSurface.BROWSER, "a", RemoteBrowserController.YOU, canOperate = true),
+            )
+            vm.setCapabilities(phoneMayOperate = true, hostAdvertisesControl = true, hostAdvertisesStop = true)
+            vm.emergencyStop()
+            dispatcher.scheduler.runCurrent()
+            assertEquals(1, client.releases.size)
+
+            clearVm(vm)
+            client.releaseGate!!.complete(Unit)
+            client.releaseGate = null
+            dispatcher.scheduler.runCurrent()
+
+            dispatcher.scheduler.advanceTimeBy(250)
+            dispatcher.scheduler.runCurrent()
+            assertEquals(2, client.releases.size)
+
+            client.releaseError = null
+            dispatcher.scheduler.advanceTimeBy(500)
+            dispatcher.scheduler.runCurrent()
+            assertEquals(3, client.releases.size)
+
+            dispatcher.scheduler.advanceTimeBy(10_000)
+            dispatcher.scheduler.runCurrent()
+            assertEquals(3, client.releases.size)
+        }
+    }
+
+    @Test fun t_RB_23_hungReleaseDoesNotDelayStoppedState() {
+        val client = Client()
+        client.stopGate = CompletableDeferred()
+        client.releaseGate = CompletableDeferred()
+        val vm = RemoteBrowserViewModel(
+            client,
+            RemoteBrowserControlState("thr-hung-stop", RemoteBrowserSurface.DESKTOP, null, RemoteBrowserController.YOU, canOperate = true),
+        ) { 5_000L }
+        vm.onFrame(frameImage())
+        vm.setCapabilities(phoneMayOperate = true, hostAdvertisesControl = true, hostAdvertisesStop = true)
+        vm.emergencyStop()
+        assertTrue(vm.uiState.value.stopInFlight)
+
+        client.stopGate!!.complete(Unit)
+        assertFalse(vm.uiState.value.stopInFlight)
+        assertTrue(vm.uiState.value.desktopStopped)
+        assertEquals("stopped", vm.uiState.value.unavailableReason)
+        assertFalse(vm.uiState.value.showStop)
+        assertNull(vm.uiState.value.frame)
+
+        client.releaseGate!!.complete(Unit)
+    }
+
+    @Test fun t_RB_24_staleRetryDoesNotReleaseNewerVmLease() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        runTest(dispatcher) {
+            val client = Client()
+            client.releaseError = IllegalStateException("transient")
+            val held = RemoteBrowserControlState("thr-stale-retry", RemoteBrowserSurface.BROWSER, "a", RemoteBrowserController.YOU, canOperate = true)
+            val vm1 = RemoteBrowserViewModel(client, held)
+            vm1.releaseControl()
+            clearVm(vm1)
+            dispatcher.scheduler.runCurrent()
+            assertEquals(1, client.releases.size)
+
+            client.releaseError = null
+            val vm2 = RemoteBrowserViewModel(client, held.copy(controller = RemoteBrowserController.NONE, canOperate = false))
+            vm2.onControlState(held.copy(generation = 2))
+            assertTrue(vm2.uiState.value.hasControlLease)
+
+            dispatcher.scheduler.advanceTimeBy(10_000)
+            dispatcher.scheduler.runCurrent()
+            assertEquals(1, client.releases.size)
+            assertTrue(vm2.uiState.value.hasControlLease)
+        }
+    }
+
+    @Test fun t_RB_25_takeControlSerializedBehindReleaseAcrossVms() {
+        val client = Client()
+        client.releaseGate = CompletableDeferred()
+        val base = RemoteBrowserControlState("thr-fifo", RemoteBrowserSurface.BROWSER, "a")
+        val vm1 = RemoteBrowserViewModel(client, base.copy(controller = RemoteBrowserController.YOU, canOperate = true))
+        vm1.releaseControl()
+        assertEquals(1, client.releases.size)
+
+        val vm2 = RemoteBrowserViewModel(client, base)
+        vm2.takeControl()
+        assertEquals(0, client.takes.size)
+
+        client.releaseGate!!.complete(Unit)
+        assertEquals(1, client.takes.size)
+        assertTrue(vm2.uiState.value.hasControlLease)
+    }
+
+    @Test fun t_RB_26_unreadyOpenedTabIdDoesNotApplyOrReleaseNewLease() {
+        val client = Client()
+        val heldA = RemoteBrowserControlState("thr-open-pending", RemoteBrowserSurface.BROWSER, "a", RemoteBrowserController.YOU, canOperate = true, generation = 3)
+        val heldB = heldA.copy(tabId = "b", generation = 9)
+        val vm = RemoteBrowserViewModel(client, heldA)
+        vm.onTabs(listOf(RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT)), ownersReady = true)
+        vm.onFrame(frameImage())
+        client.openResult = RemoteBrowserOpenResult(control = heldB, openedTabId = "b")
+
+        vm.updateAddress("example.com")
+        vm.submitAddress()
+        assertEquals("a", vm.uiState.value.selectedTabId)
+        assertEquals("a", vm.uiState.value.control.tabId)
+        assertEquals(3L, vm.uiState.value.control.generation)
+        vm.tap(100.0, 100.0, 50.0, 50.0)
+        assertTrue(client.inputs.all { it.first == "a" })
+
+        vm.onTabs(
+            listOf(RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT), RemoteBrowserTab("b", RemoteBrowserTabOwner.PERSON)),
+            ownersReady = true,
+        )
+        assertEquals("b", vm.uiState.value.selectedTabId)
+        assertTrue(vm.uiState.value.hasControlLease)
+        assertEquals("b", vm.uiState.value.control.tabId)
+        assertEquals(9L, vm.uiState.value.control.generation)
+        assertTrue(client.releases.none { it == "b" })
+    }
+
+    @Test fun t_RB_27_staleTakeClearsInFlightAndDropsStaleErrors() {
+        val client = Client()
+        client.takeGate = CompletableDeferred()
+        val base = RemoteBrowserControlState("thr-stale-err", RemoteBrowserSurface.BROWSER, "a")
+        val vm = RemoteBrowserViewModel(client, base)
+        vm.onTabs(
+            listOf(RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT), RemoteBrowserTab("b", RemoteBrowserTabOwner.PERSON)),
+            ownersReady = true,
+        )
+        vm.takeControl()
+        assertTrue(vm.uiState.value.takeInFlight)
+        vm.selectTab("b")
+        assertFalse(vm.uiState.value.takeInFlight)
+        assertTrue(vm.uiState.value.canTakeControl)
+        client.takeGate!!.completeExceptionally(IllegalStateException("stale take fail"))
+        assertNull(vm.uiState.value.errorMessage)
+
+        val openClient = Client()
+        openClient.openGate = CompletableDeferred()
+        val openVm = RemoteBrowserViewModel(
+            openClient,
+            base.copy(threadId = "thr-stale-open", controller = RemoteBrowserController.YOU, canOperate = true),
+        )
+        openVm.onTabs(
+            listOf(RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT), RemoteBrowserTab("b", RemoteBrowserTabOwner.PERSON)),
+            ownersReady = true,
+        )
+        openVm.onFrame(frameImage())
+        openVm.updateAddress("example.com")
+        openVm.submitAddress()
+        assertTrue(openVm.uiState.value.addressOpening)
+        openVm.selectTab("b")
+        assertFalse(openVm.uiState.value.addressOpening)
+        openClient.openGate!!.completeExceptionally(IllegalStateException("stale open fail"))
+        assertNull(openVm.uiState.value.errorMessage)
+    }
+
+    @Test fun t_RB_28_lateYouGrantAfterDisconnectDoesNotRetryForever() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        runTest(dispatcher) {
+            val client = Client()
+            client.takeGate = CompletableDeferred()
+            client.releaseError = IllegalStateException("offline")
+            val base = RemoteBrowserControlState("thr-disc-late", RemoteBrowserSurface.BROWSER, "a")
+            val vm = RemoteBrowserViewModel(client, base)
+            vm.takeControl()
+            dispatcher.scheduler.runCurrent()
+
+            vm.onDisconnected()
+            dispatcher.scheduler.runCurrent()
+
+            client.takeGate!!.complete(base.copy(controller = RemoteBrowserController.YOU, canOperate = true))
+            dispatcher.scheduler.runCurrent()
+            dispatcher.scheduler.advanceTimeBy(30_000)
+            dispatcher.scheduler.runCurrent()
+
+            assertTrue("expected at most 1 release after disconnect, got ${client.releases.size}", client.releases.size <= 1)
+        }
+    }
+
+    @Test fun t_RB_29_unavailableWhileOffOrStoppedKeepsCurtainAndTakeDisabled() {
+        val offVm = RemoteBrowserViewModel(
+            Client(),
+            RemoteBrowserControlState("thr-curtain-off", RemoteBrowserSurface.BROWSER, "a"),
+        )
+        offVm.setLiveAccess(RemoteBrowserLiveAccess.OFF)
+        offVm.onFrame(RemoteBrowserFrame.Unavailable("windowUnknown"))
+        assertEquals("live_access_off", offVm.uiState.value.unavailableReason)
+        assertFalse(offVm.uiState.value.canTakeControl)
+
+        val stoppedVm = RemoteBrowserViewModel(
+            Client(),
+            RemoteBrowserControlState("thr-curtain-stop", RemoteBrowserSurface.DESKTOP, null, RemoteBrowserController.YOU, canOperate = true),
+        ) { 5_000L }
+        stoppedVm.onFrame(frameImage())
+        stoppedVm.setCapabilities(phoneMayOperate = true, hostAdvertisesControl = true, hostAdvertisesStop = true)
+        stoppedVm.emergencyStop()
+        assertTrue(stoppedVm.uiState.value.desktopStopped)
+        stoppedVm.onFrame(RemoteBrowserFrame.Unavailable("windowUnknown"))
+        assertEquals("stopped", stoppedVm.uiState.value.unavailableReason)
+        assertEquals("Computer use stopped", stoppedVm.uiState.value.unavailableMessage)
+        assertFalse(stoppedVm.uiState.value.canTakeControl)
+    }
+
+    @Test fun t_RB_30_sessionClosedErrorStopsReleaseRetries() {
+        val dispatcher = StandardTestDispatcher()
+        Dispatchers.setMain(dispatcher)
+        runTest(dispatcher) {
+            val client = Client()
+            client.releaseError = RemoteBrowserSessionClosedException("wire closed")
+            val vm = RemoteBrowserViewModel(
+                client,
+                RemoteBrowserControlState("thr-closed-err", RemoteBrowserSurface.BROWSER, "a", RemoteBrowserController.YOU, canOperate = true),
+            )
+            vm.releaseControl()
+            dispatcher.scheduler.runCurrent()
+            assertEquals(1, client.releases.size)
+            assertEquals(0, vm.uiState.value.pendingReleaseCount)
+
+            dispatcher.scheduler.advanceTimeBy(30_000)
+            dispatcher.scheduler.runCurrent()
+            assertEquals(1, client.releases.size)
+        }
+    }
+
+    @Test fun t_RB_31_cancelAndReleaseControlReleasesLeaseAndCancelsPendingTake() {
+        val heldClient = Client()
+        val heldVm = RemoteBrowserViewModel(
+            heldClient,
+            RemoteBrowserControlState("thr-inactive-held", RemoteBrowserSurface.BROWSER, "a", RemoteBrowserController.YOU, canOperate = true),
+        )
+        heldVm.cancelAndReleaseControl()
+        assertFalse(heldVm.uiState.value.hasControlLease)
+        assertEquals(listOf("a"), heldClient.releases)
+
+        val takeClient = Client()
+        takeClient.takeGate = CompletableDeferred()
+        val base = RemoteBrowserControlState("thr-inactive-take", RemoteBrowserSurface.BROWSER, "a")
+        val takeVm = RemoteBrowserViewModel(takeClient, base)
+        takeVm.takeControl()
+        assertTrue(takeVm.uiState.value.takeInFlight)
+        takeVm.cancelAndReleaseControl()
+        assertFalse(takeVm.uiState.value.takeInFlight)
+        takeClient.takeGate!!.complete(base.copy(controller = RemoteBrowserController.YOU, canOperate = true))
+        assertFalse(takeVm.uiState.value.hasControlLease)
+        assertEquals(listOf("a"), takeClient.releases)
+    }
+}
