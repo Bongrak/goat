@@ -291,6 +291,8 @@ object GoatBotEmptyCopy {
         mainStarters[2],
         GoatBotStarter("member-coding", "Run a coding task", "Start a coding task: "),
     )
+
+    fun startersFor(isMember: Boolean): List<GoatBotStarter> = if (isMember) memberStarters else mainStarters
 }
 
 sealed interface GoatBotLoadState {
@@ -321,7 +323,20 @@ data class GoatBotFullSnapshot(
     val activeRunId: String? = null,
     val availableModels: List<ComposerModelOption> = emptyList(),
     val selectedModel: ComposerSelection? = null,
+    val availability: GoatBotAvailability = if (isOnline) GoatBotAvailability.READY else GoatBotAvailability.OFFLINE,
+    val refusedBy: String? = null,
+    val isTaskView: Boolean = false,
 )
+
+/** Bot connection and chat readiness state matching RN `GoatBotEmptyChat.tsx:26,51-85`. */
+enum class GoatBotAvailability {
+    READY,
+    CONNECTING,
+    OFFLINE,
+    HOME_OFFLINE,
+    ERROR,
+    NOT_READY,
+}
 
 /** Active tab inside the bot Home sheet (`MobileBotWork.tsx:286-288`). */
 enum class GoatBotHomeTab(val label: String) {

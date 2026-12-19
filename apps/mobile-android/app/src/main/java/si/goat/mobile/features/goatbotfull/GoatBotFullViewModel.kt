@@ -548,16 +548,19 @@ class GoatBotFullViewModel(
         }
         val hasDraft = state.composerText.isNotBlank() || state.attachments.isNotEmpty()
         val hasActiveRun = !snap?.activeRunId.isNullOrBlank()
+        val chatReady = snap?.isOnline == true &&
+            snap.refusedBy == null &&
+            snap.availability == GoatBotAvailability.READY
         return state.copy(
             rows = GoatBotTimeline.build(snap?.entries.orEmpty(), zone, now, locale),
             nowMillis = now,
-            canSubmit = snap?.isOnline == true &&
+            canSubmit = chatReady &&
                 GoatBotComposerRules.canSubmit(state.composerText, state.attachments.size, true),
             visibleRoutines = if (state.showAllRoutines) sorted else sorted.take(GoatBotRoutineFormat.VISIBLE_LIMIT),
             findMatchEntryIds = findMatches,
             findSelectedIndex = selectedFind,
             showsStopAction = !hasDraft && hasActiveRun,
-            composerMenuActions = GoatBotComposerMenuResolver.actions(snap),
+            composerMenuActions = if (chatReady) GoatBotComposerMenuResolver.actions(snap) else emptyList(),
         )
     }
 }

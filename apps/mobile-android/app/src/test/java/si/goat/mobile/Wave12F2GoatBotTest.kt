@@ -16,18 +16,24 @@ import org.junit.Before
 import org.junit.Test
 import si.goat.mobile.core.ComposerSelection
 import si.goat.mobile.core.PreviewFixtures
+import si.goat.mobile.features.goatbotfull.GoatBotAvailability
 import si.goat.mobile.features.goatbotfull.GoatBotComposerMenuAction
 import si.goat.mobile.features.goatbotfull.GoatBotComposerMenuResolver
 import si.goat.mobile.features.goatbotfull.GoatBotDelivery
 import si.goat.mobile.features.goatbotfull.GoatBotDraftAttachment
 import si.goat.mobile.features.goatbotfull.GoatBotDraftGuardCopy
+import si.goat.mobile.features.goatbotfull.GoatBotEmptyCopy
+import si.goat.mobile.features.goatbotfull.GoatBotEmptyState
+import si.goat.mobile.features.goatbotfull.GoatBotEmptyStateResolver
 import si.goat.mobile.features.goatbotfull.GoatBotEntry
 import si.goat.mobile.features.goatbotfull.GoatBotFullFixtures
 import si.goat.mobile.features.goatbotfull.GoatBotFullService
 import si.goat.mobile.features.goatbotfull.GoatBotFullSnapshot
+import si.goat.mobile.features.goatbotfull.GoatBotFullUiState
 import si.goat.mobile.features.goatbotfull.GoatBotFullViewModel
 import si.goat.mobile.features.goatbotfull.GoatBotHeaderVisibility
 import si.goat.mobile.features.goatbotfull.GoatBotHomeTab
+import si.goat.mobile.features.goatbotfull.GoatBotLoadState
 import si.goat.mobile.features.goatbotfull.GoatBotResetMemoryCopy
 import si.goat.mobile.features.goatbotfull.GoatBotVoiceSupport
 import si.goat.mobile.features.goatbotfull.PreviewGoatBotFullService
@@ -278,5 +284,110 @@ class Wave12F2GoatBotTest {
         vm.selectModel(nextModel)
         advanceUntilIdle()
         assertEquals(nextModel, vm.uiState.value.snapshot!!.selectedModel)
+    }
+
+    @Test
+    fun n2_10_n3_15_emptyChatStartersByRoleAndAllRnAvailabilityStates() {
+        val base = GoatBotFullSnapshot(
+            botName = "Docs Bot",
+            machineName = "Studio Mac",
+            isOnline = true,
+            entries = emptyList(),
+            routines = emptyList(),
+        )
+
+        // 1. refusedBy takes precedence over everything (GoatBotEmptyChat.tsx:51).
+        val refused = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Loaded(base.copy(refusedBy = "Studio Mac", availability = GoatBotAvailability.CONNECTING))),
+            fallbackBotName = "GOAT Bot",
+        )
+        assertEquals(
+            GoatBotEmptyState.Message("Pair this device with Studio Mac again to send messages."),
+            refused,
+        )
+
+        // 2. connecting (GoatBotEmptyChat.tsx:57).
+        val connecting = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Loaded(base.copy(availability = GoatBotAvailability.CONNECTING))),
+            fallbackBotName = "GOAT Bot",
+        )
+        assertEquals(GoatBotEmptyState.Message(GoatBotEmptyCopy.CONNECTING), connecting)
+
+        // 3. offline / home_offline (GoatBotEmptyChat.tsx:58-63).
+        val offline = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Loaded(base.copy(isOnline = false, availability = GoatBotAvailability.HOME_OFFLINE))),
+            fallbackBotName = "GOAT Bot",
+        )
+        assertEquals(GoatBotEmptyState.Message(GoatBotEmptyCopy.offline("Docs Bot")), offline)
+
+        // 4. loading (GoatBotEmptyChat.tsx:64-80).
+        val loading = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Loading),
+            fallbackBotName = "GOAT Bot",
+        )
+        assertEquals(GoatBotEmptyState.Loading, loading)
+
+        // 5. error (GoatBotEmptyChat.tsx:81-82).
+        val error = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Failed("timeout")),
+            fallbackBotName = "Docs Bot",
+        )
+        assertEquals(GoatBotEmptyState.Error(GoatBotEmptyCopy.historyFailure("Docs Bot"), "timeout"), error)
+
+        // 6. taskView (GoatBotEmptyChat.tsx:83).
+        val taskView = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Loaded(base.copy(isTaskView = true))),
+            fallbackBotName = "GOAT Bot",
+        )
+        assertEquals(GoatBotEmptyState.Message(GoatBotEmptyCopy.TASK_VIEW), taskView)
+
+        // 7. not ready (GoatBotEmptyChat.tsx:84).
+        val notReady = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Loaded(base.copy(availability = GoatBotAvailability.NOT_READY))),
+            fallbackBotName = "GOAT Bot",
+        )
+        assertEquals(GoatBotEmptyState.Message(GoatBotEmptyCopy.NOT_READY), notReady)
+
+        // 8. ready main vs member starters (GoatBotEmptyChat.tsx:39-50, 86-96).
+        val mainReady = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Loaded(base.copy(isMember = false))),
+            fallbackBotName = "GOAT Bot",
+        ) as GoatBotEmptyState.Ready
+        assertFalse(mainReady.isMember)
+        assertEquals(GoatBotEmptyCopy.mainStarters, mainReady.starters)
+
+        val memberReady = GoatBotEmptyStateResolver.resolve(
+            GoatBotFullUiState(loadState = GoatBotLoadState.Loaded(base.copy(isMember = true))),
+            fallbackBotName = "GOAT Bot",
+        ) as GoatBotEmptyState.Ready
+        assertTrue(memberReady.isMember)
+        assertEquals(GoatBotEmptyCopy.memberStarters, memberReady.starters)
+        assertEquals(
+            listOf("Check status", "Plan next steps", "Set up a routine", "Run a coding task"),
+            memberReady.starters.map { it.label },
+        )
+    }
+
+    @Test
+    fun n2_10_n3_15_starterTapNeverOverwritesNonBlankDraft() = runTest(dispatcher) {
+        val snap = GoatBotFullSnapshot(
+            botName = "Docs Bot",
+            machineName = "Studio Mac",
+            isOnline = true,
+            entries = emptyList(),
+            routines = emptyList(),
+            isMember = true,
+        )
+        val vm = loaded(PreviewGoatBotFullService(initial = snap, clock = { 1_700_000_000_000L }))
+
+        // Blank / whitespace-only draft accepts starter.
+        vm.updateComposer("   ")
+        assertTrue(vm.tryApplyDraft(GoatBotEmptyCopy.memberStarters.first().draft))
+        assertEquals(GoatBotEmptyCopy.memberStarters.first().draft, vm.uiState.value.composerText)
+
+        // Non-blank user draft is never overwritten by another starter tap.
+        vm.updateComposer("My in-progress note")
+        assertFalse(vm.tryApplyDraft(GoatBotEmptyCopy.memberStarters[1].draft))
+        assertEquals("My in-progress note", vm.uiState.value.composerText)
     }
 }

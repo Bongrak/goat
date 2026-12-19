@@ -145,7 +145,7 @@ fun GoatBotChatScreen(
                 GoatBotEmptyChat(
                     state = state,
                     botName = botName,
-                    onDraft = viewModel::updateComposer,
+                    onSelectStarter = { draft -> viewModel.tryApplyDraft(draft, showOccupiedAlert = false) },
                     onRetry = viewModel::load,
                 )
             } else {
