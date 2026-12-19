@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -28,14 +29,18 @@ import si.goat.mobile.features.settingssuite.SettingsDiagnosticsCopy
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsCrashState
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsSnapshot
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsViewModel
+import si.goat.mobile.features.settingssuite.SettingsEnvironment
+import si.goat.mobile.features.settingssuite.SettingsEnvironmentKind
 import si.goat.mobile.features.settingssuite.SettingsLegalCopy
 import si.goat.mobile.features.settingssuite.SettingsLegalUiState
+import si.goat.mobile.features.settingssuite.SettingsLicense
 import si.goat.mobile.features.settingssuite.SettingsLicenseCatalog
 import si.goat.mobile.features.settingssuite.SettingsLicenseCopy
 import si.goat.mobile.features.settingssuite.SettingsLicensesLoadState
 import si.goat.mobile.features.settingssuite.SettingsLicensesViewModel
 import si.goat.mobile.features.settingssuite.SettingsPageUi
 import si.goat.mobile.features.settingssuite.SettingsPages
+import si.goat.mobile.features.settingssuite.SettingsProviderAccount
 import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsStartupCrashLogStatus
 import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
@@ -328,5 +333,90 @@ class Wave12F2SystemTest {
         assertEquals("This license notice is unavailable.", SettingsLicenseCopy.NOTICE_UNAVAILABLE)
         assertEquals("Project source", SettingsLicenseCopy.PROJECT_SOURCE)
         assertEquals("Device tools", SettingsLicenseCatalog.localizedBundle("device-tools"))
+    }
+
+    @Test
+    fun n303SystemEmptyStatesExposeCopyWithoutEmptySectionSuppression() {
+        val base = SettingsSuiteFixtures.snapshot()
+
+        // Provider accounts: no connected V1 environment -> empty sections + RN empty copy
+        val disconnectedProviders = SettingsPages.build(
+            SettingsRoute.PROVIDER_ACCOUNTS,
+            base.copy(environments = emptyList(), providers = emptyList()),
+            SettingsPageUi(),
+        )
+        assertTrue(disconnectedProviders.sections.isEmpty())
+        assertEquals("No connected environment", disconnectedProviders.emptyTitle)
+        assertEquals("Select a connected environment.", disconnectedProviders.emptyDetail)
+
+        // Provider accounts: connected V1 environment with no accounts -> empty sections + RN copy
+        val connectedV1 = SettingsEnvironment("v1-1", "Dev Box", SettingsEnvironmentKind.V1, connected = true)
+        val connectedEmptyProviders = SettingsPages.build(
+            SettingsRoute.PROVIDER_ACCOUNTS,
+            base.copy(environments = listOf(connectedV1), providers = emptyList()),
+            SettingsPageUi(),
+        )
+        assertTrue(connectedEmptyProviders.sections.isEmpty())
+        assertEquals("Other providers can be configured in web or desktop Settings.", connectedEmptyProviders.emptyTitle)
+        assertNull(connectedEmptyProviders.emptyDetail)
+
+        // Provider accounts: connected V1 environment with accounts -> titled section, no empty copy
+        val populatedProviders = SettingsPages.build(
+            SettingsRoute.PROVIDER_ACCOUNTS,
+            base.copy(
+                environments = listOf(connectedV1),
+                providers = listOf(SettingsProviderAccount("codex", "Codex", "avery@example.com", signedIn = true)),
+            ),
+            SettingsPageUi(),
+        )
+        assertEquals(listOf("Dev Box"), populatedProviders.sections.map { it.title })
+        assertNull(populatedProviders.emptyTitle)
+
+        // Client storage: empty caches -> RN No cached data copy + disabled Clear caches action + footer
+        val emptyStorage = SettingsPages.build(
+            SettingsRoute.CLIENT_STORAGE,
+            base.copy(caches = emptyList()),
+            SettingsPageUi(),
+        )
+        assertEquals("No cached data", emptyStorage.emptyTitle)
+        assertEquals("Offline cache records will appear here after environments are used.", emptyStorage.emptyDetail)
+        val actionsSection = emptyStorage.sections.single()
+        assertEquals("Actions", actionsSection.title)
+        assertEquals(
+            "Clearing caches never removes environment connections, credentials, account data, or appearance preferences.",
+            actionsSection.footer,
+        )
+        val clearAll = actionsSection.controls.single() as SettingsControl.Action
+        assertEquals("Clear caches", clearAll.label)
+        assertFalse(clearAll.enabled)
+
+        // Licenses: empty build vs no search match vs grouped match
+        val unavailableLicenses = SettingsPages.build(
+            SettingsRoute.OPEN_SOURCE_LICENSES,
+            base.copy(licenses = emptyList()),
+            SettingsPageUi(),
+        )
+        assertTrue(unavailableLicenses.sections.isEmpty())
+        assertEquals("License notices are unavailable in this build.", unavailableLicenses.emptyTitle)
+
+        val sampleLicenses = listOf(
+            SettingsLicense("androidx.core:core-ktx", "Apache-2.0", "AndroidX"),
+            SettingsLicense("net.java.dev.jna:jna", "Apache-2.0 OR LGPL-2.1-or-later", "Native"),
+        )
+        val noMatchLicenses = SettingsPages.build(
+            SettingsRoute.OPEN_SOURCE_LICENSES,
+            base.copy(licenses = sampleLicenses),
+            SettingsPageUi(licenseQuery = "nonexistent-pkg"),
+        )
+        assertTrue(noMatchLicenses.sections.isEmpty())
+        assertEquals("No licenses match that search.", noMatchLicenses.emptyTitle)
+
+        val matchedLicenses = SettingsPages.build(
+            SettingsRoute.OPEN_SOURCE_LICENSES,
+            base.copy(licenses = sampleLicenses),
+            SettingsPageUi(licenseQuery = "jna"),
+        )
+        assertEquals(listOf("Native"), matchedLicenses.sections.map { it.title })
+        assertNull(matchedLicenses.emptyTitle)
     }
 }

@@ -27,6 +27,9 @@ internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteVie
         if (page.sections.isEmpty()) item {
             Column { page.emptyTitle?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = colors.foreground) }; page.emptyDetail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) } }
         }
+        if (page.sections.isNotEmpty() && (page.emptyTitle != null || page.emptyDetail != null)) item {
+            SettingsPageEmptyCard(page.emptyTitle, page.emptyDetail)
+        }
         page.sections.forEach { section -> item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 section.title?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = colors.foregroundMuted) }
@@ -93,5 +96,23 @@ private fun ControlLabel(label: String, subtitle: String?, modifier: Modifier = 
     Column(modifier.padding(vertical = 10.dp)) {
         Text(label, style = MaterialTheme.typography.bodyLarge, color = if (destructive) colors.danger else colors.foreground)
         subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
+    }
+}
+
+@Composable
+private fun SettingsPageEmptyCard(title: String?, detail: String?) {
+    val colors = GoatTheme.colors
+    Surface(
+        color = colors.card,
+        shape = RoundedCornerShape(GoatTokens.SheetRadius),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            title?.let { Text(it, style = MaterialTheme.typography.titleMedium, color = colors.foreground) }
+            detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
+        }
     }
 }

@@ -2,20 +2,30 @@ package si.goat.mobile.features.settingssuite
 
 // Provider, server, about, storage, licenses and legal pages.
 
+// RN SettingsProviderAccountsRouteScreen.tsx:84-198.
 internal fun providers(snapshot: SettingsSuiteSnapshot): SettingsPage {
-    val connectedV1 = snapshot.environments.any { it.kind == SettingsEnvironmentKind.V1 && it.connected }
-    val rows = snapshot.providers.map { provider -> info("provider." + provider.id, provider.providerName, if (provider.signedIn) provider.accountLabel else "Not signed in") }
+    val connectedV1 = snapshot.environments.firstOrNull { it.kind == SettingsEnvironmentKind.V1 && it.connected }
+    if (connectedV1 == null) {
+        return page(
+            SettingsRoute.PROVIDER_ACCOUNTS,
+            emptyList(),
+            emptyTitle = "No connected environment",
+            emptyDetail = "Select a connected environment.",
+        )
+    }
+    val rows = snapshot.providers.map { provider ->
+        info("provider." + provider.id, provider.providerName, if (provider.signedIn) provider.accountLabel else "Not signed in")
+    }
+    if (rows.isEmpty()) {
+        return page(
+            SettingsRoute.PROVIDER_ACCOUNTS,
+            emptyList(),
+            emptyTitle = "Other providers can be configured in web or desktop Settings.",
+        )
+    }
     return page(
         SettingsRoute.PROVIDER_ACCOUNTS,
-        listOf(section(
-*rows.toTypedArray()
-)),
-        emptyTitle = when {
-            !connectedV1 -> "No connected environment"
-            rows.isEmpty() -> "Other providers can be configured in web or desktop Settings."
-            else -> null
-        },
-        emptyDetail = if (!connectedV1) "Select a connected environment." else null,
+        listOf(section(*rows.toTypedArray(), title = connectedV1.label)),
     )
 }
 
@@ -90,6 +100,7 @@ internal fun about(snapshot: SettingsSuiteSnapshot) = page(
     ),
 )
 
+// RN SettingsClientStorageRouteScreen.tsx:83-160.
 internal fun storage(snapshot: SettingsSuiteSnapshot): SettingsPage {
     val rows = snapshot.caches.map { cache ->
         val label = cache.label.ifBlank { "Saved machine" }
@@ -103,31 +114,65 @@ internal fun storage(snapshot: SettingsSuiteSnapshot): SettingsPage {
         )
     }
     val total = snapshot.caches.sumOf { it.bytes }
+    val actionsSection = section(
+        SettingsControl.Action(
+            SettingsControlIds.STORAGE_CLEAR_ALL,
+            if (total > 0) "Clear ${formatBytes(total)}" else "Clear caches",
+            destructive = true,
+            enabled = total > 0,
+            effect = SettingsActionEffect.Confirm(SettingsConfirmation.ClearAllCaches),
+        ),
+        title = "Actions",
+        footer = "Clearing caches never removes environment connections, credentials, account data, or appearance preferences.",
+    )
+    if (rows.isEmpty()) {
+        return page(
+            SettingsRoute.CLIENT_STORAGE,
+            listOf(actionsSection),
+            emptyTitle = "No cached data",
+            emptyDetail = "Offline cache records will appear here after environments are used.",
+        )
+    }
     return page(
         SettingsRoute.CLIENT_STORAGE,
         listOf(
             section(*rows.toTypedArray(), title = "Environment caches"),
-            section(
-                SettingsControl.Action(
-                    SettingsControlIds.STORAGE_CLEAR_ALL,
-                    if (total > 0) "Clear ${formatBytes(total)}" else "Clear caches",
-                    destructive = true,
-                    enabled = total > 0,
-                    effect = SettingsActionEffect.Confirm(SettingsConfirmation.ClearAllCaches),
-                ),
-                title = "Actions",
-            ),
+            actionsSection,
         ),
     )
 }
 
+// RN SettingsOpenSourceLicensesRouteScreen.tsx:113-184.
 internal fun licenses(snapshot: SettingsSuiteSnapshot, ui: SettingsPageUi): SettingsPage {
+    if (snapshot.licenses.isEmpty()) {
+        return page(
+            SettingsRoute.OPEN_SOURCE_LICENSES,
+            emptyList(),
+            emptyTitle = SettingsLicenseCopy.BUILD_UNAVAILABLE,
+        )
+    }
     val query = SettingsSearch.fold(ui.licenseQuery)
-    val rows = snapshot.licenses.filter { license ->
-        query.isEmpty() || SettingsSearch.fold(license.packageName).contains(query) || SettingsSearch.fold(license.license).contains(query)
-    }.map { license -> info("license." + license.packageName, license.packageName, license.license) }
-    val empty = if (snapshot.licenses.isEmpty()) "License notices are unavailable in this build." else "No licenses match that search."
-    return page(SettingsRoute.OPEN_SOURCE_LICENSES, listOf(section(
-*rows.toTypedArray()
-)), emptyTitle = if (rows.isEmpty()) empty else null)
+    val matched = snapshot.licenses.filter { license ->
+        query.isEmpty() ||
+            SettingsSearch.fold(license.packageName).contains(query) ||
+            SettingsSearch.fold(license.license).contains(query) ||
+            SettingsSearch.fold(license.group).contains(query)
+    }
+    if (matched.isEmpty()) {
+        return page(
+            SettingsRoute.OPEN_SOURCE_LICENSES,
+            emptyList(),
+            emptyTitle = SettingsLicenseCopy.NO_MATCH,
+        )
+    }
+    val grouped = LinkedHashMap<String, MutableList<SettingsControl>>()
+    matched.forEach { license ->
+        val groupKey = license.group.trim().ifEmpty { "Packages" }
+        grouped.getOrPut(groupKey) { mutableListOf() }
+            .add(info("license." + license.packageName, license.packageName, license.license))
+    }
+    val sections = grouped.entries.map { (groupTitle, controls) ->
+        section(*controls.toTypedArray(), title = groupTitle)
+    }
+    return page(SettingsRoute.OPEN_SOURCE_LICENSES, sections)
 }
