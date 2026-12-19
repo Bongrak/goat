@@ -44,7 +44,7 @@ final class ParityPassEightReviewTests: XCTestCase {
     }
 
     /// Finding 2: a member bot with no session thread opens GoatBot on its own machine, not the active one.
-    func testAMemberOpensOnItsOwnMachine() {
+    func testAMemberOpensOnItsOwnMachine() async {
         let member = BotRosterItem(id: "bot-review", name: "Review", roleSummary: "", machineID: "env-b",
                                    activityState: .idle, needsYou: false, unreadCount: 0, activeThreadID: nil)
         XCTAssertEqual(BotsOpenRouting.goatBotRoute(kind: .member, bot: member),
@@ -55,6 +55,18 @@ final class ParityPassEightReviewTests: XCTestCase {
         // lookup, so the roster machine travels with every member tap.
         XCTAssertEqual(BotsOpenRouting.goatBotRoute(kind: .member, bot: withSession),
                        .goatBot(botId: "bot-review", rosterEnvironmentId: "env-b"))
+
+        // End to end: the row's route opens the bot on B although the service lists A's same-id bot first.
+        let twins = ["env-a", "env-b"].map { (machine: String) in
+            GoatBotFullBot(id: "bot-review", name: "Review", machineName: "studio", machineID: machine, isConnected: true,
+                           chats: [GoatBotChat(id: "chat-\(machine)", title: "Review")])
+        }
+        let model = GoatBotFullViewModel(service: ScriptedGoatBotService(bots: twins), clock: GoatBotFullFixtures.clock,
+                                         now: { GoatBotFullFixtures.referenceDate })
+        GoatBotRouteScreen.request(BotsOpenRouting.goatBotRoute(kind: .member, bot: withSession), on: model)
+        await model.start()
+        await GoatBotFullTestHarness.settle(model)
+        XCTAssertEqual(model.bot?.machineID, "env-b")
     }
 
     /// Round 2: a held request that a stale or failed reload still lists is reloaded again, a bounded number of times,

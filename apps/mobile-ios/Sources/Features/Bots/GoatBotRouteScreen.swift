@@ -21,12 +21,6 @@ public struct GoatBotRouteScreen: View {
     private let workspace: WorkspaceViewModel
 
     public init(route: GoatRoute, workspace: WorkspaceViewModel) {
-        var botID: String?
-        var rosterMachineID: String?
-        if case .goatBot(let botId, let rosterEnvironmentId) = route {
-            botID = botId
-            rosterMachineID = rosterEnvironmentId
-        }
         let state = GoatBotRouteState()
         _state = State(initialValue: state)
         attached = Self.isAttached(workspace.client)
@@ -35,11 +29,17 @@ public struct GoatBotRouteScreen: View {
             service: Self.service(for: workspace.client),
             navigation: Self.navigation(workspace: workspace, state: state, openURL: Self.openExternal)
         )
-        model.requestedBotID = botID
-        // P7T1a-13, P8A2-04: the roster named the machine the member lives on (RN rosterEnvironmentId), by id.
-        model.requestedMachineID = rosterMachineID
+        Self.request(route, on: model)
         model.triggerSources = Self.triggerSources(workspace.snapshot)
         _viewModel = State(initialValue: model)
+    }
+
+    /// The bot the route names (RN `botId`) and, P7T1a-13 and P8A2-04, the machine the roster named for it by id
+    /// (RN `rosterEnvironmentId`).
+    static func request(_ route: GoatRoute, on model: GoatBotFullViewModel) {
+        guard case .goatBot(let botId, let rosterEnvironmentId) = route else { return }
+        model.requestedBotID = botId
+        model.requestedMachineID = rosterEnvironmentId
     }
 
     /// What the composer's @ can mention: the workspace's machines and its live threads in list order, each thread's
