@@ -9,19 +9,31 @@ public enum QueuedMessagePresentation {
         acknowledged: Bool = false,
         formatTime: (Date) -> String = Self.defaultTimeFormatter
     ) -> String {
-        _ = acknowledged
-        _ = formatTime
-        return entry.createdLabel
+        acknowledged ? formatTime(entry.createdAt) : "Pending"
     }
 
     public static func waitReasonText(for reason: OutboxMessageWaitReason?) -> String? {
-        _ = reason
-        return nil
+        guard let reason else { return nil }
+        switch reason {
+        case .offline:
+            return "Waiting for connection"
+        case .uploadRetryExhausted:
+            return "Attachment upload failed. Retry to send this message."
+        case .planUnavailable(let machine):
+            return "Plan mode isn't available for this engine on \(machine). Switch to Build, then send again."
+        case .serverReason(let text):
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        case .deliveryUncertain:
+            return "Delivery uncertain"
+        case .conflict(let message):
+            let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
     }
 
     public static func offersRetry(for reason: OutboxMessageWaitReason?) -> Bool {
-        _ = reason
-        return false
+        reason == .uploadRetryExhausted
     }
 
     public static func defaultTimeFormatter(_ date: Date) -> String {

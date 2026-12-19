@@ -24,7 +24,6 @@ public struct OutboxMessageEntry: Identifiable, Sendable, Equatable, Hashable {
     public let attachments: [ComposerAttachmentItem]
     public let createdAt: Date
     public let waitReason: OutboxMessageWaitReason?
-    public let createdLabel: String
     public let status: OutboxEntryStatus
 
     public init(
@@ -34,7 +33,6 @@ public struct OutboxMessageEntry: Identifiable, Sendable, Equatable, Hashable {
         attachments: [ComposerAttachmentItem] = [],
         createdAt: Date = Date(),
         waitReason: OutboxMessageWaitReason? = nil,
-        createdLabel: String = "Queued",
         status: OutboxEntryStatus = .queued
     ) {
         self.id = id
@@ -43,7 +41,6 @@ public struct OutboxMessageEntry: Identifiable, Sendable, Equatable, Hashable {
         self.attachments = attachments
         self.createdAt = createdAt
         self.waitReason = waitReason
-        self.createdLabel = createdLabel
         self.status = status
     }
 }

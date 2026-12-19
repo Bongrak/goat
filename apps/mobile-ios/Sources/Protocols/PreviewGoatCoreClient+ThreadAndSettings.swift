@@ -245,7 +245,8 @@ extension PreviewGoatCoreClient {
             threadID: threadID,
             text: text,
             attachments: attachments,
-            createdLabel: "Queued offline",
+            createdAt: Date(),
+            waitReason: .offline,
             status: .queued
         )
         lock.withLock {
