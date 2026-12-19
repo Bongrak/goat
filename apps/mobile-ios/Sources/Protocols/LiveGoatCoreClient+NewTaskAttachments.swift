@@ -1,5 +1,15 @@
 import Foundation
 
+/// Typed `BlobRef` matching `crates/goat2-contracts/src/turn_item/types.rs:104-112`.
+struct UploadedAttachmentBlobRef: Sendable, Equatable {
+    let path: String
+    let sizeBytes: UInt64
+
+    func wireDictionary() -> [String: Any] {
+        ["path": path, "sizeBytes": sizeBytes]
+    }
+}
+
 /// Verified host `ChatAttachmentInput` wire metadata cached after a Pen-authenticated upload.
 struct UploadedAttachmentWireMetadata: Sendable, Equatable {
     let type: String
@@ -7,7 +17,7 @@ struct UploadedAttachmentWireMetadata: Sendable, Equatable {
     let name: String
     let mimeType: String
     let sizeBytes: UInt64
-    let blob: [String: String]?
+    let blob: UploadedAttachmentBlobRef?
 
     func wireDictionary() -> [String: Any] {
         var dict: [String: Any] = [
@@ -17,8 +27,8 @@ struct UploadedAttachmentWireMetadata: Sendable, Equatable {
             "mimeType": mimeType,
             "sizeBytes": sizeBytes,
         ]
-        if let blob, !blob.isEmpty {
-            dict["blob"] = blob
+        if let blob {
+            dict["blob"] = blob.wireDictionary()
         }
         return dict
     }
@@ -113,24 +123,35 @@ extension LiveGoatCoreClient {
         progress(1.0)
 
         let bodyObj = LiveGoatCoreClientProjections.parseJSONObject(response.body)
+        let resolvedType: String = {
+            if let wire = (bodyObj?["type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               wire == "image" || wire == "file" {
+                return wire
+            }
+            return classified.wireType
+        }()
+        let resolvedID = Self.nonEmptyTrimmed(bodyObj?["id"]) ?? attachmentID
+        let resolvedName = Self.nonEmptyTrimmed(bodyObj?["name"]) ?? classified.name
+        let resolvedMimeType = Self.nonEmptyTrimmed(bodyObj?["mimeType"]) ?? classified.mimeType
+        let resolvedSizeBytes = Self.parsePositiveUInt64(bodyObj?["sizeBytes"]) ?? sizeBytes
         let resolvedBlob = Self.parseBlobRef(bodyObj?["blob"] as? [String: Any])
         let metadata = UploadedAttachmentWireMetadata(
-            type: classified.wireType,
-            id: attachmentID,
-            name: classified.name,
-            mimeType: classified.mimeType,
-            sizeBytes: sizeBytes,
+            type: resolvedType,
+            id: resolvedID,
+            name: resolvedName,
+            mimeType: resolvedMimeType,
+            sizeBytes: resolvedSizeBytes,
             blob: resolvedBlob
         )
         lock.withLock {
-            uploadedAttachmentsByKey[Self.uploadedAttachmentKey(environmentID: envID, attachmentID: attachmentID)] = metadata
+            uploadedAttachmentsByKey[Self.uploadedAttachmentKey(environmentID: envID, attachmentID: resolvedID)] = metadata
         }
         return NewTaskUploadedAttachment(
             id: attachment.id,
-            uploadedAttachmentId: attachmentID,
+            uploadedAttachmentId: resolvedID,
             transportEnvironmentId: envID,
-            fileName: classified.name,
-            mimeType: classified.mimeType
+            fileName: resolvedName,
+            mimeType: resolvedMimeType
         )
     }
 
@@ -204,14 +225,30 @@ extension LiveGoatCoreClient {
         )
     }
 
-    private static func parseBlobRef(_ raw: [String: Any]?) -> [String: String]? {
-        guard let raw else { return nil }
-        var out: [String: String] = [:]
-        for (key, value) in raw {
-            if let str = value as? String {
-                out[key] = str
-            }
+    private static func nonEmptyTrimmed(_ raw: Any?) -> String? {
+        guard let str = raw as? String else { return nil }
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func parsePositiveUInt64(_ raw: Any?) -> UInt64? {
+        if let num = raw as? UInt64 {
+            return num >= 1 ? num : nil
         }
-        return out.isEmpty ? nil : out
+        if let num = raw as? NSNumber {
+            guard CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
+            let val = num.int64Value
+            return val >= 1 ? UInt64(val) : nil
+        }
+        return nil
+    }
+
+    private static func parseBlobRef(_ raw: [String: Any]?) -> UploadedAttachmentBlobRef? {
+        guard let raw,
+              let path = nonEmptyTrimmed(raw["path"]),
+              let sizeBytes = parsePositiveUInt64(raw["sizeBytes"]) else {
+            return nil
+        }
+        return UploadedAttachmentBlobRef(path: path, sizeBytes: sizeBytes)
     }
 }

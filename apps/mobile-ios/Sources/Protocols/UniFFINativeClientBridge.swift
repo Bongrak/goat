@@ -134,6 +134,10 @@ public final class UniFFINativeClientBridge: NativeClientBridgeProtocol, @unchec
         self.pairingService = GoatClientCore.PenPairingService(config: pairingConfig)
     }
 
+    deinit {
+        penHttpMediaStorage?.shutdown()
+    }
+
     private static func nowMs() -> UInt64 {
         UInt64(max(0, Date().timeIntervalSince1970 * 1000.0))
     }

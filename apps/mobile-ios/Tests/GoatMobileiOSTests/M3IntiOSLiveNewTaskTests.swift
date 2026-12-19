@@ -267,6 +267,14 @@ final class M3IntiOSLiveNewTaskTests: XCTestCase {
                 return (true, "{}", nil)
             }
         }
+        // Real host POST /api/attachments/upload/{token} returns 200 OK with host-normalized ChatAttachment + BlobRef
+        bridge.penHttpUploadHandler = { _ in
+            PenHttpUploadResponse(
+                status: 200,
+                contentType: "application/json",
+                body: #"{"type":"image","id":"att-host-7","name":"shot-normalized.png","mimeType":"image/png","sizeBytes":8,"blob":{"path":"blobs/att-host-7.png","sizeBytes":8}}"#
+            )
+        }
 
         let item = ComposerAttachmentItem(
             id: "local-1",
@@ -306,7 +314,7 @@ final class M3IntiOSLiveNewTaskTests: XCTestCase {
         XCTAssertEqual(penUpload.sourcePath, tempFile.path)
         XCTAssertEqual(penUpload.headers["Content-Type"], "image/png")
 
-        // Verify start_thread carries full ChatAttachmentInput + existing_worktree strategy
+        // Verify start_thread carries full host-normalized ChatAttachmentInput + typed BlobRef (path + sizeBytes)
         let startRPC = try XCTUnwrap(bridge.recordedRPCs.first(where: { $0.method == "start_thread" }))
         let startParams = decodeJSON(startRPC.paramsJSON)
         XCTAssertEqual(startParams["kind"] as? String, "user")
@@ -316,9 +324,42 @@ final class M3IntiOSLiveNewTaskTests: XCTestCase {
         XCTAssertEqual(attachments.count, 1)
         XCTAssertEqual(attachments[0]["type"] as? String, "image")
         XCTAssertEqual(attachments[0]["id"] as? String, "att-host-7")
-        XCTAssertEqual(attachments[0]["name"] as? String, "shot.png")
+        XCTAssertEqual(attachments[0]["name"] as? String, "shot-normalized.png")
         XCTAssertEqual(attachments[0]["mimeType"] as? String, "image/png")
         XCTAssertEqual((attachments[0]["sizeBytes"] as? NSNumber)?.intValue, pngBytes.count)
+        let blob = try XCTUnwrap(attachments[0]["blob"] as? [String: Any])
+        XCTAssertEqual(blob["path"] as? String, "blobs/att-host-7.png")
+        XCTAssertEqual((blob["sizeBytes"] as? NSNumber)?.intValue, pngBytes.count)
+
+        // Verify host-normalized mixed-case file MIME & partial blob omission (no broken blob without sizeBytes)
+        let svgFile = FileManager.default.temporaryDirectory.appendingPathComponent("l13-icon-\(UUID().uuidString).svg")
+        try Data("<svg/>".utf8).write(to: svgFile)
+        defer { try? FileManager.default.removeItem(at: svgFile) }
+        bridge.penHttpUploadHandler = { _ in
+            PenHttpUploadResponse(
+                status: 200,
+                contentType: "application/json",
+                body: #"{"type":"file","id":"att-svg-2","name":"icon.svg.txt","mimeType":"image/svg+xml","sizeBytes":6,"blob":{"path":"blobs/only-path"}}"#
+            )
+        }
+        bridge.rpcResponder = { method, _ in
+            if method == "create_attachment_upload_url" {
+                return (true, #"{"attachmentUpload":{"attachmentId":"att-svg-2","relativeUrl":"/api/attachments/upload/tok_svg","expiresAt":1900000000000}}"#, nil)
+            }
+            return (true, #"{"threadId":"thr-svg"}"#, nil)
+        }
+        let uploadedSvg = try await client.uploadDraftAttachment(
+            transportEnvironmentId: "env-mbp",
+            attachment: ComposerAttachmentItem(id: "local-svg", fileName: "icon.svg", mimeType: "IMAGE/SVG+XML", sizeLabel: "6 B", localURI: svgFile.absoluteString),
+            progress: { _ in }
+        )
+        XCTAssertEqual(uploadedSvg.fileName, "icon.svg.txt")
+        XCTAssertEqual(uploadedSvg.mimeType, "image/svg+xml")
+        let svgMeta = try XCTUnwrap(client.cachedUploadedAttachmentMetadata(environmentID: "env-mbp", uploadedAttachmentID: "att-svg-2"))
+        XCTAssertEqual(svgMeta.type, "file")
+        XCTAssertEqual(svgMeta.name, "icon.svg.txt")
+        XCTAssertEqual(svgMeta.mimeType, "image/svg+xml")
+        XCTAssertNil(svgMeta.blob, "Malformed blob missing sizeBytes must be omitted")
     }
 
     func testAttachmentUploadRejectsSSRFExternalAndTraversalURLs() async throws {

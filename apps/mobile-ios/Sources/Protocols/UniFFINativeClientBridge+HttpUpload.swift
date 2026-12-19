@@ -91,7 +91,12 @@ extension UniFFINativeClientBridge {
                 defer { continuation = nil }
                 return continuation
             }
-            cont?.resume(throwing: GoatCoreError.rpcFailure(message: "Pen HTTP upload failed (\(failure.code)): \(failure.message)"))
+            guard let cont else { return }
+            if failure.kind == .canceled {
+                cont.resume(throwing: CancellationError())
+                return
+            }
+            cont.resume(throwing: GoatCoreError.rpcFailure(message: "Pen HTTP upload failed (\(failure.code)): \(failure.message)"))
         }
     }
 
