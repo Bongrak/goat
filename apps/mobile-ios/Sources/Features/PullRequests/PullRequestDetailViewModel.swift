@@ -410,7 +410,8 @@ public final class PullRequestDetailViewModel {
         do {
             detail = try await coordinator.client.runPullRequestAction(target: target, action: action)
             coordinator.bumpRefresh(for: target)
-            showFeedback(Self.actionSuccessMessage(for: action), isError: false)
+            let singular = detail?.entry.changeRequestSingular ?? "pull request"
+            showFeedback(Self.actionSuccessMessage(for: action, singular: singular), isError: false)
         } catch {
             showFeedback(Self.errorMessage(error, fallback: "The provider couldn't complete this action."), isError: true)
             if case .mergeStack = action {
@@ -515,17 +516,21 @@ public final class PullRequestDetailViewModel {
         do { return .success(try await operation()) } catch { return .failure(error) }
     }
 
-    private static func actionSuccessMessage(for action: PullRequestMutationAction) -> String {
+    public static func actionSuccessMessage(
+        for action: PullRequestMutationAction,
+        singular: String = "pull request"
+    ) -> String {
+        let capitalized = singular.prefix(1).uppercased() + singular.dropFirst()
         switch action {
-        case .merge: return "Pull request merged."
+        case .merge: return "\(capitalized) merged."
         case .mergeStack: return "Stack merged."
         case .enableAutoMerge: return "Auto-merge enabled."
         case .disableAutoMerge: return "Auto-merge disabled."
-        case .close: return "Pull request closed."
-        case .reopen: return "Pull request reopened."
+        case .close: return "\(capitalized) closed."
+        case .reopen: return "\(capitalized) reopened."
         case .ready: return "Marked ready for review."
         case .draft: return "Converted to draft."
-        case .revert: return "Revert pull request created."
+        case .revert: return "Revert \(singular) created."
         case .deleteBranch: return "Branch deleted."
         case .approveWorkflows: return "Waiting workflows approved."
         case .updateBranch: return "Branch updated."
