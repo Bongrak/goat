@@ -22,10 +22,12 @@ public struct GoatRouteView: View {
 }
 
 extension View {
-    /// Registers `GoatRoute` card destinations on the enclosing `NavigationStack`.
+    /// Registers `GoatRoute` card destinations on the enclosing `NavigationStack`. Each screen is keyed by its route,
+    /// so a route replaced in place (a second file picked over a focused `ThreadFile`) draws a fresh screen instead
+    /// of keeping the first route's state.
     public func goatRouteDestinations() -> some View {
         navigationDestination(for: GoatRoute.self) { route in
-            GoatRouteView(route: route)
+            GoatRouteView(route: route).id(route)
         }
     }
 
