@@ -140,6 +140,9 @@ class PreviewGoatBotFullService(
     override suspend fun answerQuestion(messageId: String, optionIndex: Int): M4CResult<GoatBotFullSnapshot> {
         val question = current.entries.filterIsInstance<GoatBotEntry.Bot>().firstOrNull { it.id == messageId }
             ?: return M4CResult.Failure(M4CServiceError.NotFound("Question"))
+        if (!question.isQuestionOpen) {
+            return M4CResult.Failure(M4CServiceError.ValidationFailed("Question is already answered."))
+        }
         if (optionIndex !in question.options.indices) {
             return M4CResult.Failure(M4CServiceError.ValidationFailed("Unknown question option."))
         }

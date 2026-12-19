@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import si.goat.mobile.features.settings.FailClosedM4CBiometricAuthorizer
 import si.goat.mobile.features.settings.M4CBiometricAuthorizer
 import si.goat.mobile.features.settings.M4CBiometricOutcome
@@ -20,6 +22,7 @@ data class GoatBotFullUiState(
     val loadState: GoatBotLoadState = GoatBotLoadState.Idle,
     val composerText: String = "",
     val isSending: Boolean = false,
+    val answeringMessageIds: Set<String> = emptySet(),
     val respondingApprovalId: String? = null,
     val closedApprovalIds: Set<String> = emptySet(),
     val savingProposalIds: Set<String> = emptySet(),
@@ -47,6 +50,7 @@ class GoatBotFullViewModel(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val locale: Locale = Locale.getDefault(),
 ) : ViewModel() {
+    private val writeMutex = Mutex()
     private val loadGeneration = AtomicLong(0L)
     private val _uiState = MutableStateFlow(GoatBotFullUiState())
     val uiState: StateFlow<GoatBotFullUiState> = _uiState.asStateFlow()
@@ -97,10 +101,12 @@ class GoatBotFullViewModel(
         edit { it.copy(isSending = true, actionErrorMessage = null) }
         viewModelScope.launch {
             try {
-                val result = if (clearing) service.resetSession() else service.sendMessage(outgoing)
-                when (result) {
-                    is M4CResult.Failure -> edit { it.copy(actionErrorMessage = result.error.message) }
-                    is M4CResult.Success -> applySnapshot(result.value, clearComposer = true)
+                writeMutex.withLock {
+                    val result = if (clearing) service.resetSession() else service.sendMessage(outgoing)
+                    when (result) {
+                        is M4CResult.Failure -> edit { it.copy(actionErrorMessage = result.error.message) }
+                        is M4CResult.Success -> applySnapshot(result.value, submittedText = text)
+                    }
                 }
             } finally {
                 edit { it.copy(isSending = false) }
@@ -124,11 +130,13 @@ class GoatBotFullViewModel(
         edit { it.copy(respondingApprovalId = requestId, actionErrorMessage = null) }
         viewModelScope.launch {
             try {
-                if (!passedBiometric(request, option)) return@launch
-                if (!approvalUnchanged(request, option)) return@launch
-                when (val result = service.respondToApproval(requestId, optionId)) {
-                    is M4CResult.Failure -> onRespondFailure(requestId, result.error)
-                    is M4CResult.Success -> applySnapshot(result.value)
+                writeMutex.withLock {
+                    if (!passedBiometric(request, option)) return@launch
+                    if (!approvalUnchanged(request, option)) return@launch
+                    when (val result = service.respondToApproval(requestId, optionId)) {
+                        is M4CResult.Failure -> onRespondFailure(requestId, result.error)
+                        is M4CResult.Success -> applySnapshot(result.value)
+                    }
                 }
             } finally {
                 edit { it.copy(respondingApprovalId = null) }
@@ -141,19 +149,21 @@ class GoatBotFullViewModel(
         edit { it.copy(savingProposalIds = it.savingProposalIds + proposalId, actionErrorMessage = null) }
         viewModelScope.launch {
             try {
-                when (val result = service.resolveProposal(proposalId, accept)) {
-                    is M4CResult.Failure -> edit {
-                        it.copy(actionErrorMessage = GoatBotProposalCopy.failure(result.error.message))
-                    }
-                    is M4CResult.Success -> {
-                        val status = if (accept) GoatBotProposalStatus.ACCEPTED else GoatBotProposalStatus.DISMISSED
-                        loadGeneration.incrementAndGet()
-                        edit {
-                            it.copy(
-                                loadState = GoatBotLoadState.Loaded(result.value),
-                                settledProposals = it.settledProposals + (proposalId to status),
-                                actionErrorMessage = null,
-                            )
+                writeMutex.withLock {
+                    when (val result = service.resolveProposal(proposalId, accept)) {
+                        is M4CResult.Failure -> edit {
+                            it.copy(actionErrorMessage = GoatBotProposalCopy.failure(result.error.message))
+                        }
+                        is M4CResult.Success -> {
+                            val status = if (accept) GoatBotProposalStatus.ACCEPTED else GoatBotProposalStatus.DISMISSED
+                            loadGeneration.incrementAndGet()
+                            edit {
+                                it.copy(
+                                    loadState = GoatBotLoadState.Loaded(result.value),
+                                    settledProposals = it.settledProposals + (proposalId to status),
+                                    actionErrorMessage = null,
+                                )
+                            }
                         }
                     }
                 }
@@ -164,10 +174,20 @@ class GoatBotFullViewModel(
     }
 
     fun answerQuestion(messageId: String, optionIndex: Int) {
+        val state = _uiState.value
+        val question = state.snapshot?.entries?.filterIsInstance<GoatBotEntry.Bot>()?.firstOrNull { it.id == messageId }
+        if (messageId in state.answeringMessageIds || question == null || !question.isQuestionOpen || optionIndex !in question.options.indices) return
+        edit { it.copy(answeringMessageIds = it.answeringMessageIds + messageId, actionErrorMessage = null) }
         viewModelScope.launch {
-            when (val result = service.answerQuestion(messageId, optionIndex)) {
-                is M4CResult.Failure -> edit { it.copy(actionErrorMessage = result.error.message) }
-                is M4CResult.Success -> applySnapshot(result.value)
+            try {
+                writeMutex.withLock {
+                    when (val result = service.answerQuestion(messageId, optionIndex)) {
+                        is M4CResult.Failure -> edit { it.copy(actionErrorMessage = result.error.message) }
+                        is M4CResult.Success -> applySnapshot(result.value)
+                    }
+                }
+            } finally {
+                edit { it.copy(answeringMessageIds = it.answeringMessageIds - messageId) }
             }
         }
     }
@@ -179,16 +199,18 @@ class GoatBotFullViewModel(
         edit { it.copy(togglingRoutineIds = it.togglingRoutineIds + routineId, actionErrorMessage = null) }
         viewModelScope.launch {
             try {
-                when (val result = service.setRoutineEnabled(routineId, enabled)) {
-                    is M4CResult.Failure -> {
-                        val message = if (routine.enabled) {
-                            GoatBotRoutineFormat.pauseError(result.error.message)
-                        } else {
-                            GoatBotRoutineFormat.resumeError(result.error.message)
+                writeMutex.withLock {
+                    when (val result = service.setRoutineEnabled(routineId, enabled)) {
+                        is M4CResult.Failure -> {
+                            val message = if (routine.enabled) {
+                                GoatBotRoutineFormat.pauseError(result.error.message)
+                            } else {
+                                GoatBotRoutineFormat.resumeError(result.error.message)
+                            }
+                            edit { it.copy(actionErrorMessage = message) }
                         }
-                        edit { it.copy(actionErrorMessage = message) }
+                        is M4CResult.Success -> applySnapshot(result.value)
                     }
-                    is M4CResult.Success -> applySnapshot(result.value)
                 }
             } finally {
                 edit { it.copy(togglingRoutineIds = it.togglingRoutineIds - routineId) }
@@ -230,11 +252,13 @@ class GoatBotFullViewModel(
         }
         viewModelScope.launch {
             try {
-                when (val result = service.runRoutineNow(confirmation.routineId)) {
-                    is M4CResult.Failure -> edit {
-                        it.copy(actionErrorMessage = GoatBotRoutineFormat.runError(result.error.message))
+                writeMutex.withLock {
+                    when (val result = service.runRoutineNow(confirmation.routineId)) {
+                        is M4CResult.Failure -> edit {
+                            it.copy(actionErrorMessage = GoatBotRoutineFormat.runError(result.error.message))
+                        }
+                        is M4CResult.Success -> applySnapshot(result.value)
                     }
-                    is M4CResult.Success -> applySnapshot(result.value)
                 }
             } finally {
                 edit { it.copy(runningRoutineIds = it.runningRoutineIds - confirmation.routineId) }
@@ -299,12 +323,12 @@ class GoatBotFullViewModel(
         state.snapshot?.entries?.filterIsInstance<GoatBotEntry.Approval>()
             ?.firstOrNull { it.request.requestId == requestId }
 
-    private fun applySnapshot(snapshot: GoatBotFullSnapshot, clearComposer: Boolean = false) {
+    private fun applySnapshot(snapshot: GoatBotFullSnapshot, submittedText: String? = null) {
         loadGeneration.incrementAndGet()
         edit {
             it.copy(
                 loadState = GoatBotLoadState.Loaded(snapshot),
-                composerText = if (clearComposer) "" else it.composerText,
+                composerText = if (submittedText != null && it.composerText == submittedText) "" else it.composerText,
                 actionErrorMessage = null,
             )
         }

@@ -207,7 +207,7 @@ private fun GoatBotEntryBody(
             if (entry.options.isNotEmpty()) {
                 GoatBotQuestionCard(
                     entry = entry,
-                    canAnswer = canAnswer,
+                    canAnswer = canAnswer && entry.id !in state.answeringMessageIds,
                     onAnswer = { index -> onAnswer(entry.id, index) },
                 )
             }
