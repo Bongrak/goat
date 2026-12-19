@@ -182,20 +182,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
             }
             let threadID = "thr-\(bot.id)-\(snapshot.threads.count + 1)"
             let title = String(trimmed.prefix(48))
-            let thread = ThreadSummary(
-                id: threadID,
-                title: title,
-                projectName: "goat",
-                machineName: bot.machineName,
-                previewText: trimmed,
-                runState: .running,
-                unreadCount: 0,
-                isPinned: false,
-                isArchived: false,
-                isOwnedAgent: bot.isOwnedAgent,
-                machineID: bot.machineName,
-                updatedAt: Date()
-            )
+            let thread = PreviewThreadRecord(
+                environmentID: bot.machineName, threadID: threadID, projectID: PreviewGoatCoreFixtures.goatProjectID,
+                title: title, status: .working, isOwnedAgent: bot.isOwnedAgent, updatedAtMs: PreviewGoatCoreFixtures.agoMs(0)
+            ).summary(projects: PreviewGoatCoreFixtures.sampleProjects, machines: snapshot.machines)
             snapshot = copySnapshot(threads: [thread] + snapshot.threads)
             messagesByThreadID[threadID] = [
                 ThreadMessageItem(
