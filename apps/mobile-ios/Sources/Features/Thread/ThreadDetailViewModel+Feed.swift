@@ -189,11 +189,16 @@ extension ThreadDetailViewModel {
         for pending in pendingOptimisticMessages where !merged.contains(where: { $0.id == pending.id }) {
             merged.append(pending)
         }
+        // Entries queued in this process stay until a snapshot lists them, so a refresh read before the queue
+        // cannot drop one (and release its attachment pin).
+        let serverOutboxIDs = Set(detail.outboxEntries.map(\.id))
+        locallyQueuedOutboxEntries.removeAll { serverOutboxIDs.contains($0.id) }
+        let mergedOutbox = detail.outboxEntries + locallyQueuedOutboxEntries
         let normalizedDetail = detail.replacing(
             messages: merged,
             activeModelLabel: detail.activeModelLabel,
             composerConfig: detail.composerConfig,
-            outboxEntries: detail.outboxEntries,
+            outboxEntries: mergedOutbox,
             isStreamingActive: detail.isStreamingActive,
             runState: detail.runState
         )
@@ -201,7 +206,7 @@ extension ThreadDetailViewModel {
         releaseResolvedDecisions()
         composerConfig = detail.composerConfig
         confirmedComposerConfig = detail.composerConfig
-        outboxEntries = detail.outboxEntries
+        outboxEntries = mergedOutbox
         runState = detail.runState
         liveReconnectStartedAt = ComposerConnectionNotice.liveReconnectStart(
             previous: hasAppliedDetail ? connection.phase : nil,

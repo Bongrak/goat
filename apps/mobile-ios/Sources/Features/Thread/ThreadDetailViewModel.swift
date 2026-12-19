@@ -43,6 +43,8 @@ public final class ThreadDetailViewModel {
     }
     /// Attachment ids the outbox entries read, pinned in the draft store so a draft save never prunes them.
     var outboxPinnedAttachmentIDs: Set<String> = []
+    /// Entries this process queued that no loaded snapshot has listed yet.
+    var locallyQueuedOutboxEntries: [OutboxMessageEntry] = []
     public let preferences: ComposerPreferences
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
@@ -260,6 +262,7 @@ public final class ThreadDetailViewModel {
                     text: trimmed,
                     attachments: attachmentsSnapshot
                 )
+                locallyQueuedOutboxEntries.append(queued)
                 outboxEntries.append(queued)
                 sendErrorMessage = "Host offline. Queued in outbox for retry."
             } catch {
@@ -310,6 +313,7 @@ public final class ThreadDetailViewModel {
                 attachments: attachments
             )
             // The outbox entry keeps the files pinned from here (outboxEntries didSet).
+            locallyQueuedOutboxEntries.append(entry)
             outboxEntries.append(entry)
         } catch {
             restoreFailedDraft(rawDraft: rawDraft, attachments: attachments, error: error)
@@ -328,6 +332,7 @@ public final class ThreadDetailViewModel {
             let sent = try await client.retryOutboxMessage(entryID: id)
             silentRefreshGeneration &+= 1
             recordRecentlyConfirmed(sent)
+            locallyQueuedOutboxEntries.removeAll { $0.id == id }
             outboxEntries.removeAll { $0.id == id }
             upsertMessage(sent, countAsUnread: false)
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
@@ -346,6 +351,7 @@ public final class ThreadDetailViewModel {
 
         do {
             try await client.cancelOutboxMessage(entryID: id)
+            locallyQueuedOutboxEntries.removeAll { $0.id == id }
             outboxEntries.removeAll { $0.id == id }
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
         } catch {
