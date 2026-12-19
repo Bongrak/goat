@@ -43,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -119,7 +118,7 @@ internal fun AdaptiveSplitHost(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(top = (band?.paddingTop ?: 0f).dp, bottom = (band?.paddingBottom ?: 0f).dp)
+                    .foldBand(band)
                     .then(if (projection.overlays.isNotEmpty()) Modifier.clearAndSetSemantics {} else Modifier),
             ) {
                 if (panes.sidebarVisible) {
@@ -141,7 +140,7 @@ internal fun AdaptiveSplitHost(
                         .fillMaxHeight()
                         .background(colors.screen),
                 ) {
-                    DetailColumn(navigator, controller, router, holder, projection, panes, hubConnected, newThread, homeContent)
+                    DetailColumn(navigator, router, holder, projection, panes, hubConnected, newThread, homeContent)
                 }
                 if (panes.railWidth > 0f) {
                     WorkspaceNavigationRail(
@@ -169,7 +168,6 @@ internal fun AdaptiveSplitHost(
 @Composable
 private fun DetailColumn(
     navigator: GoatNavigator,
-    controller: AdaptiveWorkspaceController,
     router: SplitBackRouter,
     holder: SaveableStateHolder,
     projection: SplitStackProjection,
@@ -179,11 +177,10 @@ private fun DetailColumn(
     homeContent: @Composable (WorkspaceTab) -> Unit,
 ) {
     val top = projection.detail.lastOrNull()
+    // A sheet or modal on top takes the gesture; the detail page moves only when it is the top entry.
     val backProgress = if (projection.overlays.isEmpty()) router.popProgress else 0f
     val below = projection.detail.dropLast(1).lastOrNull()
-    val threadOpen = top?.route is GoatRoute.Thread
-    // RN setComposerEditing (AdaptiveWorkspaceLayout.tsx:303-313): typing in the open thread counts as composer editing.
-    Box(Modifier.fillMaxSize().onFocusChanged { controller.composerEditing = threadOpen && it.hasFocus }) {
+    Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().then(if (top != null) Modifier.clearAndSetSemantics {} else Modifier)) {
             CompositionLocalProvider(LocalOnBackPressedDispatcherOwner provides router.homeOwner) {
                 holder.SaveableStateProvider(HOME_KEY + "-" + navigator.selectedTab.route) {
