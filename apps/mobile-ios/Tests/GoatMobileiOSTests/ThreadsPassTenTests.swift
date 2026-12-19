@@ -19,4 +19,16 @@ final class ThreadsPassTenTests: XCTestCase {
         vm.selectProject("pen-node")
         XCTAssertEqual(vm.selectedProjectLabel(in: []), "pen-node", "an older name key still reads as itself")
     }
+
+    /// RN `threadMachineLabel` (`threadMachine.ts:32-37`, `HomeScreen.tsx:701-706`): a remote thread shows its remote
+    /// machine; otherwise the machine shows only when more than one machine is connected.
+    func testTheMachineLabelShowsOnlyWithSeveralMachinesOrARemoteOne() {
+        let thread = ThreadSummary(id: "t", title: "T", projectName: "goat", machineName: "mac-studio", previewText: "",
+                                   runState: .idle, unreadCount: 0, isPinned: false, machineID: "mac-studio")
+        XCTAssertEqual(ThreadRowOrigin.meta(for: thread, remoteMachineName: nil, showsMachine: false).environment, "")
+        XCTAssertEqual(ThreadRowOrigin.meta(for: thread, remoteMachineName: nil, showsMachine: true).environment,
+                       "mac-studio")
+        XCTAssertEqual(ThreadRowOrigin.meta(for: thread, remoteMachineName: "macbookpro2", showsMachine: false).environment,
+                       "macbookpro2", "the remote machine replaces the paired label")
+    }
 }
