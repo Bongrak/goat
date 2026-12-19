@@ -62,7 +62,6 @@ public struct ThreadsTabView: View {
         .modifier(ThreadsDialogs(viewModel: viewModel, client: workspace.client, refresh: refreshAll))
         .onChange(of: layout.priorityThreadIDs) { _, ids in viewModel.notePriorityRows(ids) }
         .onChange(of: viewModel.searchQuery) { _, _ in Task { await viewModel.runSearch(using: workspace.client) } }
-        .onChange(of: workspace.pendingThreadsComposeNonce) { _, _ in consumeCompose() }
         .task(id: destinations.openTerminal != nil) {
             // Without the ThreadTerminal route there is no roster, so a session's Terminals choice reads as All.
             if destinations.openTerminal == nil && viewModel.showsTerminals { viewModel.toggleTerminals() }
@@ -78,7 +77,6 @@ public struct ThreadsTabView: View {
             if !Task.isCancelled { viewModel.snoozeWakeReached() }
         }
         .task {
-            consumeCompose()
             await viewModel.loadTerminals(client: workspace.client)
         }
     }
@@ -318,14 +316,6 @@ public struct ThreadsTabView: View {
         await workspace.refresh()
         await viewModel.loadLifecycle(threads: threads, client: workspace.client)
         await viewModel.loadTerminals(client: workspace.client)
-    }
-
-    private func consumeCompose() {
-        guard workspace.consumePendingThreadsComposeRequest() else { return }
-        switch viewModel.composeTarget(terminalRouteAvailable: destinations.openTerminal != nil) {
-        case .newThread: destinations.newThread?()
-        case .newTerminal: destinations.newTerminal?()
-        }
     }
 
     /// Quiet connection subtitle shown only when connectivity is not healthy (`PHIL-02`).

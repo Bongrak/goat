@@ -384,7 +384,7 @@ final class CutoverSQLiteAndRaceTests: XCTestCase {
         XCTAssertTrue(ws.isBlockedByCutover)
         XCTAssertNil(ws.snapshot)
         ws.presentPairing()
-        XCTAssertFalse(ws.isPairingSheetPresented)
+        XCTAssertNil(ws.activePairingViewModel)
 
         // Pairing, Library, and Threads all MUST fail closed through CutoverGatedGoatCoreClient!
         let pairingVM = PairingViewModel(client: GoatCorePairingClient(ws.client), identity: .productionCutover)
