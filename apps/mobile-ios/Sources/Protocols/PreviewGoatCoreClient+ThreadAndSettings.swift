@@ -35,7 +35,15 @@ extension PreviewGoatCoreClient {
                 autocompleteItems: PreviewGoatCoreFixtures.sampleAutocompleteItems,
                 outboxEntries: outbox,
                 isStreamingActive: streamingActiveByThreadID[threadID] ?? false,
-                isMachineOffline: simulateOfflineForThreadIDsUnsafe.contains(threadID)
+                isMachineOffline: simulateOfflineForThreadIDsUnsafe.contains(threadID),
+                runState: previewRunState(threadID: threadID),
+                connection: simulateOfflineForThreadIDsUnsafe.contains(threadID)
+                    ? ComposerConnectionState(
+                        phase: .offline,
+                        machineLabel: snapshot.machines.first(where: { $0.id == summary.machineID })?.name,
+                        snapshotCapturedAt: previewSnapshotCapturedAt
+                    )
+                    : .connected
             )
         }
     }
@@ -96,6 +104,74 @@ extension PreviewGoatCoreClient {
         }
         return try await loadThreadDetail(threadID: threadID)
     }
+
+    public func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        lock.withLock { recordedDispatchModes.append(dispatchMode) }
+        let message = try await sendMessage(
+            threadID: threadID,
+            text: text,
+            attachments: attachments,
+            configuration: configuration
+        )
+        let runState = lock.withLock { () -> ComposerRunState in
+            switch dispatchMode {
+            case .queue where streamingActiveByThreadID[threadID] == true:
+                queueCountByThreadID[threadID, default: 0] += 1
+            case .auto where streamingActiveByThreadID[threadID] != true:
+                streamingActiveByThreadID[threadID] = true
+                resumableThreadIDs.remove(threadID)
+            default:
+                break
+            }
+            return previewRunState(threadID: threadID)
+        }
+        return ComposerDispatchResult(message: message, runState: runState)
+    }
+
+    /// RN `resumeThread` (`resume-thread.ts:70-108`): release a held queue, else continue the interrupted run
+    /// with "Continue where you left off.".
+    public func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        try checkForcedError()
+        lock.withLock {
+            if (queueCountByThreadID[threadID] ?? 0) > 0 {
+                queueCountByThreadID[threadID] = 0
+            } else {
+                messagesByThreadID[threadID, default: []].append(
+                    ThreadMessageItem(
+                        id: "msg-\(UUID().uuidString.prefix(8))",
+                        role: .user,
+                        authorLabel: "You",
+                        body: "Continue where you left off.",
+                        timestampLabel: "Now",
+                        isStreaming: false
+                    )
+                )
+            }
+            resumableThreadIDs.remove(threadID)
+            streamingActiveByThreadID[threadID] = true
+        }
+        return try await loadThreadDetail(threadID: threadID)
+    }
+
+    /// Caller holds `lock`.
+    func previewRunState(threadID: String) -> ComposerRunState {
+        let queued = queueCountByThreadID[threadID] ?? 0
+        if streamingActiveByThreadID[threadID] == true {
+            return ComposerRunState(phase: .running, canSteer: true, canStop: true, queueCount: queued)
+        }
+        return ComposerRunState(
+            phase: .idle,
+            canResume: resumableThreadIDs.contains(threadID) || queued > 0,
+            queueCount: queued
+        )
+    }
+
 
     public func updateComposerConfiguration(
         threadID: String,

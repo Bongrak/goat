@@ -267,6 +267,28 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.stopThreadRun(threadID: threadID)
     }
 
+    func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        // Route through this double's pause-gated sendMessage so send-race tests keep their gate.
+        let message = try await sendMessage(
+            threadID: threadID,
+            text: text,
+            attachments: attachments,
+            configuration: configuration
+        )
+        let detail = try await inner.loadThreadDetail(threadID: threadID, machineID: nil)
+        return ComposerDispatchResult(message: message, runState: detail.runState)
+    }
+
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        try await inner.resumeThread(threadID: threadID)
+    }
+
     func updateComposerConfiguration(
         threadID: String,
         configuration: ComposerConfiguration

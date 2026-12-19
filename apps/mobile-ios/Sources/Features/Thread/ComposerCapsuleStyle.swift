@@ -182,3 +182,24 @@ struct OpaqueComposerActionButtonStyle: ButtonStyle {
             .opacity(configuration.isPressed ? 0.72 : 1.0)
     }
 }
+
+/// Groups the composer's floating glass (capsule plus its neighbours) so iOS 26 Liquid Glass shapes sample and
+/// blend as one surface (charter section 2: `.glassEffect` inside `GlassEffectContainer`). Pass-through elsewhere.
+struct ComposerGlassContainer<Content: View>: View {
+    let material: ComposerCapsuleMaterial
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        #if os(iOS)
+        if material == .liquidGlass, #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 8) {
+                content()
+            }
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
+    }
+}

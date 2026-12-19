@@ -141,4 +141,19 @@ final class Wave10CLiquidGlassComposerTests: XCTestCase {
         XCTAssertTrue(source.contains("ComposerCapsuleGlassBackground(\n                style: style,"), "composerCapsule must render through the glass modifier")
         XCTAssertFalse(source.contains(".background(style.surface.color)"), "Flat opaque capsule slab must not remain")
     }
+
+    func testComposerStackSitsInsideGlassEffectContainerOnIOS26() throws {
+        let source = try ComposerSourceScan.composerSources()
+        let start = try XCTUnwrap(source.range(of: "struct ComposerGlassContainer<Content: View>: View"))
+        let container = String(source[start.lowerBound...])
+        let iosGate = try XCTUnwrap(container.range(of: "#if os(iOS)"))
+        let availability = try XCTUnwrap(container.range(of: "if material == .liquidGlass, #available(iOS 26.0, *) {"))
+        let glassContainer = try XCTUnwrap(container.range(of: "GlassEffectContainer(spacing: 8)"))
+        XCTAssertLessThan(iosGate.lowerBound, availability.lowerBound)
+        XCTAssertLessThan(availability.lowerBound, glassContainer.lowerBound)
+        XCTAssertTrue(
+            source.contains("ComposerGlassContainer(material: ComposerCapsuleMaterial.current(reduceTransparency: reduceTransparency))"),
+            "The composer bar must wrap its floating stack in the glass container"
+        )
+    }
 }

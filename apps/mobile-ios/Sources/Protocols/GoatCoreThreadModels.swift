@@ -505,6 +505,10 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
     public let outboxEntries: [OutboxMessageEntry]
     public let isStreamingActive: Bool
     public let isMachineOffline: Bool
+    public let runState: ComposerRunState
+    public let connection: ComposerConnectionState
+    /// Whether the open approval accepts decline feedback (RN `supportsFeedback`); nil when the host does not say.
+    public let pendingApprovalSupportsFeedback: Bool?
 
     public init(
         summary: ThreadSummary,
@@ -515,7 +519,10 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         autocompleteItems: [ComposerAutocompleteItem] = [],
         outboxEntries: [OutboxMessageEntry] = [],
         isStreamingActive: Bool = false,
-        isMachineOffline: Bool = false
+        isMachineOffline: Bool = false,
+        runState: ComposerRunState? = nil,
+        connection: ComposerConnectionState? = nil,
+        pendingApprovalSupportsFeedback: Bool? = nil
     ) {
         self.summary = summary
         self.messages = messages
@@ -526,5 +533,8 @@ public struct ThreadDetailSnapshot: Sendable, Equatable {
         self.outboxEntries = outboxEntries
         self.isStreamingActive = isStreamingActive
         self.isMachineOffline = isMachineOffline
+        self.runState = runState ?? (isStreamingActive ? .running : .idle)
+        self.connection = connection ?? (isMachineOffline ? ComposerConnectionState(phase: .offline) : .connected)
+        self.pendingApprovalSupportsFeedback = pendingApprovalSupportsFeedback
     }
 }

@@ -132,6 +132,28 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.stopThreadRun(threadID: threadID)
     }
 
+    public func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        try await ensureCutoverAllowed(operation: "sending message")
+        return try await underlying.dispatchMessage(
+            threadID: threadID,
+            text: text,
+            attachments: attachments,
+            configuration: configuration,
+            dispatchMode: dispatchMode
+        )
+    }
+
+    public func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        try await ensureCutoverAllowed(operation: "resuming thread")
+        return try await underlying.resumeThread(threadID: threadID)
+    }
+
     public func updateComposerConfiguration(
         threadID: String,
         configuration: ComposerConfiguration

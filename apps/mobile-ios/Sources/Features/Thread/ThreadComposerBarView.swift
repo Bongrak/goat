@@ -50,46 +50,24 @@ public struct ThreadComposerBarView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !viewModel.autocompleteSuggestions.isEmpty {
-                ComposerAutocompletePanel(items: viewModel.autocompleteSuggestions) { item in
-                    viewModel.applyAutocompleteItem(item)
-                }
-            }
-
-            if !viewModel.outboxEntries.isEmpty {
-                ThreadOutboxStripView(
-                    entries: viewModel.outboxEntries,
-                    onRetry: { id in Task { await viewModel.retryOutboxEntry(id: id) } },
-                    onCancel: { id in Task { await viewModel.cancelOutboxEntry(id: id) } }
-                )
-            }
-
-            if let error = viewModel.sendErrorMessage {
-                Text(error)
-                    .font(GoatTokens.Typography.caption)
-                    .foregroundStyle(palette.danger.color)
-                    .padding(.horizontal, 6)
-            }
-
-            if viewModel.isMachineOffline {
-                HStack(spacing: 5) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("Offline · Outbox")
-                        .font(GoatTokens.Typography.badge)
-                }
-                .foregroundStyle(palette.warning.color)
-                .padding(.horizontal, 6)
-            }
-
-            composerCapsule
-                .animation(.snappy(duration: 0.18), value: layoutMode)
+        ComposerGlassContainer(material: ComposerCapsuleMaterial.current(reduceTransparency: reduceTransparency)) {
+            composerStack
         }
         .padding(.horizontal, ComposerCapsuleStyle.horizontalScreenInset)
         .padding(.top, 8)
         .padding(.bottom, 10)
         .background(palette.screen.color)
+        .alert(
+            viewModel.resumeFailureTitle ?? "",
+            isPresented: Binding(
+                get: { viewModel.resumeFailureTitle != nil },
+                set: { if !$0 { viewModel.dismissResumeFailure() } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.sendErrorMessage ?? "")
+        }
         .onChange(of: viewModel.draftText) { _, newDraft in
             updateWrapLatch(draftLength: newDraft.count, editorHeight: measuredEditorHeight)
         }
@@ -104,6 +82,28 @@ public struct ThreadComposerBarView: View {
             case .failure(let error):
                 viewModel.sendErrorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private var composerStack: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !viewModel.autocompleteSuggestions.isEmpty {
+                ComposerAutocompletePanel(items: viewModel.autocompleteSuggestions) { item in
+                    viewModel.applyAutocompleteItem(item)
+                }
+            }
+
+            if let error = viewModel.sendErrorMessage {
+                Text(error)
+                    .font(GoatTokens.Typography.caption)
+                    .foregroundStyle(palette.danger.color)
+                    .padding(.horizontal, 6)
+            }
+
+            ComposerConnectionNoticeView(connection: viewModel.connection, liveReconnectStartedAt: nil)
+
+            composerCapsule
+                .animation(.snappy(duration: 0.18), value: layoutMode)
         }
     }
 
@@ -147,11 +147,33 @@ public struct ThreadComposerBarView: View {
         )
     }
 
+    @ViewBuilder
     private var plainComposerField: some View {
+        #if os(iOS)
+        ComposerTextEditor(
+            text: $viewModel.draftText,
+            placeholder: viewModel.composerPlaceholder,
+            textColor: UIColor(palette.foreground.color),
+            placeholderColor: UIColor(palette.iconMuted.color),
+            tintColor: UIColor(palette.focus.color),
+            enterBehavior: viewModel.preferences.enterBehavior,
+            onSubmit: { alternate in
+                guard viewModel.canSendDraft else { return }
+                send(alternate ? .alternate : .primary)
+            }
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { _, newHeight in
+            measuredEditorHeight = newHeight
+            updateWrapLatch(draftLength: viewModel.draftText.count, editorHeight: newHeight)
+        }
+        #else
         TextField(
             "",
             text: $viewModel.draftText,
-            prompt: Text("Message").foregroundStyle(palette.iconMuted.color),
+            prompt: Text(viewModel.composerPlaceholder).foregroundStyle(palette.iconMuted.color),
             axis: .vertical
         )
         .textFieldStyle(.plain)
@@ -167,7 +189,15 @@ public struct ThreadComposerBarView: View {
             measuredEditorHeight = newHeight
             updateWrapLatch(draftLength: viewModel.draftText.count, editorHeight: newHeight)
         }
-        .accessibilityLabel("Message")
+        .accessibilityLabel(viewModel.composerPlaceholder)
+        #endif
+    }
+
+    private func send(_ action: ComposerSendAction) {
+        Task {
+            await viewModel.sendDraft(action: action)
+            onMessageSent()
+        }
     }
 
     private var attachmentButton: some View {
@@ -201,74 +231,83 @@ public struct ThreadComposerBarView: View {
         .accessibilityHint("Opens model, effort and runtime settings")
     }
 
+    /// Stop, then Resume, then Send / Steer / Queue (RN `ThreadComposer.tsx:1049-1091`). While a turn runs the
+    /// long-press menu offers the other follow-up (RN `SendActionButton.tsx:6-55`).
     @ViewBuilder
     private var trailingActionButton: some View {
         let style = capsuleStyle
-        if viewModel.isStreamingActive && !viewModel.canSendDraft {
+        switch viewModel.trailingControl {
+        case .stop(let accessibilityLabel):
             Button {
                 Task { await viewModel.stopActiveRun() }
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(
-                            (viewModel.isStoppingRun ? style.stopPendingBackground : style.stopBackground).color
-                        )
-                        .frame(
-                            width: ComposerCapsuleStyle.actionCircleSize,
-                            height: ComposerCapsuleStyle.actionCircleSize
-                        )
-                    RoundedRectangle(
-                        cornerRadius: ComposerCapsuleStyle.stopSquareCornerRadius,
-                        style: .continuous
-                    )
-                    .fill(style.stopForeground.color)
-                    .frame(
-                        width: ComposerCapsuleStyle.stopSquareSize,
-                        height: ComposerCapsuleStyle.stopSquareSize
-                    )
-                }
-                .frame(
-                    width: GoatTokens.Layout.minTouchTarget,
-                    height: GoatTokens.Layout.minTouchTarget
+                actionCircle(
+                    fill: viewModel.isStoppingRun ? style.stopPendingBackground : style.stopBackground,
+                    systemName: "stop.fill",
+                    symbolColor: style.stopForeground
                 )
-                .contentShape(Rectangle())
             }
             .buttonStyle(OpaqueComposerActionButtonStyle())
             .disabled(viewModel.isStoppingRun)
-            .accessibilityLabel("Stop run")
-        } else {
+            .accessibilityLabel(accessibilityLabel)
+        case .resume:
+            Button {
+                Task { await viewModel.resumeThread() }
+            } label: {
+                actionCircle(
+                    fill: viewModel.isResuming ? style.sendDisabledBackground : style.sendEnabledBackground,
+                    systemName: "play",
+                    symbolColor: viewModel.isResuming ? style.sendDisabledForeground : style.sendEnabledForeground
+                )
+            }
+            .buttonStyle(OpaqueComposerActionButtonStyle())
+            .disabled(viewModel.isResuming)
+            .accessibilityLabel(ComposerTrailingControl.resumeAccessibilityLabel)
+        case .send(let presentation):
             let enabled = viewModel.canSendDraft
             Button {
-                Task {
-                    await viewModel.sendDraft()
-                    onMessageSent()
-                }
+                send(.primary)
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(
-                            (enabled ? style.sendEnabledBackground : style.sendDisabledBackground).color
-                        )
-                        .frame(
-                            width: ComposerCapsuleStyle.actionCircleSize,
-                            height: ComposerCapsuleStyle.actionCircleSize
-                        )
-                    Image(systemName: viewModel.isMachineOffline ? "tray.and.arrow.down" : "arrow.up")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(
-                            (enabled ? style.sendEnabledForeground : style.sendDisabledForeground).color
-                        )
-                }
-                .frame(
-                    width: GoatTokens.Layout.minTouchTarget,
-                    height: GoatTokens.Layout.minTouchTarget
+                actionCircle(
+                    fill: enabled ? style.sendEnabledBackground : style.sendDisabledBackground,
+                    systemName: presentation.icon.rawValue,
+                    symbolColor: enabled ? style.sendEnabledForeground : style.sendDisabledForeground
                 )
-                .contentShape(Rectangle())
             }
             .buttonStyle(OpaqueComposerActionButtonStyle())
             .disabled(!enabled)
-            .accessibilityLabel(viewModel.isMachineOffline ? "Queue message to outbox" : "Send message")
+            .accessibilityLabel(presentation.label)
+            .accessibilityHint(presentation.offersFollowUpChoice && enabled ? (presentation.menuAccessibilityLabel ?? "") : "")
+            .contextMenu {
+                if presentation.offersFollowUpChoice && enabled {
+                    ForEach(presentation.longPressItems) { item in
+                        Button {
+                            send(.followUp(item.behavior))
+                        } label: {
+                            if item.isCurrent {
+                                Label(item.title, systemImage: "checkmark")
+                            } else {
+                                Text(item.title)
+                            }
+                            Text(item.subtitle)
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    private func actionCircle(fill: GoatHexColor, systemName: String, symbolColor: GoatHexColor) -> some View {
+        ZStack {
+            Circle()
+                .fill(fill.color)
+                .frame(width: ComposerCapsuleStyle.actionCircleSize, height: ComposerCapsuleStyle.actionCircleSize)
+            Image(systemName: systemName)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(symbolColor.color)
+        }
+        .frame(width: GoatTokens.Layout.minTouchTarget, height: GoatTokens.Layout.minTouchTarget)
+        .contentShape(Rectangle())
     }
 
     private var stagedAttachmentsStrip: some View {

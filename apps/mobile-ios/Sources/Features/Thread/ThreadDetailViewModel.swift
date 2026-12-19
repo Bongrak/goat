@@ -35,6 +35,11 @@ public final class ThreadDetailViewModel {
     public private(set) var loadState: ThreadDetailLoadState = .idle
     public private(set) var composerConfig: ComposerConfiguration = ComposerConfiguration()
     public private(set) var outboxEntries: [OutboxMessageEntry] = []
+    public let preferences: ComposerPreferences
+    public internal(set) var runState: ComposerRunState = .idle
+    public internal(set) var connection: ComposerConnectionState = .connected
+    public internal(set) var resumeFailureTitle: String?
+    public internal(set) var isResuming: Bool = false
 
     private var loadGeneration: UInt64 = 0
 
@@ -43,8 +48,10 @@ public final class ThreadDetailViewModel {
         machineID: String? = nil,
         client: any GoatCoreClientProtocol,
         renderContract: ThreadFeedRenderContract = .nativeDefault,
-        biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer()
+        biometricAuthorizer: any BiometricApprovalAuthorizer = FailClosedBiometricAuthorizer(),
+        preferences: ComposerPreferences = .load()
     ) {
+        self.preferences = preferences
         self.threadID = threadID
         self.machineID = machineID
         self.client = client
@@ -166,7 +173,9 @@ public final class ThreadDetailViewModel {
         }
     }
 
-    public func sendDraft() async {
+    /// Sends the draft. While a turn runs the tap steers or queues per the follow-up preference and the
+    /// long-press alternate picks the other (RN `use-thread-composer-state.ts:815-867`).
+    public func sendDraft(action: ComposerSendAction = .primary) async {
         guard !isSending else { return }
         guard case .loaded(let loadedDetail) = loadState else {
             sendErrorMessage = "Cannot send while thread is not loaded."
@@ -186,6 +195,7 @@ public final class ThreadDetailViewModel {
             return
         }
 
+        let dispatchMode = ComposerSendPresentation.dispatchMode(trailingControlInput, action: action)
         isSending = true
         sendErrorMessage = nil
         draftText = ""
@@ -193,13 +203,15 @@ public final class ThreadDetailViewModel {
         defer { isSending = false }
 
         do {
-            let appended = try await client.sendMessage(
+            let result = try await client.dispatchMessage(
                 threadID: threadID,
                 text: trimmed,
                 attachments: attachmentsSnapshot,
-                configuration: composerConfig
+                configuration: composerConfig,
+                dispatchMode: dispatchMode
             )
-            appendMessage(appended)
+            runState = result.runState
+            appendMessage(result.message)
         } catch GoatCoreError.environmentOffline {
             do {
                 let queued = try await client.queueOutboxMessage(
@@ -513,10 +525,12 @@ public final class ThreadDetailViewModel {
         scrollState.unreadWhileDetachedCount = 0
     }
 
-    private func applyLoadedDetail(_ detail: ThreadDetailSnapshot) {
+    func applyLoadedDetail(_ detail: ThreadDetailSnapshot) {
         loadState = .loaded(detail)
         composerConfig = detail.composerConfig
         outboxEntries = detail.outboxEntries
+        runState = detail.runState
+        connection = detail.connection
         if let streaming = detail.messages.last(where: \.isStreaming) {
             streamingTail.messageID = streaming.id
             streamingTail.text = streaming.body
@@ -536,8 +550,11 @@ public final class ThreadDetailViewModel {
                 availableModels: existing.availableModels,
                 autocompleteItems: existing.autocompleteItems,
                 outboxEntries: outboxEntries,
-                isStreamingActive: existing.isStreamingActive,
-                isMachineOffline: existing.isMachineOffline
+                isStreamingActive: runState.phase == .running || existing.isStreamingActive,
+                isMachineOffline: existing.isMachineOffline,
+                runState: runState,
+                connection: existing.connection,
+                pendingApprovalSupportsFeedback: existing.pendingApprovalSupportsFeedback
             )
             loadState = .loaded(updated)
             if !scrollState.isPinnedToBottom {

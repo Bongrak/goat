@@ -36,6 +36,16 @@ public protocol GoatCoreClientProtocol: Sendable {
         configuration: ComposerConfiguration?
     ) async throws -> ThreadMessageItem
     func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot
+    /// Sends a composer message with an explicit dispatch (RN `message.dispatch`, `commands.ts:713-809`).
+    func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult
+    /// Continues a resumable run or releases a held queue (RN `resume-thread.ts:70-108`).
+    func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration
     func queueOutboxMessage(
         threadID: String,
@@ -169,6 +179,20 @@ public struct UnconfiguredGoatCoreClient: GoatCoreClientProtocol {
 
     public func stopThreadRun(threadID: String) async throws -> ThreadDetailSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "stopThreadRun(\(threadID))")
+    }
+
+    public func dispatchMessage(
+        threadID: String,
+        text: String,
+        attachments: [ComposerAttachmentItem],
+        configuration: ComposerConfiguration?,
+        dispatchMode: ComposerDispatchMode
+    ) async throws -> ComposerDispatchResult {
+        throw GoatCoreError.coreBindingNotAttached(operation: "dispatchMessage(\(threadID))")
+    }
+
+    public func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
+        throw GoatCoreError.coreBindingNotAttached(operation: "resumeThread(\(threadID))")
     }
 
     public func updateComposerConfiguration(
