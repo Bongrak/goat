@@ -53,6 +53,7 @@ public final class ComposerDraftStore: @unchecked Sendable {
 
     private let fileURL: URL
     private let scheduler: Scheduler
+    let notificationCenter: NotificationCenter
     private let lock = NSLock()
     private var drafts: [String: ComposerDraftRecord] = [:]
     private var writeScheduled = false
@@ -63,9 +64,14 @@ public final class ComposerDraftStore: @unchecked Sendable {
     private var pinnedAttachmentIDs: [String: [String: Int]] = [:]
     public let hydrationFailed: Bool
 
-    public init(fileURL: URL, scheduler: @escaping Scheduler = ComposerDraftStore.dispatchScheduler) {
+    public init(
+        fileURL: URL,
+        scheduler: @escaping Scheduler = ComposerDraftStore.dispatchScheduler,
+        notificationCenter: NotificationCenter = .default
+    ) {
         self.fileURL = fileURL
         self.scheduler = scheduler
+        self.notificationCenter = notificationCenter
         var failed = false
         if FileManager.default.fileExists(atPath: fileURL.path) {
             do {
@@ -95,9 +101,21 @@ public final class ComposerDraftStore: @unchecked Sendable {
 
     /// Posted (object: the store) whenever lastWriteError may have changed, from any thread.
     public static let errorDidChangeNotification = Notification.Name("ComposerDraftStoreErrorDidChange")
+    /// Posted (object: the store, userInfo: `[draftKeyUserInfoKey: key]`) when an external surface
+    /// (such as Terminal's "Attach output") appends to a thread's draft.
+    public static let draftDidChangeNotification = Notification.Name("ComposerDraftStoreDraftDidChange")
+    public static let draftKeyUserInfoKey = "draftKey"
 
     private func postErrorChange() {
-        NotificationCenter.default.post(name: Self.errorDidChangeNotification, object: self)
+        notificationCenter.post(name: Self.errorDidChangeNotification, object: self)
+    }
+
+    func postDraftChange(for key: String) {
+        notificationCenter.post(
+            name: Self.draftDidChangeNotification,
+            object: self,
+            userInfo: [Self.draftKeyUserInfoKey: key]
+        )
     }
 
     public func draft(for key: String) -> ComposerDraftRecord? {
