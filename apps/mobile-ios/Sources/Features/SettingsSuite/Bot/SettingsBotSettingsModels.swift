@@ -34,7 +34,7 @@ final class SettingsBotChannelsModel {
         case let .legacySlack(.desktopOnly(computer)): return "Slack on \(computer) is set up in the GOAT desktop app: Settings › Channels › Slack."
         case let .legacySlack(.unsupported(computer)): return "\(computer) can't run Slack. Update GOAT on it to connect Slack."
         case .legacySlack(.checking): return "Checking..."
-        case let .legacySlack(.error(_, message)): return message
+        case let .legacySlack(.error(_, message)): return SettingsChannelPresentation.redact(message)
         case .legacySlack(.ready): return nil
         case .none: return "Checking..."
         case .available: return nil
@@ -83,7 +83,8 @@ final class SettingsBotChannelsModel {
         }
         do {
             switch try await perform(operation) {
-            case .oauthStart, .connection: throw GoatCoreError.rpcFailure(message: "Unexpected channel result")
+            case .oauthStart: throw GoatCoreError.rpcFailure(message: "Unexpected channel result")
+            case .connection: actionFeedback = "Channel settings saved."
             case let .message(message): actionFeedback = message
             case let .linkCode(code, expiresAt, deepLinkURL):
                 lastLinkCode = (code, expiresAt, deepLinkURL)
@@ -93,7 +94,7 @@ final class SettingsBotChannelsModel {
                 }
             }
             switch operation {
-            case .unlinkUser, .legacyUnlinkUser, .legacySetToolOptIns: await refresh()
+            case .unlinkUser, .legacyUnlinkUser, .legacySetToolOptIns, .updateRouting, .configureByob: await refresh()
             default: break
             }
         } catch { actionError = "The action could not be completed. Try again." }
@@ -152,6 +153,7 @@ final class SettingsBotHomeModel {
 /// SettingsConnectorsRouteScreen.tsx:449-488, 498-613.
 @Observable @MainActor
 final class SettingsBotConnectorsModel {
+    let callbackScheme: String
     private let load: @MainActor () async throws -> SettingsBotConnectorsSnapshot
     private let canOpen: @MainActor (SettingsRouteName) -> Bool
     private let onOpen: @MainActor (SettingsRouteRequest) -> Void
@@ -164,6 +166,7 @@ final class SettingsBotConnectorsModel {
     init(load: @escaping @MainActor () async throws -> SettingsBotConnectorsSnapshot,
          canOpen: @escaping @MainActor (SettingsRouteName) -> Bool,
          onOpen: @escaping @MainActor (SettingsRouteRequest) -> Void,
+         callbackScheme: String = "goat2",
          setEnabled: @escaping @MainActor (String, Bool) async throws -> Void = { _, _ in
              throw GoatCoreError.coreBindingNotAttached(operation: "setBotSettingsConnectorEnabled")
          }, perform: @escaping @MainActor (SettingsConnectorAction) async throws -> URL? = { _ in
@@ -171,7 +174,13 @@ final class SettingsBotConnectorsModel {
          }, openURL: @escaping @MainActor (URL) async throws -> Void = { _ in
              throw GoatCoreError.rpcFailure(message: "System browser unavailable")
          }) {
-        self.load = load; self.canOpen = canOpen; self.onOpen = onOpen; self.setEnabled = setEnabled; self.performAction = perform; self.openURL = openURL
+        self.load = load; self.canOpen = canOpen; self.onOpen = onOpen; self.callbackScheme = callbackScheme; self.setEnabled = setEnabled; self.performAction = perform; self.openURL = openURL
+    }
+    var canStartOAuth: Bool { ["goat2", "goat2-dev", "goat2-preview"].contains(callbackScheme) }
+    func handleOAuthReturn(_ url: URL) async {
+        guard let result = SettingsConnectorOAuthReturn.parse(url, scheme: callbackScheme) else { return }
+        await refresh()
+        if result == "error" { error = "OAuth sign-in did not complete. Try again or use manual fallback." }
     }
     func setOpenURL(_ handler: @escaping @MainActor (URL) async throws -> Void) { openURL = handler }
     func canOpenBuiltIn(platform: String) -> Bool {
@@ -183,6 +192,7 @@ final class SettingsBotConnectorsModel {
     }
     func perform(_ action: SettingsConnectorAction) async {
         guard !busy else { return }
+        if case let .startOAuth(_, scheme) = action, (!canStartOAuth || scheme != callbackScheme) { return }
         busy = true; error = nil
         do {
             let url = try await performAction(action)

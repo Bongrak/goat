@@ -43,7 +43,7 @@ extension SettingsConnectorActionsTests {
         let model = SettingsBotConnectorsModel(load: { .noComputer }, canOpen: { _ in false }, onOpen: { _ in }, perform: { _ in
             URL(string: "http://example.com/authorize")
         }, openURL: { opened.append($0) })
-        await model.perform(.startOAuth(server: "mail"))
+        await model.perform(.startOAuth(server: "mail", mobileScheme: "goat2"))
         #expect(opened.isEmpty)
         #expect(model.error != nil)
     }
@@ -67,5 +67,17 @@ extension SettingsConnectorActionsTests {
         await #expect(throws: GoatCoreError.self) {
             _ = try await client.performSettingsConnectorAction(.revokeGrant(id: "grant"))
         }
+    }
+}
+
+extension SettingsConnectorActionsTests {
+    @Test func callbackRejectsRawCredentialsAndRefreshesOnValidReturn() async {
+        var refreshes = 0
+        let model = SettingsBotConnectorsModel(load: { refreshes += 1; return .noComputer }, canOpen: { _ in false }, onOpen: { _ in })
+        await model.handleOAuthReturn(URL(string: "goat2://oauth/connector-callback?state=fixture&code=fixture")!)
+        #expect(refreshes == 0)
+        await model.handleOAuthReturn(URL(string: "goat2://oauth/connector-callback?state=fixture&result=error")!)
+        #expect(refreshes == 1)
+        #expect(model.error != nil)
     }
 }

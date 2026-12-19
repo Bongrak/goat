@@ -6,23 +6,27 @@ import UIKit
 @MainActor
 final class SettingsChannelAuthorization: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?
+    private var continuation: CheckedContinuation<URL, any Error>?
 
     func authorize(_ url: URL, callbackScheme: String) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
+        guard session == nil else { throw GoatCoreError.rpcFailure(message: "Authentication is already active") }
+        return try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] url, error in
-                Task { @MainActor in
-                    self?.session = nil
-                    if let url { continuation.resume(returning: url) }
-                    else { continuation.resume(throwing: error ?? GoatCoreError.rpcFailure(message: "Authentication cancelled")) }
-                }
+                Task { @MainActor in self?.finish(url: url, error: error) }
             }
             session.presentationContextProvider = self
             self.session = session
-            if !session.start() {
-                self.session = nil
-                continuation.resume(throwing: GoatCoreError.rpcFailure(message: "Could not open authentication"))
-            }
+            if !session.start() { finish(url: nil, error: GoatCoreError.rpcFailure(message: "Could not open authentication")) }
         }
+    }
+
+    private func finish(url: URL?, error: (any Error)?) {
+        guard let continuation else { return }
+        self.continuation = nil
+        session = nil
+        if let url { continuation.resume(returning: url) }
+        else { continuation.resume(throwing: error ?? GoatCoreError.rpcFailure(message: "Authentication cancelled")) }
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {

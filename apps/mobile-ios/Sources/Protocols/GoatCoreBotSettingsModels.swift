@@ -39,14 +39,44 @@ public struct SettingsBotChannelLinkedUser: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct SettingsBotChannelBinding: Equatable, Sendable {
+    public let scopeID: String
+    public let botID: String
+    public init(scopeID: String, botID: String) { self.scopeID = scopeID; self.botID = botID }
+}
+
+public struct SettingsSlackScopeReport: Equatable, Sendable {
+    public let granted: [String]?
+    public let missingRequired: [String]
+    public let missingFeature: [String]
+    public init(granted: [String]?, missingRequired: [String], missingFeature: [String]) {
+        self.granted = granted; self.missingRequired = missingRequired; self.missingFeature = missingFeature
+    }
+}
+
 public struct SettingsBotChannelConnection: Identifiable, Equatable, Sendable {
     public let id: String
     public let platform: SettingsBotChannelPlatform
     public let name: String
     public let status: String
-    public let linkedUsers: [SettingsBotChannelLinkedUser]
-    public init(id: String, platform: SettingsBotChannelPlatform, name: String, status: String, linkedUsers: [SettingsBotChannelLinkedUser] = []) {
+    public var linkedUsers: [SettingsBotChannelLinkedUser]
+    public var mode: String?
+    public let externalScopeID: String?
+    public let authMode: String?
+    public let runtimeMode: String?
+    public let inboundDirect: Bool?
+    public let outboundDirect: Bool?
+    public let attachmentNote: String?
+    public let lastError: String?
+    public let remoteRevokeWarning: String?
+    public var bindings: [SettingsBotChannelBinding]
+    public let scopeReport: SettingsSlackScopeReport?
+    public init(id: String, platform: SettingsBotChannelPlatform, name: String, status: String, linkedUsers: [SettingsBotChannelLinkedUser] = [], mode: String? = nil, externalScopeID: String? = nil, authMode: String? = nil, runtimeMode: String? = nil, inboundDirect: Bool? = nil, outboundDirect: Bool? = nil, attachmentNote: String? = nil, lastError: String? = nil, remoteRevokeWarning: String? = nil, bindings: [SettingsBotChannelBinding] = [], scopeReport: SettingsSlackScopeReport? = nil) {
         self.id = id; self.platform = platform; self.name = name; self.status = status; self.linkedUsers = linkedUsers
+        self.mode = mode; self.externalScopeID = externalScopeID; self.authMode = authMode; self.runtimeMode = runtimeMode
+        self.inboundDirect = inboundDirect; self.outboundDirect = outboundDirect; self.attachmentNote = attachmentNote
+        self.lastError = lastError; self.remoteRevokeWarning = remoteRevokeWarning
+        self.bindings = bindings; self.scopeReport = scopeReport
     }
 }
 
@@ -68,12 +98,14 @@ public struct SettingsLegacySlackConfiguration: Equatable, Sendable {
     public let teamID: String?
     public let botUserID: String?
     public let access: String
-    public let linkedUsers: [SettingsBotChannelLinkedUser]
-    public let toolOptIns: SettingsSlackToolOptIns
-    public init(connectionID: String, hasAppToken: Bool, hasBotToken: Bool, status: String, teamID: String?, botUserID: String?, access: String, linkedUsers: [SettingsBotChannelLinkedUser], toolOptIns: SettingsSlackToolOptIns) {
+    public var linkedUsers: [SettingsBotChannelLinkedUser]
+    public var toolOptIns: SettingsSlackToolOptIns
+    public let hasUserToken: Bool?
+    public let scopeReport: SettingsSlackScopeReport?
+    public init(connectionID: String, hasAppToken: Bool, hasBotToken: Bool, status: String, teamID: String?, botUserID: String?, access: String, linkedUsers: [SettingsBotChannelLinkedUser], toolOptIns: SettingsSlackToolOptIns, hasUserToken: Bool? = nil, scopeReport: SettingsSlackScopeReport? = nil) {
         self.connectionID = connectionID; self.hasAppToken = hasAppToken; self.hasBotToken = hasBotToken
         self.status = status; self.teamID = teamID; self.botUserID = botUserID; self.access = access
-        self.linkedUsers = linkedUsers; self.toolOptIns = toolOptIns
+        self.linkedUsers = linkedUsers; self.toolOptIns = toolOptIns; self.hasUserToken = hasUserToken; self.scopeReport = scopeReport
     }
 }
 

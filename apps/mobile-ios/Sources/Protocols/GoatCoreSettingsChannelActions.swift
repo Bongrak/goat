@@ -4,6 +4,9 @@ import Foundation
 public enum SettingsBotChannelOperation: Equatable, Sendable {
     case startOAuth(platform: SettingsBotChannelPlatform, callbackOrigin: String?)
     case completeOAuth(platform: SettingsBotChannelPlatform, state: String, handoffCode: String)
+    // Credentials are write-only; never log or persist the operation.
+    case configureByob(platform: SettingsBotChannelPlatform, connectionID: String?, botToken: String, appToken: String?, signingSecret: String?)
+    case updateRouting(platform: SettingsBotChannelPlatform, connectionID: String, bindings: [SettingsBotChannelBinding])
     case testPing(platform: SettingsBotChannelPlatform, connectionID: String)
     case reconnect(platform: SettingsBotChannelPlatform, connectionID: String)
     case issueLinkCode(platform: SettingsBotChannelPlatform, connectionID: String)

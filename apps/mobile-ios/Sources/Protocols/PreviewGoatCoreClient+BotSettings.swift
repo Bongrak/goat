@@ -44,12 +44,65 @@ extension PreviewGoatCoreClient {
     }
     public func performBotChannelOperation(_ operation: SettingsBotChannelOperation) async throws -> SettingsBotChannelOperationResult {
         try checkForcedError()
-        switch operation {
-        case .testPing(platform: .slack, connectionID: "slack"): return .message("Test ping sent.")
-        case .reconnect(platform: .slack, connectionID: "slack"): return .message("Reconnect requested.")
-        case .issueLinkCode(platform: .slack, connectionID: "slack"):
-            return .linkCode(code: "PREVIEW", expiresAt: "Preview", deepLinkURL: nil)
-        default: throw GoatCoreError.rpcFailure(message: "Preview connection or user not found")
+        return try lock.withLock {
+            if case let .legacySlack(.ready(computer, config?)) = previewChannelSnapshot {
+                var updated = config
+                switch operation {
+                case let .legacyTestPing(id), let .legacyReconnect(id), let .legacyIssueLinkCode(id):
+                    guard id == config.connectionID else { throw GoatCoreError.rpcFailure(message: "Preview connection not found") }
+                    if case .legacyIssueLinkCode = operation { return .linkCode(code: "PREVIEW", expiresAt: "Preview", deepLinkURL: nil) }
+                    return .message("Preview action completed.")
+                case let .legacyUnlinkUser(id, userID):
+                    guard id == config.connectionID, updated.linkedUsers.contains(where: { $0.id == userID }) else {
+                        throw GoatCoreError.rpcFailure(message: "Preview user not found")
+                    }
+                    updated.linkedUsers.removeAll { $0.id == userID }
+                case let .legacySetToolOptIns(id, options):
+                    guard id == config.connectionID else { throw GoatCoreError.rpcFailure(message: "Preview connection not found") }
+                    updated.toolOptIns = options
+                default: throw GoatCoreError.rpcFailure(message: "This action is unavailable in Preview")
+                }
+                previewChannelSnapshot = .legacySlack(.ready(computer: computer, config: updated))
+                return .message("Agent tools saved.")
+            }
+            guard case let .available(computer, current) = previewChannelSnapshot else {
+                throw GoatCoreError.rpcFailure(message: "Preview channels unavailable")
+            }
+            var connections = current
+            switch operation {
+            case let .testPing(platform, id), let .reconnect(platform, id), let .issueLinkCode(platform, id):
+                guard connections.contains(where: { $0.id == id && $0.platform == platform }) else {
+                    throw GoatCoreError.rpcFailure(message: "Preview connection not found")
+                }
+                if case .issueLinkCode = operation { return .linkCode(code: "PREVIEW", expiresAt: "Preview", deepLinkURL: nil) }
+                return .message("Preview action completed.")
+            case let .unlinkUser(platform, id, userID):
+                guard let index = connections.firstIndex(where: { $0.id == id && $0.platform == platform }),
+                      connections[index].linkedUsers.contains(where: { $0.id == userID }) else {
+                    throw GoatCoreError.rpcFailure(message: "Preview user not found")
+                }
+                connections[index].linkedUsers.removeAll { $0.id == userID }
+            case let .updateRouting(platform, id, bindings):
+                guard let index = connections.firstIndex(where: { $0.id == id && $0.platform == platform }) else {
+                    throw GoatCoreError.rpcFailure(message: "Preview connection not found")
+                }
+                connections[index].bindings = bindings
+            case let .configureByob(platform, id, botToken, appToken, _):
+                guard !botToken.isEmpty, platform != .slack || !(appToken ?? "").isEmpty else {
+                    throw GoatCoreError.rpcFailure(message: "Preview credentials missing")
+                }
+                if let id {
+                    guard let index = connections.firstIndex(where: { $0.id == id && $0.platform == platform && $0.mode == "byob" }) else {
+                        throw GoatCoreError.rpcFailure(message: "Preview connection not found")
+                    }
+                    connections[index].mode = "byob"
+                } else {
+                    connections.append(.init(id: UUID().uuidString, platform: platform, name: "Preview bot", status: "disabled", mode: "byob"))
+                }
+            default: throw GoatCoreError.rpcFailure(message: "This action is unavailable in Preview")
+            }
+            previewChannelSnapshot = .available(computer: computer, connections: connections)
+            return .message("Channel settings saved.")
         }
     }
     public func performSettingsConnectorAction(_ action: SettingsConnectorAction) async throws -> URL? {

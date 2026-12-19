@@ -33,6 +33,28 @@ final class SettingsChannelsConnectorsSnapshotTests: XCTestCase {
             await model.refresh()
             pages.append(("connectors-\(name)", AnyView(NavigationStack { SettingsBotConnectorsPage(model: model) })))
         }
+        let legacyOptions = SettingsSlackToolOptIns(members: true, history: true, search: false, historyChannelIDs: ["C12345678"])
+        let legacy = SettingsLegacySlackConfiguration(connectionID: "slack", hasAppToken: true, hasBotToken: true, status: "connected", teamID: "TEAM", botUserID: "BOT", access: "Linked accounts only", linkedUsers: [], toolOptIns: legacyOptions)
+        let extraChannelStates: [(String, SettingsBotChannelsSnapshot)] = [
+            ("legacy-desktop", .legacySlack(.desktopOnly(computer: "Studio"))),
+            ("legacy-connected", .legacySlack(.ready(computer: "Studio", config: legacy))),
+            ("legacy-unsupported", .legacySlack(.unsupported(computer: "Studio"))),
+        ]
+        for (name, state) in extraChannelStates {
+            let model = SettingsBotChannelsModel(load: { state })
+            await model.refresh()
+            pages.append(("channels-\(name)", AnyView(NavigationStack { SettingsBotChannelsPage(model: model) })))
+        }
+        let client = PreviewGoatCoreClient()
+        let populated = SettingsBotConnectorsModel(load: { try await client.loadBotSettingsConnectors() }, canOpen: { _ in false }, onOpen: { _ in })
+        await populated.refresh()
+        pages.append(("connectors-populated", AnyView(NavigationStack { SettingsBotConnectorsPage(model: populated) })))
+        let brokenChannels = SettingsBotChannelsModel(load: { throw GoatCoreError.rpcFailure(message: "Unavailable") })
+        await brokenChannels.refresh()
+        pages.append(("channels-error", AnyView(NavigationStack { SettingsBotChannelsPage(model: brokenChannels) })))
+        let brokenConnectors = SettingsBotConnectorsModel(load: { throw GoatCoreError.rpcFailure(message: "Unavailable") }, canOpen: { _ in false }, onOpen: { _ in })
+        await brokenConnectors.refresh()
+        pages.append(("connectors-error", AnyView(NavigationStack { SettingsBotConnectorsPage(model: brokenConnectors) })))
         for (name, page) in pages {
             for scheme in [ColorScheme.light, .dark] {
                 let palette = GoatColorPalette.resolved(for: scheme)

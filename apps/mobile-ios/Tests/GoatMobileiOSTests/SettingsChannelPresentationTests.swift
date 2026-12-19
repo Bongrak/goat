@@ -14,3 +14,13 @@ struct SettingsChannelPresentationTests {
         #expect(SettingsChannelPresentation.connectLabel(.slack, count: 1) == "Add Slack Workspace")
     }
 }
+
+extension SettingsChannelPresentationTests {
+    @Test func channelHostErrorsRedactCredentialShapes() {
+        let raw = "bot_token=fixture-value and " + "xoxb-" + "fixture-token"
+        let safe = SettingsChannelPresentation.redact(raw)
+        #expect(!safe.contains("fixture-value"))
+        #expect(!safe.contains("fixture-token"))
+        #expect(safe.contains("[redacted]"))
+    }
+}

@@ -67,7 +67,7 @@ struct SettingsBotChannelsPage: View {
             if case let .available(computer, connections) = model.snapshot {
                 Section {
                     Text(computer)
-                    Text("\(connections.filter { $0.status == "connected" }.count) connected channels")
+                    Text(connections.filter { $0.status == "connected" }.count == 1 ? "1 connected channel" : "\(connections.filter { $0.status == "connected" }.count) connected channels")
                     Button("Refresh") { Task { await model.refresh() } }
                     Picker("Platform", selection: $model.filter) {
                         Text("All").tag(Optional<SettingsBotChannelPlatform>.none)
@@ -78,19 +78,34 @@ struct SettingsBotChannelsPage: View {
                 if let actionFeedback = model.actionFeedback { Text(actionFeedback) }
                 ForEach(model.platforms.filter { model.filter == nil || model.filter == $0 }, id: \.self) { platform in
                     Section(platform.label) {
+                        Text(SettingsChannelPresentation.subtitle(platform)).font(.footnote)
+                        if platform == .discord {
+                            Text("From your GOAT conversations, the bot can list channels, look up members, read channels and threads, and send messages. Member lists need Server Members Intent; message text needs Message Content Intent. People writing in Discord cannot use these tools.").font(.footnote)
+                        }
                         if model.canConnect(platform) {
-                            Button("Connect \(platform.label)") { Task { await model.connect(platform) } }.disabled(model.busy)
+                            Button(SettingsChannelPresentation.connectLabel(platform, count: connections.filter { $0.platform == platform }.count)) { Task { await model.connect(platform) } }.disabled(model.busy)
                         }
                         ForEach(connections.filter { $0.platform == platform }) { connection in
                             VStack(alignment: .leading) {
                                 HStack { Text(connection.name); Spacer(); Text(connection.status.capitalized) }
+                                if let scope = connection.externalScopeID { Text(scope).font(.footnote) }
+                                if let mode = connection.mode { Text(mode == "oauthManaged" ? "1-Click OAuth" : "BYOB") }
+                                if let authMode = connection.authMode {
+                                    Text(authMode == "workspace" ? "Everyone in the workspace: \(connection.runtimeMode ?? "Custom")" : "Linked accounts only")
+                                }
+                                if let note = SettingsChannelPresentation.attachmentDescription(connection) { Text(note).font(.footnote) }
+                                if let error = connection.lastError, !error.isEmpty { Text(SettingsChannelPresentation.redact(error)) }
+                                if let warning = connection.remoteRevokeWarning, !warning.isEmpty { Text(SettingsChannelPresentation.redact(warning)) }
+                                if connection.platform == .slack { SettingsSlackScopeNotice(report: connection.scopeReport) }
                                 Button("Test ping") { Task { await model.run(.testPing(platform: platform, connectionID: connection.id)) } }
                                     .disabled(model.busy)
                                 Button("Reconnect") { Task { await model.run(.reconnect(platform: platform, connectionID: connection.id)) } }
                                     .disabled(model.busy)
                                 Button("Make link code") { Task { await model.run(.issueLinkCode(platform: platform, connectionID: connection.id)) } }
                                     .disabled(model.busy)
-                                if model.linkCodeConnectionID == connection.id, let code = model.lastLinkCode { Text("Link code: \(code.code) · \(code.expiresAt)") }
+                                if model.linkCodeConnectionID == connection.id, let code = model.lastLinkCode {
+                                    SettingsChannelLink(code: code.code, expiresAt: code.expiresAt, url: code.deepLinkURL, platform: platform, mode: connection.mode ?? "")
+                                }
                                 Text("\(connection.linkedUsers.count) linked accounts").font(.footnote)
                                 ForEach(connection.linkedUsers) { user in
                                     HStack {
@@ -103,8 +118,11 @@ struct SettingsBotChannelsPage: View {
                                             .disabled(model.busy)
                                     }
                                 }
+                                SettingsChannelBindings(model: model, connection: connection)
                             }
                         }
+                        SettingsChannelCustomBot(model: model, platform: platform, connections: connections.filter { $0.platform == platform })
+                        Text("Disconnect and Remove stay in the GOAT desktop app on \(computer): Settings › Channels.").font(.footnote)
                     }
                 }
             }
@@ -150,6 +168,7 @@ struct SettingsBotConnectorsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .navigationTitle("Connectors")
+        .onOpenURL { url in Task { await model.handleOAuthReturn(url) } }
         .task {
             model.setOpenURL { url in
                 let accepted = await withCheckedContinuation { continuation in

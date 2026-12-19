@@ -100,9 +100,11 @@ private struct SettingsConnectorItem: View {
                 Button("Approve") { Task { await model.perform(.reconsent(id: connector.id, expectedSurfaceHash: connector.surfaceHash ?? "")) } }.disabled(model.busy)
             }
             if connector.oauthSupported {
-                Button(connector.onboardingState == "connected" ? "Re-authenticate" : "Sign in") {
-                    Task { await model.perform(.startOAuth(server: connector.id)) }
-                }.disabled(model.busy || pending)
+                if model.canStartOAuth {
+                    Button(connector.onboardingState == "connected" ? "Re-authenticate" : "Sign in") {
+                        Task { await model.perform(.startOAuth(server: connector.id, mobileScheme: model.callbackScheme)) }
+                    }.disabled(model.busy || pending)
+                }
                 if connector.onboardingState == "connected" {
                     Button("Sign out") { Task { await model.perform(.revokeOAuth(server: connector.id)) } }.disabled(model.busy || pending)
                 }
@@ -137,9 +139,11 @@ private struct SettingsConnectorItem: View {
         switch connector.onboardingState {
         case "pending_approval": "Pending approval"
         case "needs_auth": "Needs sign-in"
-        case "needs_reconsent": "Needs re-consent"
-        case "connected": "Connected"
-        default: connector.health == "needs_auth" ? "Needs sign-in" : (connector.enabled ? "Active" : "Disabled")
+        default:
+            if connector.health == "needs_auth" { "Needs sign-in" }
+            else if connector.onboardingState == "needs_reconsent" { "Needs re-consent" }
+            else if connector.onboardingState == "connected" { "Connected" }
+            else { connector.enabled ? "Active" : "Disabled" }
         }
     }
 }

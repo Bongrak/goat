@@ -150,3 +150,31 @@ extension SettingsChannelActionsTests {
         }
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func previewRoutingIsMutable() async throws {
+        let client = PreviewGoatCoreClient()
+        let bindings = [SettingsBotChannelBinding(scopeID: "C12345678", botID: "bot")]
+        _ = try await client.performBotChannelOperation(.updateRouting(platform: .slack, connectionID: "slack", bindings: bindings))
+        guard case let .available(_, connections) = try await client.loadBotSettingsChannels() else {
+            Issue.record("Expected preview channels")
+            return
+        }
+        #expect(connections.first?.bindings == bindings)
+    }
+}
+
+extension SettingsChannelActionsTests {
+    @Test func previewLegacyToolOptionsAreMutable() async throws {
+        let client = PreviewGoatCoreClient()
+        let old = SettingsSlackToolOptIns(members: false, history: false, search: false, historyChannelIDs: [])
+        let updated = SettingsSlackToolOptIns(members: true, history: false, search: true, historyChannelIDs: [])
+        client.previewChannelSnapshot = .legacySlack(.ready(computer: "Studio", config: .init(connectionID: "slack", hasAppToken: true, hasBotToken: true, status: "connected", teamID: nil, botUserID: nil, access: "Linked accounts only", linkedUsers: [], toolOptIns: old)))
+        _ = try await client.performBotChannelOperation(.legacySetToolOptIns(connectionID: "slack", toolOptIns: updated))
+        guard case let .legacySlack(.ready(_, config?)) = try await client.loadBotSettingsChannels() else {
+            Issue.record("Expected legacy Slack preview")
+            return
+        }
+        #expect(config.toolOptIns == updated)
+    }
+}

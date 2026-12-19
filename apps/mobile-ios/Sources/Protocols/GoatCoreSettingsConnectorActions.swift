@@ -7,7 +7,7 @@ public enum SettingsConnectorAction: Equatable, Sendable {
     case decideApproval(id: String, hash: String, approve: Bool)
     case revokeGrant(id: String)
     case saveSecret(connectorID: String, slotName: String, value: String)
-    case startOAuth(server: String)
+    case startOAuth(server: String, mobileScheme: String)
     case completeOAuth(state: String, code: String)
     case revokeOAuth(server: String)
 }
