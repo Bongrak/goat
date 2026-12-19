@@ -95,7 +95,7 @@ fun ThreadBoardSheet(
 }
 
 @Composable
-private fun ThreadBoardBody(
+internal fun ThreadBoardBody(
     viewModel: ThreadBoardViewModel,
     onOpenEvent: (Long) -> Unit,
     wide: Boolean,
