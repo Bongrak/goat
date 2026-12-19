@@ -68,6 +68,12 @@ multi-agent thread board (Needs you, stale items, resolve, Quick steer, overview
 
 ## Verification
 
-Filled in at READY with the pinned head SHA, per-flavor test counts and the reviewer.
+- Code head `60e6b87650b` (after the trunk merge `de2eccc4a8f`), on lidge with JDK 17, `--no-daemon --max-workers=4`:
+  `:app:testPreviewDebugUnitTest`, `:app:testDevDebugUnitTest`, `:app:testProductionDebugUnitTest` 394 tests each,
+  0 failures, 0 errors, 0 skipped; `:app:assembleDebug` built the dev, preview and production APKs.
+- Red-first: `t_TB_17` (read-only board), `t_RB_22`..`t_RB_29` (round 1 remote browser), `t_RB_32` (stale open
+  reply) failed before their fixes and pass after.
+- Evidence: headless Robolectric renders (Light and Dark) of the remote browser, computer-use strip, device preview,
+  voice bar, find bar and board, captured from the PR head and uploaded with `scripts/pr-evidence-upload.sh`.
 
-NOT RUN: Android emulator or device (lidge rule: no emulator); production wiring into `MainActivity` (out of scope).
+NOT RUN: Android emulator or device (lidge rule: no emulator); live host E2E (no Android transport for these surfaces yet).
