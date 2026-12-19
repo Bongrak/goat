@@ -10,6 +10,10 @@ struct SettingsBotHomePage: View {
             if let error = model.error { Section { Text(error); Button("Try again") { Task { await model.refresh() } } } }
             if let snapshot = model.snapshot {
                 if snapshot.supported {
+                    if snapshot.resolutionKnown, let id = snapshot.homeID,
+                       snapshot.targets.contains(where: { $0.id == id }), let profile = model.profile {
+                        SettingsBotProfileHost(makeModel: { profile(id) }).id(id)
+                    }
                     Section {
                         Text("The computer where GOAT Bot answers and receives work.")
                         Text(model.busy ? "Saving…" : model.homeStatus)

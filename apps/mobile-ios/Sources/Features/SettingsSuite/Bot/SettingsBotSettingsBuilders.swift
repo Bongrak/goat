@@ -11,7 +11,11 @@ extension SettingsPageDestinations {
                 alerts: SettingsBotAlertsModel(
                     load: { try await client.loadBotAlertSettings() },
                     save: { try await client.setBotAlertSettings(environmentID: $0, choice: $1) }
-                )
+                ),
+                profile: { id in SettingsBotProfileModel(
+                    load: { try await client.loadBotProfileSettings(environmentID: id) },
+                    rename: { try await client.renameBotProfile(environmentID: $0, botID: $1, name: $2) }
+                ) }
             )) { SettingsBotHomePage(model: $0, preferences: context.preferences) }) },
             .settingsChannels: { _, _ in AnyView(SettingsStatefulPage(SettingsBotChannelsModel(
                 load: { try await client.loadBotSettingsChannels() }

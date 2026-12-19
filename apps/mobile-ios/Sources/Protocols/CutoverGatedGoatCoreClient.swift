@@ -288,6 +288,14 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.performPullRequestAction(prID: prID, action: action)
     }
     // MARK: - BotSettings (Settings lane)
+    public func loadBotProfileSettings(environmentID: String) async throws -> SettingsBotProfileSnapshot {
+        try await ensureCutoverAllowed(operation: "loading bot profile")
+        return try await underlying.loadBotProfileSettings(environmentID: environmentID)
+    }
+    public func renameBotProfile(environmentID: String, botID: String, name: String) async throws {
+        try await ensureCutoverAllowed(operation: "renaming bot profile")
+        try await underlying.renameBotProfile(environmentID: environmentID, botID: botID, name: name)
+    }
     public func loadBotAlertSettings() async throws -> [SettingsBotAlertComputer] {
         try await ensureCutoverAllowed(operation: "loading bot alert settings")
         return try await underlying.loadBotAlertSettings()

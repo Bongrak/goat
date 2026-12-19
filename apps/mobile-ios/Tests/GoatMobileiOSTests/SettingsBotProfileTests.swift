@@ -32,4 +32,18 @@ struct SettingsBotProfileTests {
         await model.saveName(botID: "main", name: "  ")
         #expect(calls == 0)
     }
+
+    @Test func failedSaveSurfacesErrorAndKeepsLoadedName() async {
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) },
+            rename: { _, _, _ in throw GoatCoreError.coreBindingNotAttached(operation: "rename") }
+        )
+        await model.refresh()
+        await model.saveName(botID: "main", name: "Helper")
+        #expect(model.error != nil)
+        #expect(model.snapshot?.bots.first?.name == "GOAT Bot")
+        #expect(!model.busy)
+    }
 }
