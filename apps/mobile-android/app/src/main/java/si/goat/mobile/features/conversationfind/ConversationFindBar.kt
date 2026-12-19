@@ -58,10 +58,19 @@ fun ConversationFindBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     startEntryId: String? = null,
+    initialQuery: String = "",
+    onQueryChange: (String) -> Unit = {},
 ) {
     val colors = GoatTheme.colors
+    // RN keeps the query per conversation (conversationFindStore.ts:40-57): the host passes the
+    // stored query back in when find reopens on the same conversation.
     var state by remember(startEntryId) {
-        mutableStateOf(ConversationFindState(startEntryId = startEntryId))
+        mutableStateOf(
+            ConversationFindState(
+                query = initialQuery.take(FIND_QUERY_MAX_LENGTH),
+                startEntryId = startEntryId,
+            ),
+        )
     }
     val entriesNow = rememberUpdatedState(entries)
     val revealNow = rememberUpdatedState(onRevealMatch)
@@ -121,7 +130,10 @@ fun ConversationFindBar(
                 )
                 OutlinedTextField(
                     value = state.query,
-                    onValueChange = { state = state.withQuery(it) },
+                    onValueChange = {
+                        state = state.withQuery(it)
+                        onQueryChange(state.query)
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = GoatTokens.MinTouchTarget)
