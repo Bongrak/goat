@@ -35,12 +35,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
@@ -56,9 +58,16 @@ fun SettingsEnvironmentDetailScreen(
     actions: SettingsActions,
     modifier: Modifier = Modifier,
 ) {
-    val viewModel = remember(environmentId, coreClient) {
-        SettingsEnvironmentDetailViewModel(environmentId, coreClient.settingsSuite)
-    }
+    // The navigation entry's own ViewModelStore: the model is cleared (and its work cancelled) when the page pops.
+    val service = coreClient.settingsSuite
+    val viewModel: SettingsEnvironmentDetailViewModel = viewModel(
+        key = "settings-environment-detail-$environmentId",
+        factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST") // Builds only SettingsEnvironmentDetailViewModel.
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                SettingsEnvironmentDetailViewModel(environmentId, service) as T
+        },
+    )
     SettingsEnvironmentDetailContent(viewModel = viewModel, actions = actions, modifier = modifier)
 }
 
