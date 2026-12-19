@@ -43,6 +43,13 @@ public final class ThreadDetailViewModel {
     }
     /// Attachment ids the outbox entries read, pinned in the draft store so a draft save never prunes them.
     var outboxPinnedAttachmentIDs: Set<String> = []
+    /// Entries this process queued, each with the last snapshot request that started before it was queued. Only a
+    /// snapshot requested later is authoritative for it; older ones in flight merge it back instead of dropping it.
+    var locallyQueuedOutboxEntries: [LocallyQueuedOutboxEntry] = []
+    /// Counts detail requests (load, refresh, stop, resume) in the order they start.
+    var snapshotRequestCounter: UInt64 = 0
+    /// The request number of the newest snapshot whose outbox was applied; older snapshots do not replace it.
+    var lastAppliedOutboxRequest: UInt64 = 0
     public let preferences: ComposerPreferences
     /// Per environment + thread draft persistence (P5B2-01); nil keeps the draft in memory only.
     public let draftStore: ComposerDraftStore?
@@ -156,10 +163,11 @@ public final class ThreadDetailViewModel {
         silentRefreshGeneration &+= 1
         let gen = explicitLoadGeneration
         loadState = .loading
+        let requested = beginSnapshotRequest()
         do {
             let detail = try await client.loadThreadDetail(threadID: threadID, machineID: machineID)
             guard gen == explicitLoadGeneration else { return }
-            applyLoadedDetail(detail)
+            applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             guard gen == explicitLoadGeneration else { return }
             loadState = .failed(error.localizedDescription)
@@ -172,10 +180,11 @@ public final class ThreadDetailViewModel {
         silentRefreshGeneration &+= 1
         let explicitGen = explicitLoadGeneration
         let silentGen = silentRefreshGeneration
+        let requested = beginSnapshotRequest()
         do {
             let detail = try await client.loadThreadDetail(threadID: threadID, machineID: machineID)
             guard explicitGen == explicitLoadGeneration, silentGen == silentRefreshGeneration else { return }
-            applyLoadedDetail(detail)
+            applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             guard explicitGen == explicitLoadGeneration, silentGen == silentRefreshGeneration else { return }
             if case .loaded = loadState {
@@ -260,6 +269,7 @@ public final class ThreadDetailViewModel {
                     text: trimmed,
                     attachments: attachmentsSnapshot
                 )
+                locallyQueuedOutboxEntries.append(LocallyQueuedOutboxEntry(entry: queued, queuedAfter: snapshotRequestCounter))
                 outboxEntries.append(queued)
                 sendErrorMessage = "Host offline. Queued in outbox for retry."
             } catch {
@@ -310,6 +320,7 @@ public final class ThreadDetailViewModel {
                 attachments: attachments
             )
             // The outbox entry keeps the files pinned from here (outboxEntries didSet).
+            locallyQueuedOutboxEntries.append(LocallyQueuedOutboxEntry(entry: entry, queuedAfter: snapshotRequestCounter))
             outboxEntries.append(entry)
         } catch {
             restoreFailedDraft(rawDraft: rawDraft, attachments: attachments, error: error)
@@ -328,6 +339,7 @@ public final class ThreadDetailViewModel {
             let sent = try await client.retryOutboxMessage(entryID: id)
             silentRefreshGeneration &+= 1
             recordRecentlyConfirmed(sent)
+            locallyQueuedOutboxEntries.removeAll { $0.entry.id == id }
             outboxEntries.removeAll { $0.id == id }
             upsertMessage(sent, countAsUnread: false)
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
@@ -346,6 +358,7 @@ public final class ThreadDetailViewModel {
 
         do {
             try await client.cancelOutboxMessage(entryID: id)
+            locallyQueuedOutboxEntries.removeAll { $0.entry.id == id }
             outboxEntries.removeAll { $0.id == id }
             deleteOwnedStagedFiles(for: attachmentsSnapshot)
         } catch {
@@ -360,10 +373,11 @@ public final class ThreadDetailViewModel {
         silentRefreshGeneration &+= 1
         let gen = explicitLoadGeneration
         defer { isStoppingRun = false }
+        let requested = beginSnapshotRequest()
         do {
             let detail = try await client.stopThreadRun(threadID: threadID)
             guard gen == explicitLoadGeneration else { return }
-            applyLoadedDetail(detail)
+            applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             sendErrorMessage = error.localizedDescription
         }

@@ -68,9 +68,10 @@ extension ThreadDetailViewModel {
         isResuming = true
         resumeFailureTitle = nil
         defer { isResuming = false }
+        let requested = beginSnapshotRequest()
         do {
             let detail = try await client.resumeThread(threadID: threadID)
-            applyLoadedDetail(detail)
+            applyLoadedDetail(detail, requestedAt: requested)
         } catch {
             resumeFailureTitle = "Could not resume thread"
             sendErrorMessage = error.localizedDescription
