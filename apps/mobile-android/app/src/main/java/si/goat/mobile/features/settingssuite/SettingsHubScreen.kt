@@ -114,10 +114,7 @@ fun SettingsHubScreen(viewModel: SettingsSuiteViewModel, actions: SettingsAction
                                             }
                                         }
                                     }
-                                    steps.mapNotNull { step ->
-                                        val target = checklistTarget(step, computerUse?.id)
-                                        if (actions.canOpen(target)) step to target else null
-                                    }.forEachIndexed { index, (step, stepTarget) ->
+                                    openableChecklistSteps(steps, computerUse?.id, actions).forEachIndexed { index, (step, stepTarget) ->
                                         if (index > 0) HorizontalDivider(color = colors.divider)
                                         val skipped = step.id in snapshot.checklist.skippedStepIds ||
                                             (step == SettingsChecklistStep.NOTIFICATIONS && snapshot.notifications.permission == SettingsNotificationPermission.DISABLED)
@@ -194,6 +191,19 @@ internal fun hubTarget(row: SettingsHubRow): SettingsTarget? = when {
         SettingsTarget.Page(SettingsRoute.MEMORY, row.id.removePrefix(MEMORY_ROW_PREFIX))
     row.route != null -> SettingsTarget.Page(row.route)
     else -> null
+}
+
+/**
+ * The checklist steps drawn, each with its target. A step whose screen is not registered stays hidden instead
+ * of drawing a row that does nothing (N5-303; RN MobileSetupChecklistSection.tsx:188-216, 294-295).
+ */
+internal fun openableChecklistSteps(
+    steps: List<SettingsChecklistStep>,
+    connectedEnvironmentId: String?,
+    actions: SettingsActions,
+): List<Pair<SettingsChecklistStep, SettingsTarget>> = steps.mapNotNull { step ->
+    val target = checklistTarget(step, connectedEnvironmentId)
+    if (actions.canOpen(target)) step to target else null
 }
 
 /** Where a checklist step leads (MobileSetupChecklistSection.tsx:188-216). */
