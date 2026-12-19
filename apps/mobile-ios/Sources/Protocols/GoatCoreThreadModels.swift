@@ -280,11 +280,14 @@ public enum ThreadMessageLocalTime: Sendable, Equatable, Hashable {
     case sending
     /// The reply the phone started streaming has no host time yet.
     case now
+    /// A message waiting in the outbox (RN renderMessageEntry.tsx:550-551, 584-585): "Pending" or its time.
+    case queued(OutboxMessageEntry)
 
     public var label: String {
         switch self {
         case .sending: "Sending…"
         case .now: "Now"
+        case .queued(let entry): QueuedMessagePresentation.statusLabel(for: entry, acknowledged: false)
         }
     }
 }
