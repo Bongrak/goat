@@ -4,7 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlin.math.hypot
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,7 +61,8 @@ data class RemoteBrowserUiState(
             !takeControlBlocked &&
             !stopInFlight &&
             pendingReleaseCount == 0 &&
-            !takeInFlight
+            !takeInFlight &&
+            !addressOpening
 
     val canInteract: Boolean
         get() = hasControlLease &&
@@ -102,6 +107,7 @@ data class RemoteBrowserUiState(
 class RemoteBrowserViewModel(
     private val client: RemoteBrowserClient,
     initialControl: RemoteBrowserControlState,
+    private val releaseScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(
@@ -112,8 +118,17 @@ class RemoteBrowserViewModel(
     )
     val uiState: StateFlow<RemoteBrowserUiState> = _uiState.asStateFlow()
 
-    private var releaseNonce: Int = 0
-    private var releaseJob: Job? = null
+    private var controlEpoch = 0
+    private var releaseGeneration = 0
+    private var requestedTabId: String? = initialControl.tabId
+    private val releaseMutex = Mutex()
+
+    override fun onCleared() {
+        controlEpoch++
+        val state = _uiState.value
+        if (state.hasControlLease) startRelease(state.control)
+        super.onCleared()
+    }
 
     fun onFrame(frame: RemoteBrowserFrame) {
         when (frame) {
@@ -137,12 +152,15 @@ class RemoteBrowserViewModel(
 
     fun onTabs(tabs: List<RemoteBrowserTab>, ownersReady: Boolean) {
         val snap = _uiState.value
-        val selection = selectRemoteBrowserTabs(tabs, ownersReady, snap.selectedTabId)
+        val selection = selectRemoteBrowserTabs(tabs, ownersReady, requestedTabId)
         val changed = selection.selectedTabId != snap.selectedTabId
-        if (changed && snap.hasControlLease) startRelease(snap.control)
+        if (changed) {
+            controlEpoch++
+            if (snap.hasControlLease) startRelease(snap.control)
+        }
         _uiState.update { state ->
             val frame = if (changed) null else state.frame
-            var reason = if (changed) null else state.unavailableReason
+            var reason = if (state.liveAccess == RemoteBrowserLiveAccess.OFF) "live_access_off" else if (changed) null else state.unavailableReason
             if (
                 state.control.surface == RemoteBrowserSurface.BROWSER &&
                 ownersReady &&
@@ -165,12 +183,15 @@ class RemoteBrowserViewModel(
     fun selectTab(tabId: String) {
         val snap = _uiState.value
         if (snap.tabs.none { it.tabId == tabId } || snap.selectedTabId == tabId) return
+        requestedTabId = tabId
+        controlEpoch++
         if (snap.hasControlLease) startRelease(snap.control)
-        _uiState.update { it.copy(selectedTabId = tabId, frame = null, unavailableReason = null) }
+        _uiState.update { it.copy(selectedTabId = tabId, frame = null, unavailableReason = if (it.liveAccess == RemoteBrowserLiveAccess.OFF) "live_access_off" else null) }
     }
 
     fun setLiveAccess(access: RemoteBrowserLiveAccess) {
         val snap = _uiState.value
+        if (snap.liveAccess == RemoteBrowserLiveAccess.CONTROL && access != RemoteBrowserLiveAccess.CONTROL) controlEpoch++
         val release = snap.liveAccess == RemoteBrowserLiveAccess.CONTROL &&
             access != RemoteBrowserLiveAccess.CONTROL &&
             snap.hasControlLease
@@ -192,6 +213,7 @@ class RemoteBrowserViewModel(
         hostAdvertisesStop: Boolean,
     ) {
         val snap = _uiState.value
+        if ((!phoneMayOperate || !hostAdvertisesControl) && (snap.phoneMayOperate && snap.hostAdvertisesControl)) controlEpoch++
         val revoke = snap.hasControlLease && (!phoneMayOperate || !hostAdvertisesControl)
         _uiState.update {
             it.copy(
@@ -212,12 +234,18 @@ class RemoteBrowserViewModel(
         if (!snap.canTakeControl) return
         val control = snap.control
         val tabId = snap.selectedTabId ?: control.tabId
+        val epoch = controlEpoch
         _uiState.update { it.copy(takeInFlight = true, errorMessage = null) }
-        viewModelScope.launch {
+        releaseScope.launch {
             try {
                 val result = client.takeControl(control.threadId, control.surface, tabId)
-                onControlState(result)
-                _uiState.update { it.copy(takeInFlight = false, browserStopped = false) }
+                if (epoch != controlEpoch) {
+                    if (result.controller == RemoteBrowserController.YOU) startRelease(result.copy(tabId = result.tabId ?: tabId))
+                    _uiState.update { it.copy(takeInFlight = false) }
+                } else {
+                    onControlState(result)
+                    _uiState.update { it.copy(takeInFlight = false, browserStopped = false) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -236,9 +264,8 @@ class RemoteBrowserViewModel(
     }
 
     fun onDisconnected() {
-        releaseNonce += 1
-        releaseJob?.cancel()
-        releaseJob = null
+        controlEpoch++
+        releaseGeneration++
         _uiState.update {
             it.copy(
                 control = it.control.copy(
@@ -336,9 +363,15 @@ class RemoteBrowserViewModel(
                 _uiState.update {
                     it.copy(addressOpening = true, addressError = null, addressText = parsed.url)
                 }
-                viewModelScope.launch {
+                val epoch = controlEpoch
+                releaseScope.launch {
                     try {
                         val result = client.openAddress(threadId, tabId, parsed.url)
+                        if (epoch != controlEpoch) {
+                            if (result.control.controller == RemoteBrowserController.YOU) startRelease(result.control.copy(tabId = result.control.tabId ?: tabId))
+                            _uiState.update { it.copy(addressOpening = false) }
+                            return@launch
+                        }
                         result.openedTabId?.let(::applyOpenedTab)
                         onControlState(result.control)
                         _uiState.update { it.copy(addressOpening = false, addressError = null) }
@@ -388,6 +421,7 @@ class RemoteBrowserViewModel(
     fun emergencyStop() {
         val snap = _uiState.value
         if (!snap.showStop || snap.stopInFlight) return
+        controlEpoch++
         val control = snap.control
         val surface = control.surface
         val reason = if (surface == RemoteBrowserSurface.DESKTOP) {
@@ -429,6 +463,7 @@ class RemoteBrowserViewModel(
                     releaseError = error
                 }
             }
+            if (releaseError != null) startRelease(control, retry = true)
             _uiState.update { state ->
                 val idle = state.copy(stopInFlight = false)
                 if (stopError != null) {
@@ -458,9 +493,11 @@ class RemoteBrowserViewModel(
     }
 
     private fun applyOpenedTab(openedTabId: String) {
+        requestedTabId = openedTabId
         val snap = _uiState.value
         val resolved = selectRemoteBrowserTabs(snap.tabs, snap.ownersReady, openedTabId).selectedTabId
         if (resolved == snap.selectedTabId) return
+        controlEpoch++
         if (snap.hasControlLease) startRelease(snap.control)
         _uiState.update { it.copy(selectedTabId = resolved, frame = null, unavailableReason = null) }
     }
@@ -493,34 +530,28 @@ class RemoteBrowserViewModel(
         }
     }
 
-    private fun startRelease(control: RemoteBrowserControlState) {
-        releaseJob?.cancel()
-        val nonce = ++releaseNonce
-        _uiState.update {
-            it.copy(
-                control = it.control.copy(
-                    controller = RemoteBrowserController.NONE,
-                    canOperate = false,
-                ),
-                pendingReleaseCount = 1,
-            )
+    private fun startRelease(control: RemoteBrowserControlState, retry: Boolean = false) {
+        val generation = releaseGeneration
+        _uiState.update { state ->
+            val current = if (state.control == control) state.control.copy(
+                controller = RemoteBrowserController.NONE, canOperate = false,
+            ) else state.control
+            state.copy(control = current, pendingReleaseCount = state.pendingReleaseCount + 1)
         }
-        releaseJob = viewModelScope.launch {
-            var attempt = 0
-            while (isActive && nonce == releaseNonce) {
-                try {
-                    client.releaseControl(control.threadId, control.surface, control.tabId)
-                    if (nonce != releaseNonce) return@launch
-                    _uiState.update { state ->
-                        if (nonce != releaseNonce) state else state.copy(pendingReleaseCount = 0)
+        releaseScope.launch {
+            releaseMutex.withLock {
+                var attempt = 0
+                if (retry) delay(remoteBrowserReleaseRetryDelayMs(attempt++))
+                while (isActive && generation == releaseGeneration) {
+                    try {
+                        client.releaseControl(control.threadId, control.surface, control.tabId)
+                        if (generation == releaseGeneration) _uiState.update { it.copy(pendingReleaseCount = it.pendingReleaseCount - 1) }
+                        break
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        delay(remoteBrowserReleaseRetryDelayMs(attempt++))
                     }
-                    return@launch
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    if (nonce != releaseNonce || !isActive) return@launch
-                    delay(remoteBrowserReleaseRetryDelayMs(attempt))
-                    attempt += 1
                 }
             }
         }

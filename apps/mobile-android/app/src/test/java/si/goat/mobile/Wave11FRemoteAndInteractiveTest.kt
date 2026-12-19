@@ -2472,3 +2472,122 @@ class Wave11FRemoteAndInteractiveTest {
     }
 
 }
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class Wave11FRemoteBrowserReviewTest {
+    @Before fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun tearDown() { Dispatchers.resetMain() }
+
+    private class Client : RemoteBrowserClient {
+        val take = CompletableDeferred<RemoteBrowserControlState>()
+        val released = mutableListOf<String?>()
+        var opened: RemoteBrowserOpenResult? = null
+        var openGate: CompletableDeferred<RemoteBrowserOpenResult>? = null
+        override suspend fun takeControl(threadId: String, surface: RemoteBrowserSurface, tabId: String?) = take.await()
+        override suspend fun releaseControl(threadId: String, surface: RemoteBrowserSurface, tabId: String?) { released.add(tabId) }
+        override suspend fun sendInput(threadId: String, surface: RemoteBrowserSurface, tabId: String?, generation: Long, input: RemoteBrowserInput) = Unit
+        override suspend fun openAddress(threadId: String, tabId: String?, url: String): RemoteBrowserOpenResult = openGate?.await() ?: opened ?: error("unused")
+        override suspend fun emergencyStop(threadId: String, surface: RemoteBrowserSurface, reason: String) = Unit
+    }
+    private fun control() = RemoteBrowserControlState("thread", RemoteBrowserSurface.BROWSER, "a")
+
+    @Test fun t_RB_14_lateTakeAfterRevocationIsReleased() {
+        val client = Client()
+        val vm = RemoteBrowserViewModel(client, control())
+        vm.takeControl()
+        vm.setCapabilities(false, true, false)
+        client.take.complete(control().copy(controller = RemoteBrowserController.YOU, canOperate = true))
+        assertFalse(vm.uiState.value.hasControlLease)
+        assertEquals(listOf("a"), client.released)
+    }
+
+    @Test fun t_RB_15_tabChangesDoNotHideOffReason() {
+        val vm = RemoteBrowserViewModel(Client(), control())
+        vm.setLiveAccess(RemoteBrowserLiveAccess.OFF)
+        vm.onTabs(listOf(RemoteBrowserTab("b", RemoteBrowserTabOwner.AGENT)), true)
+        assertEquals("live_access_off", vm.uiState.value.unavailableReason)
+    }
+
+    @Test fun t_RB_16_lateTakeAfterRetargetAndDisconnectIsReleased() {
+        for (disconnect in listOf(false, true)) {
+            val client = Client()
+            val vm = RemoteBrowserViewModel(client, control())
+            vm.onTabs(listOf(RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT), RemoteBrowserTab("b", RemoteBrowserTabOwner.PERSON)), true)
+            vm.takeControl()
+            if (disconnect) vm.onDisconnected() else vm.selectTab("b")
+            client.take.complete(control().copy(controller = RemoteBrowserController.YOU, canOperate = true))
+            assertFalse(vm.uiState.value.hasControlLease)
+            assertEquals(listOf("a"), client.released)
+        }
+    }
+
+    @Test fun t_RB_17_requestedTabAppearsLater() {
+        val client = Client()
+        val held = control().copy(controller = RemoteBrowserController.YOU, canOperate = true)
+        val vm = RemoteBrowserViewModel(client, held)
+        vm.onTabs(listOf(RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT)), true)
+        client.opened = RemoteBrowserOpenResult(held, "b")
+        vm.updateAddress("example.com")
+        vm.submitAddress()
+        assertEquals("a", vm.uiState.value.selectedTabId)
+        vm.onTabs(listOf(RemoteBrowserTab("a", RemoteBrowserTabOwner.AGENT), RemoteBrowserTab("b", RemoteBrowserTabOwner.PERSON)), true)
+        assertEquals("b", vm.uiState.value.selectedTabId)
+    }
+
+
+    @Test fun t_RB_18_lateTakeAfterStopIsReleased() {
+        val client = Client()
+        val vm = RemoteBrowserViewModel(client, control())
+        vm.setCapabilities(true, true, true)
+        vm.takeControl()
+        vm.emergencyStop()
+        client.take.complete(control().copy(controller = RemoteBrowserController.YOU, canOperate = true))
+        assertFalse(vm.uiState.value.hasControlLease)
+        assertTrue(client.released.any { it == "a" })
+    }
+
+    @Test fun t_RB_19_clearHoldingReleasesLease() {
+        val client = Client()
+        val vm = RemoteBrowserViewModel(client, control().copy(controller = RemoteBrowserController.YOU, canOperate = true))
+        val store = androidx.lifecycle.ViewModelStore()
+        val factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = vm as T
+        }
+        androidx.lifecycle.ViewModelProvider(store, factory)[RemoteBrowserViewModel::class.java]
+        store.clear()
+        assertEquals(listOf("a"), client.released)
+    }
+
+
+    @Test fun t_RB_20_clearPendingTakeReleasesLateGrant() {
+        val client = Client()
+        val vm = RemoteBrowserViewModel(client, control())
+        val store = androidx.lifecycle.ViewModelStore()
+        val factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = vm as T
+        }
+        androidx.lifecycle.ViewModelProvider(store, factory)[RemoteBrowserViewModel::class.java]
+        vm.takeControl()
+        store.clear()
+        client.take.complete(control().copy(controller = RemoteBrowserController.YOU, canOperate = true))
+        assertFalse(vm.uiState.value.hasControlLease)
+        assertEquals(listOf("a"), client.released)
+    }
+
+
+    @Test fun t_RB_21_lateOpenAfterRevocationIsReleased() {
+        val client = Client()
+        client.openGate = CompletableDeferred()
+        val held = control().copy(controller = RemoteBrowserController.YOU, canOperate = true)
+        val vm = RemoteBrowserViewModel(client, held)
+        vm.updateAddress("example.com")
+        vm.submitAddress()
+        vm.setCapabilities(false, true, false)
+        client.openGate!!.complete(RemoteBrowserOpenResult(held.copy(tabId = "new"), "new"))
+        assertFalse(vm.uiState.value.hasControlLease)
+        assertTrue(client.released.contains("new"))
+    }
+
+}
