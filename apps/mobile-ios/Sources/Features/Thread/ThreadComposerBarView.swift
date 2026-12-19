@@ -9,7 +9,6 @@ public struct ThreadComposerBarView: View {
     @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(GoatNavigator.self) private var navigator: GoatNavigator?
     @Bindable public var viewModel: ThreadDetailViewModel
     public let onMessageSent: () -> Void
     /// Destinations outside the composer go out as closures until the shell route table lands (coordinator ruling);
