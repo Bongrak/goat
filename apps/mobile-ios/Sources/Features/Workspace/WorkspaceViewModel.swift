@@ -22,6 +22,8 @@ public final class WorkspaceViewModel {
     }
 
     public let client: any GoatCoreClientProtocol
+    /// The board service each thread screen gets, when the client reaches boards (`GoatThreadBoardProviding`).
+    public let threadBoardService: (any ThreadBoardServiceProtocol)?
     public let identity: GoatAppIdentity
     public let protectedDataGate: ProtectedDataGate?
     public let cutoverGate: BootstrapCutoverGate?
@@ -122,6 +124,7 @@ public final class WorkspaceViewModel {
         } else {
             self.client = client
         }
+        self.threadBoardService = (client as? any GoatThreadBoardProviding)?.makeThreadBoardService()
         self.identity = identity
         self.protectedDataGate = protectedDataGate
         self.navigator = navigator ?? GoatNavigator(registry: GoatDestinationRegistry())
