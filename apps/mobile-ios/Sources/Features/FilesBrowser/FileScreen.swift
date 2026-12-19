@@ -78,7 +78,7 @@ struct FileScreen: View {
                         .font(.caption).padding()
                 }
                 if viewModel.mode == .preview {
-                    ScrollView { ThreadMarkdownRendererView(markdown: file.contents).padding() }
+                    ScrollView { ThreadMarkdownRendererView(blocks: viewModel.markdownBlocks).padding() }
                 } else { source(file.contents) }
             }
         }

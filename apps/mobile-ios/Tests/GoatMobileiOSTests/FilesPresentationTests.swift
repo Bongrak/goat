@@ -18,6 +18,20 @@ final class FilesPresentationTests: XCTestCase {
         }
     }
 
+    /// RN FileMarkdownPreview omits `preserveSoftBreaks`, so a single newline inside a paragraph reads as a space.
+    @MainActor
+    func testMarkdownPreviewJoinsSoftBreaksWithASpace() async throws {
+        let model = FileScreenViewModel(scope: .thread("t1"), client: PreviewGoatCoreClient(), path: "README.md", line: nil)
+        await model.load()
+        let paragraphs: [String] = model.markdownBlocks.compactMap { block in
+            if case .paragraph(_, let text) = block { return text }
+            return nil
+        }
+        let joined = try XCTUnwrap(paragraphs.first { $0.contains("clients") })
+        XCTAssertTrue(joined.contains("clients sharing"), joined)
+        XCTAssertFalse(joined.contains("\n"), joined)
+    }
+
     @MainActor
     func testImagePresentationRequiresLoadedImageAndCanClose() {
         let model = FileScreenViewModel(scope: .thread(nil), client: PreviewGoatCoreClient(), path: "a.png", line: nil)

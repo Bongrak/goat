@@ -24,6 +24,13 @@ final class FileScreenViewModel {
 
     func closeImage() { imagePresented = false }
 
+    /// The Markdown preview's blocks. RN `FileMarkdownPreview` omits `preserveSoftBreaks`, so a single newline inside a
+    /// paragraph reads as a space (`FileMarkdownPreview.tsx`, compare `AssistantReader.tsx:61`).
+    var markdownBlocks: [MarkdownBlock] {
+        guard case .content(let file) = state else { return [] }
+        return MarkdownBlockParser.parseCached(file.contents, preserveSoftBreaks: false)
+    }
+
     init(scope: FilesScope, client: any GoatCoreClientProtocol, path: String, line: Int?) {
         self.scope = scope
         self.client = client
