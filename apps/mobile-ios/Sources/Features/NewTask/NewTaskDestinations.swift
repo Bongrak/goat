@@ -158,7 +158,19 @@ public enum NewTaskDestinations {
                 )
             }
         }
-        registry.register(.newTaskEnvironment) { _ in NewTaskEnvironmentScreen(flow: flow, onBack: goBack) }
+        registry.register(.newTaskEnvironment) { [weak navigator] _ in
+            NewTaskEnvironmentScreen(
+                flow: flow,
+                onBack: goBack,
+                onReplaceWithProjectPicker: { [weak navigator] in
+                    guard let navigator else { return }
+                    if navigator.path.last?.name == .newTaskEnvironment {
+                        navigator.goBack()
+                    }
+                    _ = navigator.navigate(.newTaskProject(defaultMachine: false))
+                }
+            )
+        }
         registry.register(.newTaskBranch) { _ in NewTaskBranchScreen(flow: flow, onBack: goBack) }
         registry.register(.newTaskFiles) { _ in
             NewTaskFilesScreen(flow: flow, client: client, onOpenFile: { path in open(.newTaskFile(path: path)) })

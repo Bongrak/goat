@@ -42,6 +42,9 @@ public struct NewTaskEnvironmentPickerRow: Identifiable, Sendable, Equatable {
     public let isSelected: Bool
     public let isSwitching: Bool
     public let isDisabled: Bool
+    public let isFleet: Bool
+    public let viaLabel: String?
+    public let canReconnect: Bool
 
     public init(
         id: String,
@@ -51,17 +54,27 @@ public struct NewTaskEnvironmentPickerRow: Identifiable, Sendable, Equatable {
         status: NewTaskEnvironmentStatus,
         isSelected: Bool,
         isSwitching: Bool,
-        isDisabled: Bool
+        isDisabled: Bool,
+        isFleet: Bool = false,
+        viaLabel: String? = nil,
+        canReconnect: Bool = false
     ) {
         self.id = id
         self.label = label
         self.kind = kind
         self.symbolName = symbolName
         self.status = status
-        self.statusLabel = status.label
+        if let viaLabel, !viaLabel.isEmpty {
+            self.statusLabel = "\(status.label) · via \(viaLabel)"
+        } else {
+            self.statusLabel = status.label
+        }
         self.isSelected = isSelected
         self.isSwitching = isSwitching
         self.isDisabled = isDisabled
+        self.isFleet = isFleet
+        self.viaLabel = viaLabel
+        self.canReconnect = canReconnect
     }
 }
 
@@ -191,21 +204,31 @@ public enum NewTaskEnvironmentPickerModel {
     public static func buildRows(
         context: NewTaskContextSnapshot?,
         activeRecord: NewTaskDraftRecord?,
-        switchingToEnvironmentId: String?
+        switchingToEnvironmentId: String?,
+        fleetClient: (any GoatCoreNewTaskFleetClient)? = nil
     ) -> [NewTaskEnvironmentPickerRow] {
         guard let context else { return [] }
         let selectedEnvironmentId = activeRecord?.environmentId
         let isSwitchingAny = switchingToEnvironmentId != nil
         return options(context: context, activeRecord: activeRecord).map { env in
-            NewTaskEnvironmentPickerRow(
+            let status = NewTaskEnvironmentStatus(environment: env)
+            let fleetTarget = fleetClient?.fleetTarget(environmentId: env.id)
+            let isFleet = fleetTarget != nil
+            let viaLabel = fleetTarget.flatMap { context.environment($0.transportEnvironmentId)?.label }
+            let isSelectable = !isFleet || status == .online
+            let canReconnect = !isFleet && status != .online
+            return NewTaskEnvironmentPickerRow(
                 id: env.id,
                 label: env.label,
                 kind: env.kind,
                 symbolName: symbolName(for: env.kind),
-                status: NewTaskEnvironmentStatus(environment: env),
+                status: status,
                 isSelected: env.id == selectedEnvironmentId,
                 isSwitching: env.id == switchingToEnvironmentId,
-                isDisabled: isSwitchingAny
+                isDisabled: isSwitchingAny || !isSelectable,
+                isFleet: isFleet,
+                viaLabel: viaLabel,
+                canReconnect: canReconnect
             )
         }
     }
