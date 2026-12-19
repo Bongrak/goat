@@ -261,20 +261,28 @@ public final class ThreadsViewModel {
         }
     }
 
-    /// Clear read threads: drop held rows that no longer qualify on their own.
-    public func clearReadThreads(threads: [ThreadSummary]) {
-        priorityHolds = priorityHolds.filter { id, _ in
-            guard let thread = threads.first(where: { $0.id == id }) else { return false }
-            let life = lifecycle.lifecycle(for: id)
-            return ThreadListPartition.priorityRank(thread, lifecycle: life, settled: life.settled, heldSettled: nil) != nil
-        }
-    }
-
-    public func canClearRead(threads: [ThreadSummary]) -> Bool {
-        priorityHolds.keys.contains { id in
+    /// Clear read threads' plan: the held rows it releases and the rows it marks read.
+    public func priorityClearPlan(threads: [ThreadSummary]) -> ThreadsPriorityClearPlan {
+        let release = priorityHolds.keys.filter { id in
             guard let thread = threads.first(where: { $0.id == id }) else { return true }
             let life = lifecycle.lifecycle(for: id)
             return ThreadListPartition.priorityRank(thread, lifecycle: life, settled: life.settled, heldSettled: nil) == nil
+        }
+        return ThreadsPriorityClearPlan(releaseIDs: release.sorted(), markReadIDs: [])
+    }
+
+    public func canClearRead(threads: [ThreadSummary]) -> Bool {
+        !priorityClearPlan(threads: threads).isEmpty
+    }
+
+    /// Clear read threads: release the plan's rows, then mark its rows read.
+    public func clearReadThreads(threads: [ThreadSummary], client: any GoatCoreClientProtocol,
+                                 refresh: @escaping @MainActor () async -> Void) async {
+        let plan = priorityClearPlan(threads: threads)
+        for id in plan.releaseIDs { priorityHolds[id] = nil }
+        guard !plan.markReadIDs.isEmpty, let list = ThreadListClientResolver.resolve(client) else { return }
+        for id in plan.markReadIDs {
+            _ = await run("Mark thread as read", refresh) { try await list.markThreadRead(threadID: id) }
         }
     }
 

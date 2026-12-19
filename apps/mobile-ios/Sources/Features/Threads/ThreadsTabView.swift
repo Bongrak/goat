@@ -228,7 +228,9 @@ public struct ThreadsTabView: View {
                 canMarkAllRead: false,
                 canClearRead: viewModel.canClearRead(threads: threads),
                 onMarkAllRead: {},
-                onClearRead: { viewModel.clearReadThreads(threads: threads) }
+                onClearRead: {
+                    Task { await viewModel.clearReadThreads(threads: threads, client: workspace.client, refresh: refreshAll) }
+                }
             )
         case .threadsDivider:
             ThreadListSectionLabel(label: "Threads")
