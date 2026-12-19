@@ -28,6 +28,7 @@ public final class TerminalViewModel {
     public var textSize = TerminalTextSize().value
     public let client: any GoatCoreClientProtocol
     @ObservationIgnored var flushComposition: (() -> String)?
+    @ObservationIgnored private var pendingLaunchOnOpened: (@MainActor () -> Void)?
 
     public private(set) var loadState: TerminalLoadState = .idle
     public private(set) var isSendingInput: Bool = false
@@ -128,18 +129,35 @@ public final class TerminalViewModel {
             return
         }
         loadState = .loading
+        pendingLaunchOnOpened = nil
         do {
             access = try await client.terminalAccess(environmentID: environmentID)
             guard access.canRead || access.canOperate else { loadState = .failed("Terminal access unavailable"); return }
             let listed = access.canRead ? try await client.loadTerminalSnapshot(threadID: threadID)
                 : TerminalSnapshot(revision: 0, activeSessionID: nil, sessions: [])
             let result: TerminalSnapshot
+            var stagedOnOpened: (@MainActor () -> Void)?
             if case .projectScript(let id) = target {
                 guard access.canOperate else { loadState = .failed("Terminal operation unavailable"); return }
                 result = try await client.runTerminalProjectScript(threadID: threadID, scriptID: id)
             } else if let id = terminalRouteID(target: target, sessions: listed.sessions, canOperate: access.canOperate) {
                 if access.canOperate {
-                    result = try await client.openTerminal(threadID: threadID, terminalID: id)
+                    if let launch = PendingTerminalLaunchStore.shared.take(
+                        environmentId: environmentID,
+                        threadId: threadID ?? "",
+                        terminalId: id
+                    ) {
+                        result = try await client.openTerminal(
+                            environmentID: environmentID,
+                            threadID: threadID,
+                            terminalID: id,
+                            cwd: launch.cwd,
+                            initialInput: launch.initialInput
+                        )
+                        stagedOnOpened = launch.onOpened
+                    } else {
+                        result = try await client.openTerminal(threadID: threadID, terminalID: id)
+                    }
                 } else if listed.sessions.contains(where: { $0.sessionID == id }) {
                     result = TerminalSnapshot(revision: listed.revision, activeSessionID: id,
                                               resizeDebounceMs: listed.resizeDebounceMs, sessions: listed.sessions)
@@ -149,6 +167,13 @@ public final class TerminalViewModel {
                 }
             } else { loadState = .failed("Terminal unavailable"); return }
             loadState = .loaded(Self.clampedSnapshot(result))
+            if let onOpened = stagedOnOpened {
+                if activeSession?.status == .running {
+                    onOpened()
+                } else {
+                    pendingLaunchOnOpened = onOpened
+                }
+            }
         } catch { loadState = .failed(error.localizedDescription) }
     }
 
@@ -397,6 +422,10 @@ public final class TerminalViewModel {
                 sessions: replaced
             )
         )
+        if updated.status == .running, let onOpened = pendingLaunchOnOpened {
+            pendingLaunchOnOpened = nil
+            onOpened()
+        }
     }
 
     private static func clampedSnapshot(_ snap: TerminalSnapshot) -> TerminalSnapshot {

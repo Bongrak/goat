@@ -346,6 +346,33 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         return try await underlying.runTerminalProjectScript(threadID: threadID, scriptID: scriptID)
     }
 
+    public func loadTerminalLauncherSnapshot() async throws -> TerminalLauncherSnapshot {
+        try await ensureCutoverAllowed(operation: "loading terminal launcher")
+        return try await underlying.loadTerminalLauncherSnapshot()
+    }
+
+    public func createTerminalBackingThread(_ request: CreateTerminalBackingThreadRequest) async throws -> String {
+        try await ensureCutoverAllowed(operation: "creating backing thread for terminal")
+        return try await underlying.createTerminalBackingThread(request)
+    }
+
+    public func openTerminal(
+        environmentID: String,
+        threadID: String?,
+        terminalID: String,
+        cwd: String?,
+        initialInput: String?
+    ) async throws -> TerminalSnapshot {
+        try await ensureCutoverAllowed(operation: "opening terminal")
+        return try await underlying.openTerminal(
+            environmentID: environmentID,
+            threadID: threadID,
+            terminalID: terminalID,
+            cwd: cwd,
+            initialInput: initialInput
+        )
+    }
+
     public func loadPullRequests(filter: PrFilter) async throws -> PrSnapshot {
         try await ensureCutoverAllowed(operation: "loading pull requests")
         return try await underlying.loadPullRequests(filter: filter)
