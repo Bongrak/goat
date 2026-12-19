@@ -57,6 +57,9 @@ struct ComposerTextEditor: UIViewRepresentable {
     /// A caret to apply after a programmatic insert (an @ mention); cleared through onCursorApplied.
     var cursorRequest: Int?
     var onCursorApplied: () -> Void = {}
+    /// A one-shot request to take focus and move the caret (e.g. after "Use template"); cleared through onFocusApplied.
+    var focusRequest: ComposerFocusRequest? = nil
+    var onFocusApplied: (UInt64) -> Void = { _ in }
     let onSubmit: (_ alternate: Bool) -> Void
 
     static let font = UIFont.systemFont(ofSize: 16)

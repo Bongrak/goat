@@ -29,6 +29,9 @@ public struct ThreadComposerBarView: View {
     @State private var cursorRequest: Int?
     @State private var voice: VoiceInputViewModel
     @State private var wrappedCompactLatchLength: Int?
+    #if !os(iOS)
+    @FocusState private var isMacEditorFocused: Bool
+    #endif
 
     public init(
         viewModel: ThreadDetailViewModel,
@@ -323,6 +326,8 @@ public struct ThreadComposerBarView: View {
             onSelectionChange: { cursorUTF16 = $0 },
             cursorRequest: cursorRequest,
             onCursorApplied: { cursorRequest = nil },
+            focusRequest: viewModel.composerFocusRequest,
+            onFocusApplied: { viewModel.consumeComposerFocusRequest(id: $0) },
             onSubmit: { alternate in
                 guard viewModel.canSendDraft else { return }
                 send(alternate ? .alternate : .primary)
@@ -349,6 +354,12 @@ public struct ThreadComposerBarView: View {
         .tint(palette.focus.color)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .focused($isMacEditorFocused)
+        .onChange(of: viewModel.composerFocusRequest) { _, request in
+            guard let request else { return }
+            isMacEditorFocused = true
+            viewModel.consumeComposerFocusRequest(id: request.id)
+        }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { _, newHeight in
