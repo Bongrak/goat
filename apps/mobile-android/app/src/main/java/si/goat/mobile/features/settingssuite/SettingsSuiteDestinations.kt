@@ -64,6 +64,9 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
         SettingsLicenseScreen(
             entryKey = entryKey,
             service = coreClient.settingsSuite,
+            actions = rememberSettingsActions(),
+        )
+    }
     register(GoatRouteName.SettingsEnvironmentDetail) { route ->
         val detailRoute = route as GoatRoute.SettingsEnvironmentDetail
         SettingsEnvironmentDetailScreen(

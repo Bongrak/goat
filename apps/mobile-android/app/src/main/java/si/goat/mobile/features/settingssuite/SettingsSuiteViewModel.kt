@@ -107,7 +107,6 @@ data class SettingsSuiteUiState(
         interruptedMemoryUndo = interruptedMemoryUndo,
         channelPlatformFilter = channelPlatformFilter,
         archivedEnvironmentId = archivedEnvironmentId,
-        scope = scope,
     )
 }
 

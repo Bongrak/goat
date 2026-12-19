@@ -479,6 +479,8 @@ sealed interface SettingsConfirmation {
                 append("\n\nLaptops sleep when closed. Hub works best on an always-on machine like a Mac Studio, Mac mini, or Linux server.")
             }
         }
+    }
+
     /** RN goat2SessionActions.ts:72-95 (confirmResetMobileBotMemory). */
     data class ResetBotMemory(val botId: String, val name: String) : SettingsConfirmation {
         override val title: String = "Reset $name's memory?"

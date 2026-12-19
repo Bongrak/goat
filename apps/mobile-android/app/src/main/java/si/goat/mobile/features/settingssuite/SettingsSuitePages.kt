@@ -99,7 +99,6 @@ data class SettingsPageUi(
     val interruptedMemoryUndo: MemoryInterruptedUndoNotice? = null,
     val channelPlatformFilter: SettingsChannelPlatform? = null,
     val archivedEnvironmentId: String? = null,
-    val scope: SettingsScope = SettingsScope(),
 )
 
 sealed interface SettingsMutation {
