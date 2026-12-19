@@ -51,7 +51,8 @@ extension PreviewGoatCoreClient {
                 ),
                 providerSlashCommands: PreviewGoatCoreFixtures.sampleProviderSlashCommands,
                 sideChatAllowed: !sideChatDisallowedThreadIDs.contains(threadID)
-                    && !sideChatChildByParentID.values.contains { $0.id == threadID }
+                    && !sideChatChildByParentID.values.contains { $0.id == threadID },
+                feed: PreviewGoatCoreFixtures.sampleThreadFeed(threadID: threadID, messages: messagesByThreadID[threadID] ?? [])
             )
         }
     }
@@ -413,7 +414,9 @@ extension PreviewGoatCoreClient {
                         title: approval.title,
                         summary: approval.summary,
                         requiresBiometricApproval: approval.requiresBiometricApproval,
-                        resolutionLabel: label
+                        resolutionLabel: label,
+                        options: approval.options,
+                        canRespond: approval.canRespond
                     ),
                     askRequest: msg.askRequest
                 )
@@ -435,13 +438,7 @@ extension PreviewGoatCoreClient {
                     toolCalls: msg.toolCalls,
                     diffPreview: msg.diffPreview,
                     inlineApproval: msg.inlineApproval,
-                    askRequest: ThreadAskRequestCard(
-                        decisionID: ask.decisionID,
-                        question: ask.question,
-                        options: ask.options,
-                        allowCustomAnswer: ask.allowCustomAnswer,
-                        answeredText: answer
-                    )
+                    askRequest: ask.answered(answer)
                 )
             }
         }
