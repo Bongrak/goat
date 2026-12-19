@@ -2,6 +2,7 @@ package si.goat.mobile.features.pullrequests.sheets
 
 import androidx.compose.foundation.background
 import si.goat.mobile.features.pullrequests.ui.rememberRetained
+import si.goat.mobile.features.pullrequests.ui.retainedKey
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,7 +48,7 @@ internal fun PullRequestInlineCommentScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestInlineCommentStateHolder:" + listOf<Any?>(drafts, params).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained(retainedKey("PullRequestInlineCommentStateHolder", coreClient, drafts, params)) { retainedScope ->
         PullRequestInlineCommentStateHolder(
             coreClient = coreClient,
             drafts = drafts,
@@ -57,7 +58,7 @@ internal fun PullRequestInlineCommentScreen(
             onDismiss = { navigator.goBack() },
         )
     }
-    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(params.target).joinToString("|")) { retainedScope ->
+    val mentions = rememberRetained(retainedKey("PullRequestMentionsStateHolder", coreClient, params.target)) { retainedScope ->
         PullRequestMentionsStateHolder(
             coreClient = coreClient,
             environmentId = params.target.environmentId,

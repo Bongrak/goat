@@ -2,6 +2,7 @@ package si.goat.mobile.features.pullrequests.detail
 
 import androidx.compose.foundation.background
 import si.goat.mobile.features.pullrequests.ui.rememberRetained
+import si.goat.mobile.features.pullrequests.ui.retainedKey
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -99,7 +100,7 @@ fun PullRequestDetailRouteScreen(
     val scope = rememberCoroutineScope()
     // The shell builds a new thread draft store when the activity is recreated, so it is not part of the key:
     // the retained view model takes the current one instead.
-    val viewModel = rememberRetained("PullRequestDetailViewModel:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
+    val viewModel = rememberRetained(retainedKey("PullRequestDetailViewModel", coreClient, target)) { retainedScope ->
         PullRequestDetailViewModel(
             target = target,
             coreClient = coreClient,

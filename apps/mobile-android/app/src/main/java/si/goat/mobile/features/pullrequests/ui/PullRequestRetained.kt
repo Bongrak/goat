@@ -31,6 +31,14 @@ class PullRequestRetainedHolders : ViewModel() {
 }
 
 /**
+ * The retained key for a holder named [type]: the identity of the [client] it talks to and every input that would
+ * make a different holder. A holder never outlives its client: when the activity is recreated with a new client
+ * (the debug demo launch builds one per activity), the screen gets a new holder bound to that client.
+ */
+fun retainedKey(type: String, client: Any, vararg inputs: Any?): String =
+    type + ":" + System.identityHashCode(client) + "|" + inputs.joinToString("|")
+
+/**
  * Returns the holder stored under [key] in the current entry, creating it with the entry's retained scope.
  * The key must name the holder type and every input that would make a different holder.
  */

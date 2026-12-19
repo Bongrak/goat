@@ -2,6 +2,7 @@ package si.goat.mobile.features.pullrequests.sheets
 
 import androidx.compose.foundation.text.KeyboardActions
 import si.goat.mobile.features.pullrequests.ui.rememberRetained
+import si.goat.mobile.features.pullrequests.ui.retainedKey
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -39,7 +40,7 @@ internal fun PullRequestEditScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestEditStateHolder:" + listOf<Any?>(target, field, comment).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained(retainedKey("PullRequestEditStateHolder", coreClient, target, field, comment)) { retainedScope ->
         PullRequestEditStateHolder(
             coreClient = coreClient,
             target = target,
@@ -49,7 +50,7 @@ internal fun PullRequestEditScreen(
             onDismiss = { navigator.goBack() },
         )
     }
-    val mentions = rememberRetained("PullRequestMentionsStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
+    val mentions = rememberRetained(retainedKey("PullRequestMentionsStateHolder", coreClient, target)) { retainedScope ->
         PullRequestMentionsStateHolder(
             coreClient = coreClient,
             environmentId = target.environmentId,

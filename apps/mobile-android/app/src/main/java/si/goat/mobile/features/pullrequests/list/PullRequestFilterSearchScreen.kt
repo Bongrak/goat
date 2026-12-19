@@ -1,6 +1,7 @@
 package si.goat.mobile.features.pullrequests.list
 
 import si.goat.mobile.features.pullrequests.ui.rememberRetained
+import si.goat.mobile.features.pullrequests.ui.retainedKey
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -118,9 +119,7 @@ fun PullRequestFilterSearchScreen(
     }
 
     val holder = rememberRetained(
-        "PullRequestFilterSearchStateHolder:" +
-            listOf<Any?>(kind, environmentId, environmentIds, suggestions, labelColors, resolvedStore, externalHolder)
-                .joinToString("|"),
+        retainedKey("PullRequestFilterSearchStateHolder", coreClient, kind, environmentId, environmentIds, suggestions, labelColors, resolvedStore, externalHolder),
     ) { retainedScope ->
         externalHolder ?: PullRequestFilterSearchStateHolder(
             kind = kind,

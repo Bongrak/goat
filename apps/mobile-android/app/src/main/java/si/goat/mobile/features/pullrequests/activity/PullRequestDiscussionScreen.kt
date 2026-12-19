@@ -3,6 +3,7 @@ package si.goat.mobile.features.pullrequests.activity
 import si.goat.mobile.features.pullrequests.data.PullRequestRefreshSignals
 import androidx.compose.foundation.BorderStroke
 import si.goat.mobile.features.pullrequests.ui.rememberRetained
+import si.goat.mobile.features.pullrequests.ui.retainedKey
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,7 +93,7 @@ internal fun PullRequestDiscussionRoute(
     }
 
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestDiscussionStateHolder:" + listOf<Any?>(target, discussionId).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained(retainedKey("PullRequestDiscussionStateHolder", coreClient, target, discussionId)) { retainedScope ->
         PullRequestDiscussionStateHolder(
             target = target,
             discussionId = discussionId,

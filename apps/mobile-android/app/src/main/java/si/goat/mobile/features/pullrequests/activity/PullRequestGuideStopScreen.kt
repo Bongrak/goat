@@ -2,6 +2,7 @@ package si.goat.mobile.features.pullrequests.activity
 
 import androidx.compose.foundation.BorderStroke
 import si.goat.mobile.features.pullrequests.ui.rememberRetained
+import si.goat.mobile.features.pullrequests.ui.retainedKey
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -90,7 +91,7 @@ internal fun PullRequestGuideStopRoute(
     }
 
     val scope = rememberCoroutineScope()
-    val guideHolder = rememberRetained("PullRequestGuideStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
+    val guideHolder = rememberRetained(retainedKey("PullRequestGuideStateHolder", coreClient, target)) { retainedScope ->
         PullRequestGuideStateHolder(
             target = target,
             environment = null,
@@ -98,7 +99,7 @@ internal fun PullRequestGuideStopRoute(
             scope = retainedScope,
         )
     }
-    val stopLoader = rememberRetained("PullRequestGuideStopLoader:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
+    val stopLoader = rememberRetained(retainedKey("PullRequestGuideStopLoader", coreClient, target)) { retainedScope ->
         PullRequestGuideStopLoader(
             target = target,
             coreClient = coreClient,

@@ -2,6 +2,7 @@ package si.goat.mobile.features.pullrequests.list
 
 import androidx.activity.compose.BackHandler
 import si.goat.mobile.features.pullrequests.ui.rememberRetained
+import si.goat.mobile.features.pullrequests.ui.retainedKey
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -101,7 +102,7 @@ fun PullRequestsScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
-    val holder = rememberRetained("PullRequestListStateHolder:" + listOf<Any?>(preferencesStore, externalHolder).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained(retainedKey("PullRequestListStateHolder", coreClient, preferencesStore, externalHolder)) { retainedScope ->
         externalHolder ?: PullRequestListStateHolder(
             coreClient = coreClient,
             preferencesStore = preferencesStore,

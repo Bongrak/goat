@@ -2,6 +2,7 @@ package si.goat.mobile.features.pullrequests.sheets
 
 import androidx.compose.foundation.background
 import si.goat.mobile.features.pullrequests.ui.rememberRetained
+import si.goat.mobile.features.pullrequests.ui.retainedKey
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,7 +74,7 @@ internal fun PullRequestLabelsScreen(
 ) {
     val navigator = LocalGoatNavigator.current
     val scope = rememberCoroutineScope()
-    val holder = rememberRetained("PullRequestLabelsStateHolder:" + listOf<Any?>(target).joinToString("|")) { retainedScope ->
+    val holder = rememberRetained(retainedKey("PullRequestLabelsStateHolder", coreClient, target)) { retainedScope ->
         PullRequestLabelsStateHolder(
             coreClient = coreClient,
             target = target,
