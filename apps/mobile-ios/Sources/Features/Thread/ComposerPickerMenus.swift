@@ -176,7 +176,7 @@ struct ComposerPickerFooter: View {
                     }
                 }
             }
-            if !state.extraDescriptors.isEmpty {
+            if state.showsFooterOptionsMenu {
                 ComposerOptionsMenu(state: $state) {
                     trigger(label: state.optionsFooterLabel, accessibility: "Options, \(state.optionsFooterLabel)", showsIcon: false) {
                         EmptyView()

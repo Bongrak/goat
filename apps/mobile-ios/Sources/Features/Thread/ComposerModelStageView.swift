@@ -29,10 +29,13 @@ struct ComposerModelStageView: View {
         }
     }
 
+    nonisolated static let title = "Model & Effort"
+    nonisolated static let collapseLabel = "Back to effort"
+
     private var topBar: some View {
         HStack(spacing: 0) {
-            iconButton("chevron.down", label: "Back to effort", action: onCollapse)
-            Text("Model & Effort")
+            iconButton("chevron.down", label: Self.collapseLabel, action: onCollapse)
+            Text(Self.title)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(palette.foreground.color)
                 .frame(maxWidth: .infinity)

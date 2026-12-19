@@ -136,9 +136,12 @@ public enum ComposerProviderOptions {
     /// Reasoning selects belong to the effort slider, not the options menu (`modelTraits.ts` `role: reasoning`).
     private static let reasoningIDs: Set<String> = ["effort", "reasoningEffort", "reasoning", "thinking"]
 
-    public static func showsInteractionMode(for model: ComposerModelOption?) -> Bool {
+    public static func showsInteractionMode(
+        for model: ComposerModelOption?,
+        planModeEnabled: Bool = ComposerPlanMode.isEnabled
+    ) -> Bool {
         // RN `legacy-plan-mode.ts:20` `providerOffersPlan`: the switch and the host toggle.
-        ComposerPlanMode.isEnabled && model?.showsInteractionModeToggle == true
+        planModeEnabled && model?.showsInteractionModeToggle == true
     }
 
     public static func showsPersistence(_ descriptors: [ProviderOptionDescriptor]) -> Bool {

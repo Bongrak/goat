@@ -59,6 +59,8 @@ public enum ComposerProviderTab: Hashable, Sendable {
 public struct ComposerPickerState: Sendable, Equatable {
     public let models: [ComposerModelOption]
     public let traitsByModelID: [String: ComposerModelTraits]
+    public let canUpdateRuntime: Bool
+    public let planModeEnabled: Bool
     public private(set) var stage: ComposerPickerStage
     public private(set) var config: ComposerConfiguration
     public private(set) var extras: ComposerPickerExtras
@@ -71,10 +73,14 @@ public struct ComposerPickerState: Sendable, Equatable {
         config: ComposerConfiguration,
         traits: [String: ComposerModelTraits] = [:],
         extras: ComposerPickerExtras = ComposerPickerExtras(),
-        stage: ComposerPickerStage = .effort
+        stage: ComposerPickerStage = .effort,
+        canUpdateRuntime: Bool = true,
+        planModeEnabled: Bool = ComposerPlanMode.isEnabled
     ) {
         self.models = models
         self.traitsByModelID = traits
+        self.canUpdateRuntime = canUpdateRuntime
+        self.planModeEnabled = planModeEnabled
         self.config = config
         self.extras = extras
         self.stage = stage
@@ -201,7 +207,7 @@ public struct ComposerPickerState: Sendable, Equatable {
             choices: ComposerRuntimeOptions.choices(for: model),
             canUpdate: true
         )
-        if !ComposerProviderOptions.showsInteractionMode(for: model) {
+        if !ComposerProviderOptions.showsInteractionMode(for: model, planModeEnabled: planModeEnabled) {
             config.interactionMode = .build
         }
         config.optionSelections = ComposerProviderOptions.selections(validOn: model, from: config.optionSelections)
@@ -247,6 +253,10 @@ public struct ComposerPickerState: Sendable, Equatable {
 
     public var showsDefaultTag: Bool {
         isEffortAvailable && !isPersistent && activeTraits.defaultEffort == config.effort
+    }
+
+    public func showsDefaultTag(previewIndex: Int?) -> Bool {
+        showsDefaultTag && previewIndex == nil
     }
 
     public var effortUnavailableNote: String? {
@@ -322,8 +332,20 @@ public struct ComposerPickerState: Sendable, Equatable {
         config.runtimeMode = mode
     }
 
+    public var isRuntimeEditable: Bool {
+        !runtimeChoices.isEmpty
+    }
+
+    public var showsReadOnlyRuntime: Bool {
+        false
+    }
+
     public var showsInteractionMode: Bool {
-        ComposerProviderOptions.showsInteractionMode(for: selectedModel)
+        ComposerProviderOptions.showsInteractionMode(for: selectedModel, planModeEnabled: planModeEnabled)
+    }
+
+    public var showsFooterOptionsMenu: Bool {
+        !extraDescriptors.isEmpty
     }
 
     public mutating func setInteractionMode(_ mode: ComposerInteractionMode) {
@@ -387,9 +409,19 @@ public struct ComposerPickerSession: Sendable, Equatable {
         config: ComposerConfiguration,
         traits: [String: ComposerModelTraits] = [:],
         extras: ComposerPickerExtras = ComposerPickerExtras(),
-        stage: ComposerPickerStage = .effort
+        stage: ComposerPickerStage = .effort,
+        canUpdateRuntime: Bool = true,
+        planModeEnabled: Bool = ComposerPlanMode.isEnabled
     ) {
-        self.state = ComposerPickerState(models: models, config: config, traits: traits, extras: extras, stage: stage)
+        self.state = ComposerPickerState(
+            models: models,
+            config: config,
+            traits: traits,
+            extras: extras,
+            stage: stage,
+            canUpdateRuntime: canUpdateRuntime,
+            planModeEnabled: planModeEnabled
+        )
     }
 
     /// Model, effort, runtime, speed, options and Persistent return the configuration to save now.
@@ -407,13 +439,22 @@ public struct ComposerPickerSession: Sendable, Equatable {
         models: [ComposerModelOption],
         config: ComposerConfiguration,
         traits: [String: ComposerModelTraits],
-        extras: ComposerPickerExtras
+        extras: ComposerPickerExtras,
+        canUpdateRuntime: Bool? = nil
     ) {
         var favorites = state.extras.favoriteModelIDs
         favorites.formUnion(extras.favoriteModelIDs)
         var merged = extras
         merged.favoriteModelIDs = favorites
-        var next = ComposerPickerState(models: models, config: config, traits: traits, extras: merged, stage: state.stage)
+        var next = ComposerPickerState(
+            models: models,
+            config: config,
+            traits: traits,
+            extras: merged,
+            stage: state.stage,
+            canUpdateRuntime: canUpdateRuntime ?? state.canUpdateRuntime,
+            planModeEnabled: state.planModeEnabled
+        )
         next.searchQuery = state.searchQuery
         if case .provider(let provider) = state.chosenTab, !next.providers.contains(provider) {
             next.chosenTab = nil

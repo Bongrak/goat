@@ -46,7 +46,7 @@ struct ComposerEffortStageView: View {
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(palette.foreground.color)
                         .accessibilityAddTraits(.isHeader)
-                    if state.showsDefaultTag && previewIndex == nil {
+                    if state.showsDefaultTag(previewIndex: previewIndex) {
                         Text("Default")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(palette.foregroundMuted.color)
