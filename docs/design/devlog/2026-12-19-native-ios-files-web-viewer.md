@@ -32,3 +32,15 @@ NOT RUN: server redirect runtime test (no HTTP endpoint); live-host integration 
 - `swift build --build-tests -Xswiftc -warnings-as-errors`: exit 0 after the test changes.
 - `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings at `bb4151731e`.
 - After readiness polling changed, the simulator snapshot test ran 1 test with 0 failures; all six images were inspected. The HTML capture composites the actual rendered WebKit layer and checks the document area for visible ink. The earlier seven-test simulator run covered the unchanged navigation and WebKit suites.
+
+## PR 2 integration (lead, branch `goat2_nt_ios_s6c_files_viewers`)
+
+- Merged worker B's audio, video, delimited table and media actions (`047f984dad`) and worker A's web and PDF viewers (`dd8779fe23`), wired them into `FileScreen`, and added the iPad `ThreadFileNavigatorPane` on a shared `FilesTreeContent`.
+- Independent review (Terra xhigh) round 1 at `fcb03c8b85`: two P1 (media actions ignored the host read grant; players registered observers in initializers SwiftUI re-runs). Fixed in `12c3aff299` with `canReadFiles(scope:)`, observers installed on load and removed on teardown, cancelled media tasks, and a load generation guard.
+- Round 2 at `12c3aff299`: one P1 (the grant was checked after the fetch). Fixed in `a7209893f4`: media actions ask the current grant before resolving or fetching and again before copy or share. The red-first test failed with fetch count 1 where 0 was expected and a copy after revocation, then passed.
+- Rows in a delimited table no longer paint a card fill: RN `DelimitedFilePreview.tsx:20-21` fills only the header, so a short row showed a patch where its cells ended. Before and after headless captures on GOAT Dev iPhone.
+- Merged trunk `8822a81b55`. `swift build --build-tests -Xswiftc -warnings-as-errors` exit 0; `swift test` 1,644 XCTest executed, 35 skipped, 0 failures, plus 210 Swift Testing tests in 36 suites; `check-discipline` 0 findings. `xcodebuild test` on GOAT Dev iPhone (warnings as errors) for the six viewer, policy, playback and snapshot suites: 20 tests, 0 failures.
+- Out of Files scope: zip and archive HTML previews (RN mounts them only in `AttachmentFileScreen.tsx:250-256` and `AttachmentDocumentBody.tsx:127-128`).
+- Seen in renders, not in this branch's files: the shared `GoatSecondaryButton` (`DesignSystem/GoatChromeComponents.swift`) draws stray vertical strokes beside a short continuous capsule such as the audio Play button.
+
+NOT RUN: server redirect runtime test (no HTTP endpoint), a real user tap on a `_blank` link, live-host Files and media (the app root still uses `UnconfiguredGoatCoreClient`; FFI owners bind it), the iPad pane in the running shell (shell lane mounts it).

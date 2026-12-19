@@ -299,6 +299,9 @@ private struct DelimitedTableRowView: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .background(isHeader ? palette.groupedCard.color : palette.card.color)
+        // RN `DelimitedFilePreview.tsx:20-21`: only the header row is filled (`bg-subtle`) and it spans the table width;
+        // data rows stay on the screen background, so a short (ragged) row shows no odd patch where its cells end.
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isHeader ? palette.groupedCard.color : Color.clear)
     }
 }
