@@ -8,8 +8,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import si.goat.mobile.core.DiffScope
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.features.devicepreview.DevicePreviewDestination
+import si.goat.mobile.features.devicepreview.UnboundDevicePreviewSource
 import si.goat.mobile.features.diffviewer.DiffViewerScreen
 import si.goat.mobile.features.pullrequests.PullRequestsScreen
+import si.goat.mobile.features.remotebrowser.RemoteBrowserDestination
+import si.goat.mobile.features.remotebrowser.UnboundRemoteBrowserSource
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatRoute
 import si.goat.mobile.navigation.GoatRouteName
@@ -45,6 +49,16 @@ internal fun GoatDestinationRegistry.registerWorkspaceDestinations(
     }
     register(GoatRouteName.PullRequests) {
         PullRequestsDestination(coreClient, lastOpenedThreadId)
+    }
+    // Wave 11F. GoatCoreClient carries no browser or device streams yet, so both bind to unbound sources: the
+    // browser shows RN's disconnected curtain and the device preview closes on its empty list, as RN does.
+    register(GoatRouteName.ThreadBrowserPreview) { route ->
+        val navigator = LocalGoatNavigator.current
+        RemoteBrowserDestination(checkNotNull(route.threadRef).threadId, UnboundRemoteBrowserSource) { navigator.goBack() }
+    }
+    register(GoatRouteName.ThreadDevicePreview) { route ->
+        val navigator = LocalGoatNavigator.current
+        DevicePreviewDestination(checkNotNull(route.threadRef).threadId, UnboundDevicePreviewSource) { navigator.goBack() }
     }
 }
 
