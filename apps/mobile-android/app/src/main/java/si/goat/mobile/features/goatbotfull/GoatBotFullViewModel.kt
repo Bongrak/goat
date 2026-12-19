@@ -133,7 +133,7 @@ class GoatBotFullViewModel(
                         is M4CResult.Success -> applySnapshot(
                             snapshot = result.value,
                             submittedText = text,
-                            clearAttachments = staged.isNotEmpty(),
+                            submittedAttachmentIds = staged.mapTo(HashSet()) { it.id },
                         )
                     }
                 }
@@ -515,14 +515,15 @@ class GoatBotFullViewModel(
     private fun applySnapshot(
         snapshot: GoatBotFullSnapshot,
         submittedText: String? = null,
-        clearAttachments: Boolean = false,
+        /** Only the attachments this send carried leave the draft; files added while it ran stay (review #4). */
+        submittedAttachmentIds: Set<String> = emptySet(),
     ) {
         loadGeneration.incrementAndGet()
         edit {
             it.copy(
                 loadState = GoatBotLoadState.Loaded(snapshot),
                 composerText = if (submittedText != null && it.composerText == submittedText) "" else it.composerText,
-                attachments = if (clearAttachments) emptyList() else it.attachments,
+                attachments = if (submittedAttachmentIds.isEmpty()) it.attachments else it.attachments.filterNot { a -> a.id in submittedAttachmentIds },
                 actionErrorMessage = null,
             )
         }
