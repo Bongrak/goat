@@ -407,4 +407,24 @@ class SettingsSuiteViewModel(
             }
         }
     }
+
+    /** Retries connecting to an offline machine/Hub (RN SettingsEnvironmentsRouteScreen.tsx:239). */
+    fun reconnectMachine(machineId: String) {
+        state.update { it.copy(activeMutations = it.activeMutations + 1) }
+        viewModelScope.launch {
+            try {
+                writeMutex.withLock {
+                    when (val result = service.reconnectMachine(machineId)) {
+                        is M4CResult.Success -> {
+                            ++loadGeneration
+                            state.update { it.copy(loadState = SettingsSuiteLoadState.Loaded(result.value)) }
+                        }
+                        is M4CResult.Failure -> state.update { it.copy(actionErrorMessage = result.error.message) }
+                    }
+                }
+            } finally {
+                state.update { it.copy(activeMutations = it.activeMutations - 1) }
+            }
+        }
+    }
 }

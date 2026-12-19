@@ -20,6 +20,8 @@ import org.junit.Test
 import si.goat.mobile.features.settings.M4CResult
 import si.goat.mobile.features.settings.M4CServiceError
 import si.goat.mobile.features.settingssuite.ENVIRONMENT_DETAIL_EXTERNAL_PREFIX
+import si.goat.mobile.features.settingssuite.OfflineHubRecovery
+import si.goat.mobile.features.settingssuite.OfflineHubRecoveryEvaluator
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsAccountBusyAction
 import si.goat.mobile.features.settingssuite.SettingsAccountDeletion
@@ -35,6 +37,7 @@ import si.goat.mobile.features.settingssuite.SettingsControl
 import si.goat.mobile.features.settingssuite.SettingsControlIds
 import si.goat.mobile.features.settingssuite.SettingsDeletionForm
 import si.goat.mobile.features.settingssuite.SettingsDeletionStep
+import si.goat.mobile.features.settingssuite.SettingsHubFailoverState
 import si.goat.mobile.features.settingssuite.SettingsMachine
 import si.goat.mobile.features.settingssuite.SettingsMutation
 import si.goat.mobile.features.settingssuite.SettingsPageUi
@@ -48,6 +51,7 @@ import si.goat.mobile.features.settingssuite.SettingsSuiteSnapshot
 import si.goat.mobile.features.settingssuite.SettingsSuiteViewModel
 import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.SettingsWebSession
+import si.goat.mobile.features.settingssuite.StandbyHubRecoveryPhase
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 import si.goat.mobile.features.settingssuite.accountModel
 import si.goat.mobile.features.settingssuite.checklistTarget
@@ -424,5 +428,77 @@ class Wave12F2AccountTest {
         val afterReset = (reopened.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.checklist
         assertEquals(SettingsChecklistRecoveryAction.NONE, afterReset.recoveryAction)
         assertTrue(afterReset.skippedStepIds.isEmpty())
+    }
+
+    @Test
+    fun u418OfflineHubRecoveryStandbyPromotionConfirmAndReconnect() = runTest(dispatcher) {
+        val unconfigured = UnconfiguredSettingsSuiteService()
+        assertTrue((unconfigured.reconnectMachine("env-studio") as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
+
+        // Sleep-prone classification matches hubPolicy.ts:40.
+        assertTrue(OfflineHubRecoveryEvaluator.isSleepProne("MacBook Air"))
+        assertTrue(OfflineHubRecoveryEvaluator.isSleepProne("Office Machine", "laptop"))
+        assertFalse(OfflineHubRecoveryEvaluator.isSleepProne("Studio Mac"))
+        assertFalse(OfflineHubRecoveryEvaluator.isSleepProne("lidge-linux"))
+
+        // Offline Hub with desktop + laptop standbys prefers non-sleep-prone desktop standby.
+        val offlineHub = SettingsMachine("hub-1", "Mac Studio", isHub = true, online = false)
+        val laptop = SettingsMachine("lap-1", "MacBook Pro", isHub = false, online = true)
+        val server = SettingsMachine("srv-1", "Build Box", isHub = false, online = true)
+        val recovery = OfflineHubRecoveryEvaluator.evaluate(listOf(offlineHub, laptop, server))
+        assertTrue(recovery is OfflineHubRecovery.HubOfflineStandbyAvailable)
+        val available = recovery as OfflineHubRecovery.HubOfflineStandbyAvailable
+        assertEquals("srv-1", available.standby.id)
+        assertEquals("Hub (Mac Studio) is offline", OfflineHubRecoveryEvaluator.title(available))
+        assertEquals("Switch to Build Box now or promote it as your primary Hub.", OfflineHubRecoveryEvaluator.detail(available))
+
+        // Confirm copy includes laptop sleep warning only when sleep-prone.
+        val desktopConfirm = OfflineHubRecoveryEvaluator.promoteConfirmation(available)!!
+        assertEquals("Set Build Box as Hub?", desktopConfirm.title)
+        assertEquals("Set as Hub", desktopConfirm.confirmLabel)
+        assertFalse(desktopConfirm.message.contains("Laptops sleep"))
+
+        val laptopOnly = OfflineHubRecoveryEvaluator.evaluate(listOf(offlineHub, laptop))
+        val laptopConfirm = OfflineHubRecoveryEvaluator.promoteConfirmation(laptopOnly)!!
+        assertTrue(laptopConfirm.message.contains("Laptops sleep when closed."))
+
+        // Failed over to standby with checking phase.
+        val failedOver = OfflineHubRecoveryEvaluator.evaluate(
+            listOf(offlineHub, server),
+            SettingsHubFailoverState(activeHubId = "srv-1", failedOver = true, failbackProbeId = "hub-1"),
+        )
+        assertTrue(failedOver is OfflineHubRecovery.FailedOverToStandby)
+        assertEquals(StandbyHubRecoveryPhase.CHECKING, (failedOver as OfflineHubRecovery.FailedOverToStandby).recoveryPhase)
+        assertEquals("Connected through standby Hub Build Box", OfflineHubRecoveryEvaluator.title(failedOver))
+        assertEquals("Checking whether Mac Studio is back. This phone moves back to it automatically.", OfflineHubRecoveryEvaluator.detail(failedOver))
+
+        // Confirming PromoteHub updates isHub and clears failover through the service.
+        val snap = SettingsSuiteFixtures.snapshot().copy(
+            machines = listOf(offlineHub, server),
+            hubFailover = SettingsHubFailoverState(activeHubId = "srv-1", failedOver = true),
+        )
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(snap))
+        vm.load()
+        advanceUntilIdle()
+        vm.request(desktopConfirm)
+        vm.confirm(desktopConfirm)
+        advanceUntilIdle()
+        val afterPromote = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot
+        assertTrue(afterPromote.machines.first { it.id == "srv-1" }.isHub)
+        assertFalse(afterPromote.machines.first { it.id == "hub-1" }.isHub)
+        assertFalse(afterPromote.hubFailover.failedOver)
+
+        // No-standby offline Hub offers reconnect.
+        val noStandbySnap = SettingsSuiteFixtures.snapshot().copy(
+            machines = listOf(offlineHub, server.copy(online = false)),
+        )
+        val noStandby = OfflineHubRecoveryEvaluator.evaluate(noStandbySnap.machines)
+        assertTrue(noStandby is OfflineHubRecovery.HubOfflineNoStandby)
+        val vm2 = SettingsSuiteViewModel(PreviewSettingsSuiteService(noStandbySnap))
+        vm2.load()
+        advanceUntilIdle()
+        vm2.reconnectMachine("hub-1")
+        advanceUntilIdle()
+        assertTrue((vm2.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.machines.first { it.id == "hub-1" }.online)
     }
 }

@@ -161,6 +161,16 @@ data class SettingsMachine(
     val isHub: Boolean,
     val online: Boolean,
     val displayUrl: String? = null,
+    val enabled: Boolean = true,
+    val machineKind: String? = null,
+    val serverUpdateRequired: Boolean = false,
+    val connectionState: String? = null,
+)
+
+data class SettingsHubFailoverState(
+    val activeHubId: String? = null,
+    val failedOver: Boolean = false,
+    val failbackProbeId: String? = null,
 )
 
 data class SettingsHubDevice(val id: String, val label: String, val connected: Boolean)
@@ -485,4 +495,5 @@ data class SettingsSuiteSnapshot(
     val webSessionsError: String? = null,
     val webSessionsPendingRevokeNotice: Boolean = false,
     val checklist: SettingsChecklistPrefs = SettingsChecklistPrefs(),
+    val hubFailover: SettingsHubFailoverState = SettingsHubFailoverState(),
 )

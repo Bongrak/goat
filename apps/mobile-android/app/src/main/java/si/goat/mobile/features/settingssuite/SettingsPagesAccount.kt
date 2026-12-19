@@ -2,6 +2,7 @@ package si.goat.mobile.features.settingssuite
 
 import java.util.Locale
 import si.goat.mobile.features.settings.M4CResult
+import si.goat.mobile.features.settings.M4CServiceError
 
 // Account, deletion, machines and hub devices pages (RN SettingsAccountRouteScreen, SettingsAccountDeleteRouteScreen, SettingsEnvironmentsRouteScreen, SettingsHubNodesRouteScreen).
 
@@ -51,6 +52,19 @@ internal fun handleAccountAreaMutation(
                 ),
             ),
         )
+        is SettingsConfirmation.PromoteHub -> {
+            val machineId = mutation.confirmation.machineId
+            if (snapshot.machines.none { it.id == machineId }) {
+                M4CResult.Failure(M4CServiceError.NotFound("Machine"))
+            } else {
+                M4CResult.Success(
+                    snapshot.copy(
+                        machines = snapshot.machines.map { it.copy(isHub = it.id == machineId) },
+                        hubFailover = SettingsHubFailoverState(),
+                    ),
+                )
+            }
+        }
         else -> null
     }
     else -> null

@@ -18,11 +18,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -96,6 +99,18 @@ internal fun SettingsMachinesScreen(
                     hubLabel = hub?.label ?: "No Hub selected",
                     onlineCount = onlineCount,
                     totalCount = machines.size,
+                )
+            }
+        }
+
+        val recovery = OfflineHubRecoveryEvaluator.evaluate(machines, snapshot.hubFailover)
+        if (machines.size > 1 && recovery !is OfflineHubRecovery.None) {
+            item {
+                OfflineHubRecoveryBannerCard(
+                    recovery = recovery,
+                    busy = state.isMutating,
+                    viewModel = viewModel,
+                    actions = actions,
                 )
             }
         }
@@ -248,6 +263,76 @@ private fun MachineRow(
         }
         if (canOpenDetail) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.foregroundMuted)
+        }
+    }
+}
+
+/**
+ * Offline Hub recovery & standby promotion card matching RN OfflineHubRecoveryBanner.tsx:118-210.
+ */
+@Composable
+private fun OfflineHubRecoveryBannerCard(
+    recovery: OfflineHubRecovery,
+    busy: Boolean,
+    viewModel: SettingsSuiteViewModel,
+    actions: SettingsActions,
+) {
+    val colors = GoatTheme.colors
+    val title = OfflineHubRecoveryEvaluator.title(recovery) ?: return
+    val detail = OfflineHubRecoveryEvaluator.detail(recovery) ?: return
+    val onStandby = recovery is OfflineHubRecovery.FailedOverToStandby
+    val dotColor = if (onStandby) colors.foregroundMuted else colors.attention
+    Surface(color = colors.groupedCard, shape = RoundedCornerShape(GoatTokens.SheetRadius)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(dotColor))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, color = colors.foreground)
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (recovery) {
+                    is OfflineHubRecovery.HubOfflineStandbyAvailable -> {
+                        val standbyTarget = SettingsTarget.EnvironmentDetail(recovery.standby.id)
+                        if (actions.canOpen(standbyTarget)) {
+                            TextButton(onClick = { actions.open(standbyTarget) }) {
+                                Text("Use ${recovery.standby.label}", color = colors.foreground)
+                            }
+                        }
+                        OfflineHubRecoveryEvaluator.promoteConfirmation(recovery)?.let { confirm ->
+                            Button(
+                                onClick = { viewModel.request(confirm) },
+                                enabled = !busy,
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.foreground, contentColor = colors.screen),
+                            ) {
+                                Text("Set ${recovery.standby.label} as Hub")
+                            }
+                        }
+                    }
+                    is OfflineHubRecovery.FailedOverToStandby -> {
+                        OfflineHubRecoveryEvaluator.promoteConfirmation(recovery)?.let { confirm ->
+                            Button(
+                                onClick = { viewModel.request(confirm) },
+                                enabled = !busy,
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.foreground, contentColor = colors.screen),
+                            ) {
+                                Text("Set ${recovery.standby.label} as Hub")
+                            }
+                        }
+                    }
+                    is OfflineHubRecovery.HubOfflineNoStandby -> {
+                        Button(
+                            onClick = { viewModel.reconnectMachine(recovery.offlineHub.id) },
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.foreground, contentColor = colors.screen),
+                        ) {
+                            Text("Retry")
+                        }
+                    }
+                    OfflineHubRecovery.None -> Unit
+                }
+            }
         }
     }
 }

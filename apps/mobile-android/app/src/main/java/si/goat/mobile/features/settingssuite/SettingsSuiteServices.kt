@@ -24,6 +24,9 @@ interface SettingsSuiteService {
     /** RN MobileSetupChecklistSection.tsx:227 (`updateMobilePreferencesAtom({ onboardingCheckpointJson: null })`). */
     suspend fun resetChecklistProgress(): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("resetChecklistProgress"))
+    /** RN SettingsEnvironmentsRouteScreen.tsx:239 (`onReconnectEnvironment(environmentId)`). */
+    suspend fun reconnectMachine(machineId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("reconnectMachine"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -53,6 +56,9 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 
     override suspend fun resetChecklistProgress(): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("resetChecklistProgress"))
+
+    override suspend fun reconnectMachine(machineId: String): M4CResult<SettingsSuiteSnapshot> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("reconnectMachine"))
 }
 
 class PreviewSettingsSuiteService(
@@ -141,6 +147,19 @@ class PreviewSettingsSuiteService(
                 recoveryAction = SettingsChecklistRecoveryAction.NONE,
                 skippedStepIds = emptySet(),
             ),
+        )
+        current = next
+        return M4CResult.Success(next)
+    }
+
+    override suspend fun reconnectMachine(machineId: String): M4CResult<SettingsSuiteSnapshot> {
+        if (current.machines.none { it.id == machineId }) {
+            return M4CResult.Failure(M4CServiceError.NotFound("Machine"))
+        }
+        val next = current.copy(
+            machines = current.machines.map {
+                if (it.id == machineId) it.copy(online = true, connectionState = "connected") else it
+            },
         )
         current = next
         return M4CResult.Success(next)
@@ -325,6 +344,15 @@ private fun applyConfirmed(snapshot: SettingsSuiteSnapshot, confirmation: Settin
                 snapshot.projectGroups.any { it.label == confirmation.projectLabel }
             if (!matches) return M4CResult.Failure(M4CServiceError.NotFound("Project"))
             snapshot.copy(hubInputs = snapshot.hubInputs.copy(selectedProjectLabel = null))
+        }
+        is SettingsConfirmation.PromoteHub -> {
+            if (snapshot.machines.none { it.id == confirmation.machineId }) {
+                return M4CResult.Failure(M4CServiceError.NotFound("Machine"))
+            }
+            snapshot.copy(
+                machines = snapshot.machines.map { it.copy(isHub = it.id == confirmation.machineId) },
+                hubFailover = SettingsHubFailoverState(),
+            )
         }
     }
     return M4CResult.Success(next)

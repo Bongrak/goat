@@ -458,4 +458,22 @@ sealed interface SettingsConfirmation {
         override val message: String =
             "Remove project " + '"' + projectLabel + '"' + " and delete its threads? This removes only the project entries, not the files on disk. This action cannot be undone."
     }
+
+    /** Standby Hub promotion confirm matching RN OfflineHubRecoveryBanner.tsx:92-115. */
+    data class PromoteHub(
+        val machineId: String,
+        val targetLabel: String,
+        val currentHubLabel: String,
+        val sleepProne: Boolean = false,
+    ) : SettingsConfirmation {
+        override val destructive: Boolean = false
+        override val title: String = "Set $targetLabel as Hub?"
+        override val confirmLabel: String = "Set as Hub"
+        override val message: String = buildString {
+            append("Make $targetLabel your primary Hub? $currentHubLabel stays saved on this phone and will reconnect automatically when it returns.")
+            if (sleepProne) {
+                append("\n\nLaptops sleep when closed. Hub works best on an always-on machine like a Mac Studio, Mac mini, or Linux server.")
+            }
+        }
+    }
 }
