@@ -4,15 +4,22 @@ import Foundation
 /// read at the end of the text, where typing happens.
 extension GoatBotFullViewModel {
     var composerTrigger: ComposerTrigger? {
-        guard triggerSources != nil, chatCanSend else { return nil }
+        // RN has trigger sources whenever the bot has a machine (useGoatBotTriggerSources.ts:106-117), so / works
+        // before the workspace's machines and threads have loaded.
+        guard bot != nil, chatCanSend else { return nil }
         guard let trigger = detectComposerTrigger(text: composerText, cursorUTF16: composerText.utf16.count) else { return nil }
         return dismissedTriggerKey == Self.key(trigger) ? nil : trigger
     }
 
     /// The rows the menu lists for the trigger at the end of the draft.
     public var composerSuggestions: [GoatBotSuggestion] {
-        guard let trigger = composerTrigger, let sources = triggerSources else { return [] }
-        return goatBotSuggestions(trigger: trigger, sources: botRelative(sources), canClear: canClearSession)
+        guard let trigger = composerTrigger else { return [] }
+        return goatBotSuggestions(trigger: trigger, sources: botRelative(currentTriggerSources), canClear: canClearSession)
+    }
+
+    /// The workspace's machines and threads, or none while they load.
+    private var currentTriggerSources: GoatBotTriggerSources {
+        triggerSources ?? GoatBotTriggerSources(machines: [], threads: [])
     }
 
     /// RN canClear: the chat can send and a session reset can run.
@@ -32,8 +39,7 @@ extension GoatBotFullViewModel {
         // RN GoatBotComposer.tsx:219-237: the inserted @handle can still read as a trigger (a machine name, or a thread
         // title of up to three words); when it would still list rows it is dismissed, so the menu closes.
         if let residual = detectComposerTrigger(text: result.text, cursorUTF16: result.text.utf16.count),
-           let sources = triggerSources,
-           !goatBotSuggestions(trigger: residual, sources: botRelative(sources), canClear: canClearSession).isEmpty {
+           !goatBotSuggestions(trigger: residual, sources: botRelative(currentTriggerSources), canClear: canClearSession).isEmpty {
             dismissedTriggerKey = Self.key(residual)
             dismissedTriggerMinLength = result.text.utf16.count
         } else {
