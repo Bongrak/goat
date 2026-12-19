@@ -96,3 +96,13 @@ to `.decision`; `pending_request` with kind `approval` (or a `pending.approval`)
 (`decisionMethod.ts:135-136`). Run failures, running updates and completed results are not Inbox items in RN: they
 are thread-list statuses (Failed, Working, unread).
 
+
+Review (codex gpt-6.1-terra xhigh): round 1 failed with three P1s, round 2 with two more, and a bounded fix-check with
+one; each was fixed red first:
+- An accepted approval, answer or decision stays busy until the request leaves the queue (RN
+  `useDecisionInbox.ts:229-235,284-321`). With no workspace event stream, the queue reloads now and three more times on
+  the Inbox scheduler's 3.5 s beat; one beat after the last reload the hold ends whether or not a reload returned. A
+  refused send also reloads, so a request settled elsewhere leaves.
+- An Inbox request opens its thread on its own machine (the scoped ref goes straight to the navigator).
+- Every member tap names the bot's machine; the native GoatBot screen has no session lookup, unlike RN.
+
