@@ -31,20 +31,7 @@ public struct UsageScreenView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            Picker("Usage", selection: Binding(
-                get: { viewModel.tab },
-                set: { viewModel.selectTab($0) }
-            )) {
-                ForEach(viewModel.tabOptions) { option in
-                    Text(option.label).tag(option.value)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
-            .padding(.vertical, 12)
-            .accessibilityLabel("Usage")
-
+        Group {
             switch viewModel.tab {
             case .fleet:
                 UsageFleetPane(
@@ -71,6 +58,18 @@ public struct UsageScreenView: View {
             }
         }
         .task { await viewModel.loadIfNeeded() }
+    }
+}
+
+/// RN UsageRouteScreen.tsx:513-530 places the selector inside the scrolling content.
+struct UsageTabPicker: View {
+    @Bindable var viewModel: UsageViewModel
+    var body: some View {
+        Picker("Usage", selection: Binding(get: { viewModel.tab }, set: { viewModel.selectTab($0) })) {
+            ForEach(viewModel.tabOptions) { option in Text(option.label).tag(option.value) }
+        }
+        .pickerStyle(.segmented)
+        .accessibilityLabel("Usage")
     }
 }
 

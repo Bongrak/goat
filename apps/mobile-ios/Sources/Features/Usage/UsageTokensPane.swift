@@ -9,6 +9,10 @@ struct UsageTokensPane: View {
     var body: some View {
         List {
             Section {
+                UsageTabPicker(viewModel: viewModel)
+                    .listRowBackground(Color.clear)
+            }
+            Section {
                 controls
                     .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
                     .listRowBackground(Color.clear)

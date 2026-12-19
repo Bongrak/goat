@@ -12,6 +12,7 @@ struct UsageFleetPane: View {
         let attention = machines.reduce(0) { $0 + $1.needsAttention }
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                UsageTabPicker(viewModel: viewModel)
                 if !viewModel.snapshot.peers.isEmpty {
                     ForEach(viewModel.snapshot.peers) { peer in
                         Button {

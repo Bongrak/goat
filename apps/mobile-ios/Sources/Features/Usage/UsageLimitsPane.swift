@@ -11,14 +11,24 @@ struct UsageLimitsPane: View {
         let accounts = viewModel.selectedEnvironments.flatMap(\.limits)
         Group {
             if let message = viewModel.limitsMessage, accounts.isEmpty {
-                Text(message)
-                    .font(GoatTokens.Typography.body)
-                    .foregroundStyle(palette.foregroundMuted.color)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.horizontal, 24)
+                ScrollView {
+                    VStack(spacing: 24) {
+                        UsageTabPicker(viewModel: viewModel)
+                        Text(message)
+                            .font(GoatTokens.Typography.body)
+                            .foregroundStyle(palette.foregroundMuted.color)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 48)
+                    }
+                    .padding(.horizontal, GoatTokens.Layout.screenHorizontalPadding)
+                }
             } else {
                 List {
+                    Section {
+                        UsageTabPicker(viewModel: viewModel)
+                            .listRowBackground(Color.clear)
+                    }
                     ForEach(accounts) { account in
                         Section(account.provider.label) {
                             if let request = usageAccountRequest(account: account, environmentIDs: viewModel.selectedEnvironmentIDs.map { $0.sorted() }, canOpen: canOpenUsageAccount()) {

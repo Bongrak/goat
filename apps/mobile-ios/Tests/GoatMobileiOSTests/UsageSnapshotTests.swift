@@ -21,13 +21,21 @@ final class UsageSnapshotTests: XCTestCase {
         // 1D shows what a 1D load returns: today's day and its hours.
         let today = try await PreviewUsageService().loadUsage(window: usageRangeWindow(.oneDay, now: now, timeZone: .gmt))
         let names = ["usage-fleet", "usage-remaining", "usage-tokens-bar-7d", "usage-tokens-line-7d",
-                     "usage-tokens-heatmap-30d", "usage-tokens-1d", "usage-empty"]
+                     "usage-tokens-heatmap-30d", "usage-tokens-1d", "usage-empty", "usage-remaining-empty", "usage-tokens-all-machines"]
         for name in names {
-            let initial = name == "usage-empty" ? UsageSnapshot.noEnvironments : name == "usage-tokens-1d" ? today : snapshot
+            var initial = name.hasSuffix("empty") ? UsageSnapshot.noEnvironments : name == "usage-tokens-1d" ? today : snapshot
+            if name == "usage-tokens-all-machines", let environment = snapshot.environments.first {
+                initial.fleetTotals = environment.totals
+                initial.fleetProviders = environment.providers
+                initial.fleetDaily = environment.daily
+                initial.fleetLedgerMachines = [.init(id: "studio", name: "Mac Studio", status: .reporting, totals: environment.totals)]
+            }
             let model = UsageViewModel(now: now, timeZone: .gmt, initialSnapshot: initial)
             if name == "usage-remaining" { model.selectTab(.limits) }
+            if name == "usage-remaining-empty" { model.selectTab(.limits) }
             if name.hasPrefix("usage-tokens") || name == "usage-empty" { model.selectTab(.usage) }
-            if name == "usage-tokens-line-7d" { model.selectChartKind(.line) }
+            if name == "usage-tokens-line-7d" { model.selectChartKind(.line); model.tapDay("2026-12-19") }
+            if name == "usage-tokens-all-machines" { model.selectAllMachines() }
             if name == "usage-tokens-heatmap-30d" { model.selectRange(.thirtyDays) }
             if name == "usage-tokens-1d" { model.selectRange(.oneDay) }
             for scheme in [ColorScheme.light, .dark] {
