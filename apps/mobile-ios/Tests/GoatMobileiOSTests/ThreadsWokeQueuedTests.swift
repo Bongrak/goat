@@ -46,5 +46,28 @@ final class ThreadsWokeQueuedTests: XCTestCase {
         XCTAssertFalse(context(blocked, calls: [.markRead]).canDismissWoke)
         XCTAssertFalse(context(row(), calls: [.markRead]).canDismissWoke, "only a woke row")
     }
+
+    /// RN enables Clear read threads for a Priority row with an unseen completion or a wake that this connection can
+    /// mark read, and marks it read (`threadListPriority.ts:256-291`, `thread-list-v2-priority-header.tsx:44-47`).
+    func testClearReadMarksAnUnreadPriorityRowRead() async {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        await F.loadHostPage(vm, client)
+        let threads = vm.listedThreads(snapshot: nil)
+        await vm.loadLifecycle(threads: threads, client: client)
+        let plan = vm.priorityClearPlan(threads: threads)
+        XCTAssertTrue(plan.markReadIDs.contains("thr-ci-nightly"), "the failed unread row is Priority rank 2")
+        XCTAssertFalse(plan.markReadIDs.contains("thr-keychain"), "an approval stays")
+        XCTAssertTrue(vm.canClearRead(threads: threads))
+    }
+
+    func testClearReadNeedsTheReadCall() async {
+        let client = PreviewGoatCoreClient()
+        let vm = F.viewModel()
+        await F.loadHostPage(vm, client)
+        let threads = vm.listedThreads(snapshot: nil)
+        await vm.loadLifecycle(threads: threads, client: UnconfiguredGoatCoreClient())
+        XCTAssertTrue(vm.priorityClearPlan(threads: threads).markReadIDs.isEmpty)
+    }
 }
 
