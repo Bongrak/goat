@@ -362,10 +362,10 @@ private func matchesBase64URL12to64(_ value: String) -> Bool { value.wholeMatch(
 private func matchesSafeID(_ value: String) -> Bool { value.wholeMatch(of: /^[A-Za-z0-9._-]{1,128}$/) != nil }
 private func matchesUnsigned(_ value: String) -> Bool { value.wholeMatch(of: /^(?:0|[1-9][0-9]*)$/) != nil }
 
-private func loopbackOriginPattern() -> Regex<(Substring, Substring?)> {
+private func loopbackOriginPattern() -> Swift.Regex<(Substring, Substring?)> {
     /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?$/
 }
 
-private func externalApprovalPattern() -> Regex<Substring> {
+private func externalApprovalPattern() -> Swift.Regex<Substring> {
     /^goat2[a-z0-9+.\-]*:\/\/+(?:[^\/?#]*\/--\/)?(?:approve|mesh-join|web-login)/.ignoresCase()
 }

@@ -14,7 +14,7 @@ final class Wave12CCloudPollingTests: XCTestCase {
     }
     @MainActor
     func testQrExpiryChangesCanApproveWithoutStateChange() async {
-        let clock = ManualClock(1_000)
+        let clock = Wave12CManualClock(1_000)
         let client = ScriptQrClient()
         await client.setExpires(2_000)
         let vm = makeWave12QR(clock: clock, client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 2_000)
@@ -27,7 +27,7 @@ final class Wave12CCloudPollingTests: XCTestCase {
 
     @MainActor
     func testDeadlineStartsAtFirstPollAndRestoresOnce() async {
-        let clock = ManualClock(500_000)
+        let clock = Wave12CManualClock(500_000)
         var snapshot = PreviewCloudAccountClient.sample
         snapshot.status = .awaitingApproval
         snapshot.pendingApproval = CloudPendingApproval(requestId: "r", nodeId: snapshot.machines[0].nodeId, machineName: "Mac", code: "123456", expiresAtMs: nil, startedAtMs: 0)

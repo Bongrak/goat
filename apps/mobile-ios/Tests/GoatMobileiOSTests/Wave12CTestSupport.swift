@@ -5,7 +5,7 @@ import XCTest
 // Golden share ids from this machine:
 // node -e "const c=require('crypto'); const cases=[[{shareType:'url',mimeType:null,value:'https://x.dev/a?b=1'}],[{shareType:'text',mimeType:null,value:'say \\"hi\\"\\nnext'}],[{shareType:'text',mimeType:null,value:'공유 텍스트'}],[{shareType:'text',mimeType:null,value:'hello'},{shareType:'image',mimeType:'image/png',value:'file://photos/a.png'}]]; for (const payloads of cases) { const s=JSON.stringify(payloads.map(p=>({shareType:p.shareType,mimeType:p.mimeType??null,value:p.value}))); console.log('share-'+c.createHash('sha256').update(s).digest('hex')); }"
 
-final class ManualClock: Sendable {
+final class Wave12CManualClock: Sendable {
     private let box: Mutex<Int64>
     init(_ now: Int64) { box = Mutex(now) }
     func set(_ now: Int64) { box.withLock { $0 = now } }
@@ -301,7 +301,7 @@ actor RecRuns: CloudRunClient {
 
 @MainActor
 func makeWave12QR(
-    clock: ManualClock,
+    clock: Wave12CManualClock,
     client: ScriptQrClient,
     authorizer: any BiometricApprovalAuthorizer,
     expires: Int64

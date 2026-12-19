@@ -43,7 +43,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
 
     @MainActor
     func testQrApproveWhenExpiredMakesNoBiometricOrClientCall() async {
-        let clock = ManualClock(1_000_000)
+        let clock = Wave12CManualClock(1_000_000)
         let client = ScriptQrClient()
         await client.setExpires(1_005_000)
         let authorizer = ScriptAuthorizer([.authorized, .authorized])
@@ -64,7 +64,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
 
     @MainActor
     func testQrServerChallengeExpiredMapsCopy() async {
-        let clock = ManualClock(1_000_000)
+        let clock = Wave12CManualClock(1_000_000)
         let client = ScriptQrClient()
         await client.setExpires(1_005_000)
         let vm = makeWave12QR(clock: clock, client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 1_005_000)
@@ -82,7 +82,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     @MainActor
     func testQrBiometricCancelledFailsClosed() async {
         let client = ScriptQrClient()
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.cancelled]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.cancelled]), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("482917")
         await vm.approve()
@@ -95,7 +95,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     @MainActor
     func testQrBiometricUnavailableFailsClosed() async {
         let client = ScriptQrClient()
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.unavailable("device reason")]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.unavailable("device reason")]), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("482917")
         await vm.approve()
@@ -108,7 +108,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     @MainActor
     func testQrBiometricDeniedFailsClosed() async {
         let client = ScriptQrClient()
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.denied("nope")]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.denied("nope")]), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("482917")
         await vm.approve()
@@ -121,7 +121,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     @MainActor
     func testQrFailClosedAuthorizerMakesNoClientCall() async {
         let client = ScriptQrClient()
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: FailClosedBiometricAuthorizer(), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: FailClosedBiometricAuthorizer(), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("482917")
         await vm.approve()
@@ -134,7 +134,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     func testQrAuthorizedApproveSendsNormalizedCode() async {
         let client = ScriptQrClient()
         let authorizer = ScriptAuthorizer([.authorized])
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: authorizer, expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: authorizer, expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("482 917")
         await vm.approve()
@@ -149,7 +149,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     func testQrSubmittingReentryMakesOneClientCall() async {
         let client = ScriptQrClient()
         await client.armSuspend()
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized, .authorized]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized, .authorized]), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("482917")
         let first = Task { @MainActor in
@@ -171,7 +171,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     @MainActor
     func testQrApproveAfterApprovedMakesNoExtraCall() async {
         let client = ScriptQrClient()
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized, .authorized]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized, .authorized]), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("482917")
         await vm.approve()
@@ -184,7 +184,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     func testQrServerBurnedMapsCopy() async {
         let client = ScriptQrClient()
         await client.setThrown(QrApprovalServerError(status: 409, code: "challenge_burned", message: "burned raw"))
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("111111")
         await vm.approve()
@@ -195,7 +195,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     func testQrServerExpiredCodeMapsCopy() async {
         let client = ScriptQrClient()
         await client.setThrown(QrApprovalServerError(status: 410, code: "challenge_expired", message: "expired raw"))
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("111111")
         await vm.approve()
@@ -206,7 +206,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     func testQrKeyBindingRequiredSetsNeedsKeyBinding() async {
         let client = ScriptQrClient()
         await client.setThrown(QrApprovalServerError(status: 409, code: "approval_sign_key_required", message: "bind"))
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
         await vm.load()
         vm.setVerifyCode("482917")
         await vm.approve()
@@ -221,7 +221,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     func testQrPairingGenMismatchRetriesOnceWithServerGen() async {
         let client = ScriptQrClient()
         await client.setBindingError(QrApprovalServerError(status: 409, code: "pairing_gen_mismatch", message: "stale", pairingGen: 7))
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
         await vm.requestKeyBinding()
         let gens = await client.bindingGens
         XCTAssertEqual(gens, [0, 7])
@@ -232,7 +232,7 @@ final class Wave12CQrApprovalTests: XCTestCase {
     func testQrPairingGenMismatchWithoutGenDoesNotRetry() async {
         let client = ScriptQrClient()
         await client.setBindingError(QrApprovalServerError(status: 409, code: "pairing_gen_mismatch", message: "no gen"))
-        let vm = makeWave12QR(clock: ManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
+        let vm = makeWave12QR(clock: Wave12CManualClock(1_000), client: client, authorizer: ScriptAuthorizer([.authorized]), expires: 9_000_000)
         await vm.requestKeyBinding()
         let gens = await client.bindingGens
         XCTAssertEqual(gens, [0])
