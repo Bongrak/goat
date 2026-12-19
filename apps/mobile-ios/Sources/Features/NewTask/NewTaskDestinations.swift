@@ -6,6 +6,8 @@ import SwiftUI
 final class NewTaskDraftModelCache {
     let flow: NewTaskFlowStore
     var onOpenThread: @MainActor (GoatThreadRef) -> Void = { _ in }
+    /// The New thread destination, for drafts opened without a machine and project.
+    var initialDestination: (@MainActor () -> GoatRoute)?
     private var models: [String: NewTaskDraftViewModel] = [:]
 
     init(flow: NewTaskFlowStore) {

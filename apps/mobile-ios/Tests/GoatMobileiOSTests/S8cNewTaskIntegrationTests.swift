@@ -153,4 +153,32 @@ final class S8cNewTaskIntegrationTests: XCTestCase {
         XCTAssertEqual(flow.store.record(NewTaskFlowStore.draftID(for: draft))?.text, "Fix the build")
         XCTAssertEqual(draft.projectId, "proj-goat")
     }
+
+    /// Other lanes open a bare draft (thread chrome and Threads list New thread) or one with a prompt (Work on PR).
+    func testABareDraftTakesTheNewThreadProjectAndAPromptFillsTheText() async {
+        let harness = await makeHarness(lastProject: SettingsThreadProjectRef(environmentId: "mac-studio", projectId: "proj-kim-wiki"))
+        let models = NewTaskDraftModelCache(flow: harness.flow)
+        models.initialDestination = {
+            NewTaskDestinations.destination(
+                workspace: harness.workspace, flow: harness.flow, preferences: harness.preferences,
+                listPreferences: ThreadListPreferencesStore(defaults: UserDefaults(suiteName: "S8cNewTaskIntegrationTests.bare.\(UUID().uuidString)")!)
+            )
+        }
+        let bare = models.model(for: GoatThreadDraft(requestId: "bare-1"))
+        XCTAssertEqual(harness.flow.store.record(bare.draftId)?.projectId, "proj-kim-wiki")
+        XCTAssertEqual(harness.flow.store.record(bare.draftId)?.environmentId, "mac-studio")
+
+        let workOnPR = models.model(for: GoatThreadDraft(
+            requestId: "pr-1", environmentId: "mac-studio", projectId: "proj-goat", defaultMachine: false,
+            extras: ["prompt": "Review pull request #42", "pullRequestNumber": "42"]
+        ))
+        XCTAssertEqual(harness.flow.store.record(workOnPR.draftId)?.text, "Review pull request #42")
+        // Coming back to the same draft keeps what the person typed since.
+        harness.flow.store.update(workOnPR.draftId) { $0.text = "Edited" }
+        _ = models.model(for: GoatThreadDraft(
+            requestId: "pr-1", environmentId: "mac-studio", projectId: "proj-goat", defaultMachine: false,
+            extras: ["prompt": "Review pull request #42"]
+        ))
+        XCTAssertEqual(harness.flow.store.record(workOnPR.draftId)?.text, "Edited")
+    }
 }
