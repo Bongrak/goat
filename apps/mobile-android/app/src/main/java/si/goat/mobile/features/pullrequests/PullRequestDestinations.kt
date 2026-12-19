@@ -1,7 +1,9 @@
 package si.goat.mobile.features.pullrequests
 
 import si.goat.mobile.core.GoatCoreClient
+import si.goat.mobile.features.pullrequests.activity.registerPullRequestActivityDestinations
 import si.goat.mobile.features.pullrequests.data.PullRequestReviewDraftStore
+import si.goat.mobile.features.pullrequests.detail.registerPullRequestDetailDestinations
 import si.goat.mobile.features.pullrequests.files.registerPullRequestFileDestinations
 import si.goat.mobile.features.pullrequests.list.registerPullRequestListDestinations
 import si.goat.mobile.features.pullrequests.sheets.registerPullRequestSheetDestinations
@@ -19,6 +21,8 @@ internal fun GoatDestinationRegistry.registerPullRequestDestinations(
     reviewDrafts: PullRequestReviewDraftStore? = null,
 ) {
     registerPullRequestListDestinations(coreClient)
+    registerPullRequestDetailDestinations(coreClient, draftStore, reviewDrafts)
+    registerPullRequestActivityDestinations(coreClient)
     registerPullRequestSheetDestinations(coreClient, reviewDrafts)
     registerPullRequestFileDestinations(coreClient, reviewDrafts)
 }
