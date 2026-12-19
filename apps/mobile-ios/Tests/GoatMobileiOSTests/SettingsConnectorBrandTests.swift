@@ -16,3 +16,11 @@ extension SettingsConnectorBrandTests {
         #expect(SettingsConnectorBrand.resolve(id: connector.id, preset: connector.catalogPresetID) == .gmail)
     }
 }
+
+extension SettingsConnectorBrandTests {
+    @Test func brandPathsParseWithoutErrors() {
+        for brand in SettingsConnectorBrand.allCases {
+            #expect(GoatSVGPathParser.parse(brand.path).issues.isEmpty)
+        }
+    }
+}
