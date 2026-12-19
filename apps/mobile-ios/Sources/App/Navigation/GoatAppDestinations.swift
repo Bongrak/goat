@@ -16,6 +16,7 @@ import SwiftUI
 @MainActor
 public enum GoatAppDestinations {
     public static func register(into registry: GoatDestinationRegistry, workspace: WorkspaceViewModel) {
+        LiveSurfaceDestinations.register(into: registry, navigator: workspace.navigator, clients: .current)
         registerSettings(into: registry, workspace: workspace)
         registerAddEnvironment(into: registry, workspace: workspace)
     }
