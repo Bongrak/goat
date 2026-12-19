@@ -251,3 +251,11 @@ extension SettingsChannelActionsTests {
         #expect(model.linkCode(platform: .telegram, connectionID: "one")?.code == nil)
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func channelActionFeedbackDoesNotExposeCredentials() async {
+        let model = SettingsBotChannelsModel(load: { .noComputer }, run: { _ in .message("bot_token=fixture-value") })
+        await model.run(.testPing(platform: .slack, connectionID: "team"))
+        #expect(model.actionFeedback?.contains("fixture-value") == false)
+    }
+}
