@@ -61,6 +61,47 @@ interface SettingsSuiteService {
     /** Restore a removed memory file unless a conflicting file now exists (RN Goat2Memory.ts:26-33, writeFile). */
     suspend fun undoRemoveMemory(environmentId: String, path: String, content: String): M4CResult<Pair<SettingsSuiteSnapshot, MemoryUndoResult>> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("undoRemoveMemory"))
+
+    suspend fun loadEnvironmentDetail(environmentId: String): M4CResult<EnvironmentDetailData?> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadEnvironmentDetail"))
+
+    suspend fun setEnvironmentAsHub(environmentId: String): M4CResult<EnvironmentDetailData> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("setEnvironmentAsHub"))
+
+    suspend fun reconnectEnvironment(environmentId: String): M4CResult<EnvironmentDetailData> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("reconnectEnvironment"))
+
+    suspend fun setEnvironmentEnabled(environmentId: String, enabled: Boolean): M4CResult<EnvironmentDetailData> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("setEnvironmentEnabled"))
+
+    suspend fun removeEnvironment(environmentId: String): M4CResult<Unit> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("removeEnvironment"))
+
+    suspend fun updateWorktreeCleanup(environmentId: String, patch: WorktreeCleanupPatch): M4CResult<EnvironmentDetailData> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("updateWorktreeCleanup"))
+
+    suspend fun respondWorktreeCleanupPreview(
+        environmentId: String,
+        previewId: String,
+        response: String,
+    ): M4CResult<EnvironmentDetailData> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("respondWorktreeCleanupPreview"))
+
+    suspend fun checkEnvironmentUpdate(environmentId: String): M4CResult<String?> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("checkEnvironmentUpdate"))
+
+    suspend fun updateEnvironmentServer(environmentId: String, targetVersion: String): M4CResult<EnvironmentDetailData> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("updateEnvironmentServer"))
+
+    suspend fun refreshEnvironmentProviders(environmentId: String): M4CResult<EnvironmentDetailData> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("refreshEnvironmentProviders"))
+
+    suspend fun updateEnvironmentProvider(
+        environmentId: String,
+        driver: String,
+        instanceId: String,
+    ): M4CResult<EnvironmentDetailData> =
+        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("updateEnvironmentProvider"))
 }
 
 class UnconfiguredSettingsSuiteService : SettingsSuiteService {
@@ -136,6 +177,7 @@ class PreviewSettingsSuiteService(
 ) : SettingsSuiteService {
     private var current = initial
     private var remainingPolls: Int? = null
+    private val envDetailPreview = SettingsEnvironmentDetailPreviewStore({ current }, { current = it })
 
     override suspend fun loadSnapshot(): M4CResult<SettingsSuiteSnapshot> {
         val remaining = remainingPolls
@@ -338,6 +380,44 @@ class PreviewSettingsSuiteService(
         PreviewMemoryUndoHelpers.undoRemove(current, environmentId, path, content).also {
             if (it is M4CResult.Success) current = it.value.first
         }
+    override suspend fun loadEnvironmentDetail(environmentId: String): M4CResult<EnvironmentDetailData?> =
+        envDetailPreview.load(environmentId)
+
+    override suspend fun setEnvironmentAsHub(environmentId: String): M4CResult<EnvironmentDetailData> =
+        envDetailPreview.setAsHub(environmentId)
+
+    override suspend fun reconnectEnvironment(environmentId: String): M4CResult<EnvironmentDetailData> =
+        envDetailPreview.reconnect(environmentId)
+
+    override suspend fun setEnvironmentEnabled(environmentId: String, enabled: Boolean): M4CResult<EnvironmentDetailData> =
+        envDetailPreview.setEnabled(environmentId, enabled)
+
+    override suspend fun removeEnvironment(environmentId: String): M4CResult<Unit> =
+        envDetailPreview.remove(environmentId)
+
+    override suspend fun updateWorktreeCleanup(environmentId: String, patch: WorktreeCleanupPatch): M4CResult<EnvironmentDetailData> =
+        envDetailPreview.updateWorktreeCleanup(environmentId, patch)
+
+    override suspend fun respondWorktreeCleanupPreview(
+        environmentId: String,
+        previewId: String,
+        response: String,
+    ): M4CResult<EnvironmentDetailData> = envDetailPreview.respondWorktreeCleanupPreview(environmentId, previewId, response)
+
+    override suspend fun checkEnvironmentUpdate(environmentId: String): M4CResult<String?> =
+        envDetailPreview.checkUpdate(environmentId)
+
+    override suspend fun updateEnvironmentServer(environmentId: String, targetVersion: String): M4CResult<EnvironmentDetailData> =
+        envDetailPreview.updateServer(environmentId, targetVersion)
+
+    override suspend fun refreshEnvironmentProviders(environmentId: String): M4CResult<EnvironmentDetailData> =
+        envDetailPreview.refreshProviders(environmentId)
+
+    override suspend fun updateEnvironmentProvider(
+        environmentId: String,
+        driver: String,
+        instanceId: String,
+    ): M4CResult<EnvironmentDetailData> = envDetailPreview.updateProvider(environmentId, driver, instanceId)
 }
 
 private fun unknown(id: String): M4CResult<SettingsSuiteSnapshot> =
