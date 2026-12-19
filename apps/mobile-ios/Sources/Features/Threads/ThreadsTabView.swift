@@ -308,7 +308,8 @@ public struct ThreadsTabView: View {
 
     private func consumeCompose() {
         guard workspace.consumePendingThreadsComposeRequest() else { return }
-        switch viewModel.composeTarget(terminalRouteAvailable: destinations.openTerminal != nil) {
+        switch viewModel.composeTarget(terminalRouteAvailable: destinations.openTerminal != nil,
+                                       newTerminalAvailable: destinations.newTerminal != nil) {
         case .newThread: destinations.newThread?()
         case .newTerminal: destinations.newTerminal?()
         }

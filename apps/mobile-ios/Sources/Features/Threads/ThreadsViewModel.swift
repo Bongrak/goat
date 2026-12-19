@@ -134,10 +134,12 @@ public final class ThreadsViewModel {
 
     public enum ComposeTarget: Sendable, Equatable { case newThread, newTerminal }
 
-    /// What the dock's composer pill opens on this tab: New terminal while the roster shows
-    /// (RN `WorkspaceMuseDock.tsx:149-168`, `WorkspaceRootScreen.tsx:271-274`), else New thread.
-    public func composeTarget(terminalRouteAvailable: Bool) -> ComposeTarget {
-        showsTerminalsRoster(terminalRouteAvailable: terminalRouteAvailable) ? .newTerminal : .newThread
+    /// What the dock's composer pill opens on this tab: New terminal while the roster shows and a terminal launcher
+    /// exists (RN `terminalComposer`, `WorkspaceMuseDock.tsx:149-168`, `WorkspaceRootScreen.tsx:271-274`), else
+    /// New thread. The launcher is `WorkspaceViewModel.newTerminalAction`, set by the terminal launcher lane.
+    public func composeTarget(terminalRouteAvailable: Bool, newTerminalAvailable: Bool) -> ComposeTarget {
+        newTerminalAvailable && showsTerminalsRoster(terminalRouteAvailable: terminalRouteAvailable)
+            ? .newTerminal : .newThread
     }
 
     /// Distinct projects of the listed threads, most recent first (RN `homeProjectFilterOptions`).
