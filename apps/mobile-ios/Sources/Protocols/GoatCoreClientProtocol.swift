@@ -56,7 +56,13 @@ public protocol GoatCoreClientProtocol: Sendable {
     ) async throws -> ComposerDispatchResult
     /// Continues a resumable run or releases a held queue (RN `resume-thread.ts:70-108`).
     func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot
+    /// Forks or reuses the thread's side chat child, starts the prompt there and returns the child
+    /// (RN forkAsSideChat / create + startTurn, useSideChatCommand.ts:225-326).
+    func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary
     func updateComposerConfiguration(threadID: String, configuration: ComposerConfiguration) async throws -> ComposerConfiguration
+    /// Queues a message for a machine that is offline. An outbox that outlives the process must own its attachment
+    /// bytes (copy them into its own storage before returning), as RN's outbox does; the composer additionally pins
+    /// the draft copies of every entry it loads, so a draft save never prunes a file a queued entry reads.
     func queueOutboxMessage(
         threadID: String,
         text: String,
@@ -214,6 +220,10 @@ public extension GoatCoreClientProtocol {
 
     func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "resumeThread(\(threadID))")
+    }
+
+    func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary {
+        throw GoatCoreError.coreBindingNotAttached(operation: "startSideChat(\(threadID))")
     }
 
     /// Clients without a core binding have no header data: throw like every unbound operation.
@@ -479,6 +489,10 @@ public struct UnconfiguredGoatCoreClient: GoatCoreClientProtocol {
 
     public func resumeThread(threadID: String) async throws -> ThreadDetailSnapshot {
         throw GoatCoreError.coreBindingNotAttached(operation: "resumeThread(\(threadID))")
+    }
+
+    public func startSideChat(threadID: String, prompt: String) async throws -> ThreadSummary {
+        throw GoatCoreError.coreBindingNotAttached(operation: "startSideChat(\(threadID))")
     }
 
     public func updateComposerConfiguration(
