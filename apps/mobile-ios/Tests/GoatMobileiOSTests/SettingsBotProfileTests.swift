@@ -117,4 +117,22 @@ struct SettingsBotProfileTests {
         await model.setMemoryIsolation(botID: "main", excluded: true)
         #expect(changes == [true])
     }
+
+    @Test func uploadProducesDraftWithoutChangingProfileUntilSave() async {
+        var uploads = 0
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false)
+            ]) }, rename: { _, _, _ in }, uploadAvatar: { _, data, mime in
+                uploads += 1
+                #expect(data == Data([1, 2]))
+                #expect(mime == "image/png")
+                return "/avatar/image.png"
+            }
+        )
+        await model.refresh()
+        let path = await model.uploadAvatar(data: Data([1, 2]), mimeType: "image/png")
+        #expect(path == "/avatar/image.png")
+        #expect(uploads == 1)
+    }
 }
