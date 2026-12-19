@@ -228,3 +228,12 @@ extension SettingsChannelActionsTests {
         }
     }
 }
+
+extension SettingsChannelActionsTests {
+    @Test func legacySlackConfigurationPreservesAccessPolicyFields() {
+        let options = SettingsSlackToolOptIns(members: false, history: false, search: false, historyChannelIDs: [])
+        let config = SettingsLegacySlackConfiguration(connectionID: "slack", hasAppToken: true, hasBotToken: true, status: "connected", teamID: nil, botUserID: nil, authMode: "workspace", runtimeMode: "approval-required", linkedUsers: [], toolOptIns: options)
+        #expect(config.authMode == "workspace")
+        #expect(config.runtimeMode == "approval-required")
+    }
+}
