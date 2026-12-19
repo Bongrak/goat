@@ -118,6 +118,21 @@ internal class ComponentHost : AutoCloseable {
         return composeView().onCreateInputConnection(info)?.let { info }
     }
 
+    /** Merged semantics nodes of every window the app shows (the activity plus popups and dialogs). */
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun windowNodes(): List<SemanticsNode> {
+        val global = Class.forName("android.view.WindowManagerGlobal")
+        val instance = global.getMethod("getInstance").invoke(null)
+        val views = global.getDeclaredField("mViews").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val roots = (views.get(instance) as List<View>).toList()
+            .filter { it.isAttachedToWindow && it.visibility == View.VISIBLE && it.width > 0 }
+        return roots.flatMap { composeRoots(it) }.flatMap { owner ->
+            owner.measureAndLayoutForTest()
+            owner.semanticsOwner.getAllSemanticsNodes(mergingEnabled = true)
+        }
+    }
+
     /** Height of the last shown content in dp, as its wrapping box measured it. */
     val contentHeightDp: Float get() = contentHeightPx / density
 

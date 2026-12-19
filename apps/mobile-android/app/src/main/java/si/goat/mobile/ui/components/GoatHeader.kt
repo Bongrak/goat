@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import si.goat.mobile.ui.theme.GoatLayout
@@ -52,6 +53,10 @@ private const val DISABLED_ALPHA = 0.45f
  * Android deviations: centres the 38dp circle inside a 48dp ([GoatLayout.MinTouchTarget]) touch
  * target with an unbounded circular Material ripple, exposes [contentDescription] on the clickable
  * node for TalkBack, and renders the disabled state with `iconMuted` tint at 0.45 alpha.
+ *
+ * [selected] marks a toggled action (RN `AppBarAction.selected`): the circle fills with `primary`
+ * and the glyph turns `onPrimary`, and TalkBack reads it as selected. [destructive] (RN
+ * `AppBarAction.destructive`) tints the glyph `danger`.
  */
 @Composable
 fun GoatHeaderCircleButton(
@@ -60,12 +65,16 @@ fun GoatHeaderCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    selected: Boolean = false,
+    destructive: Boolean = false,
 ) {
     GoatHeaderCircleButtonFrame(
         contentDescription = contentDescription,
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
+        selected = selected,
+        destructive = destructive,
     ) { tint ->
         Icon(
             imageVector = icon,
@@ -89,12 +98,16 @@ fun GoatHeaderCircleButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    selected: Boolean = false,
+    destructive: Boolean = false,
 ) {
     GoatHeaderCircleButtonFrame(
         contentDescription = contentDescription,
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
+        selected = selected,
+        destructive = destructive,
     ) { tint ->
         Icon(
             painter = painterResource(id = iconRes),
@@ -111,16 +124,26 @@ private fun GoatHeaderCircleButtonFrame(
     onClick: () -> Unit,
     modifier: Modifier,
     enabled: Boolean,
+    selected: Boolean,
+    destructive: Boolean,
     iconContent: @Composable (tint: Color) -> Unit,
 ) {
     val colors = GoatTheme.colors
-    val tint = if (enabled) colors.icon else colors.iconMuted
+    val tint = when {
+        !enabled -> colors.iconMuted
+        selected -> colors.onPrimary
+        destructive -> colors.danger
+        else -> colors.icon
+    }
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .sizeIn(minWidth = GoatLayout.MinTouchTarget, minHeight = GoatLayout.MinTouchTarget)
-            .semantics { this.contentDescription = contentDescription }
+            .semantics {
+                this.contentDescription = contentDescription
+                if (selected) this.selected = true
+            }
             .clickable(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = false, radius = GoatLayout.MinTouchTarget / 2),
@@ -134,6 +157,7 @@ private fun GoatHeaderCircleButtonFrame(
             .size(GoatLayout.HeaderActionButtonSize)
             .let { if (enabled) it else it.alpha(DISABLED_ALPHA) }
             .goatFloatingSurface(colors = colors, shape = CircleShape)
+            .then(if (selected) Modifier.background(colors.primary, CircleShape) else Modifier)
 
         Box(
             modifier = circleModifier,
