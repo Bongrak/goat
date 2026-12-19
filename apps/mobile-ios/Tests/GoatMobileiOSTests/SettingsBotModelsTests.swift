@@ -37,4 +37,19 @@ struct SettingsBotModelsTests {
         #expect(saved.count == 1)
         #expect(saved.first?.consent == nil)
     }
+
+    @Test func messageRoutingAndWorkerPlacementAreSavedSeparately() async {
+        var updates: [SettingsBotRoutingUpdate] = []
+        let selected = SettingsBotModelChoice(instanceID: "one", model: "main", label: "Main", providerLabel: "One")
+        let model = SettingsBotModelsModel(
+            load: { .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                          selected: selected, choices: [selected], backupsSupported: true, fallbacks: [],
+                          sessionRouting: "session", autoPlacement: false) },
+            saveFallbacks: { _, _, _ in }, saveRouting: { _, update in updates.append(update) }
+        )
+        await model.refresh()
+        await model.setSessionRouting(false)
+        await model.setAutoPlacement(true)
+        #expect(updates == [.sessionRouting("reception"), .autoPlacement(true)])
+    }
 }
