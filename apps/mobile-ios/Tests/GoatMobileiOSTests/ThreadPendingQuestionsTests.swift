@@ -140,6 +140,31 @@ final class ThreadPendingQuestionsTests: XCTestCase {
         XCTAssertEqual(ThreadUserInputDraft.seeded([message], drafts: ["msg": cleared])["msg"], cleared, "a draft already typed is kept")
     }
 
+    /// Live run (#6568 round 3): after Submit the card came back with nothing selected. RN keeps an accepted answer locked
+    /// with its drafts until the projection drops the request (`use-selected-thread-requests.ts:465-491`; drafts go on
+    /// resolution, `:94-108`, or on dismiss, `:509-519`), so the card shows what was sent while it waits.
+    @MainActor
+    func testASubmittedAnswerStaysSelectedUntilTheRequestResolves() async throws {
+        let (viewModel, client) = await loadedViewModel(request: request())
+        guard case .loaded(let before) = viewModel.loadState else { return XCTFail("thread did not load") }
+        client.frozenThreadDetail = before
+        let drafts: [String: ThreadUserInputDraftAnswer] = [
+            "scope": ThreadUserInputDraftAnswer(selectedOptionValues: ["app"]),
+            "timing": ThreadUserInputDraftAnswer(selectedOptionValues: ["testflight"]),
+        ]
+        viewModel.pendingQuestionDrafts["dec-q"] = drafts
+        let sent = await viewModel.answerPendingQuestion(decisionID: "dec-q", answers: ["scope": .choices(["app"]), "timing": .text("testflight")])
+        XCTAssertTrue(sent)
+        XCTAssertEqual(ThreadPendingRequests.questions(in: viewModel.messages).map(\.decisionID), ["dec-q"], "the lagging update still lists it")
+        XCTAssertTrue(viewModel.isDecisionBusy("dec-q"), "locked")
+        XCTAssertEqual(viewModel.pendingQuestionDrafts["dec-q"], drafts, "the card still shows what was sent")
+
+        client.frozenThreadDetail = nil
+        await viewModel.refreshSilently()
+        XCTAssertTrue(ThreadPendingRequests.questions(in: viewModel.messages).isEmpty)
+        XCTAssertNil(viewModel.pendingQuestionDrafts["dec-q"], "resolution drops the drafts")
+    }
+
     @MainActor
     func testSubmitSendsEveryAnswerInOneCallAndClosesTheRequest() async {
         let (viewModel, client) = await loadedViewModel(request: request())

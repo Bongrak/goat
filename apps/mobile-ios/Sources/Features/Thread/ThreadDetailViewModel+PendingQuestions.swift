@@ -18,11 +18,15 @@ extension ThreadDetailViewModel {
             || ThreadDecisionInFlightBridge.shared.isAwaitingResolution(decisionID, scopeKey: loadTaskKey)
     }
 
-    /// Unlocks answered requests once a loaded thread no longer lists them as open.
+    /// Unlocks answered requests once a loaded thread no longer lists them as open, and drops their drafts (RN prunes the
+    /// drafts of resolved requests, `use-selected-thread-requests.ts:94-108`).
     func releaseResolvedDecisions() {
-        let open = Set(ThreadPendingRequests.approvals(in: messages).map(\.decisionID))
-            .union(ThreadPendingRequests.questions(in: messages).map(\.decisionID))
+        let openQuestions = Set(ThreadPendingRequests.questions(in: messages).map(\.decisionID))
+        let open = Set(ThreadPendingRequests.approvals(in: messages).map(\.decisionID)).union(openQuestions)
         ThreadDecisionInFlightBridge.shared.releaseResolved(scopeKey: loadTaskKey, stillOpen: open)
+        if pendingQuestionDrafts.keys.contains(where: { !openQuestions.contains($0) }) {
+            pendingQuestionDrafts = pendingQuestionDrafts.filter { openQuestions.contains($0.key) }
+        }
     }
 
     private func openQuestion(_ decisionID: String) -> ThreadAskRequestCard? {
@@ -30,7 +34,8 @@ extension ThreadDetailViewModel {
     }
 
     /// Sends every answer in one call. A failure keeps the request open and raises "Could not send answer"
-    /// (RN `use-selected-thread-requests.ts:461-484`). Returns whether the host took the answer.
+    /// (RN `use-selected-thread-requests.ts:461-484`). An accepted answer keeps its drafts, so the locked card shows what
+    /// was sent until the request resolves (`:471-473`). Returns whether the host took the answer.
     @discardableResult
     public func answerPendingQuestion(decisionID: String, answers: [String: ThreadUserInputAnswer]) async -> Bool {
         guard !isDecisionBusy(decisionID), let ask = openQuestion(decisionID), ask.canRespond else { return false }
@@ -38,7 +43,6 @@ extension ThreadDetailViewModel {
         guard ask.questions.allSatisfy({ !$0.required || answers[$0.id] != nil }) else { return false }
         return await runDecision(decisionID) {
             try await self.client.answerDecision(decisionID: decisionID, answers: answers)
-            self.pendingQuestionDrafts.removeValue(forKey: decisionID)
             self.patchInlineAskAnswer(decisionID: decisionID, answer: ThreadUserInputDraft.summary(of: answers, questions: ask.questions))
         } failed: { error in
             ThreadPendingRequestError(title: "Could not send answer", message: error.localizedDescription)
