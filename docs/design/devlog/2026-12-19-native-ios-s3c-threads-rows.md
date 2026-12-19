@@ -47,9 +47,18 @@ the screen makes the text, as RN does.
 - P2 fix-forward: the Woke label with its dismiss tap and the queued-message icon on the row
   (`thread-list-v2-items.tsx:1095-1135`).
 
+## Review round 2 (same reviewer, head 7e368ab82a): FAIL
+
+- New P1 fixed (red e6be34f048): the links reloaded only when the thread ids changed. refreshRowData now reads
+  lifecycle and links on a workspace update (hostRevision) and on every refresh.
+- P1 "no live implementation of loadThreadLinkedPullRequests": disputed. No live client is linked on the trunk and
+  every protocol call throws by default, the workspace snapshot included; the live client lane implements the call.
+  A failed load shows no badge (fail closed).
+- Woke and queued indicators stay fix-forward. Repository rule: at most two review rounds.
+
 ## Verification
 
-- `swift test` (package, macOS host, merged head): 1615 tests, 33 skipped, 0 failures (merged with trunk 106f40ee36).
+- `swift test` (package, macOS host, merged head): 1616 tests, 33 skipped, 0 failures (merged with trunk 106f40ee36).
 - `swift build -Xswiftc -warnings-as-errors`: exit 0.
 - `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
 - Headless `UIHostingController` renders on the iPhone simulator, Light and Dark.
