@@ -24,6 +24,18 @@ enum ThreadPendingRequestsLayout {
     }
 }
 
+extension View {
+    /// RN `ComposerSlot` with `hidden` (`ComposerSlot.tsx:31-43`): display none, still mounted. Zero height (so the card
+    /// cap counts the composer as 0), no drawing, no touches and nothing for VoiceOver, its '@' and '/' menus included.
+    func threadComposerSlotHidden(_ hidden: Bool) -> some View {
+        frame(height: hidden ? 0 : nil, alignment: .top)
+            .clipped()
+            .opacity(hidden ? 0 : 1)
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
+    }
+}
+
 /// RN `composerSlotHidden` (`ThreadDetailScreen.tsx:944-947`): whether the thread screen draws its composer.
 enum ThreadComposerSlot {
     /// Hidden while a user-input question is pending (its card takes the answer); an approval alone keeps the composer
@@ -60,8 +72,6 @@ struct ThreadComposerColumn<Feed: View, Pending: View, Composer: View>: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pendingContentHeight = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                // RN's cards float over the feed, so a tap between them is a feed tap (pointerEvents box-none).
-                .threadFeedTapArea()
                 .frame(height: min(
                     pendingContentHeight,
                     ThreadPendingRequestsLayout.cap(

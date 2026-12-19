@@ -53,6 +53,10 @@ public struct ThreadPendingRequestsView: View {
                             }
                         )
                     }
+                    // RN PendingUserInputCard.tsx:198-202 (keyboardShouldPersistTaps "handled"): a tap on the card that no
+                    // option, button or field takes closes the keyboard; the children's own gestures win.
+                    .contentShape(Rectangle())
+                    .onTapGesture { viewModel.requestKeyboardDismissal() }
                     .threadFeedTapExcluded()
                 }
             }

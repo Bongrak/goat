@@ -60,6 +60,8 @@ struct ComposerTextEditor: UIViewRepresentable {
     /// A one-shot request to take focus and move the caret (e.g. after "Use template"); cleared through onFocusApplied.
     var focusRequest: ComposerFocusRequest? = nil
     var onFocusApplied: (UInt64) -> Void = { _ in }
+    /// Each new value asks this text view, and nothing else, to give up the keyboard (a feed tap, RN collapseComposer).
+    var blurRequests = 0
     let onSubmit: (_ alternate: Bool) -> Void
 
     static let font = UIFont.systemFont(ofSize: 16)
@@ -80,6 +82,8 @@ struct ComposerTextEditor: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.addSubview(view.placeholderLabel)
         view.placeholderLabel.font = Self.font
+        // Requests made before this view existed are not for it.
+        context.coordinator.lastBlurRequests = blurRequests
         return view
     }
 
@@ -93,6 +97,12 @@ struct ComposerTextEditor: UIViewRepresentable {
             let length = (view.text as NSString).length
             view.selectedRange = NSRange(location: min(max(request, 0), length), length: 0)
             DispatchQueue.main.async { onCursorApplied() }
+        }
+        if blurRequests != context.coordinator.lastBlurRequests {
+            context.coordinator.lastBlurRequests = blurRequests
+            // Only its own focus: a feed tap while Find or a card field holds the keyboard ends nothing (RN blur is a
+            // no-op on an unfocused editor).
+            if view.isFirstResponder { view.resignFirstResponder() }
         }
         if let request = focusRequest, context.coordinator.lastAppliedFocusRequestID != request.id {
             context.coordinator.lastAppliedFocusRequestID = request.id
@@ -137,6 +147,7 @@ struct ComposerTextEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerTextEditor
         var lastAppliedFocusRequestID: UInt64?
+        var lastBlurRequests = 0
         init(_ parent: ComposerTextEditor) { self.parent = parent }
 
         func textViewDidChange(_ textView: UITextView) {
