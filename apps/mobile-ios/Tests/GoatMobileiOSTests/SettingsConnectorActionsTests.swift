@@ -138,3 +138,13 @@ extension SettingsConnectorActionsTests {
         #expect(model.error == nil)
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func unsupportedSchemeCannotStartConnectorOAuth() async {
+        var invoked = false
+        let model = SettingsBotConnectorsModel(load: { .noComputer }, canOpen: { _ in false }, onOpen: { _ in }, callbackScheme: "goat2-native-dev", perform: { _ in invoked = true; return nil })
+        #expect(!model.canStartOAuth)
+        await model.perform(.startOAuth(server: "mail", mobileScheme: "goat2-native-dev"))
+        #expect(!invoked)
+    }
+}
