@@ -81,8 +81,9 @@ public enum NewTaskDestinations {
         case close
     }
 
+    /// With no active draft there is nothing to edit, so the route closes (pass 12 P12O1-02).
     static func pickerRouteContent(models: NewTaskDraftModelCache) -> PickerRouteContent {
-        .picker
+        models.active == nil ? .close : .picker
     }
 
     /// The draft a picker route was pushed from: the Thread draft directly below it, or nil when the shell opened it.
@@ -196,10 +197,18 @@ public enum NewTaskDestinations {
             }
         }
         registry.register(.newTaskThreadSettings) { _ in
-            if let model = models.active { NewTaskThreadSettingsScreen(viewModel: model) }
+            if pickerRouteContent(models: models) == .picker, let model = models.active {
+                NewTaskThreadSettingsScreen(viewModel: model)
+            } else {
+                NewTaskClosingRoute()
+            }
         }
         registry.register(.newTaskModelPicker) { _ in
-            if let model = models.active { NewTaskModelPickerScreen(viewModel: model) }
+            if pickerRouteContent(models: models) == .picker, let model = models.active {
+                NewTaskModelPickerScreen(viewModel: model)
+            } else {
+                NewTaskClosingRoute()
+            }
         }
 
         workspace.newTaskDestination = { [weak workspace, weak flow] in
