@@ -284,6 +284,67 @@ final class S8P8PickerTests: XCTestCase {
         XCTAssertEqual(minimalPhrase.effortLabel, "Minimal")
     }
 
+    // MARK: - P8B1-01
+
+    @MainActor
+    func testP8B1_01_AppRegistersThreadSettingsSheetAndThreadModelPickerRoutes() {
+        var unregistered: [GoatRouteName] = []
+        let navigator = GoatNavigator(
+            registry: GoatDestinationRegistry(),
+            effects: .none,
+            onUnregisteredRoute: { unregistered.append($0.name) }
+        )
+        let workspace = WorkspaceViewModel(
+            client: PreviewGoatCoreClient(),
+            identity: .preview,
+            navigator: navigator
+        )
+        GoatAppDestinations.register(into: navigator.registry, workspace: workspace)
+
+        let ref = GoatThreadRef(environmentId: "mac-studio", threadId: "thr-ios-scaffold")
+        XCTAssertTrue(
+            navigator.canOpen(.threadSettingsSheet),
+            "GoatAppDestinations must register .threadSettingsSheet (RN Stack.tsx:977-980)"
+        )
+        XCTAssertTrue(
+            navigator.canOpen(.threadModelPicker),
+            "GoatAppDestinations must register .threadModelPicker (RN Stack.tsx:981-984)"
+        )
+        XCTAssertNotNil(navigator.registry.view(for: .threadSettingsSheet(ref)))
+        XCTAssertNotNil(navigator.registry.view(for: .threadModelPicker(ref)))
+
+        XCTAssertTrue(navigator.navigate(.threadSettingsSheet(ref)))
+        XCTAssertEqual(navigator.presentations.last?.root, .threadSettingsSheet(ref))
+        navigator.dismissPresentation()
+
+        XCTAssertTrue(navigator.navigate(.threadModelPicker(ref)))
+        XCTAssertEqual(navigator.presentations.last?.root, .threadModelPicker(ref))
+        XCTAssertTrue(unregistered.isEmpty)
+    }
+
+    func testP8B1_01_ThreadDetailAndComposerBarReadGoatNavigatorForPickerRoutes() throws {
+        let detailSource = try String(
+            contentsOf: sourcesRoot().appendingPathComponent("Features/Thread/ThreadDetailView.swift"),
+            encoding: .utf8
+        )
+        let barSource = try String(
+            contentsOf: sourcesRoot().appendingPathComponent("Features/Thread/ThreadComposerBarView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(
+            detailSource.contains("@Environment(GoatNavigator.self) private var navigator: GoatNavigator?"),
+            "ThreadDetailView must read optional GoatNavigator from environment for picker routing with fallback"
+        )
+        XCTAssertTrue(
+            barSource.contains("@Environment(GoatNavigator.self) private var navigator: GoatNavigator?"),
+            "ThreadComposerBarView must read optional GoatNavigator from environment to open picker routes"
+        )
+        XCTAssertFalse(
+            detailSource.contains(".sheet(isPresented: $viewModel.isModelPickerPresented)"),
+            "ThreadDetailView must only use the local .sheet as a fallback when GoatNavigator or route registration is absent"
+        )
+    }
+
     private func sourcesRoot(filePath: String = #filePath) -> URL {
         URL(fileURLWithPath: filePath)
             .deletingLastPathComponent()
