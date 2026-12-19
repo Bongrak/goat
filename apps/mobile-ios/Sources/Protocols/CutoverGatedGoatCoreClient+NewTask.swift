@@ -1,14 +1,15 @@
 import Foundation
 
-/// New-thread, projects-manager, and fleet forwarding through `BootstrapCutoverGate` (P11N-02).
-extension CutoverGatedGoatCoreClient {
+/// Forwards `GoatCoreNewTaskClient` and `GoatCoreNewTaskFleetClient` through
+/// `CutoverGatedGoatCoreClient` while enforcing `BootstrapCutoverGate` before every live operation (L13-01).
+extension CutoverGatedGoatCoreClient: GoatCoreNewTaskFleetClient {
     public func loadNewTaskContext() async throws -> NewTaskContextSnapshot {
-        try await ensureCutoverAllowed(operation: "loading new thread context")
+        try await ensureCutoverAllowed(operation: "loadNewTaskContext")
         return try await underlying.loadNewTaskContext()
     }
 
     public func openScratchLocation(environmentId: String) async throws -> NewTaskStartLocation {
-        try await ensureCutoverAllowed(operation: "opening a scratch folder")
+        try await ensureCutoverAllowed(operation: "openScratchLocation")
         return try await underlying.openScratchLocation(environmentId: environmentId)
     }
 
@@ -20,7 +21,7 @@ extension CutoverGatedGoatCoreClient {
         cursor: Int?,
         refresh: Bool
     ) async throws -> NewTaskBranchPage {
-        try await ensureCutoverAllowed(operation: "loading branches")
+        try await ensureCutoverAllowed(operation: "loadNewTaskBranches")
         return try await underlying.loadNewTaskBranches(
             environmentId: environmentId,
             cwd: cwd,
@@ -32,27 +33,24 @@ extension CutoverGatedGoatCoreClient {
     }
 
     public func switchNewTaskBranch(environmentId: String, cwd: String, refName: String) async throws -> String? {
-        try await ensureCutoverAllowed(operation: "switching branch")
+        try await ensureCutoverAllowed(operation: "switchNewTaskBranch")
         return try await underlying.switchNewTaskBranch(environmentId: environmentId, cwd: cwd, refName: refName)
     }
 
     public func enqueueNewThread(_ request: NewTaskEnqueueRequest) async throws -> GoatThreadRef {
-        try await ensureCutoverAllowed(operation: "starting a new thread")
+        try await ensureCutoverAllowed(operation: "enqueueNewThread")
         return try await underlying.enqueueNewThread(request)
     }
 
     public func newThreadEnqueueStatus(messageId: String) async throws -> GoatThreadRef? {
-        try await ensureCutoverAllowed(operation: "checking queued thread status")
+        try await ensureCutoverAllowed(operation: "newThreadEnqueueStatus")
         return try await underlying.newThreadEnqueueStatus(messageId: messageId)
     }
 
     public var projectsManagerClient: (any ProjectsManagerClient)? {
-        guard let inner = underlying.projectsManagerClient else { return nil }
-        return CutoverGatedProjectsManagerClient(underlying: inner, gate: self)
+        CutoverGatedProjectsManagerClient(gatedClient: self)
     }
-}
 
-extension CutoverGatedGoatCoreClient: GoatCoreNewTaskFleetClient {
     public func fleetTarget(environmentId: String) -> NewTaskFleetTarget? {
         (underlying as? any GoatCoreNewTaskFleetClient)?.fleetTarget(environmentId: environmentId)
     }
@@ -62,7 +60,7 @@ extension CutoverGatedGoatCoreClient: GoatCoreNewTaskFleetClient {
         attachment: ComposerAttachmentItem,
         progress: @escaping @Sendable (Double) -> Void
     ) async throws -> NewTaskUploadedAttachment {
-        try await ensureCutoverAllowed(operation: "uploading draft attachment")
+        try await ensureCutoverAllowed(operation: "uploadDraftAttachment")
         guard let fleet = underlying as? any GoatCoreNewTaskFleetClient else {
             throw GoatCoreError.coreBindingNotAttached(operation: "uploadDraftAttachment")
         }
@@ -74,7 +72,7 @@ extension CutoverGatedGoatCoreClient: GoatCoreNewTaskFleetClient {
     }
 
     public func startFleetThread(_ request: NewTaskFleetStartRequest) async throws -> GoatThreadRef {
-        try await ensureCutoverAllowed(operation: "starting a fleet thread")
+        try await ensureCutoverAllowed(operation: "startFleetThread")
         guard let fleet = underlying as? any GoatCoreNewTaskFleetClient else {
             throw GoatCoreError.coreBindingNotAttached(operation: "startFleetThread")
         }
@@ -82,7 +80,7 @@ extension CutoverGatedGoatCoreClient: GoatCoreNewTaskFleetClient {
     }
 
     public func openFleetMachine(environmentId: String) async throws -> [NewTaskProjectOption] {
-        try await ensureCutoverAllowed(operation: "opening a fleet machine")
+        try await ensureCutoverAllowed(operation: "openFleetMachine")
         guard let fleet = underlying as? any GoatCoreNewTaskFleetClient else {
             throw GoatCoreError.coreBindingNotAttached(operation: "openFleetMachine")
         }
@@ -90,73 +88,69 @@ extension CutoverGatedGoatCoreClient: GoatCoreNewTaskFleetClient {
     }
 }
 
+/// Cutover-gated wrapper for `ProjectsManagerClient` so Add/Manage Project calls never resolve
+/// `underlying.projectsManagerClient` or open SQLite before Keychain cutover completes.
 private final class CutoverGatedProjectsManagerClient: ProjectsManagerClient, Sendable {
-    private let underlying: any ProjectsManagerClient
-    private let gate: CutoverGatedGoatCoreClient
+    private let gatedClient: CutoverGatedGoatCoreClient
 
-    init(underlying: any ProjectsManagerClient, gate: CutoverGatedGoatCoreClient) {
-        self.underlying = underlying
-        self.gate = gate
+    init(gatedClient: CutoverGatedGoatCoreClient) {
+        self.gatedClient = gatedClient
+    }
+
+    private func requireUnderlying(_ operation: String) async throws -> any ProjectsManagerClient {
+        try await gatedClient.ensureCutoverAllowed(operation: operation)
+        guard let inner = gatedClient.underlying.projectsManagerClient else {
+            throw GoatCoreError.coreBindingNotAttached(operation: operation)
+        }
+        return inner
     }
 
     func loadProjects() async throws -> [ManagedProjectGroup] {
-        try await gate.ensureCutoverAllowed(operation: "loading projects")
-        return try await underlying.loadProjects()
+        try await requireUnderlying("loadProjects").loadProjects()
     }
 
     func loadEnvironments() async throws -> [AddProjectEnvironment] {
-        try await gate.ensureCutoverAllowed(operation: "loading project environments")
-        return try await underlying.loadEnvironments()
+        try await requireUnderlying("loadEnvironments").loadEnvironments()
     }
 
     func setPinned(groupID: String, pinned: Bool) async throws {
-        try await gate.ensureCutoverAllowed(operation: "pinning project")
-        try await underlying.setPinned(groupID: groupID, pinned: pinned)
+        try await requireUnderlying("setPinned").setPinned(groupID: groupID, pinned: pinned)
     }
 
     func setArchived(groupID: String, archived: Bool) async throws {
-        try await gate.ensureCutoverAllowed(operation: "archiving project")
-        try await underlying.setArchived(groupID: groupID, archived: archived)
+        try await requireUnderlying("setArchived").setArchived(groupID: groupID, archived: archived)
     }
 
     func rename(groupID: String, title: String) async throws {
-        try await gate.ensureCutoverAllowed(operation: "renaming project")
-        try await underlying.rename(groupID: groupID, title: title)
+        try await requireUnderlying("rename").rename(groupID: groupID, title: title)
     }
 
     func remove(groupID: String) async throws {
-        try await gate.ensureCutoverAllowed(operation: "removing project")
-        try await underlying.remove(groupID: groupID)
+        try await requireUnderlying("remove").remove(groupID: groupID)
     }
 
     func removeMembers(groupID: String, members: [ManagedProjectMember]) async throws {
-        try await gate.ensureCutoverAllowed(operation: "removing project members")
-        try await underlying.removeMembers(groupID: groupID, members: members)
+        try await requireUnderlying("removeMembers").removeMembers(groupID: groupID, members: members)
     }
 
     func setThreadEnvMode(groupID: String, mode: ProjectThreadEnvMode) async throws {
-        try await gate.ensureCutoverAllowed(operation: "updating project thread environment mode")
-        try await underlying.setThreadEnvMode(groupID: groupID, mode: mode)
+        try await requireUnderlying("setThreadEnvMode").setThreadEnvMode(groupID: groupID, mode: mode)
     }
 
     func setSubmoduleMode(groupID: String, mode: ProjectWorktreeSubmoduleMode) async throws {
-        try await gate.ensureCutoverAllowed(operation: "updating project submodule mode")
-        try await underlying.setSubmoduleMode(groupID: groupID, mode: mode)
+        try await requireUnderlying("setSubmoduleMode").setSubmoduleMode(groupID: groupID, mode: mode)
     }
 
     func addLocalProject(environmentID: String, path: String) async throws -> ManagedProjectGroup {
-        try await gate.ensureCutoverAllowed(operation: "adding a local project")
-        return try await underlying.addLocalProject(environmentID: environmentID, path: path)
+        try await requireUnderlying("addLocalProject").addLocalProject(environmentID: environmentID, path: path)
     }
 
     func createNewProject(environmentID: String, name: String) async throws -> NewProjectCreation {
-        try await gate.ensureCutoverAllowed(operation: "creating a project")
-        return try await underlying.createNewProject(environmentID: environmentID, name: name)
+        try await requireUnderlying("createNewProject").createNewProject(environmentID: environmentID, name: name)
     }
 
     func publishRepository(environmentID: String, cwd: String, providerID: String, repository: String) async throws {
-        try await gate.ensureCutoverAllowed(operation: "publishing a repository")
-        try await underlying.publishRepository(
+        try await requireUnderlying("publishRepository").publishRepository(
             environmentID: environmentID,
             cwd: cwd,
             providerID: providerID,
@@ -165,10 +159,8 @@ private final class CutoverGatedProjectsManagerClient: ProjectsManagerClient, Se
     }
 
     func waitForProject(environmentID: String, projectID: String, timeoutMs: Int) async -> ManagedProjectGroup? {
-        guard (try? await gate.ensureCutoverAllowed(operation: "waiting for project")) != nil else {
-            return nil
-        }
-        return await underlying.waitForProject(environmentID: environmentID, projectID: projectID, timeoutMs: timeoutMs)
+        guard let inner = try? await requireUnderlying("waitForProject") else { return nil }
+        return await inner.waitForProject(environmentID: environmentID, projectID: projectID, timeoutMs: timeoutMs)
     }
 
     func startProjectClone(
@@ -178,8 +170,7 @@ private final class CutoverGatedProjectsManagerClient: ProjectsManagerClient, Se
         remoteURL: String,
         destinationPath: String
     ) async throws -> String {
-        try await gate.ensureCutoverAllowed(operation: "cloning a project")
-        return try await underlying.startProjectClone(
+        try await requireUnderlying("startProjectClone").startProjectClone(
             environmentID: environmentID,
             projectID: projectID,
             title: title,
@@ -189,13 +180,15 @@ private final class CutoverGatedProjectsManagerClient: ProjectsManagerClient, Se
     }
 
     func lookupRepository(environmentID: String, providerID: String, query: String) async throws -> AddProjectRepositoryRef {
-        try await gate.ensureCutoverAllowed(operation: "looking up a repository")
-        return try await underlying.lookupRepository(environmentID: environmentID, providerID: providerID, query: query)
+        try await requireUnderlying("lookupRepository").lookupRepository(
+            environmentID: environmentID,
+            providerID: providerID,
+            query: query
+        )
     }
 
     func cloneRepository(environmentID: String, remoteURL: String, destinationPath: String) async throws -> ManagedProjectGroup {
-        try await gate.ensureCutoverAllowed(operation: "cloning a repository")
-        return try await underlying.cloneRepository(
+        try await requireUnderlying("cloneRepository").cloneRepository(
             environmentID: environmentID,
             remoteURL: remoteURL,
             destinationPath: destinationPath
