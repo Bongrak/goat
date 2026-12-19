@@ -468,4 +468,24 @@ final class TerminalLauncherLogicTests: XCTestCase {
         store.reset()
         XCTAssertNil(store.take(environmentId: "mac", threadId: "thr_2", terminalId: "term-1"))
     }
+
+    func testNewTerminalSheetPresentationMatchesRNFormSheetContract() {
+        XCTAssertFalse(NewTerminalSheetPresentation.showsDragIndicator)
+        XCTAssertEqual(NewTerminalSheetPresentation.formColumnMaxWidth, 560)
+        XCTAssertEqual(NewTerminalSheetPresentation.widePaneMinWidth, 600)
+
+        // RN ModalSheet.tsx:29 allows swipe dismissal even while threadEnvironment.create is in flight.
+        XCTAssertTrue(NewTerminalSheetPresentation.allowsInteractiveDismiss(isCreating: false))
+        XCTAssertTrue(NewTerminalSheetPresentation.allowsInteractiveDismiss(isCreating: true))
+
+        // RN adaptive-viewport.ts:365-377: full width below 600pt, centered min(560, pane - 32) at >= 600pt.
+        XCTAssertNil(NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth: 393))
+        XCTAssertNil(NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth: 540))
+        XCTAssertNil(NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth: 599))
+        XCTAssertNil(NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth: .infinity))
+        XCTAssertNil(NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth: .nan))
+        XCTAssertEqual(NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth: 600), 560)
+        XCTAssertEqual(NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth: 820), 560)
+        XCTAssertEqual(NewTerminalSheetPresentation.contentColumnMaxWidth(forPaneWidth: 1024), 560)
+    }
 }

@@ -3,7 +3,7 @@ import Foundation
 /// Strictly typed async protocol seam decoupling SwiftUI views/ViewModels from `M1-INT` UniFFI bindings
 /// (`WorkspaceStoreHandle`, `ConnectionSupervisorHandle`, `ThreadSessionHandle`, `ComposerOutboxHandle`)
 /// and `M2-A` `GoatMobileKit`.
-public protocol GoatCoreClientProtocol: Sendable {
+public protocol GoatCoreClientProtocol: Sendable, GoatCoreBotSettingsCalling {
     // Workspace & Connections
     func loadWorkspaceSnapshot() async throws -> WorkspaceSnapshot
     func selectMachine(id: String) async throws -> WorkspaceSnapshot
@@ -100,6 +100,9 @@ public protocol GoatCoreClientProtocol: Sendable {
     func fileKind(scope: FilesScope, path: String) async throws -> FileEntryKind
     /// RN `useWorkspaceNewFolder.tsx:23-25` requires filesystem:write.
     func canWriteFiles(scope: FilesScope) async throws -> Bool
+    /// RN `allowsHostMedia` / `canReadHostMedia` (`state/mediaActions.ts:34-57`): the session grants filesystem read
+    /// (`AuthFilesystemReadScope`), which copying or sharing a host file needs.
+    func canReadFiles(scope: FilesScope) async throws -> Bool
     /// RN `useFileTreeEntries.ts` / `FileTreeBrowser.tsx` read the tree of the screen's scope (project or thread folder).
     func loadFilesSnapshot(scope: FilesScope, dirPath: String) async throws -> FilesSnapshot
     func setDirectoryExpanded(scope: FilesScope, dirPath: String, expanded: Bool) async throws -> FilesSnapshot
@@ -278,6 +281,10 @@ public extension GoatCoreClientProtocol {
 
     func canWriteFiles(scope: FilesScope) async throws -> Bool {
         throw GoatCoreError.coreBindingNotAttached(operation: "canWriteFiles")
+    }
+
+    func canReadFiles(scope: FilesScope) async throws -> Bool {
+        throw GoatCoreError.coreBindingNotAttached(operation: "canReadFiles")
     }
 
     /// A thread-only scope is what the thread-keyed calls serve; any other scope needs a bound client.

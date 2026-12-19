@@ -1,12 +1,45 @@
 import SwiftUI
 
+/// Presentation and column-width rules matching RN `ModalSheet.tsx:26-32`,
+/// `AdaptiveSheetContainer.tsx:34-36, 86`, `adaptive-viewport.ts:365-377`,
+/// and `NewTerminalSheet.tsx:99-107`.
+public enum NewTerminalSheetPresentation: Sendable, Equatable {
+    /// RN `ModalSheet.tsx:26-32` uses UIKit `formSheet` with no grabber / drag indicator.
+    public static let showsDragIndicator = false
+
+    /// RN `adaptive-viewport.ts:366` (`SHEET_FORM_MAX_WIDTH = 560`).
+    public static let formColumnMaxWidth: CGFloat = 560
+
+    /// RN `adaptive-viewport.ts:375` (`paneWidth < 600` stays full width).
+    public static let widePaneMinWidth: CGFloat = 600
+
+    /// RN `adaptive-viewport.ts:376` (`paneWidth - 32` horizontal margin inside a wide pane).
+    public static let widePaneHorizontalMargin: CGFloat = 32
+
+    /// RN `ModalSheet.tsx:29` (`allowSwipeDismissal={ios}`) and `NewTerminalSheet.tsx:99-107`:
+    /// swipe-to-dismiss remains enabled even while `threadEnvironment.create` is in flight;
+    /// `markDismissed()` suppresses navigation if creation settles after the sheet closes.
+    public static func allowsInteractiveDismiss(isCreating: Bool) -> Bool {
+        _ = isCreating
+        return true
+    }
+
+    /// RN `adaptive-viewport.ts:365-377` (`deriveSheetContentWidth(width, "form")`):
+    /// returns `nil` (full width) below `600pt`, or `min(560, paneWidth - 32)` on wide panes.
+    public static func contentColumnMaxWidth(forPaneWidth paneWidth: CGFloat) -> CGFloat? {
+        guard paneWidth.isFinite, paneWidth >= widePaneMinWidth else {
+            return nil
+        }
+        return min(formColumnMaxWidth, paneWidth - widePaneHorizontalMargin)
+    }
+}
+
 /// Native SwiftUI sheet for launching a terminal on any paired or linked machine
 /// (`apps/mobile/src/features/terminal/NewTerminalSheet.tsx`).
 public struct NewTerminalSheetView: View {
     @Environment(\.goatPalette) private var palette
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: NewTerminalSheetViewModel
-    @State private var detent: PresentationDetent = .large
 
     private let onClose: (@MainActor () -> Void)?
 
@@ -68,8 +101,14 @@ public struct NewTerminalSheetView: View {
                     }
                 }
         }
-        .presentationDetents([.medium, .large], selection: $detent)
-        .presentationDragIndicator(.visible)
+        .presentationDetents([.large])
+        .presentationDragIndicator(NewTerminalSheetPresentation.showsDragIndicator ? .visible : .hidden)
+        .interactiveDismissDisabled(
+            !NewTerminalSheetPresentation.allowsInteractiveDismiss(isCreating: viewModel.isCreating)
+        )
+        #if os(iOS)
+        .presentationSizing(.form)
+        #endif
         .task {
             if viewModel.loadState == .idle {
                 await viewModel.load()
@@ -90,30 +129,38 @@ public struct NewTerminalSheetView: View {
 
     @ViewBuilder
     private var content: some View {
-        switch viewModel.loadState {
-        case .idle, .loading:
-            GoatLoadingSkeletonView(label: "Loading machines…")
-
-        case .unattached:
-            NewTerminalUnattachedView()
-
-        case .failed(let message):
-            GoatErrorStateView(
-                title: "Couldn't load machines",
-                message: message,
-                onRetry: {
-                    Task {
-                        await viewModel.load()
-                    }
-                }
+        GeometryReader { proxy in
+            let columnMaxWidth = NewTerminalSheetPresentation.contentColumnMaxWidth(
+                forPaneWidth: proxy.size.width
             )
+            Group {
+                switch viewModel.loadState {
+                case .idle, .loading:
+                    GoatLoadingSkeletonView(label: "Loading machines…")
 
-        case .loaded:
-            loadedContent
+                case .unattached:
+                    NewTerminalUnattachedView()
+
+                case .failed(let message):
+                    GoatErrorStateView(
+                        title: "Couldn't load machines",
+                        message: message,
+                        onRetry: {
+                            Task {
+                                await viewModel.load()
+                            }
+                        }
+                    )
+
+                case .loaded:
+                    loadedContent(columnMaxWidth: columnMaxWidth)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private var loadedContent: some View {
+    private func loadedContent(columnMaxWidth: CGFloat?) -> some View {
         @Bindable var bindable = viewModel
         return VStack(spacing: 0) {
             ScrollView {
@@ -196,6 +243,8 @@ public struct NewTerminalSheetView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
+                .frame(maxWidth: columnMaxWidth ?? .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
             }
             .scrollDismissesKeyboard(.interactively)
 
@@ -205,6 +254,7 @@ public struct NewTerminalSheetView: View {
                 openButtonTitle: viewModel.openButtonTitle,
                 isCreating: viewModel.isCreating,
                 isDisabled: viewModel.isOpenButtonDisabled,
+                columnMaxWidth: columnMaxWidth,
                 onOpen: {
                     Task {
                         await viewModel.openTerminal()

@@ -34,6 +34,22 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
     let prV2State = PreviewPullRequestV2Backing()
     let reviewAndGit = PreviewReviewAndGitBacking()
     let mediaStudioBacking = PreviewMediaStudioClient()
+    var previewChannelSnapshot: SettingsBotChannelsSnapshot = .available(computer: "Studio", connections: [
+        .init(id: "slack", platform: .slack, name: "Slack", status: "connected"),
+    ])
+    var previewConnectors: [SettingsBotConnector] = [
+        .init(id: "mail", displayName: "Mail", enabled: true, onboardingState: "connected", health: "ok", oauthSupported: true),
+    ]
+    var previewConnectorBots: [SettingsConnectorBot] = [
+        .init(id: "bot", name: "GOAT Bot", defaultAccess: .readWrite, connectorAccess: [:]),
+    ]
+    var previewConnectorGrants: [SettingsConnectorGrant] = []
+    var previewConnectorApprovals: [SettingsConnectorApproval] = []
+    var previewConnectorSecrets: [String: String] = [:]
+    var botAlertComputers: [SettingsBotAlertComputer] = [
+        .init(id: "studio", label: "Studio", connected: true, supportsAttention: true,
+              writable: true, alerts: .needsYou),
+    ]
 
     private var _forcedError: GoatCoreError?
     private var _simulateOfflineForThreadIDs: Set<String> = []
@@ -209,8 +225,10 @@ public final class PreviewGoatCoreClient: GoatCoreClientProtocol, @unchecked Sen
                     role: .user,
                     authorLabel: "You",
                     body: trimmed,
-                    timestampLabel: "Now",
-                    isStreaming: false
+                    timestampLabel: "",
+                    isStreaming: false,
+                    createdAt: Date(),
+                    updatedAt: Date()
                 ),
             ]
             if let modelID, let model = PreviewGoatCoreFixtures.sampleModels.first(where: { $0.id == modelID }) {
