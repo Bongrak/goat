@@ -340,7 +340,7 @@ struct ThreadInlineProseView: View {
         )
         return AnyView(ThreadSelectableProseText(
             text: text,
-            menus: Dictionary(menus.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            menus: Dictionary(menus.map { (ThreadFeedLinkMenu.lookupKey($0.id), $0) }, uniquingKeysWith: { first, _ in first }),
             open: { url in openFromTextView(url) },
             perform: performLinkAction
         ))

@@ -37,6 +37,11 @@ struct ThreadFeedLinkMenu: Equatable, Identifiable {
     let title: String
     let actions: [Action]
 
+    /// The key a link's menu is found by: the URL form the text view reports (non-ASCII percent-encoded), else the href.
+    static func lookupKey(_ href: String) -> String {
+        URL(string: href)?.absoluteString ?? href
+    }
+
     /// The menu for one link, or nil when RN offers none (web, mail and other links, and a relative path that climbs above
     /// its start, which RN's `resolveFileLinkPath` refuses, `features/files/filePath.ts:50-79`). The open action is listed
     /// only when a tap on the link opens something.

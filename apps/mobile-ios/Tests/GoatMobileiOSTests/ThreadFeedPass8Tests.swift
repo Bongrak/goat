@@ -214,6 +214,14 @@ final class ThreadFeedPass8Tests: XCTestCase {
                        .copyRelativePath("notes.md"))
     }
 
+    /// The text view finds a link's menu by the URL it reports, which percent-encodes non-ASCII paths; the key matches it.
+    func testALinkMenuIsFoundByItsURL() throws {
+        let href = "docs/한글.swift"
+        let url = try XCTUnwrap(URL(string: href))
+        XCTAssertEqual(ThreadFeedLinkMenu.lookupKey(href), url.absoluteString)
+        XCTAssertEqual(ThreadFeedLinkMenu.lookupKey("goat-thread://v1/thr_1"), "goat-thread://v1/thr_1")
+    }
+
     // MARK: #6617 review P2s
 
     /// Copy image and Save or share need the image itself (RN disables them until the media can be read,
@@ -227,6 +235,9 @@ final class ThreadFeedPass8Tests: XCTestCase {
         XCTAssertEqual(loader.actionURL(for: item), URL(string: "https://x.dev/a.png"))
         let export = ThreadMediaItem(id: 1, title: "d", source: .localExport(URL(fileURLWithPath: "/tmp/d.png")), kind: .image)
         XCTAssertNotNil(loader.actionURL(for: export), "an exported file is already on the phone")
+        let video = ThreadMediaItem(id: 2, title: "v", source: .web(URL(string: "https://x.dev/clip.mp4")!), kind: .video)
+        XCTAssertEqual(loader.actionURL(for: video), URL(string: "https://x.dev/clip.mp4"),
+                       "a video never reports an image load; Save or share downloads it when tapped")
     }
 
     /// "Retrying image…" lasts until the retried image draws or fails, as RN's retrying state does (MarkdownImage.tsx:152-193).
