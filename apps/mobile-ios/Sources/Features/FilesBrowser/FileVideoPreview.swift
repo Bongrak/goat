@@ -336,6 +336,7 @@ public struct FileVideoPreview: View {
     public let resolveURL: () async throws -> URL
     public let actions: FileMediaActionsModel?
     @State private var controller: FileVideoPlaybackController
+    @State private var poster = FileVideoPoster()
 
     public init(
         name: String,
@@ -361,7 +362,7 @@ public struct FileVideoPreview: View {
     }
 
     public var body: some View {
-        let ratio = controller.aspectRatio
+        let ratio = controller.phase == .poster ? poster.aspectRatio : controller.aspectRatio
         let maxWidth = CGFloat(FileVideoPlaybackController.resolveInlineVideoMaxWidth(aspectRatio: ratio))
 
         VStack {
@@ -377,7 +378,7 @@ public struct FileVideoPreview: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.sheet.color)
-        .fileMediaActionsAlert(actions)
+        .task { await poster.load(resolveURL: resolveURL) }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase != .active && !controller.isFullscreen {
                 controller.pause()
@@ -444,6 +445,11 @@ public struct FileVideoPreview: View {
         } label: {
             ZStack {
                 Color.black
+                if let image = poster.image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                }
                 Circle()
                     .fill(Color.black.opacity(0.6))
                     .frame(width: 48, height: 48)
