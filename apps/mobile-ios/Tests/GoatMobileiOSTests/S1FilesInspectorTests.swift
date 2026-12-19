@@ -206,4 +206,25 @@ final class S1FilesInspectorTests: XCTestCase {
         let narrow = await padWorkspace(width: 700)
         XCTAssertNil(narrow.fileInspectorControls(for: context), "Without the column the file keeps its usual chrome")
     }
+
+    /// RN `NewTaskFile` is the file screen, so a draft's file keeps the project's navigator in the column
+    /// (`Stack.tsx:874-878`, `ThreadFilesRouteScreen.tsx:530-532,722-749`), and a file picked there is pushed as
+    /// another `NewTaskFile` (`ThreadFilesRouteScreen.tsx:703-712`).
+    func testADraftsFileKeepsTheProjectNavigatorBesideIt() async throws {
+        let workspace = await padWorkspace()
+        workspace.navigator.registry.register(.newTaskFile) { _ in Text("Draft file") }
+        let draftFiles = GoatFilesContext(environmentId: "mac-studio", projectId: "proj-goat", cwd: "/srv/goat", projectName: "goat")
+        workspace.draftFilesContext = { draftFiles }
+        workspace.navigator.navigate(.newTaskFile(path: "README.md"))
+        XCTAssertEqual(workspace.filesInspector, WorkspaceFilesInspectorContent(context: draftFiles, selectedPath: "README.md"))
+        XCTAssertTrue(workspace.isFilesInspectorPresented)
+
+        let depth = workspace.navigator.path.count
+        workspace.selectInspectorFile("Package.swift")
+        XCTAssertEqual(workspace.navigator.path.last, .newTaskFile(path: "Package.swift"))
+        XCTAssertEqual(workspace.navigator.path.count, depth + 1, "RN pushes the draft's next file")
+
+        workspace.draftFilesContext = { nil }
+        XCTAssertNil(workspace.filesInspector, "No column while the draft has no project files")
+    }
 }

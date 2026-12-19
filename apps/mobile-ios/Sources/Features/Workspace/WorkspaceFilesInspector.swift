@@ -74,6 +74,10 @@ extension WorkspaceViewModel {
             return WorkspaceFilesInspectorContent(context: context, selectedPath: nil)
         case .threadFile(let context, let path, _):
             return WorkspaceFilesInspectorContent(context: context, selectedPath: path)
+        // RN `NewTaskFile` is the same file screen, with the draft project's files (`Stack.tsx:874-878`).
+        case .newTaskFile(let path):
+            guard let context = draftFilesContext?() else { return nil }
+            return WorkspaceFilesInspectorContent(context: context, selectedPath: path)
         default:
             return nil
         }
@@ -125,6 +129,11 @@ extension WorkspaceViewModel {
     /// 713-727`). React Navigation 7 updates the focused `ThreadFile` in place, so files do not stack up.
     public func selectInspectorFile(_ path: String) {
         guard let content = filesInspector else { return }
+        // A draft has no thread: RN pushes the next file as another `NewTaskFile` (`ThreadFilesRouteScreen.tsx:703-712`).
+        if case .newTaskFile = navigator.path.last {
+            navigator.navigate(.newTaskFile(path: path))
+            return
+        }
         let route = GoatRoute.threadFile(content.context, path: path)
         let replacesTop: Bool
         switch navigator.path.last {
