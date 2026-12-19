@@ -57,4 +57,17 @@ final class ThreadsGoatBotVisibilityTests: XCTestCase {
                              selectedThreadID: nil).rows.map(\.thread.id)
         XCTAssertEqual(rows, ["mac-studio::thr-person"])
     }
+
+    /// P10O2-01: a host whose only threads are hidden GOAT Bot threads reads as having no threads (No threads yet),
+    /// not as a list with nothing in it.
+    func testOnlyHiddenBotThreadsCountAsNoThreads() {
+        let vm = viewModel(showBotThreads: nil)
+        let bots = [thread("goat-bot-session:abc"), thread("mac-studio::channel-worker:t1")]
+        let snapshot = WorkspaceSnapshot(accountInitials: "J", activeMachine: nil, machines: [], bots: [], threads: bots,
+                                         inboxItems: [], librarySections: [])
+        let layout = vm.layout(threads: bots, selectedThreadID: nil)
+        XCTAssertFalse(vm.hasAnyThreads(layout: layout, snapshot: snapshot))
+        let shown = viewModel(showBotThreads: true)
+        XCTAssertTrue(shown.hasAnyThreads(layout: shown.layout(threads: bots, selectedThreadID: nil), snapshot: snapshot))
+    }
 }
