@@ -12,6 +12,8 @@ import kotlinx.coroutines.launch
 data class ThreadBoardUiState(
     val boardId: String,
     val canWrite: Boolean = true,
+    val threadId: String? = null,
+    val loadState: ThreadBoardLoadState = ThreadBoardLoadState.Ready,
     val events: List<BoardEvent> = emptyList(),
     val receipts: Map<String, BoardReceiptState> = emptyMap(),
     val memberships: List<BoardMembership> = emptyList(),
@@ -107,6 +109,35 @@ data class ThreadBoardUiState(
 
     val menuSubtitle: String?
         get() = boardMenuSubtitle(needsYou, activeCount)
+
+    /** RN MobileBoardHost.tsx:47: remote machine node id decoded from a goat2-remote thread id. */
+    val remoteNodeId: String?
+        get() = threadId?.let(::decodeRemoteMachineThreadId)?.nodeId
+
+    val isLoading: Boolean
+        get() = loadState is ThreadBoardLoadState.Loading
+
+    val isLoadError: Boolean
+        get() = loadState is ThreadBoardLoadState.Error
+
+    val isReady: Boolean
+        get() = loadState is ThreadBoardLoadState.Ready
+
+    /** RN MobileBoardHost.tsx:48-51: remote_outdated and not_available copy for remote boards. */
+    val remoteFailureMessage: String?
+        get() = (loadState as? ThreadBoardLoadState.Error)?.let { boardRemoteFailureMessage(remoteNodeId, it.code) }
+
+    /** RN MobileBoardHost.tsx:52: available while ready, or after an error for a known/remote-failed board. */
+    val isBoardAvailable: Boolean
+        get() = when (val load = loadState) {
+            ThreadBoardLoadState.Ready -> true
+            is ThreadBoardLoadState.Error -> load.boardKnown || remoteFailureMessage != null
+            ThreadBoardLoadState.Loading -> false
+        }
+
+    /** RN MobileBoardHost.tsx:103-113: sheet shows Try again when not loading and no snapshot is ready. */
+    val showsLoadRetry: Boolean
+        get() = loadState is ThreadBoardLoadState.Error
 }
 
 class ThreadBoardViewModel(
@@ -114,9 +145,40 @@ class ThreadBoardViewModel(
     boardId: String,
     canWrite: Boolean = true,
     private val newRequestId: () -> String = { java.util.UUID.randomUUID().toString() },
+    threadId: String? = null,
+    initialLoadState: ThreadBoardLoadState = ThreadBoardLoadState.Ready,
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(ThreadBoardUiState(boardId = boardId, canWrite = canWrite))
+    private val _uiState = MutableStateFlow(
+        ThreadBoardUiState(
+            boardId = boardId,
+            canWrite = canWrite,
+            threadId = threadId,
+            loadState = initialLoadState,
+        ),
+    )
     val uiState: StateFlow<ThreadBoardUiState> = _uiState.asStateFlow()
+
+    /** RN MobileBoardHost.tsx:99-102: loading state keeps an open sheet showing a spinner. */
+    fun applyLoading() {
+        _uiState.update { it.copy(loadState = ThreadBoardLoadState.Loading) }
+    }
+
+    /** RN MobileBoardHost.tsx:48-52,103-113: records board load/remote failure with error code. */
+    fun applyError(
+        message: String = "",
+        code: String? = null,
+        boardKnown: Boolean = false,
+    ) {
+        _uiState.update {
+            it.copy(loadState = ThreadBoardLoadState.Error(message = message, code = code, boardKnown = boardKnown))
+        }
+    }
+
+    /** RN MobileBoardHost.tsx:108 & useMobileBoard.ts:283: Try again transitions to loading and reloads the board. */
+    fun retryLoad() {
+        _uiState.update { it.copy(loadState = ThreadBoardLoadState.Loading) }
+        client.reload(_uiState.value.boardId)
+    }
 
     fun applySnapshot(
         events: List<BoardEvent>,
@@ -129,6 +191,7 @@ class ThreadBoardViewModel(
     ) {
         _uiState.update {
             it.copy(
+                loadState = ThreadBoardLoadState.Ready,
                 events = events,
                 receipts = receipts,
                 memberships = memberships,

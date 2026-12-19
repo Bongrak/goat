@@ -102,9 +102,11 @@ private fun BoardHeader(state: ThreadBoardUiState, onDismiss: () -> Unit) {
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BoardText("Board", BoardType.HeaderTitle, maxLines = 1)
-            val subtitle = listOfNotNull(state.menuSubtitle, if (state.plan.isReadOnly) "Read-only" else null).joinToString(" · ")
-            if (subtitle.isNotEmpty()) {
-                BoardText(subtitle, BoardType.Caption, color = if (state.needsYou > 0) colors.attention else colors.foregroundMuted, maxLines = 1)
+            if (state.isReady) {
+                val subtitle = listOfNotNull(state.menuSubtitle, if (state.plan.isReadOnly) "Read-only" else null).joinToString(" · ")
+                if (subtitle.isNotEmpty()) {
+                    BoardText(subtitle, BoardType.Caption, color = if (state.needsYou > 0) colors.attention else colors.foregroundMuted, maxLines = 1)
+                }
             }
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
@@ -121,6 +123,46 @@ internal fun ThreadBoardBody(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    if (state.isLoading) {
+        Box(
+            modifier = modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(
+                color = GoatTheme.colors.foregroundMuted,
+                strokeWidth = 2.dp,
+                modifier = Modifier
+                    .size(28.dp)
+                    .semantics {
+                        contentDescription = "Loading board"
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            )
+        }
+        return
+    }
+    if (state.showsLoadRetry) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = GoatTokens.HeaderEdgePadding),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        ) {
+            state.remoteFailureMessage?.let { failure ->
+                BoardText(
+                    text = failure,
+                    type = BoardType.Body,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+            BoardTextButton(
+                label = "Try again",
+                onClick = viewModel::retryLoad,
+            )
+        }
+        return
+    }
     val edge = PaddingValues(horizontal = GoatTokens.HeaderEdgePadding, vertical = 12.dp)
     Column(modifier.fillMaxWidth()) {
         state.errorMessage?.let { error ->
