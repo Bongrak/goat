@@ -141,7 +141,15 @@ extension PreviewGoatCoreClient {
                 previewConnectors[index] = .init(id: current.id, displayName: current.displayName, enabled: current.enabled,
                     onboardingState: "connected", health: "healthy", healthDetail: nil, oauthSupported: current.oauthSupported,
                     surfaceHash: current.surfaceHash, catalogPresetID: current.catalogPresetID)
-            case .startOAuth, .completeOAuth, .revokeOAuth:
+            case let .revokeOAuth(server):
+                guard let index = previewConnectors.firstIndex(where: { $0.id == server && $0.oauthSupported }) else {
+                    throw GoatCoreError.rpcFailure(message: "Preview connector not found")
+                }
+                let current = previewConnectors[index]
+                previewConnectors[index] = .init(id: current.id, displayName: current.displayName, enabled: current.enabled,
+                    onboardingState: "needs_auth", health: "needs_auth", healthDetail: nil, oauthSupported: current.oauthSupported,
+                    surfaceHash: current.surfaceHash, catalogPresetID: current.catalogPresetID)
+            case .startOAuth, .completeOAuth:
                 throw GoatCoreError.rpcFailure(message: "OAuth is unavailable in Preview")
             }
             return nil
