@@ -76,7 +76,7 @@ struct WorkspacePadShell: View {
     private var detailRoot: some View {
         if let first = viewModel.navigator.path.first {
             GoatRouteView(route: first)
-                .id(first)
+                .id(first.screenIdentity)
         } else {
             WorkspaceEmptyDetail(
                 slot: viewModel.navigator.activeSlot,
