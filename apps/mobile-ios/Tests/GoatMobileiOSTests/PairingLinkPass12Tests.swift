@@ -1,0 +1,104 @@
+import XCTest
+@testable import GoatMobileiOSCore
+
+/// iOS parity pass 12, rows P12O2-01, -02, -04 and -05 (the pairing form reached from a link).
+@MainActor
+final class PairingLinkPass12Tests: XCTestCase {
+    private let token = String(repeating: "B", count: 120)
+
+    private func appWorkspace() -> WorkspaceViewModel {
+        let navigator = GoatNavigator(registry: GoatDestinationRegistry(), effects: .none, onUnregisteredRoute: { route in
+            XCTFail("Unregistered route \(route.name.rawValue)")
+        })
+        let workspace = WorkspaceViewModel(client: PreviewGoatCoreClient(), identity: .preview, navigator: navigator)
+        GoatAppDestinations.register(into: navigator.registry, workspace: workspace)
+        return workspace
+    }
+
+    private func sheetParams(_ navigator: GoatNavigator) -> [String: String] {
+        navigator.presentations.last?.root.pairingParams?.values ?? [:]
+    }
+
+    /// Opens the link through the navigator and builds the form's model from the params the sheet received.
+    private func formModel(for link: String, identity: GoatAppIdentity, pen: SpyPenPairingService) async throws -> PairingViewModel {
+        let navigator = appWorkspace().navigator
+        XCTAssertTrue(navigator.open(url: try XCTUnwrap(URL(string: link))))
+        let model = PairingViewModel(
+            client: SpyPairingClient(), identity: identity,
+            route: AddEnvironmentRoute(settingsParams: sheetParams(navigator)),
+            services: PairingServices(
+                pen: pen, approvalScan: { _ in .notApprovalQR }, camera: SpyCameraAccess(), clipboard: SpyClipboard(),
+                hubStore: SpyHubStore(), isNetworkOffline: { false }
+            )
+        )
+        await model.load()
+        return model
+    }
+
+    /// P12O2-01, RN `resolvePenPairingDeepLink` (`penPairingLink.ts:18-34`): the OS camera delivers only the `pen`
+    /// value; a bare payload gets the scheme of this build's Pen channel before it is checked.
+    func testCameraLinkReachesTheConfirmCardAndPairsTheRebuiltLink() async throws {
+        let pen = SpyPenPairingService(inviteLabel: "mac-studio")
+        let model = try await formModel(for: "goat2://pair?pen=\(token)", identity: .preview, pen: pen)
+        XCTAssertEqual(model.incomingLink, .ready(machine: "mac-studio"))
+        XCTAssertEqual(pen.pairCalls, [], "nothing dials before Continue pairing")
+        model.confirmIncomingLink()
+        await model.activePenTask?.value
+        XCTAssertEqual(pen.pairCalls, ["goat2://pair?pen=\(token)"])
+
+        let devPen = SpyPenPairingService(inviteLabel: "mac-studio")
+        let dev = try await formModel(for: "goat2-dev://pair?pen=\(token)", identity: .dev, pen: devPen)
+        XCTAssertEqual(dev.incomingLink, .ready(machine: "mac-studio"))
+        dev.confirmIncomingLink()
+        await dev.activePenTask?.value
+        XCTAssertEqual(devPen.pairCalls, ["goat2-dev://pair?pen=\(token)"], "the dev channel's scheme")
+    }
+
+    func testBlankOrMalformedPenIsInvalidAndNeverPairs() async throws {
+        for link in ["goat2://pair?pen=", "goat2://pair?pen=%20%20", "goat2://pair?pen=not%20a%20payload"] {
+            let pen = SpyPenPairingService()
+            let model = try await formModel(for: link, identity: .preview, pen: pen)
+            XCTAssertEqual(model.incomingLink, .invalid, link)
+            model.confirmIncomingLink()
+            XCTAssertEqual(pen.pairCalls, [], link)
+        }
+        let none = try await formModel(for: "goat2://pair", identity: .preview, pen: SpyPenPairingService())
+        XCTAssertNil(none.incomingLink, "no pen param is no invite")
+    }
+
+    /// P12O2-02, RN `pairingFormLinkAction` (`appLinking.ts:195-205`): params change on the open route; the sheet
+    /// stays presented.
+    func testASecondLinkRefillsTheSheetInPlace() throws {
+        let navigator = appWorkspace().navigator
+        XCTAssertTrue(navigator.open(url: try XCTUnwrap(URL(string: "goat2://pair?pen=a"))))
+        let layer = try XCTUnwrap(navigator.presentations.first?.id)
+        XCTAssertTrue(navigator.open(url: try XCTUnwrap(URL(string: "goat2://pair?pen=b"))))
+        XCTAssertEqual(navigator.presentations.map(\.id), [layer], "same sheet, not dismissed and presented again")
+        XCTAssertEqual(sheetParams(navigator)["pen"], "b")
+    }
+
+    /// P12O2-04: a link that refilled the card never brings back the model the card was first opened with.
+    func testADeliveredLinkNeverReusesTheCardsFirstModel() throws {
+        let workspace = appWorkspace()
+        workspace.presentPairing(route: AddEnvironmentRoute(intent: .addServer))
+        let first = try XCTUnwrap(workspace.activePairingViewModel)
+        XCTAssertTrue(workspace.navigator.open(url: try XCTUnwrap(URL(string: "goat2://pair?pen=a"))))
+        XCTAssertTrue(workspace.navigator.open(url: try XCTUnwrap(URL(string: "goat2://pair"))))
+        let params = try XCTUnwrap(workspace.navigator.path.last?.pairingParams).values
+        let model = GoatAppDestinations.pairingModel(
+            for: AddEnvironmentRoute(settingsParams: params), delivered: params["linkDelivery"] != nil,
+            presentation: .card, workspace: workspace
+        )
+        XCTAssertFalse(model === first)
+    }
+
+    /// P12O2-05, RN `usePairingLifecycleGuards.ts:297-306`: leaving any pairing route mid-attempt asks "Cancel
+    /// pairing?". The sheet cannot be swiped away then, so it gets a close control that asks the same.
+    func testTheSheetHasALeaveControlWhilePairing() {
+        XCTAssertEqual(AddEnvironmentView.leaveControl(presentation: .card, penPairingActive: true), .back)
+        XCTAssertEqual(AddEnvironmentView.leaveControl(presentation: .formSheet, penPairingActive: true), .close)
+        XCTAssertNil(AddEnvironmentView.leaveControl(presentation: .card, penPairingActive: false))
+        XCTAssertNil(AddEnvironmentView.leaveControl(presentation: .formSheet, penPairingActive: false))
+    }
+}
+
