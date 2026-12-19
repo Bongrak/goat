@@ -130,10 +130,111 @@ fun projectBoardAttention(
     return items
 }
 
+/** One member row (board-core.ts:91-106); the optional fields feed the overview's Members list. */
 data class BoardMembership(
     val memberId: String,
     val active: Boolean,
+    val threadKey: String = memberId,
+    val origin: BoardMemberOrigin = BoardMemberOrigin.EXPLICIT_JOIN,
+    val alias: String? = null,
+    val hostName: String? = null,
+    val channels: List<String> = emptyList(),
+    val status: BoardMemberStatus? = null,
+    val muted: Boolean = false,
+    val lastReadSeq: Long = 0,
 )
+
+enum class BoardMemberOrigin { OWNER, IMPLICIT_CHILD, EXPLICIT_JOIN }
+
+/** board-core.ts:77. */
+enum class BoardMemberStatus { WORKING, WAITING, DONE, MUTED }
+
+/** board-core.ts:78; the overview also shows Muted for members (MobileBoardOverview.tsx:23-26). */
+enum class BoardOutcomeStatus { NEEDS_YOU, WORKING, DONE, WAITING }
+
+data class BoardGoal(val title: String, val line: String)
+
+/** board-core.ts:144-153. */
+data class BoardOutcome(
+    val id: String,
+    val text: String,
+    val index: Int = 0,
+    val status: BoardOutcomeStatus? = null,
+    val latestSeq: Long? = null,
+    val channel: String? = null,
+    val members: List<String> = emptyList(),
+    val hostNames: List<String> = emptyList(),
+)
+
+/** The plan half of a board patch: summary goal, plan revision, read-only flags and outcomes. */
+data class BoardPlanView(
+    val goal: BoardGoal? = null,
+    val revision: Long = 0,
+    val readOnly: Boolean = false,
+    val tombstoned: Boolean = false,
+    val outcomes: List<BoardOutcome> = emptyList(),
+) {
+    /** boardPresentation.ts:7-8. */
+    val isReadOnly: Boolean get() = readOnly || tombstoned
+}
+
+data class BoardPlanOutcomeInput(
+    val id: String,
+    val text: String,
+    val channel: String? = null,
+    val members: List<String> = emptyList(),
+)
+
+/** useMobileBoard.ts:28 updatePlan input; the host answers a stale revision with `plan_conflict`. */
+data class BoardPlanInput(
+    val expectedRevision: Long,
+    val goal: BoardGoal?,
+    val outcomes: List<BoardPlanOutcomeInput>,
+)
+
+const val BOARD_PLAN_CONFLICT_CODE = "plan_conflict"
+const val BOARD_PLAN_CONFLICT_MESSAGE = "The plan changed. Review it before saving."
+const val BOARD_READ_ONLY_MESSAGE = "This board is read-only."
+
+/** boardPresentation.ts:9-10: three outcomes until the person asks for all of them. */
+fun visibleBoardOutcomes(outcomes: List<BoardOutcome>, expanded: Boolean): List<BoardOutcome> =
+    if (expanded) outcomes else outcomes.take(3)
+
+/** MobileBoardOverview.tsx:36-44: every current outcome keeps its id, text, channel and members; the new one is added last. */
+fun boardPlanWithOutcome(plan: BoardPlanView, id: String, text: String): BoardPlanInput = BoardPlanInput(
+    expectedRevision = plan.revision,
+    goal = plan.goal,
+    outcomes = plan.outcomes.map { BoardPlanOutcomeInput(it.id, it.text, it.channel?.takeIf(String::isNotEmpty), it.members) } +
+        BoardPlanOutcomeInput(id, text.trim()),
+)
+
+fun boardOutcomeStatusLabel(status: BoardOutcomeStatus?): String = when (status ?: BoardOutcomeStatus.WAITING) {
+    BoardOutcomeStatus.NEEDS_YOU -> "Needs you"
+    BoardOutcomeStatus.WORKING -> "Working"
+    BoardOutcomeStatus.DONE -> "Done"
+    BoardOutcomeStatus.WAITING -> "Waiting"
+}
+
+/** boardPresentation.ts:91-92. */
+fun boardMemberStatus(member: BoardMembership): BoardMemberStatus = when {
+    member.status == BoardMemberStatus.DONE -> BoardMemberStatus.DONE
+    member.muted -> BoardMemberStatus.MUTED
+    else -> member.status ?: BoardMemberStatus.WAITING
+}
+
+fun boardMemberStatusLabel(status: BoardMemberStatus): String = when (status) {
+    BoardMemberStatus.WORKING -> "Working"
+    BoardMemberStatus.WAITING -> "Waiting"
+    BoardMemberStatus.DONE -> "Done"
+    BoardMemberStatus.MUTED -> "Muted"
+}
+
+/** boardPresentation.ts:89-90, with the thread key as the overview's fallback (MobileBoardOverview.tsx:135). */
+fun boardMemberAlias(member: BoardMembership): String? = when {
+    member.origin == BoardMemberOrigin.OWNER -> "@owner"
+    !member.alias.isNullOrEmpty() -> "@" + member.alias.removePrefix("@")
+    else -> null
+}
 
 enum class BoardPresence {
     ACTIVE,
@@ -316,6 +417,9 @@ fun parseBoardWakeId(text: String): String? {
 interface ThreadBoardClient {
     suspend fun ack(boardId: String, eventId: String, state: BoardReceiptState): BoardWriteResult
     suspend fun post(boardId: String, input: BoardPostInput, clientRequestId: String): BoardWriteResult
+    suspend fun updatePlan(boardId: String, input: BoardPlanInput): BoardWriteResult
+    /** Re-attaches the board so a fresh snapshot replaces a stale plan (useMobileBoard.ts:283 retry). */
+    fun reload(boardId: String)
 }
 
 // region Quick steer (apps/mobile/src/features/board/boardSteerDraft.ts, MobileBoardSteer.tsx)

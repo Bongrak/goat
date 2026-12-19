@@ -103,6 +103,18 @@ import si.goat.mobile.features.threadboard.BoardAttentionKind
 import si.goat.mobile.features.threadboard.BoardSteerRecipient
 import si.goat.mobile.features.threadboard.BOARD_STEER_HELD_NOTICE
 import si.goat.mobile.features.threadboard.boardMemberDisplay
+import si.goat.mobile.features.threadboard.BOARD_PLAN_CONFLICT_MESSAGE
+import si.goat.mobile.features.threadboard.BoardGoal
+import si.goat.mobile.features.threadboard.BoardMemberOrigin
+import si.goat.mobile.features.threadboard.BoardMemberStatus
+import si.goat.mobile.features.threadboard.BoardOutcome
+import si.goat.mobile.features.threadboard.BoardOutcomeStatus
+import si.goat.mobile.features.threadboard.BoardPlanInput
+import si.goat.mobile.features.threadboard.BoardPlanOutcomeInput
+import si.goat.mobile.features.threadboard.BoardPlanView
+import si.goat.mobile.features.threadboard.boardMemberAlias
+import si.goat.mobile.features.threadboard.boardMemberStatus
+import si.goat.mobile.features.threadboard.boardOutcomeStatusLabel
 import si.goat.mobile.features.threadboard.BoardAuthor
 import si.goat.mobile.features.threadboard.BoardChannel
 import si.goat.mobile.features.threadboard.BoardEvent
@@ -2418,6 +2430,9 @@ class Wave11FRemoteAndInteractiveTest {
             postGate?.let { return it.await() }
             return postResult
         }
+
+        override suspend fun updatePlan(boardId: String, input: BoardPlanInput) = BoardWriteResult.Ok
+        override fun reload(boardId: String) = Unit
     }
 
     private data class BoardAck(val boardId: String, val eventId: String, val state: BoardReceiptState)
@@ -2675,6 +2690,8 @@ class Wave11FBoardPostFailureTest {
         val client = object : ThreadBoardClient {
             override suspend fun ack(boardId: String, eventId: String, state: BoardReceiptState) = BoardWriteResult.Ok
             override suspend fun post(boardId: String, input: BoardPostInput, clientRequestId: String) = BoardWriteResult.Refused("no", "nope")
+            override suspend fun updatePlan(boardId: String, input: BoardPlanInput) = BoardWriteResult.Ok
+            override fun reload(boardId: String) = Unit
         }
         val vm = ThreadBoardViewModel(client, "board")
         vm.applySnapshot(emptyList(), emptyMap(), listOf(BoardMembership("member", true)), 1)
@@ -2695,6 +2712,8 @@ class Wave11FBoardPostFailureTest {
                 if (calls.size == 1) throw IllegalStateException("offline")
                 return BoardWriteResult.Ok
             }
+            override suspend fun updatePlan(boardId: String, input: BoardPlanInput) = BoardWriteResult.Ok
+            override fun reload(boardId: String) = Unit
         }
         var serial = 0
         val vm = ThreadBoardViewModel(client, "board", newRequestId = { "request-" + (++serial) })
@@ -2721,6 +2740,14 @@ class Wave11FBoardPostFailureTest {
             posts += input to clientRequestId
             return gate?.await() ?: BoardWriteResult.Ok
         }
+        val plans = mutableListOf<BoardPlanInput>()
+        var planResult: () -> BoardWriteResult = { BoardWriteResult.Ok }
+        var reloads = 0
+        override suspend fun updatePlan(boardId: String, input: BoardPlanInput): BoardWriteResult {
+            plans += input
+            return planResult()
+        }
+        override fun reload(boardId: String) { reloads++ }
     }
 
     private fun steerVm(client: ThreadBoardClient, vararg members: BoardMembership): ThreadBoardViewModel {
@@ -2798,5 +2825,97 @@ class Wave11FBoardPostFailureTest {
         assertEquals("m1", boardMemberDisplay("m1", null))
         assertEquals("Builder", boardMemberDisplay("thr_0123456789abcdef", "Builder"))
         assertEquals("thr_01234567", boardMemberDisplay("thr_0123456789abcdef", null))
+    }
+
+    private fun planVm(client: ThreadBoardClient, plan: BoardPlanView, canWrite: Boolean = true): ThreadBoardViewModel {
+        val vm = ThreadBoardViewModel(client, "board", canWrite = canWrite, newRequestId = { "outcome-new" })
+        vm.applySnapshot(emptyList(), emptyMap(), listOf(BoardMembership("m1", true)), 1, plan = plan)
+        return vm
+    }
+
+    private val samplePlan = BoardPlanView(
+        goal = BoardGoal("Ship Wave 11F", "Android parity with RN"),
+        revision = 3,
+        outcomes = listOf(
+            BoardOutcome("o1", "Browser", status = BoardOutcomeStatus.WORKING, latestSeq = 4, channel = "ui", members = listOf("m1")),
+            BoardOutcome("o2", "Device", status = BoardOutcomeStatus.NEEDS_YOU, hostNames = listOf("lidge")),
+            BoardOutcome("o3", "Voice"),
+            BoardOutcome("o4", "Find", status = BoardOutcomeStatus.DONE),
+        ),
+    )
+
+    @Test fun t_TB_14_overviewShowsGoalOutcomesAndMembers() {
+        val vm = planVm(RecordingBoardClient(), samplePlan)
+        val state = vm.uiState.value
+        assertEquals("Ship Wave 11F", state.plan.goal?.title)
+        assertEquals(listOf("o1", "o2", "o3"), state.visibleOutcomes.map { it.id })
+        assertTrue(state.showsAllOutcomesButton)
+        vm.expandOutcomes()
+        assertEquals(4, vm.uiState.value.visibleOutcomes.size)
+        assertFalse(vm.uiState.value.showsAllOutcomesButton)
+        assertEquals("Waiting", boardOutcomeStatusLabel(null))
+        assertEquals("Needs you", boardOutcomeStatusLabel(BoardOutcomeStatus.NEEDS_YOU))
+        assertEquals("@owner", boardMemberAlias(BoardMembership("a", true, origin = BoardMemberOrigin.OWNER, alias = "x")))
+        assertEquals("@scout", boardMemberAlias(BoardMembership("a", true, alias = "@scout")))
+        assertNull(boardMemberAlias(BoardMembership("a", true)))
+        assertEquals(BoardMemberStatus.DONE, boardMemberStatus(BoardMembership("a", true, status = BoardMemberStatus.DONE, muted = true)))
+        assertEquals(BoardMemberStatus.MUTED, boardMemberStatus(BoardMembership("a", true, status = BoardMemberStatus.WORKING, muted = true)))
+        assertEquals(BoardMemberStatus.WAITING, boardMemberStatus(BoardMembership("a", true)))
+    }
+
+    @Test fun t_TB_15_addOutcomeSendsTheWholePlanAtItsRevision() {
+        val client = RecordingBoardClient()
+        val vm = planVm(client, samplePlan)
+        vm.updateOutcomeDraft("   ")
+        vm.addOutcome()
+        assertTrue(client.plans.isEmpty())
+        vm.updateOutcomeDraft("  Board  ")
+        assertTrue(vm.uiState.value.canAddOutcome)
+        vm.addOutcome()
+        val plan = client.plans.single()
+        assertEquals(3L, plan.expectedRevision)
+        assertEquals(BoardGoal("Ship Wave 11F", "Android parity with RN"), plan.goal)
+        assertEquals(BoardPlanOutcomeInput("o1", "Browser", "ui", listOf("m1")), plan.outcomes.first())
+        assertEquals(BoardPlanOutcomeInput("outcome-new", "Board"), plan.outcomes.last())
+        assertEquals(5, plan.outcomes.size)
+        assertEquals("", vm.uiState.value.outcomeDraft)
+
+        val readOnly = RecordingBoardClient()
+        val roVm = planVm(readOnly, samplePlan.copy(tombstoned = true))
+        assertTrue(roVm.uiState.value.plan.isReadOnly)
+        roVm.updateOutcomeDraft("x")
+        assertFalse(roVm.uiState.value.canAddOutcome)
+        roVm.addOutcome()
+        val noWrite = RecordingBoardClient()
+        val nwVm = planVm(noWrite, samplePlan, canWrite = false)
+        nwVm.updateOutcomeDraft("x")
+        nwVm.addOutcome()
+        assertTrue(readOnly.plans.isEmpty() && noWrite.plans.isEmpty())
+    }
+
+    @Test fun t_TB_16_planConflictAndFailureOfferTryAgain() {
+        val client = RecordingBoardClient()
+        client.planResult = { BoardWriteResult.Refused("plan_conflict", "stale") }
+        val vm = planVm(client, samplePlan)
+        vm.updateOutcomeDraft("Board")
+        vm.addOutcome()
+        assertEquals(BOARD_PLAN_CONFLICT_MESSAGE, vm.uiState.value.planConflictMessage)
+        assertTrue(vm.uiState.value.showsPlanTryAgain)
+        assertEquals("Board", vm.uiState.value.outcomeDraft)
+        vm.retryPlan()
+        assertEquals(1, client.reloads)
+        assertNull(vm.uiState.value.planConflictMessage)
+        assertFalse(vm.uiState.value.showsPlanTryAgain)
+
+        client.planResult = { BoardWriteResult.Refused("unavailable", "down") }
+        vm.addOutcome()
+        assertNull(vm.uiState.value.planConflictMessage)
+        assertTrue(vm.uiState.value.showsPlanTryAgain)
+        client.planResult = { throw IllegalStateException("offline") }
+        vm.retryPlan()
+        vm.addOutcome()
+        assertTrue(vm.uiState.value.showsPlanTryAgain)
+        assertFalse(vm.uiState.value.planSaving)
+        assertEquals(2, client.reloads)
     }
 }

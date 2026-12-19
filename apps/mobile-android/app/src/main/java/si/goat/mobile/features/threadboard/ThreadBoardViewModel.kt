@@ -23,7 +23,37 @@ data class ThreadBoardUiState(
     val memberTitles: Map<String, String> = emptyMap(),
     val errorMessage: String? = null,
     val channelRecords: List<BoardChannel> = emptyList(),
+    val plan: BoardPlanView = BoardPlanView(),
+    val outcomesExpanded: Boolean = false,
+    val outcomeDraft: String = "",
+    val planSaving: Boolean = false,
+    val planConflict: Boolean = false,
+    val planFailed: Boolean = false,
 ) {
+    /** MobileBoardOverview.tsx:76: three outcomes until expanded. */
+    val visibleOutcomes: List<BoardOutcome>
+        get() = visibleBoardOutcomes(plan.outcomes, outcomesExpanded)
+
+    val showsAllOutcomesButton: Boolean
+        get() = !outcomesExpanded && plan.outcomes.size > 3
+
+    /** MobileBoardOverview.tsx:104: the add-outcome row shows only on a writable board the viewer can operate. */
+    val showsAddOutcome: Boolean
+        get() = canWrite && !plan.isReadOnly
+
+    val canAddOutcome: Boolean
+        get() = showsAddOutcome && !planSaving && outcomeDraft.isNotBlank()
+
+    val planConflictMessage: String?
+        get() = if (planConflict) BOARD_PLAN_CONFLICT_MESSAGE else null
+
+    val showsPlanTryAgain: Boolean
+        get() = planConflict || planFailed
+
+    /** MobileBoardOverview.tsx:28: Members lists active rows only. */
+    val activeMembers: List<BoardMembership>
+        get() = memberships.filter { it.active }.distinctBy { it.memberId }
+
     val activeMemberIds: List<String>
         get() = memberships.filter { it.active }.map { it.memberId }.distinct()
 
@@ -90,6 +120,7 @@ class ThreadBoardViewModel(
         activeCount: Int,
         channels: List<BoardChannel> = emptyList(),
         memberTitles: Map<String, String> = emptyMap(),
+        plan: BoardPlanView = BoardPlanView(),
     ) {
         _uiState.update {
             it.copy(
@@ -99,6 +130,7 @@ class ThreadBoardViewModel(
                 activeCount = activeCount,
                 channelRecords = channels,
                 memberTitles = memberTitles,
+                plan = plan,
             )
         }
     }
@@ -229,4 +261,54 @@ class ThreadBoardViewModel(
 
     /** RN's Try again sends again; the same text to the same member keeps its request id. */
     fun retry() = post()
+
+    fun expandOutcomes() {
+        _uiState.update { it.copy(outcomesExpanded = true) }
+    }
+
+    fun updateOutcomeDraft(text: String) {
+        _uiState.update { it.copy(outcomeDraft = text) }
+    }
+
+    /**
+     * Add outcome (MobileBoardOverview.tsx:35-52): the whole plan at the revision the person saw plus the new outcome.
+     * A stale revision is a conflict the person resolves by reloading; any other refusal or a thrown call is a failure.
+     */
+    fun addOutcome() {
+        val snapshot = _uiState.value
+        if (!snapshot.canAddOutcome) return
+        val input = boardPlanWithOutcome(snapshot.plan, newRequestId(), snapshot.outcomeDraft)
+        _uiState.update { it.copy(planSaving = true) }
+        viewModelScope.launch {
+            val result = try {
+                client.updatePlan(snapshot.boardId, input)
+            } catch (cancelled: CancellationException) {
+                _uiState.update { it.copy(planSaving = false) }
+                throw cancelled
+            } catch (_: Exception) {
+                BoardWriteResult.Refused("unavailable", "")
+            }
+            _uiState.update { current ->
+                when (result) {
+                    is BoardWriteResult.Ok -> current.copy(
+                        planSaving = false,
+                        planConflict = false,
+                        planFailed = false,
+                        outcomeDraft = if (current.outcomeDraft == snapshot.outcomeDraft) "" else current.outcomeDraft,
+                    )
+                    is BoardWriteResult.Refused -> current.copy(
+                        planSaving = false,
+                        planConflict = result.code == BOARD_PLAN_CONFLICT_CODE,
+                        planFailed = result.code != BOARD_PLAN_CONFLICT_CODE,
+                    )
+                }
+            }
+        }
+    }
+
+    /** MobileBoardOverview.tsx:154-160: Try again clears the notice and re-attaches the board. */
+    fun retryPlan() {
+        _uiState.update { it.copy(planConflict = false, planFailed = false) }
+        client.reload(_uiState.value.boardId)
+    }
 }
