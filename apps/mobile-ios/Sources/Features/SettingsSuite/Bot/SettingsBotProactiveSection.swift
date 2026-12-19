@@ -99,6 +99,8 @@ struct SettingsBotProactiveSection: View {
             if let error = model.error { Text(error) }
         } else if let error = model.error {
             Section { Text(error); Button("Try again") { Task { await load() } } }
+        } else {
+            Section { ProgressView() }
         }
         }
         .task { await load() }

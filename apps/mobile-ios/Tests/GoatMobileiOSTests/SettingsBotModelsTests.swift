@@ -68,4 +68,24 @@ struct SettingsBotModelsTests {
         #expect(model.snapshot == nil)
         #expect(model.error != nil)
     }
+
+    @Test func offlineModelReadKeepsValuesButBlocksWrites() async {
+        final class Reader { var offline = false }
+        let reader = Reader()
+        var calls = 0
+        let selected = SettingsBotModelChoice(instanceID: "one", model: "main", label: "Main", providerLabel: "One")
+        let backup = SettingsBotModelChoice(instanceID: "one", model: "other", label: "Other", providerLabel: "One")
+        let model = SettingsBotModelsModel(load: {
+            if reader.offline { throw GoatCoreError.environmentOffline(environmentID: "home") }
+            return .init(environmentID: "home", botID: "main", connected: true, writable: true,
+                         selected: selected, choices: [selected, backup], backupsSupported: true, fallbacks: [])
+        }, saveFallbacks: { _, _, _ in calls += 1 })
+        await model.refresh()
+        reader.offline = true
+        await model.refresh()
+        #expect(model.snapshot?.selected == selected)
+        #expect(model.snapshot?.connected == false)
+        await model.addBackup(backup, consented: false)
+        #expect(calls == 0)
+    }
 }

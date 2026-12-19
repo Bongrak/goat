@@ -16,6 +16,9 @@ struct SettingsBotModelsSection: View {
         if let snapshot = model.snapshot {
             let allowed = snapshot.connected && snapshot.writable && !model.busy
             let settingsAllowed = snapshot.connected && snapshot.settingsWritable && !model.busy
+            if !snapshot.connected {
+                Text("Last read from this computer, so these may be out of date. Changes need it connected.")
+            }
             if let routing = snapshot.sessionRouting {
                 Section("Messages") {
                     Toggle("Answer with the bot session", isOn: Binding(get: { routing == "session" },
@@ -79,6 +82,8 @@ struct SettingsBotModelsSection: View {
             if let error = model.error { Section { Text(error) } }
         } else if let error = model.error {
             Section { Text(error); Button("Try again") { Task { await model.refresh() } } }
+        } else {
+            Section { ProgressView() }
         }
     }
 }

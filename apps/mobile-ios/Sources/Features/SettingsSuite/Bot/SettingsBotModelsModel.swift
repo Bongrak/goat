@@ -22,7 +22,16 @@ final class SettingsBotModelsModel {
     }
     func refresh() async {
         do { snapshot = try await load(); error = nil }
-        catch { self.error = "Couldn't load bot model settings. Try again." }
+        catch {
+            if let coreError = error as? GoatCoreError, case .environmentOffline = coreError, let previous = snapshot {
+                snapshot = .init(environmentID: previous.environmentID, botID: previous.botID, connected: false,
+                    writable: previous.writable, selected: previous.selected, choices: previous.choices,
+                    backupsSupported: previous.backupsSupported, fallbacks: previous.fallbacks,
+                    sessionRouting: previous.sessionRouting, autoPlacement: previous.autoPlacement,
+                    settingsWritable: previous.settingsWritable)
+            } else { snapshot = nil }
+            self.error = "Couldn't load bot model settings. Try again."
+        }
     }
     func select(_ choice: SettingsBotModelChoice) async {
         guard let snapshot, snapshot.connected, snapshot.writable, !busy,
