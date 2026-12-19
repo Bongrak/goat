@@ -155,6 +155,12 @@ data class SettingsDecisionItem(
     val expiresLabel: String? = null,
 )
 
+enum class SettingsPullRequestRouting(val label: String, val description: String) {
+    OFF("Off", "Keep source control requests on this environment."),
+    READ("Read PRs", "Share PR data with other enabled environments."),
+    READ_WRITE("Read and act", "Actions may use broader source control permissions than the original environment."),
+}
+
 data class SettingsMachine(
     val id: String,
     val label: String,
@@ -165,6 +171,8 @@ data class SettingsMachine(
     val machineKind: String? = null,
     val serverUpdateRequired: Boolean = false,
     val connectionState: String? = null,
+    val pullRequestRouting: SettingsPullRequestRouting = SettingsPullRequestRouting.OFF,
+    val pullRequestRoutingEligible: Boolean = true,
 )
 
 data class SettingsHubFailoverState(

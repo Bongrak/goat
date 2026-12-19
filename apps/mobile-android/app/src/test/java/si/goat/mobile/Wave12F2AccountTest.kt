@@ -22,6 +22,7 @@ import si.goat.mobile.features.settings.M4CServiceError
 import si.goat.mobile.features.settingssuite.ENVIRONMENT_DETAIL_EXTERNAL_PREFIX
 import si.goat.mobile.features.settingssuite.OfflineHubRecovery
 import si.goat.mobile.features.settingssuite.OfflineHubRecoveryEvaluator
+import si.goat.mobile.features.settingssuite.PR_ROUTING_CONTROL_PREFIX
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsAccountBusyAction
 import si.goat.mobile.features.settingssuite.SettingsAccountDeletion
@@ -43,6 +44,7 @@ import si.goat.mobile.features.settingssuite.SettingsMutation
 import si.goat.mobile.features.settingssuite.SettingsPageUi
 import si.goat.mobile.features.settingssuite.SettingsPages
 import si.goat.mobile.features.settingssuite.SettingsPairedDevice
+import si.goat.mobile.features.settingssuite.SettingsPullRequestRouting
 import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsSuiteFixtures
 import si.goat.mobile.features.settingssuite.SettingsSuiteLoadState
@@ -500,5 +502,36 @@ class Wave12F2AccountTest {
         vm2.reconnectMachine("hub-1")
         advanceUntilIdle()
         assertTrue((vm2.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot.machines.first { it.id == "hub-1" }.online)
+    }
+
+    @Test
+    fun u419PullRequestRoutingSectionPersistsPermissionPerMachine() = runTest(dispatcher) {
+        val base = SettingsSuiteFixtures.snapshot()
+        val unpairedPage = SettingsPages.build(SettingsRoute.PAIRED_HOSTS, base.copy(machines = emptyList()), SettingsPageUi())
+        assertFalse(unpairedPage.sections.any { it.title == "Pull request routing" })
+
+        val pairedPage = SettingsPages.build(SettingsRoute.PAIRED_HOSTS, base, SettingsPageUi())
+        val routingSection = pairedPage.sections.first { it.title == "Pull request routing" }
+        assertEquals(
+            "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.",
+            routingSection.footer,
+        )
+        val studioChoice = routingSection.controls.filterIsInstance<SettingsControl.Choice>().first { it.id == PR_ROUTING_CONTROL_PREFIX + "env-studio" }
+        assertEquals(listOf("Off", "Read PRs", "Read and act"), studioChoice.options)
+        assertEquals(0, studioChoice.selectedIndex)
+
+        val vm = SettingsSuiteViewModel(PreviewSettingsSuiteService(base))
+        vm.load()
+        advanceUntilIdle()
+        vm.apply(SettingsMutation.Choose(PR_ROUTING_CONTROL_PREFIX + "env-studio", SettingsPullRequestRouting.READ_WRITE.ordinal))
+        advanceUntilIdle()
+        val updated = (vm.uiState.value.loadState as SettingsSuiteLoadState.Loaded).snapshot
+        assertEquals(SettingsPullRequestRouting.READ_WRITE, updated.machines.first { it.id == "env-studio" }.pullRequestRouting)
+        assertEquals(SettingsPullRequestRouting.OFF, updated.machines.first { it.id == "env-build" }.pullRequestRouting)
+
+        // Unknown machine and out-of-range index fail cleanly.
+        val service = PreviewSettingsSuiteService(base)
+        assertTrue((service.apply(SettingsMutation.Choose(PR_ROUTING_CONTROL_PREFIX + "missing", 1)) as M4CResult.Failure).error is M4CServiceError.NotFound)
+        assertTrue((service.apply(SettingsMutation.Choose(PR_ROUTING_CONTROL_PREFIX + "env-studio", 99)) as M4CResult.Failure).error is M4CServiceError.ValidationFailed)
     }
 }

@@ -30,10 +30,32 @@ internal object SettingsAccountFormat {
     }
 }
 
+internal const val PR_ROUTING_CONTROL_PREFIX = "machines.prRouting."
+
 internal fun handleAccountAreaMutation(
     snapshot: SettingsSuiteSnapshot,
     mutation: SettingsMutation,
 ): M4CResult<SettingsSuiteSnapshot>? = when (mutation) {
+    is SettingsMutation.Choose -> {
+        if (mutation.id.startsWith(PR_ROUTING_CONTROL_PREFIX)) {
+            val machineId = mutation.id.removePrefix(PR_ROUTING_CONTROL_PREFIX)
+            val permission = SettingsPullRequestRouting.entries.getOrNull(mutation.index)
+                ?: return M4CResult.Failure(M4CServiceError.ValidationFailed("Choice ${mutation.id} is outside the available options."))
+            if (snapshot.machines.none { it.id == machineId }) {
+                M4CResult.Failure(M4CServiceError.NotFound("Machine"))
+            } else {
+                M4CResult.Success(
+                    snapshot.copy(
+                        machines = snapshot.machines.map {
+                            if (it.id == machineId) it.copy(pullRequestRouting = permission) else it
+                        },
+                    ),
+                )
+            }
+        } else {
+            null
+        }
+    }
     is SettingsMutation.Act -> when (mutation.id) {
         SettingsControlIds.ACCOUNT_REFRESH -> M4CResult.Success(
             snapshot.copy(
@@ -415,6 +437,21 @@ internal fun machines(snapshot: SettingsSuiteSnapshot): SettingsPage {
                     effect = SettingsActionEffect.External("pair.machine"),
                 ),
                 title = "Advanced",
+            ),
+        )
+        val routingChoices = snapshot.machines.map { machine ->
+            choice(
+                id = PR_ROUTING_CONTROL_PREFIX + machine.id,
+                label = machine.label,
+                options = SettingsPullRequestRouting.entries.map { it.label },
+                selected = selected(SettingsPullRequestRouting.entries, machine.pullRequestRouting),
+            )
+        }
+        add(
+            section(
+                *routingChoices.toTypedArray(),
+                title = "Pull request routing",
+                footer = "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.",
             ),
         )
     }

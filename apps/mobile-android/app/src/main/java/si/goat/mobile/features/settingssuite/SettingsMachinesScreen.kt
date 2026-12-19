@@ -14,23 +14,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -144,6 +155,17 @@ internal fun SettingsMachinesScreen(
                     )
                 }
             }
+        }
+
+        item {
+            PullRequestRoutingSection(
+                machines = machines,
+                goatConnectEnabled = snapshot.goatConnectEnabled,
+                saving = state.isMutating,
+                onSelect = { machineId, permission ->
+                    viewModel.apply(SettingsMutation.Choose(PR_ROUTING_CONTROL_PREFIX + machineId, permission.ordinal))
+                },
+            )
         }
     }
 }
@@ -334,5 +356,89 @@ private fun OfflineHubRecoveryBannerCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * Pull request routing settings matching RN PullRequestRoutingSettings.tsx:21-124.
+ */
+@Composable
+private fun PullRequestRoutingSection(
+    machines: List<SettingsMachine>,
+    goatConnectEnabled: Boolean,
+    saving: Boolean,
+    onSelect: (String, SettingsPullRequestRouting) -> Unit,
+) {
+    if (machines.isEmpty()) return
+    val colors = GoatTheme.colors
+    var expandedId by remember { mutableStateOf<String?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Pull request routing", style = MaterialTheme.typography.labelLarge, color = colors.foregroundMuted)
+        Surface(color = colors.card, shape = RoundedCornerShape(GoatTokens.SheetRadius)) {
+            Column {
+                machines.forEachIndexed { index, machine ->
+                    if (index > 0) HorizontalDivider(color = colors.divider)
+                    val isExpanded = expandedId == machine.id
+                    val subtitle = machine.displayUrl?.takeIf { it.isNotBlank() }
+                        ?: if (goatConnectEnabled) "GOAT Connect" else "Saved environment"
+                    val disabled = saving || !machine.pullRequestRoutingEligible
+                    Column {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = GoatTokens.MinTouchTarget)
+                                .semantics { contentDescription = "${machine.label} pull request routing" }
+                                .clickable { expandedId = if (isExpanded) null else machine.id }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(machine.label, style = MaterialTheme.typography.bodyLarge, color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(machine.pullRequestRouting.label, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                tint = colors.foregroundMuted,
+                            )
+                        }
+                        if (isExpanded) {
+                            SettingsPullRequestRouting.entries.forEach { option ->
+                                val selected = machine.pullRequestRouting == option
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = GoatTokens.MinTouchTarget)
+                                        .alpha(if (disabled) 0.45f else 1f)
+                                        .selectable(
+                                            selected = selected,
+                                            enabled = !disabled,
+                                            role = Role.RadioButton,
+                                        ) { onSelect(machine.id, option) }
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    RadioButton(selected = selected, onClick = null, enabled = !disabled)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(option.label, style = MaterialTheme.typography.bodyMedium, color = colors.foreground)
+                                        Text(option.description, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            "Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.foregroundMuted,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
     }
 }
