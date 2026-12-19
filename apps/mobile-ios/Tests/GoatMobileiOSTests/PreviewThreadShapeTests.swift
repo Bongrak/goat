@@ -30,6 +30,16 @@ final class PreviewThreadShapeTests: XCTestCase {
         XCTAssertTrue(threads.contains { ThreadProjectLabel.isUUID($0.projectID) }, "host project ids are UUIDs")
         let statuses = Set(threads.map(\.status))
         XCTAssertTrue(statuses.isSuperset(of: [.approval, .input, .working, .failed, .ready]))
-        XCTAssertTrue(threads.contains { !$0.pullRequests.isEmpty }, "a thread with a linked pull request")
+    }
+
+    /// Linked pull requests come from the client's own call, per thread, never from another thread.
+    func testPreviewLinkedPullRequestsBelongToTheirThread() async throws {
+        let client = PreviewGoatCoreClient()
+        let linked = try await client.loadThreadLinkedPullRequests(
+            thread: GoatThreadRef(environmentId: "mac-studio", threadId: "thr-ios-scaffold"))
+        XCTAssertFalse(linked.isEmpty)
+        let none = try await client.loadThreadLinkedPullRequests(
+            thread: GoatThreadRef(environmentId: "mac-studio", threadId: "thr-keychain"))
+        XCTAssertEqual(none, [], "a thread with no links never borrows another thread's")
     }
 }
