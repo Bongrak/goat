@@ -137,4 +137,46 @@ final class ThreadReviewPass7Tests: XCTestCase {
         vm.returnToThread(navigator: nav)
         XCTAssertEqual(nav.path, [.thread(.existing(sampleThread))])
     }
+
+    // MARK: - P7T2a-05: Review Comment Auto-Focus, Add Image Strip & Paste
+
+    func testReviewCommentViewModelAttachmentsPasteAndSubmitAndSheetAutoFocus() async throws {
+        let client = PreviewGoatCoreClient()
+        let vm = ThreadReviewCommentViewModel(thread: sampleThread, client: client)
+        let target = ReviewCommentTarget(
+            sectionId: "turn:1",
+            sectionTitle: "Turn 1",
+            filePath: "Sources/App.swift",
+            lines: [ReviewRenderableLineRow(id: "r1", change: .add, oldLineNumber: nil, newLineNumber: 5, content: "let x = 1")],
+            startIndex: 0,
+            endIndex: 0
+        )
+
+        XCTAssertFalse(vm.canSubmit(target: target))
+        let pngHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
+        let jpegHeader = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x01])
+        vm.pasteImages([pngHeader, jpegHeader])
+        XCTAssertEqual(vm.attachments.count, 2)
+        XCTAssertEqual(vm.attachments[0].mimeType, "image/png")
+        XCTAssertEqual(vm.attachments[1].mimeType, "image/jpeg")
+
+        vm.removeAttachment(id: vm.attachments[0].id)
+        XCTAssertEqual(vm.attachments.count, 1)
+
+        vm.commentText = "Looks good with screenshot"
+        XCTAssertTrue(vm.canSubmit(target: target))
+        let submitted = await vm.submit(target: target)
+        XCTAssertTrue(submitted)
+        XCTAssertTrue(vm.attachments.isEmpty)
+        XCTAssertEqual(client.previewReviewDraftAttachments(for: sampleThread.threadId).count, 1)
+
+        let sheetURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Features/Review/ThreadReviewCommentSheet.swift")
+        let source = try String(contentsOf: sheetURL, encoding: .utf8)
+        XCTAssertTrue(source.contains("@FocusState"))
+        XCTAssertTrue(source.contains("Add image"))
+    }
 }

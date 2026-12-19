@@ -6,6 +6,7 @@ final class PreviewReviewAndGitBacking: @unchecked Sendable {
     var branchesByThread: [String: [ThreadGitBranchEntry]] = [:]
     var reviewSectionsByThread: [String: [ThreadReviewSectionPayload]] = [:]
     var appendedReviewCommentsByThread: [String: [String]] = [:]
+    var appendedReviewCommentAttachmentsByThread: [String: [ThreadReviewCommentImageAttachment]] = [:]
 
     init() {
         let defaultStatus = Self.sampleDirtyGitStatus()
@@ -225,9 +226,27 @@ extension PreviewGoatCoreClient {
     }
 
     public func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws {
+        try await appendReviewCommentDraft(thread: thread, formattedComment: formattedComment, attachments: [])
+    }
+
+    public func appendReviewCommentDraft(
+        thread: GoatThreadRef,
+        formattedComment: String,
+        attachments: [ThreadReviewCommentImageAttachment]
+    ) async throws {
         try checkForcedError()
         lock.withLock {
             reviewAndGit.appendedReviewCommentsByThread[thread.threadId, default: []].append(formattedComment)
+            if !attachments.isEmpty {
+                reviewAndGit.appendedReviewCommentAttachmentsByThread[thread.threadId, default: []]
+                    .append(contentsOf: attachments)
+            }
+        }
+    }
+
+    public func previewReviewDraftAttachments(for threadId: String) -> [ThreadReviewCommentImageAttachment] {
+        lock.withLock {
+            reviewAndGit.appendedReviewCommentAttachmentsByThread[threadId] ?? []
         }
     }
 

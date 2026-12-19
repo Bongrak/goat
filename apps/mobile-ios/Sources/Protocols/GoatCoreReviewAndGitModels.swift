@@ -60,6 +60,27 @@ public struct ThreadReviewSectionPayload: Identifiable, Sendable, Equatable, Has
     }
 }
 
+public struct ThreadReviewCommentImageAttachment: Identifiable, Sendable, Equatable, Hashable {
+    public let id: String
+    public let filename: String
+    public let mimeType: String
+    public let data: Data
+
+    public var byteCount: Int { data.count }
+
+    public init(
+        id: String = UUID().uuidString,
+        filename: String,
+        mimeType: String,
+        data: Data
+    ) {
+        self.id = id
+        self.filename = filename
+        self.mimeType = mimeType
+        self.data = data
+    }
+}
+
 public struct ThreadReviewSnapshot: Sendable, Equatable {
     public let thread: GoatThreadRef
     public let sections: [ThreadReviewSectionPayload]

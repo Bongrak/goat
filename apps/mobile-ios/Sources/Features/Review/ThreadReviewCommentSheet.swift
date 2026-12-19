@@ -1,4 +1,11 @@
 import SwiftUI
+#if canImport(PhotosUI) && os(iOS)
+import PhotosUI
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+import UniformTypeIdentifiers
+#endif
 
 /// Native iOS port of RN `ReviewCommentComposerSheet` (`apps/mobile/src/features/review/ReviewCommentComposerSheet.tsx`).
 public struct ThreadReviewCommentSheet: View {
@@ -14,15 +21,18 @@ public struct ThreadReviewCommentSheet: View {
     private let commentStore: ThreadReviewCommentSelectionStore
     private let preferences: SettingsPreferences
 
-    @State private var commentText: String = ""
-    @State private var isSubmitting: Bool = false
-    @State private var errorMessage: String?
+    @State private var viewModel: ThreadReviewCommentViewModel
+    @FocusState private var isCommentFocused: Bool
+    #if canImport(PhotosUI) && os(iOS)
+    @State private var selectedPhotoItems: [PhotosPickerItem] = []
+    #endif
 
     public init(thread: GoatThreadRef, client: any GoatCoreClientProtocol) {
         self.thread = thread
         self.client = client
         self.commentStore = .shared
         self.preferences = .app
+        _viewModel = State(initialValue: ThreadReviewCommentViewModel(thread: thread, client: client))
     }
 
     init(
@@ -35,16 +45,11 @@ public struct ThreadReviewCommentSheet: View {
         self.client = client
         self.commentStore = commentStore
         self.preferences = preferences
+        _viewModel = State(initialValue: ThreadReviewCommentViewModel(thread: thread, client: client))
     }
 
     private var target: ReviewCommentTarget? {
         commentStore.activeTarget
-    }
-
-    private var canSubmit: Bool {
-        target != nil
-            && !commentText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && !isSubmitting
     }
 
     public var body: some View {
@@ -65,6 +70,19 @@ public struct ThreadReviewCommentSheet: View {
             }
         }
         .background(palette.sheet.color.ignoresSafeArea())
+        .onAppear {
+            if target != nil {
+                isCommentFocused = true
+            }
+        }
+        #if canImport(PhotosUI) && os(iOS)
+        .onChange(of: selectedPhotoItems) { _, items in
+            guard !items.isEmpty else { return }
+            let picked = items
+            selectedPhotoItems = []
+            Task { await loadPickedPhotos(picked) }
+        }
+        #endif
     }
 
     // MARK: - Header
@@ -120,6 +138,7 @@ public struct ThreadReviewCommentSheet: View {
     // MARK: - Composer Body
 
     private func composerBody(for target: ReviewCommentTarget) -> some View {
+        @Bindable var bindableModel = viewModel
         let selectedLines = target.selectedLines
         let previewVisibleCount = max(1, min(selectedLines.count, Self.previewMaxLines))
         let previewHeight = CGFloat(previewVisibleCount) * Self.previewRowHeight + 8
@@ -145,25 +164,35 @@ public struct ThreadReviewCommentSheet: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.foreground.color)
 
-                ZStack(alignment: .topLeading) {
-                    if commentText.isEmpty {
-                        Text("Leave a comment...")
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack(alignment: .topLeading) {
+                        if viewModel.commentText.isEmpty {
+                            Text("Leave a comment...")
+                                .font(GoatTokens.Typography.body)
+                                .foregroundStyle(palette.iconMuted.color)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                                .allowsHitTesting(false)
+                        }
+
+                        TextEditor(text: $bindableModel.commentText)
                             .font(GoatTokens.Typography.body)
-                            .foregroundStyle(palette.iconMuted.color)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .allowsHitTesting(false)
+                            .foregroundStyle(palette.foreground.color)
+                            .scrollContentBackground(.hidden)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(minHeight: 132, maxHeight: .infinity)
+                            .tint(palette.focus.color)
+                            .focused($isCommentFocused)
+                            .accessibilityLabel("Comment text")
                     }
 
-                    TextEditor(text: $commentText)
-                        .font(GoatTokens.Typography.body)
-                        .foregroundStyle(palette.foreground.color)
-                        .scrollContentBackground(.hidden)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .frame(minHeight: 132, maxHeight: .infinity)
-                        .tint(palette.focus.color)
-                        .accessibilityLabel("Comment text")
+                    if !viewModel.attachments.isEmpty {
+                        attachmentStrip
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 12)
+                            .padding(.top, 6)
+                    }
                 }
                 .background(palette.card.color)
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -171,8 +200,13 @@ public struct ThreadReviewCommentSheet: View {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.borderWidth)
                 )
+                #if os(macOS)
+                .onPasteCommand(of: [UTType.image]) { providers in
+                    handleMacPaste(providers)
+                }
+                #endif
 
-                if let errorMessage, !errorMessage.isEmpty {
+                if let errorMessage = viewModel.errorMessage, !errorMessage.isEmpty {
                     Text(errorMessage)
                         .font(GoatTokens.Typography.caption)
                         .foregroundStyle(palette.danger.color)
@@ -184,6 +218,71 @@ public struct ThreadReviewCommentSheet: View {
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 12)
+    }
+
+    private var attachmentStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(viewModel.attachments) { attachment in
+                    ZStack(alignment: .topTrailing) {
+                        attachmentThumbnail(attachment)
+                            .frame(width: 60, height: 60)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
+                            )
+
+                        Button {
+                            viewModel.removeAttachment(id: attachment.id)
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(palette.primaryForeground.color)
+                                .frame(width: 22, height: 22)
+                                .background(Circle().fill(palette.primary.color))
+                        }
+                        .buttonStyle(GoatPlainChromeButtonStyle())
+                        .offset(x: 5, y: -5)
+                        .accessibilityLabel("Remove \(attachment.filename)")
+                    }
+                    .padding(.top, 6)
+                    .padding(.trailing, 6)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func attachmentThumbnail(_ attachment: ThreadReviewCommentImageAttachment) -> some View {
+        #if canImport(UIKit)
+        if let uiImage = UIImage(data: attachment.data) {
+            Image(uiImage: uiImage)
+                .resizable()
+                .scaledToFill()
+        } else {
+            attachmentPlaceholder
+        }
+        #elseif canImport(AppKit)
+        if let nsImage = NSImage(data: attachment.data) {
+            Image(nsImage: nsImage)
+                .resizable()
+                .scaledToFill()
+        } else {
+            attachmentPlaceholder
+        }
+        #else
+        attachmentPlaceholder
+        #endif
+    }
+
+    private var attachmentPlaceholder: some View {
+        ZStack {
+            palette.groupedCard.color
+            Image(systemName: "photo")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(palette.iconMuted.color)
+        }
     }
 
     private func codePreviewCard(lines: [ReviewRenderableLineRow], height: CGFloat) -> some View {
@@ -228,17 +327,22 @@ public struct ThreadReviewCommentSheet: View {
         )
     }
 
-    // MARK: - Bottom Bar
+    // MARK: - Bottom Bar (RN ReviewCommentComposerSheet.tsx:351-368)
 
     private func bottomBar(for target: ReviewCommentTarget) -> some View {
-        HStack {
+        HStack(spacing: 12) {
+            addImageControl
             Spacer()
             GoatPrimaryButton(
                 "Comment",
                 systemImage: "arrow.up",
-                isDisabled: !canSubmit
+                isDisabled: !viewModel.canSubmit(target: target)
             ) {
-                Task { await submit(target: target) }
+                Task {
+                    if await viewModel.submit(target: target) {
+                        dismissSheet()
+                    }
+                }
             }
         }
         .padding(.horizontal, 20)
@@ -251,25 +355,96 @@ public struct ThreadReviewCommentSheet: View {
         }
     }
 
+    @ViewBuilder
+    private var addImageControl: some View {
+        #if canImport(PhotosUI) && os(iOS)
+        HStack(spacing: 8) {
+            PhotosPicker(
+                selection: $selectedPhotoItems,
+                maxSelectionCount: max(1, viewModel.remainingAttachmentSlots),
+                matching: .images
+            ) {
+                addImagePillLabel
+            }
+            .disabled(viewModel.remainingAttachmentSlots == 0)
+            .accessibilityLabel("Add image")
+
+            if UIPasteboard.general.hasImages {
+                Button(action: pasteFromIOSPasteboard) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.icon.color)
+                        .frame(width: 44, height: 44)
+                        .background(Circle().fill(palette.groupedCard.color))
+                        .overlay(
+                            Circle().strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(GoatPlainChromeButtonStyle())
+                .accessibilityLabel("Paste image")
+            }
+        }
+        #else
+        Button(action: {}) {
+            addImagePillLabel
+        }
+        .buttonStyle(GoatPlainChromeButtonStyle())
+        .accessibilityLabel("Add image")
+        #endif
+    }
+
+    private var addImagePillLabel: some View {
+        Image(systemName: "plus")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(palette.icon.color)
+            .frame(width: 44, height: 44)
+            .background(Circle().fill(palette.groupedCard.color))
+            .overlay(
+                Circle().strokeBorder(palette.border.color, lineWidth: GoatTokens.Layout.hairlineWidth)
+            )
+            .contentShape(Circle())
+    }
+
     // MARK: - Actions
 
-    private func submit(target: ReviewCommentTarget) async {
-        let trimmed = commentText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !isSubmitting else { return }
-        isSubmitting = true
-        errorMessage = nil
-        let formatted = ReviewCommentFormatter.formatCommentContext(target: target, comment: trimmed)
-        do {
-            try await client.appendReviewCommentDraft(thread: thread, formattedComment: formatted)
-            isSubmitting = false
-            dismissSheet()
-        } catch is CancellationError {
-            isSubmitting = false
-        } catch {
-            isSubmitting = false
-            errorMessage = error.localizedDescription
+    #if canImport(PhotosUI) && os(iOS)
+    private func loadPickedPhotos(_ items: [PhotosPickerItem]) async {
+        var loaded: [ThreadReviewCommentImageAttachment] = []
+        for (index, item) in items.enumerated() {
+            if let data = try? await item.loadTransferable(type: Data.self), !data.isEmpty {
+                let (mime, ext) = ThreadReviewCommentViewModel.detectImageFormat(data)
+                loaded.append(
+                    ThreadReviewCommentImageAttachment(
+                        filename: "photo-\(viewModel.attachments.count + index + 1).\(ext)",
+                        mimeType: mime,
+                        data: data
+                    )
+                )
+            }
+        }
+        viewModel.addImages(loaded)
+    }
+
+    private func pasteFromIOSPasteboard() {
+        let images = UIPasteboard.general.images ?? (UIPasteboard.general.image.map { [$0] } ?? [])
+        let datas = images.compactMap { $0.pngData() ?? $0.jpegData(compressionQuality: 0.9) }
+        viewModel.pasteImages(datas)
+    }
+    #endif
+
+    #if os(macOS)
+    private func handleMacPaste(_ providers: [NSItemProvider]) {
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+            provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                guard let data, !data.isEmpty else { return }
+                Task { @MainActor in
+                    viewModel.pasteImages([data])
+                }
+            }
         }
     }
+    #endif
 
     private func dismissSheet() {
         commentStore.clear()

@@ -376,6 +376,19 @@ public final class CutoverGatedGoatCoreClient: GoatCoreClientProtocol, Sendable 
         try await underlying.appendReviewCommentDraft(thread: thread, formattedComment: formattedComment)
     }
 
+    public func appendReviewCommentDraft(
+        thread: GoatThreadRef,
+        formattedComment: String,
+        attachments: [ThreadReviewCommentImageAttachment]
+    ) async throws {
+        try await ensureCutoverAllowed(operation: "saving review comment")
+        try await underlying.appendReviewCommentDraft(
+            thread: thread,
+            formattedComment: formattedComment,
+            attachments: attachments
+        )
+    }
+
     public func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot {
         try await ensureCutoverAllowed(operation: "loading git status")
         return try await underlying.loadThreadGitStatus(thread: thread)

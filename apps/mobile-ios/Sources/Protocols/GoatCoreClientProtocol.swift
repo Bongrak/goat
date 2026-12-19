@@ -118,6 +118,11 @@ public protocol GoatCoreClientProtocol: Sendable {
     // Thread Review & Git (RN `ReviewSheet`, `ReviewCommentComposerSheet`, `GitOverviewSheet`, `GitCommitSheet`, `GitBranchesSheet`, `GitConfirmSheet`)
     func loadThreadReview(thread: GoatThreadRef) async throws -> ThreadReviewSnapshot
     func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws
+    func appendReviewCommentDraft(
+        thread: GoatThreadRef,
+        formattedComment: String,
+        attachments: [ThreadReviewCommentImageAttachment]
+    ) async throws
     func loadThreadGitStatus(thread: GoatThreadRef) async throws -> ThreadGitStatusSnapshot
     func loadThreadGitBranches(thread: GoatThreadRef, cursor: String?) async throws -> ThreadGitBranchPage
     func runThreadGitAction(thread: GoatThreadRef, input: ThreadGitActionRequest) async throws -> ThreadGitActionOutcome
@@ -218,6 +223,18 @@ public extension GoatCoreClientProtocol {
     }
 
     func appendReviewCommentDraft(thread: GoatThreadRef, formattedComment: String) async throws {
+        throw GoatCoreError.coreBindingNotAttached(operation: "appendReviewCommentDraft(\(thread.threadId))")
+    }
+
+    func appendReviewCommentDraft(
+        thread: GoatThreadRef,
+        formattedComment: String,
+        attachments: [ThreadReviewCommentImageAttachment]
+    ) async throws {
+        if attachments.isEmpty {
+            try await appendReviewCommentDraft(thread: thread, formattedComment: formattedComment)
+            return
+        }
         throw GoatCoreError.coreBindingNotAttached(operation: "appendReviewCommentDraft(\(thread.threadId))")
     }
 
