@@ -136,7 +136,8 @@ extension ThreadDetailSnapshot {
             pendingApprovalSupportsFeedback: pendingApprovalSupportsFeedback,
             attachmentCapabilities: attachmentCapabilities,
             providerSlashCommands: providerSlashCommands,
-            feed: feed
+            feed: feed,
+            workspaceRoot: workspaceRoot
         )
     }
 }
