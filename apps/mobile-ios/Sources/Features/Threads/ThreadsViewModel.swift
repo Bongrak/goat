@@ -292,7 +292,26 @@ public final class ThreadsViewModel {
     /// Clear read threads: release the plan's rows, then mark its rows read.
     public func clearReadThreads(threads: [ThreadSummary], client: any GoatCoreClientProtocol,
                                  refresh: @escaping @MainActor () async -> Void) async {
-        let plan = priorityClearPlan(threads: threads)
+        await runPriorityRead(priorityClearPlan(threads: threads), client: client, refresh: refresh)
+    }
+
+    /// Mark all as read's plan.
+    public func priorityMarkAllPlan(threads: [ThreadSummary]) -> ThreadsPriorityClearPlan {
+        ThreadsPriorityClearPlan(releaseIDs: [], markReadIDs: [])
+    }
+
+    public func canMarkAllRead(threads: [ThreadSummary]) -> Bool {
+        !priorityMarkAllPlan(threads: threads).isEmpty
+    }
+
+    /// Mark all as read: release the plan's rows, then mark its rows read.
+    public func markAllRead(threads: [ThreadSummary], client: any GoatCoreClientProtocol,
+                            refresh: @escaping @MainActor () async -> Void) async {
+        await runPriorityRead(priorityMarkAllPlan(threads: threads), client: client, refresh: refresh)
+    }
+
+    private func runPriorityRead(_ plan: ThreadsPriorityClearPlan, client: any GoatCoreClientProtocol,
+                                 refresh: @escaping @MainActor () async -> Void) async {
         for id in plan.releaseIDs { priorityHolds[id] = nil }
         guard !plan.markReadIDs.isEmpty, let list = ThreadListClientResolver.resolve(client) else { return }
         for id in plan.markReadIDs {
