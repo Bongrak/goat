@@ -46,6 +46,7 @@ public struct SubagentRowView: View {
     private let openHint: String
     private let onOpen: (() -> Void)?
     private let stop: SubagentRowStop?
+    private let workflowExpanded: Bool?
     @State private var confirming = false
 
     public init(
@@ -54,7 +55,8 @@ public struct SubagentRowView: View {
         metadata: String?,
         openHint: String,
         onOpen: (() -> Void)?,
-        stop: SubagentRowStop?
+        stop: SubagentRowStop?,
+        workflowExpanded: Bool? = nil
     ) {
         self.row = row
         self.elapsed = elapsed
@@ -62,6 +64,7 @@ public struct SubagentRowView: View {
         self.openHint = openHint
         self.onOpen = onOpen
         self.stop = stop
+        self.workflowExpanded = workflowExpanded
     }
 
     public var body: some View {
@@ -131,7 +134,7 @@ public struct SubagentRowView: View {
                             .layoutPriority(1)
                     }
                     if onOpen != nil {
-                        Image(systemName: "chevron.right")
+                        Image(systemName: workflowExpanded.map { $0 ? "chevron.up" : "chevron.down" } ?? "chevron.right")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(palette.iconMuted.color)
                     }
