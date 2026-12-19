@@ -44,3 +44,15 @@ Lane S7, branch `goat2_nt_ios_s7_feed_pass8` from `goat2_native_ios_trunk` `4964
 - Loopback media: a media URL on a loopback host is text (no host routing on the phone); a loopback image embed shows its alt text.
 - Web image actions wait for the image (`ThreadMediaLoader.actionURL`); "Retrying image…" lasts until the image draws or fails.
 - `ScriptedMemoryClient` closes on a timed-out wait, so a late request fails instead of leaving its caller waiting.
+
+## Review
+
+Independent review (codex gpt-6.1-terra xhigh, macbookpro2) on `aca196c164`: PASS, no P0/P1. P2 dispositions:
+
+- A web video's Save or share stayed disabled (only images report a load): fixed, `actionURL` waits only for web images; test.
+- Link menus were keyed by the raw href and looked up by the percent-encoded URL, so a non-ASCII path lost its menu in the
+  text view: fixed, both use `ThreadFeedLinkMenu.lookupKey`; test.
+- An inert workspace PDF or audio link in the selectable text view has no link attribute, so its copy-path menu cannot show:
+  open; it goes away when the PDF and audio viewers from #6651 make those links live (next feed PR).
+- `~/` and Windows absolute paths resolve as relative to a POSIX root (RN `features/files/filePath.ts:68-78` expands home and
+  recognizes Windows roots): open, fix forward.
