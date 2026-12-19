@@ -46,4 +46,23 @@ struct SettingsBotProfileTests {
         #expect(model.snapshot?.bots.first?.name == "GOAT Bot")
         #expect(!model.busy)
     }
+
+    @Test func memberArchiveNeedsConfirmationAndRestoreDoesNot() async {
+        var actions: [String] = []
+        let model = SettingsBotProfileModel(
+            load: { .init(environmentID: "home", connected: true, writable: true, bots: [
+                .init(id: "main", name: "GOAT Bot", isMain: true, archived: false),
+                .init(id: "member", name: "Member", isMain: false, archived: false),
+                .init(id: "old", name: "Old", isMain: false, archived: true)
+            ]) }, rename: { _, _, _ in },
+            setArchived: { _, id, value in actions.append("\(id):\(value)") }
+        )
+        await model.refresh()
+        await model.setArchived(botID: "member", archived: true, confirmed: false)
+        #expect(actions.isEmpty)
+        await model.setArchived(botID: "member", archived: true, confirmed: true)
+        await model.setArchived(botID: "old", archived: false, confirmed: false)
+        await model.setArchived(botID: "main", archived: true, confirmed: true)
+        #expect(actions == ["member:true", "old:false"])
+    }
 }
