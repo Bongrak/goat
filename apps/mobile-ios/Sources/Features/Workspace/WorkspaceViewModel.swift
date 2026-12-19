@@ -429,6 +429,7 @@ public final class WorkspaceViewModel {
               navigator.path.last?.name != .settingsEnvironmentNew,
               let page = GoatRoute.settingsPageRoute(.settingsEnvironmentNew, GoatRouteParams(route.settingsParams))
         else { return }
+        // From a tab RN calls openSettings (the Settings tab with this page); inside Settings it pushes.
         if navigator.isSettingsOpen {
             navigator.navigate(page)
         } else {
