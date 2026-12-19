@@ -66,6 +66,8 @@ struct ThreadRowView: View {
     /// RN's pull request badge, present only when its route can open (P6G4-12).
     var pullRequest: ThreadRowPullRequest?
     var onOpenPullRequest: (GoatRoute) -> Void = { _ in }
+    /// RN shows the paired machine's label only when more than one machine is connected.
+    var showsMachineLabel = true
     let onOpen: () -> Void
     let onAction: (ThreadRowAction) -> Void
 
@@ -77,7 +79,8 @@ struct ThreadRowView: View {
             VStack(alignment: .leading, spacing: isSlim ? 0 : 4) {
                 titleLine
                 if !isSlim {
-                    let meta = ThreadRowOrigin.meta(for: thread, remoteMachineName: row.lifecycle.remoteMachineName)
+                    let meta = ThreadRowOrigin.meta(for: thread, remoteMachineName: row.lifecycle.remoteMachineName,
+                                                    showsMachine: showsMachineLabel)
                     HStack(spacing: 6) {
                         // RN: the origin is flex-1, so the badge and the machine label sit at the trailing edge.
                         Text(meta.origin)

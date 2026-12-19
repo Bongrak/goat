@@ -75,11 +75,17 @@ enum ThreadRowOrigin {
     }
 
     /// RN's meta line split (`thread-list-v2-items.tsx:987-1262`): the project origin takes the flexible leading space,
-    /// and the machine label follows the pull request badge at the trailing edge.
-    static func meta(for thread: ThreadSummary, remoteMachineName: String?) -> ThreadRowMeta {
-        var machines = [thread.machineName].filter { !$0.isEmpty }
-        if let remote = remoteMachineName, !remote.isEmpty, !machines.contains(remote) { machines.append(remote) }
-        return ThreadRowMeta(origin: thread.rowProjectLabel ?? "", environment: machines.joined(separator: " · "))
+    /// and the machine label follows the pull request badge at the trailing edge. The label is RN `threadMachineLabel`
+    /// (`threadMachine.ts:32-37`, `HomeScreen.tsx:701-706`): the remote machine, else this machine only when more than
+    /// one machine is connected.
+    static func meta(for thread: ThreadSummary, remoteMachineName: String?, showsMachine: Bool = true) -> ThreadRowMeta {
+        let environment: String
+        if let remote = remoteMachineName, !remote.isEmpty {
+            environment = remote
+        } else {
+            environment = showsMachine ? thread.machineName : ""
+        }
+        return ThreadRowMeta(origin: thread.rowProjectLabel ?? "", environment: environment)
     }
 }
 

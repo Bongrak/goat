@@ -16,7 +16,7 @@ final class ThreadsRowMetaTests: XCTestCase {
         XCTAssertEqual(meta.origin, "goat")
         XCTAssertEqual(meta.environment, "mac-studio")
         let remote = ThreadRowOrigin.meta(for: thread(), remoteMachineName: "macbookpro2")
-        XCTAssertEqual(remote.environment, "mac-studio · macbookpro2")
+        XCTAssertEqual(remote.environment, "macbookpro2", "RN shows the remote machine in place of the paired label")
     }
 
     func testAnUnknownProjectStillLeavesTheFlexibleOrigin() {
