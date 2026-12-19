@@ -43,9 +43,8 @@ internal fun SettingsPageContent(page: SettingsPage, viewModel: SettingsSuiteVie
                 page.emptyDetail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted) }
             }
         }
-        page.sections.forEach { section ->
-            val controls = visibleControls(section, actions)
-            if (controls.isNotEmpty() || section.title != null || section.footer != null) item {
+        renderedSections(page, actions).forEach { (section, controls) ->
+            item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     section.title?.let { Text(it, style = MaterialTheme.typography.labelLarge, color = colors.foregroundMuted) }
                     if (controls.isNotEmpty()) {
@@ -80,6 +79,20 @@ internal fun shouldShowEmptyState(page: SettingsPage): Boolean {
         }
     }
     return !hasDataRows
+}
+
+/**
+ * The sections a page draws, each with its visible controls. A section whose controls are all hidden (an action
+ * whose screen is not registered, or no rows at all) and that has no footer is dropped with its title, so no
+ * blank card or orphan heading is left under the empty state (N5-308; RN renders nothing for those sections,
+ * SettingsHubNodesRouteScreen.tsx:443, SettingsScheduledTasksRouteScreen.tsx:312).
+ */
+internal fun renderedSections(
+    page: SettingsPage,
+    actions: SettingsActions,
+): List<Pair<SettingsPageSection, List<SettingsControl>>> = page.sections.mapNotNull { section ->
+    val controls = visibleControls(section, actions)
+    if (controls.isEmpty() && section.footer == null) null else section to controls
 }
 
 internal fun resolveExternalTarget(effect: SettingsActionEffect.External): SettingsTarget? = when {

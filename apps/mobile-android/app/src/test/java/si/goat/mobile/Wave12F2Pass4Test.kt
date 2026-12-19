@@ -5,11 +5,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import si.goat.mobile.core.PreviewGoatCoreClient
+import si.goat.mobile.features.settingssuite.SettingsActionEffect
 import si.goat.mobile.features.settingssuite.SettingsChecklistStep
+import si.goat.mobile.features.settingssuite.SettingsControl
+import si.goat.mobile.features.settingssuite.SettingsControlIds
+import si.goat.mobile.features.settingssuite.SettingsPage
+import si.goat.mobile.features.settingssuite.SettingsPageSection
+import si.goat.mobile.features.settingssuite.SettingsRoute
 import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.SettingsWorkspaceDock
 import si.goat.mobile.features.settingssuite.openableChecklistSteps
 import si.goat.mobile.features.settingssuite.registerSettingsSuite
+import si.goat.mobile.features.settingssuite.renderedSections
 import si.goat.mobile.features.settingssuite.settingsActions
 import si.goat.mobile.features.settingssuite.settingsHubShowsBack
 import si.goat.mobile.navigation.GoatDestinationRegistry
@@ -53,5 +60,32 @@ class Wave12F2Pass4Test {
         assertTrue(nav.isSettingsOpen)
         settingsActions(nav) {}.back()
         assertTrue(nav.stack.isEmpty())
+    }
+
+    @Test
+    fun n308SectionsWithNoVisibleRowsAndNoFooterAreDroppedWithTheirTitle() {
+        val actions = settingsActions(navigator(withPairing = false)) {}
+        val pairRow = SettingsControl.Action(
+            SettingsControlIds.PAIR_MACHINE,
+            "Pair a machine",
+            effect = SettingsActionEffect.External(SettingsControlIds.PAIR_MACHINE),
+        )
+        val page = SettingsPage(
+            route = SettingsRoute.HUB_DEVICES,
+            title = "Hub devices",
+            sections = listOf(
+                SettingsPageSection(title = "Devices", controls = emptyList()),
+                SettingsPageSection(title = "Pair", controls = listOf(pairRow)),
+                SettingsPageSection(title = "Note", footer = "Explains the page.", controls = emptyList()),
+                SettingsPageSection(title = "Hub", controls = listOf(SettingsControl.Info("hub", "Hub", "Studio"))),
+            ),
+            emptyTitle = "No hub devices",
+        )
+        val drawn = renderedSections(page, actions)
+        assertEquals(listOf("Note", "Hub"), drawn.map { it.first.title })
+        assertTrue(drawn.first().second.isEmpty())
+
+        val withPairing = settingsActions(navigator(withPairing = true)) {}
+        assertEquals(listOf("Pair", "Note", "Hub"), renderedSections(page, withPairing).map { it.first.title })
     }
 }
