@@ -1,23 +1,34 @@
 package si.goat.mobile.features.remotebrowser
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.ByteArrayOutputStream
@@ -148,25 +159,125 @@ fun RemoteBrowserAutomationStrip(
     if (!stopped && (!active.active || !supportsStop)) return
     val colors = GoatTheme.colors
     Surface(modifier = modifier.fillMaxWidth(), color = colors.card) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                if (stopped) {
-                    Text(AUTOMATION_STOPPED, style = MaterialTheme.typography.bodySmall, color = colors.foreground, modifier = Modifier.weight(1f))
-                    Text(AUTOMATION_RESUME, style = MaterialTheme.typography.bodySmall, color = colors.foregroundMuted)
-                } else {
-                    Text(automationTitle(active.target), style = MaterialTheme.typography.bodySmall, color = colors.foreground, modifier = Modifier.weight(1f))
-                    val stopping = state.status == AutomationStopStatus.STOPPING
-                    Button(
-                        onClick = { viewModel.requestStop(environmentId, remote, effectiveThreadId) },
-                        enabled = !stopping,
-                        modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget).semantics { contentDescription = "Emergency stop" },
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.danger, contentColor = MaterialTheme.colorScheme.onError),
-                    ) { Text(automationStopLabel(stopping), style = MaterialTheme.typography.labelMedium) }
+        Column {
+            Column(
+                modifier = Modifier.padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (stopped) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Block,
+                                contentDescription = null,
+                                tint = colors.foregroundMuted,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = AUTOMATION_STOPPED,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.foreground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            text = AUTOMATION_RESUME,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = colors.foregroundMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Computer,
+                                contentDescription = null,
+                                tint = colors.foreground,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = automationTitle(active.target),
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.foreground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        val stopping = state.status == AutomationStopStatus.STOPPING
+                        val buttonTint = if (stopping) colors.foregroundMuted else colors.danger
+                        Surface(
+                            onClick = { viewModel.requestStop(environmentId, remote, effectiveThreadId) },
+                            enabled = !stopping,
+                            shape = CircleShape,
+                            color = if (stopping) colors.screen else colors.groupedCard,
+                            border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+                            modifier = Modifier
+                                .defaultMinSize(
+                                    minWidth = GoatTokens.MinTouchTarget,
+                                    minHeight = GoatTokens.MinTouchTarget,
+                                )
+                                .semantics { contentDescription = "Emergency stop" },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (stopping) {
+                                    CircularProgressIndicator(
+                                        color = colors.foregroundMuted,
+                                        strokeWidth = 1.75.dp,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Stop,
+                                        contentDescription = null,
+                                        tint = buttonTint,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                                Text(
+                                    text = automationStopLabel(stopping),
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = buttonTint,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (!stopped && state.scope == scope && state.status == AutomationStopStatus.ERROR) {
+                    Text(
+                        text = state.error.orEmpty(),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = colors.danger,
+                    )
                 }
             }
-            if (!stopped && state.scope == scope && state.status == AutomationStopStatus.ERROR) {
-                Text(state.error.orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.danger)
-            }
+            HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.border)
         }
     }
 }

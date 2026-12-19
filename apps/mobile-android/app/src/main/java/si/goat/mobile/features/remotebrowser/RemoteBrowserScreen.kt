@@ -2,73 +2,54 @@ package si.goat.mobile.features.remotebrowser
 
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.max
 import kotlin.math.roundToInt
-import si.goat.mobile.ui.components.GoatFeedbackBanner
-import si.goat.mobile.ui.components.GoatFilterPill
 import si.goat.mobile.ui.theme.GoatTheme
 import si.goat.mobile.ui.theme.GoatTokens
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemoteBrowserScreen(
     viewModel: RemoteBrowserViewModel,
@@ -77,129 +58,158 @@ fun RemoteBrowserScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = GoatTheme.colors
-    val title = if (state.control.surface == RemoteBrowserSurface.DESKTOP) "Desktop" else "Browser"
+    val focusManager = LocalFocusManager.current
+    val isDesktop = state.control.surface == RemoteBrowserSurface.DESKTOP
 
     BackHandler(enabled = onBack != null) { onBack?.invoke() }
+    LaunchedEffect(state.canInteract) { if (!state.canInteract) focusManager.clearFocus() }
+    LaunchedEffect(state.selectedTabId) { focusManager.clearFocus() }
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.screen)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+        modifier = modifier.fillMaxSize().background(colors.screen).windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        RemoteBrowserHeader(title = title, onBack = onBack)
-        HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.border)
-        if (state.tabs.size > 1) {
-            RemoteBrowserTabs(
-                tabs = state.tabs,
-                selectedTabId = state.selectedTabId,
-                onSelect = viewModel::selectTab,
-            )
-        }
-        if (state.canInteract) {
-            ControllingBanner()
-        }
+        RemoteBrowserHeader(
+            title = if (isDesktop) "Desktop" else "Browser",
+            closeLabel = if (isDesktop) "Close desktop" else "Close browser",
+            tabs = state.tabs,
+            selectedTabId = state.selectedTabId,
+            onBack = onBack,
+            onSelectTab = viewModel::selectTab,
+        )
+        if (state.canInteract) ControllingStrip()
         RemoteBrowserStage(
             state = state,
             onTap = viewModel::tap,
             onScroll = viewModel::scroll,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         )
-        RemoteBrowserControls(state = state, viewModel = viewModel)
+        RemoteBrowserControlDock(
+            state = state,
+            viewModel = viewModel,
+            modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RemoteBrowserHeader(title: String, onBack: (() -> Unit)?) {
-    val colors = GoatTheme.colors
-    CenterAlignedTopAppBar(
-        windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
-        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-            containerColor = colors.screen,
-            titleContentColor = colors.foreground,
-            navigationIconContentColor = colors.foreground,
-        ),
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        navigationIcon = {
-            if (onBack != null) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.size(GoatTokens.MinTouchTarget),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronLeft,
-                        contentDescription = "Back",
-                        tint = colors.foreground,
-                    )
-                }
-            }
-        },
-    )
-}
-
-@Composable
-private fun RemoteBrowserTabs(
+private fun RemoteBrowserHeader(
+    title: String,
+    closeLabel: String,
     tabs: List<RemoteBrowserTab>,
     selectedTabId: String?,
-    onSelect: (String) -> Unit,
+    onBack: (() -> Unit)?,
+    onSelectTab: (String) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        tabs.forEachIndexed { index, tab ->
-            GoatFilterPill(
-                label = remoteBrowserTabTitle(index),
-                selected = tab.tabId == selectedTabId,
-                onClick = { onSelect(tab.tabId) },
-            )
+    val colors = GoatTheme.colors
+    Box(Modifier.fillMaxWidth().height(GoatTokens.HeaderRowHeight).padding(horizontal = 12.dp)) {
+        Text(
+            text = title,
+            fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold,
+            color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp).semantics { heading() },
+        )
+        if (onBack != null) {
+            FloatingHeaderIconButton(Icons.Rounded.Close, closeLabel, onBack, Modifier.align(Alignment.CenterStart))
+        }
+        if (tabs.size > 1) {
+            TabsMenuButton(tabs, selectedTabId, onSelectTab, Modifier.align(Alignment.CenterEnd))
         }
     }
 }
 
 @Composable
-private fun ControllingBanner() {
+private fun FloatingHeaderIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = GoatTheme.colors
-    Row(
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = colors.card,
+        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+        shadowElevation = 2.dp,
+        modifier = modifier.size(GoatTokens.MinTouchTarget),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription, tint = colors.foreground, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun TabsMenuButton(
+    tabs: List<RemoteBrowserTab>,
+    selectedTabId: String?,
+    onSelectTab: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = GoatTheme.colors
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier = modifier) {
+        FloatingHeaderIconButton(Icons.Rounded.FilterNone, "Tabs", { expanded = true })
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(GoatTokens.CardRadius),
+            containerColor = colors.card,
+            border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                val isSelected = tab.tabId == selectedTabId
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = remoteBrowserTabTitle(index),
+                            fontSize = 15.sp, lineHeight = 20.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        { Icon(Icons.Rounded.Check, "Selected", tint = colors.foreground, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                    onClick = { expanded = false; onSelectTab(tab.tabId) },
+                    modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ControllingStrip() {
+    val colors = GoatTheme.colors
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.card)
-            .padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(colors.groupedCard)
+            .padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp)
+            .semantics(mergeDescendants = true) {},
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(
-            text = "You are controlling",
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.labelLarge,
-            color = colors.foreground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(end = 8.dp),
+        ) {
+            Icon(Icons.Rounded.NearMe, null, tint = colors.foreground, modifier = Modifier.size(14.dp))
+            Text(
+                text = "You are controlling",
+                fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold,
+                color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
         Text(
             text = "Tap Release control when done.",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.foregroundMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            fontSize = 13.sp, lineHeight = 18.sp, color = colors.foregroundMuted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
-    HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.border)
 }
 
 @Composable
@@ -212,7 +222,10 @@ private fun RemoteBrowserStage(
     val frame = state.frame
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (frame != null && state.unavailableReason == null) {
-            RemoteBrowserPicture(frame, state.control.surface, state.showsCursor, onTap, onScroll)
+            RemoteBrowserPictureCard(
+                frame = frame, surface = state.control.surface, showsCursor = state.showsCursor,
+                interactionKey = state.selectedTabId to state.canInteract, onTap = onTap, onScroll = onScroll,
+            )
         } else {
             RemoteBrowserCurtain(state)
         }
@@ -220,86 +233,82 @@ private fun RemoteBrowserStage(
 }
 
 @Composable
-private fun RemoteBrowserPicture(
+private fun RemoteBrowserPictureCard(
     frame: RemoteBrowserFrame.Image,
     surface: RemoteBrowserSurface,
     showsCursor: Boolean,
+    interactionKey: Pair<String?, Boolean>,
     onTap: (Double, Double, Double, Double) -> Unit,
     onScroll: (Double, Double, Double, Double, Double, Double, Double, Double) -> Unit,
 ) {
     val colors = GoatTheme.colors
     val bitmap = remember(frame) {
-        runCatching {
-            BitmapFactory.decodeByteArray(frame.bytes, 0, frame.bytes.size)?.asImageBitmap()
-        }.getOrNull()
+        runCatching { BitmapFactory.decodeByteArray(frame.bytes, 0, frame.bytes.size)?.asImageBitmap() }.getOrNull()
     }
+    val aspect = if (frame.width > 0 && frame.height > 0) frame.width.toFloat() / frame.height.toFloat() else 16f / 10f
     var layout by remember { mutableStateOf(IntSize.Zero) }
     var dragStart by remember { mutableStateOf(Offset.Zero) }
     var dragPrevious by remember { mutableStateOf(Offset.Zero) }
-    val browser = surface == RemoteBrowserSurface.BROWSER
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { layout = it }
-            .pointerInput(layout) {
-                detectTapGestures { offset ->
-                    onTap(layout.width.toDouble(), layout.height.toDouble(), offset.x.toDouble(), offset.y.toDouble())
-                }
-            }
-            .then(
-                if (browser) {
-                    Modifier.pointerInput(layout) {
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                dragStart = offset
-                                dragPrevious = offset
-                            },
-                            onDrag = { change, _ ->
-                                val current = change.position
-                                onScroll(
-                                    layout.width.toDouble(),
-                                    layout.height.toDouble(),
-                                    dragStart.x.toDouble(),
-                                    dragStart.y.toDouble(),
-                                    dragPrevious.x.toDouble(),
-                                    dragPrevious.y.toDouble(),
-                                    current.x.toDouble(),
-                                    current.y.toDouble(),
-                                )
-                                dragPrevious = current
-                            },
-                        )
-                    }
-                } else {
-                    Modifier
-                },
-            )
-            .semantics { contentDescription = "Remote browser frame" },
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colors.card,
+        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+        modifier = Modifier.aspectRatio(aspect),
     ) {
-        if (bitmap != null) {
-            Image(
-                bitmap = bitmap,
-                contentDescription = "Remote browser frame",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        val cursor = frame.cursor
-        if (showsCursor && cursor != null && layout.width > 0 && layout.height > 0) {
-            val mediaWidth = frame.width.toDouble().takeIf { frame.width > 0 }
-            val mediaHeight = frame.height.toDouble().takeIf { frame.height > 0 }
-            val fitted = containFit(layout.width.toDouble(), layout.height.toDouble(), mediaWidth, mediaHeight)
-            if (fitted != null) {
-                val x = fitted.left + cursor.fx.coerceIn(0.0, 1.0) * fitted.width
-                val y = fitted.top + cursor.fy.coerceIn(0.0, 1.0) * fitted.height
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                        .size(12.dp)
-                        .clip(CircleShape)
-                        .background(colors.foreground)
-                        .semantics { contentDescription = "Agent cursor" },
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { layout = it }
+                .pointerInput(layout, interactionKey) {
+                    detectTapGestures { offset ->
+                        onTap(layout.width.toDouble(), layout.height.toDouble(), offset.x.toDouble(), offset.y.toDouble())
+                    }
+                }
+                .then(
+                    if (surface == RemoteBrowserSurface.BROWSER) {
+                        Modifier.pointerInput(layout, interactionKey) {
+                            detectDragGestures(
+                                onDragStart = { offset -> dragStart = offset; dragPrevious = offset },
+                                onDrag = { change, _ ->
+                                    val current = change.position
+                                    onScroll(
+                                        layout.width.toDouble(), layout.height.toDouble(),
+                                        dragStart.x.toDouble(), dragStart.y.toDouble(),
+                                        dragPrevious.x.toDouble(), dragPrevious.y.toDouble(),
+                                        current.x.toDouble(), current.y.toDouble(),
+                                    )
+                                    dragPrevious = current
+                                },
+                            )
+                        }
+                    } else Modifier,
                 )
+                .semantics { contentDescription = "Remote browser frame" },
+        ) {
+            if (bitmap != null) {
+                Image(bitmap, "Remote browser frame", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            }
+            val cursor = frame.cursor
+            if (showsCursor && cursor != null && layout.width > 0 && layout.height > 0) {
+                val fitted = containFit(
+                    layout.width.toDouble(), layout.height.toDouble(),
+                    frame.width.toDouble().takeIf { frame.width > 0 },
+                    frame.height.toDouble().takeIf { frame.height > 0 },
+                )
+                if (fitted != null) {
+                    val x = fitted.left + cursor.fx.coerceIn(0.0, 1.0) * fitted.width
+                    val y = fitted.top + cursor.fy.coerceIn(0.0, 1.0) * fitted.height
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(colors.primary)
+                            .border(1.5.dp, colors.onPrimary, CircleShape)
+                            .semantics { contentDescription = "Agent cursor" },
+                    )
+                }
             }
         }
     }
@@ -311,80 +320,64 @@ private fun RemoteBrowserCurtain(state: RemoteBrowserUiState) {
     val message = state.unavailableMessage
     if (message == null) {
         CircularProgressIndicator(
-            color = colors.foreground,
-            strokeWidth = 2.dp,
-            modifier = Modifier
-                .size(24.dp)
-                .semantics { contentDescription = "Loading" },
+            color = colors.foregroundMuted, strokeWidth = 2.dp,
+            modifier = Modifier.size(24.dp).semantics { contentDescription = "Loading" },
         )
         return
     }
     Column(
-        modifier = Modifier.padding(24.dp),
+        modifier = Modifier.padding(horizontal = 24.dp).widthIn(max = 320.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.foregroundMuted,
-        )
+        Icon(unavailableIcon(state.unavailableReason), null, tint = colors.foregroundMuted, modifier = Modifier.size(26.dp))
+        Text(message, fontSize = 15.sp, lineHeight = 20.sp, color = colors.foregroundMuted, textAlign = TextAlign.Center)
         if (state.desktopStopped) {
             Text(
                 text = REMOTE_BROWSER_RESUME_ON_DESKTOP,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.foregroundMuted,
+                fontSize = 13.sp, lineHeight = 18.sp, color = colors.foregroundMuted, textAlign = TextAlign.Center,
             )
         }
     }
 }
 
+private fun unavailableIcon(reason: String?): ImageVector = when (reason) {
+    REMOTE_BROWSER_PRIVACY_REASON,
+    "screenRecordingNotGranted", "appNotApproved", "permission_denied", "not_authorized",
+    "live_access_off", "live_access_view_only", "live_access_revoked",
+    -> Icons.Rounded.Lock
+    "paused", "person_in_control" -> Icons.Rounded.AccountCircle
+    "stopped", "host_unsupported", "unsupported", "remote_unsupported" -> Icons.Rounded.Block
+    "windowGone", "windowUnknown" -> Icons.Rounded.Language
+    "disconnected" -> Icons.Rounded.WifiOff
+    else -> Icons.Rounded.WarningAmber
+}
+
 @Composable
-private fun RemoteBrowserControls(
+private fun RemoteBrowserControlDock(
     state: RemoteBrowserUiState,
     viewModel: RemoteBrowserViewModel,
+    modifier: Modifier = Modifier,
 ) {
     val colors = GoatTheme.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(colors.card)
-            .padding(horizontal = GoatTokens.HeaderEdgePadding, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    Surface(
+        shape = RoundedCornerShape(GoatTokens.ExpandedCardRadius),
+        color = colors.card,
+        border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+        shadowElevation = 2.dp,
+        modifier = modifier.fillMaxWidth(),
     ) {
-        HorizontalDivider(thickness = GoatTokens.BorderWidth, color = colors.border)
-        if (state.showsAddressBar) {
-            AddressBar(state = state, viewModel = viewModel)
-        }
-        val errorMessage = state.errorMessage
-        if (errorMessage != null) {
-            GoatFeedbackBanner(message = errorMessage, isDanger = true)
-        }
-        val statusNotice = state.statusNotice
-        if (statusNotice != null) {
-            Text(
-                text = statusNotice,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.foregroundMuted,
-            )
-        }
-        if (state.showStop) {
-            Text(
-                text = remoteBrowserStopDisclosure(state.remoteMachineName),
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.foregroundMuted,
-            )
-        }
-        if (state.browserStopped) {
-            Text(
-                text = REMOTE_BROWSER_STOPPED_STATUS,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.foregroundMuted,
-            )
-        }
-        ControlRow(state = state, viewModel = viewModel)
-        if (state.canInteract) {
-            TextEntry(state = state, viewModel = viewModel)
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (state.showsAddressBar) AddressBar(state, viewModel)
+            state.errorMessage?.let { Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = colors.danger) }
+            val notices = buildList {
+                state.statusNotice?.let(::add)
+                if (state.showStop) add(remoteBrowserStopDisclosure(state.remoteMachineName))
+                if (state.browserStopped) add(REMOTE_BROWSER_STOPPED_STATUS)
+            }
+            notices.forEach { Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = colors.foregroundMuted) }
+            ControlRow(state, viewModel)
+            if (state.canInteract) TextEntry(state, viewModel)
         }
     }
 }
@@ -395,60 +388,33 @@ private fun AddressBar(state: RemoteBrowserUiState, viewModel: RemoteBrowserView
     val canEdit = state.canInteract && !state.addressOpening
     val canGo = canEdit && state.addressText.trim().isNotEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = state.addressText,
-                onValueChange = viewModel::updateAddress,
-                enabled = canEdit,
-                singleLine = true,
-                isError = state.addressError != null,
-                label = {
-                    Text(
-                        text = "Address",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                placeholder = {
-                    Text(
-                        text = "Enter a URL",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                textStyle = MaterialTheme.typography.bodyMedium,
-                colors = fieldColors(),
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            RecessedCapsuleField(
+                value = state.addressText, onValueChange = viewModel::updateAddress,
+                placeholder = "Enter a URL", accessibilityLabel = "Address",
+                enabled = canEdit, isError = state.addressError != null,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
+                    keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go,
+                ),
+                keyboardActions = KeyboardActions(onGo = { if (canGo) viewModel.submitAddress() }),
                 modifier = Modifier.weight(1f),
             )
-            Button(
-                onClick = viewModel::submitAddress,
-                enabled = canGo,
-                modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.primary,
-                    contentColor = colors.onPrimary,
-                    disabledContainerColor = colors.secondarySurface,
-                    disabledContentColor = colors.foregroundMuted,
-                ),
-            ) {
-                Text(
-                    text = "Go",
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (state.addressOpening) {
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 56.dp, minHeight = GoatTokens.MinTouchTarget)
+                        .semantics { contentDescription = "Opening address" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(color = colors.foregroundMuted, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                }
+            } else {
+                DockSecondaryCapsuleButton("Go", enabled = canGo, onClick = viewModel::submitAddress)
             }
         }
-        val addressError = state.addressError
-        if (addressError != null) {
-            Text(
-                text = addressError,
-                style = MaterialTheme.typography.bodySmall,
-                color = colors.danger,
-            )
+        state.addressError?.let { error ->
+            Text(error, fontSize = 13.sp, lineHeight = 18.sp, color = colors.danger, modifier = Modifier.padding(horizontal = 16.dp))
         }
     }
 }
@@ -456,142 +422,182 @@ private fun AddressBar(state: RemoteBrowserUiState, viewModel: RemoteBrowserView
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ControlRow(state: RemoteBrowserUiState, viewModel: RemoteBrowserViewModel) {
-    val colors = GoatTheme.colors
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (state.control.surface == RemoteBrowserSurface.BROWSER) {
-            HistoryButton(Icons.Rounded.ChevronLeft, "Back", state.canInteract, viewModel::goBack)
-            HistoryButton(Icons.Rounded.ChevronRight, "Forward", state.canInteract, viewModel::goForward)
-            HistoryButton(Icons.Rounded.Refresh, "Reload page", state.canInteract, viewModel::reload)
-        }
-        if (state.showStop) {
-            val label = when {
-                state.stopInFlight -> "Stopping..."
-                state.control.surface == RemoteBrowserSurface.DESKTOP -> "Stop screen control"
-                else -> "Stop browser control"
+    val isBrowser = state.control.surface == RemoteBrowserSurface.BROWSER
+    val showsLeaseButton = state.hasControlLease || state.liveAccess != RemoteBrowserLiveAccess.VIEW
+    val hasControls = state.showStop || showsLeaseButton
+    if (!isBrowser && !hasControls) return
+
+    val controlsContent: @Composable () -> Unit = {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (state.showStop) {
+                val label = when {
+                    state.stopInFlight -> "Stopping..."
+                    state.control.surface == RemoteBrowserSurface.DESKTOP -> "Stop screen control"
+                    else -> "Stop browser control"
+                }
+                DockSecondaryCapsuleButton(
+                    label = label, icon = Icons.Rounded.Stop, isDestructive = true,
+                    enabled = !state.stopInFlight, onClick = viewModel::emergencyStop,
+                )
             }
-            Button(
-                onClick = viewModel::emergencyStop,
-                enabled = !state.stopInFlight,
-                modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = colors.danger,
-                    contentColor = colors.onPrimary,
-                    disabledContainerColor = colors.dangerSurface,
-                    disabledContentColor = colors.danger,
-                ),
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (showsLeaseButton) {
+                val leased = state.hasControlLease
+                DockSecondaryCapsuleButton(
+                    label = if (leased) "Release control" else "Take control",
+                    enabled = if (leased) !state.stopInFlight else state.canTakeControl,
+                    onClick = { if (leased) viewModel.releaseControl() else viewModel.takeControl() },
                 )
             }
         }
-        if (state.liveAccess != RemoteBrowserLiveAccess.VIEW) {
-            val leased = state.hasControlLease
-            val label = if (leased) "Release control" else "Take control"
-            OutlinedButton(
-                onClick = { if (leased) viewModel.releaseControl() else viewModel.takeControl() },
-                enabled = if (leased) true else state.canTakeControl,
-                modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    }
+
+    when {
+        !isBrowser -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { controlsContent() }
+        !hasControls -> HistoryButtons(state.canInteract, viewModel)
+        else -> AdaptiveControlRow({ HistoryButtons(state.canInteract, viewModel) }, controlsContent)
+    }
+}
+
+@Composable
+private fun AdaptiveControlRow(leading: @Composable () -> Unit, trailing: @Composable () -> Unit) {
+    Layout(modifier = Modifier.fillMaxWidth(), content = { leading(); trailing() }) { measurables, constraints ->
+        val gapPx = 12.dp.roundToPx()
+        val rowGapPx = 6.dp.roundToPx()
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val first = measurables[0].measure(loose)
+        val second = measurables[1].measure(loose)
+        val maxWidth = constraints.maxWidth
+        if (first.width + gapPx + second.width <= maxWidth) {
+            val height = max(first.height, second.height)
+            layout(maxWidth, height) {
+                first.placeRelative(0, (height - first.height) / 2)
+                second.placeRelative(maxWidth - second.width, (height - second.height) / 2)
+            }
+        } else {
+            val height = first.height + rowGapPx + second.height
+            layout(maxWidth, height) {
+                first.placeRelative(0, 0)
+                second.placeRelative((maxWidth - second.width).coerceAtLeast(0), first.height + rowGapPx)
             }
         }
     }
 }
 
 @Composable
-private fun HistoryButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
+private fun HistoryButtons(enabled: Boolean, viewModel: RemoteBrowserViewModel) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        HistoryButton(Icons.Rounded.ChevronLeft, "Back", enabled, viewModel::goBack)
+        HistoryButton(Icons.Rounded.ChevronRight, "Forward", enabled, viewModel::goForward)
+        HistoryButton(Icons.Rounded.Refresh, "Reload page", enabled, viewModel::reload)
+    }
+}
+
+@Composable
+private fun HistoryButton(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
     val colors = GoatTheme.colors
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(GoatTokens.MinTouchTarget),
-    ) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(GoatTokens.MinTouchTarget)) {
         Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = if (enabled) colors.foreground else colors.foregroundMuted,
+            imageVector = icon, contentDescription = description,
+            tint = if (enabled) colors.foreground else colors.foregroundMuted.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp),
         )
     }
 }
 
 @Composable
 private fun TextEntry(state: RemoteBrowserUiState, viewModel: RemoteBrowserViewModel) {
-    val colors = GoatTheme.colors
-    val placeholder = if (state.control.surface == RemoteBrowserSurface.BROWSER) {
-        "Type into the browser..."
-    } else {
-        "Type text..."
-    }
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedTextField(
-            value = state.textDraft,
-            onValueChange = viewModel::updateTextDraft,
-            singleLine = true,
-            placeholder = {
-                Text(
-                    text = placeholder,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            textStyle = MaterialTheme.typography.bodyMedium,
-            colors = fieldColors(),
-            modifier = Modifier
-                .weight(1f)
-                .semantics { contentDescription = placeholder },
-        )
-        Button(
-            onClick = viewModel::sendTextDraft,
-            enabled = state.textDraft.isNotEmpty(),
-            modifier = Modifier.heightIn(min = GoatTokens.MinTouchTarget),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = colors.primary,
-                contentColor = colors.onPrimary,
-                disabledContainerColor = colors.secondarySurface,
-                disabledContentColor = colors.foregroundMuted,
+    val placeholder = if (state.control.surface == RemoteBrowserSurface.BROWSER) "Type into the browser..." else "Type text..."
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RecessedCapsuleField(
+            value = state.textDraft, onValueChange = viewModel::updateTextDraft,
+            placeholder = placeholder, accessibilityLabel = placeholder,
+            enabled = true, isError = false,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Send,
             ),
-        ) {
-            Text(
-                text = "Send",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+            keyboardActions = KeyboardActions(onSend = { if (state.textDraft.isNotEmpty()) viewModel.sendTextDraft() }),
+            modifier = Modifier.weight(1f),
+        )
+        DockSecondaryCapsuleButton("Send", enabled = state.textDraft.isNotEmpty(), onClick = viewModel::sendTextDraft)
     }
 }
 
 @Composable
-private fun fieldColors(): androidx.compose.material3.TextFieldColors {
-    val c = GoatTheme.colors
-    return OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = c.focus, unfocusedBorderColor = c.border, disabledBorderColor = c.border,
-        errorBorderColor = c.danger, focusedLabelColor = c.foreground, unfocusedLabelColor = c.foregroundMuted,
-        disabledLabelColor = c.foregroundMuted, errorLabelColor = c.danger, cursorColor = c.foreground,
-        focusedTextColor = c.foreground, unfocusedTextColor = c.foreground, disabledTextColor = c.foregroundMuted,
-        focusedPlaceholderColor = c.foregroundMuted, unfocusedPlaceholderColor = c.foregroundMuted,
-        disabledPlaceholderColor = c.foregroundMuted,
-    )
+private fun RecessedCapsuleField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    accessibilityLabel: String,
+    enabled: Boolean,
+    isError: Boolean,
+    keyboardOptions: KeyboardOptions,
+    keyboardActions: KeyboardActions,
+    modifier: Modifier = Modifier,
+) {
+    val colors = GoatTheme.colors
+    val container = if (enabled) colors.groupedCard else colors.screen
+    val textColor = if (enabled) colors.foreground else colors.foregroundMuted
+    val placeholderColor = if (enabled) colors.foregroundMuted else colors.foregroundTertiary
+    val borderMod = if (isError) Modifier.border(GoatTokens.BorderWidth, colors.danger, CircleShape) else Modifier
+    Box(
+        modifier = modifier
+            .heightIn(min = GoatTokens.MinTouchTarget)
+            .clip(CircleShape)
+            .background(container)
+            .then(borderMod)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        BasicTextField(
+            value = value, onValueChange = onValueChange, enabled = enabled, singleLine = true,
+            textStyle = TextStyle(fontSize = 16.sp, lineHeight = 20.sp, color = textColor),
+            cursorBrush = SolidColor(colors.foreground),
+            keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = accessibilityLabel },
+            decorationBox = { innerTextField ->
+                if (value.isEmpty()) {
+                    Text(placeholder, fontSize = 16.sp, lineHeight = 20.sp, color = placeholderColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                innerTextField()
+            },
+        )
+    }
+}
+
+@Composable
+private fun DockSecondaryCapsuleButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    isDestructive: Boolean = false,
+) {
+    val colors = GoatTheme.colors
+    val container = if (enabled) colors.groupedCard else colors.screen
+    val contentColor = when {
+        !enabled -> colors.foregroundMuted
+        isDestructive -> colors.danger
+        else -> colors.foreground
+    }
+    Surface(
+        onClick = onClick, enabled = enabled, shape = CircleShape,
+        color = container, border = BorderStroke(GoatTokens.BorderWidth, colors.border),
+        modifier = modifier.defaultMinSize(minWidth = GoatTokens.MinTouchTarget, minHeight = GoatTokens.MinTouchTarget),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) Icon(icon, null, tint = contentColor, modifier = Modifier.size(14.dp))
+            Text(
+                text = label, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
+                color = contentColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
