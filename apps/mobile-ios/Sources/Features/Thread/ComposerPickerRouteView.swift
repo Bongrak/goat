@@ -17,7 +17,8 @@ public struct ComposerPickerRouteView: View {
         ComposerModelPickerSheet(
             models: viewModel.availableModels,
             currentConfig: viewModel.composerConfig,
-            initialStage: initialStage
+            initialStage: initialStage,
+            mode: Self.mode(for: initialStage)
         ) { updated in
             Task { await viewModel.updateComposerConfiguration(updated) }
         }
@@ -30,6 +31,24 @@ public struct ComposerPickerRouteView: View {
                 await viewModel.load()
             }
         }
+    }
+
+    /// `.threadSettingsSheet` is the two-stage sheet; `.threadModelPicker` is RN's catalog alone.
+    public static func mode(for initialStage: ComposerPickerStage) -> ComposerPickerSheetMode {
+        initialStage == .models ? .catalog : .twoStage
+    }
+}
+
+/// How the picker sheet behaves: the two-stage settings sheet (effort, then the models), or the catalog alone
+/// (RN ThreadModelPicker, ThreadSettingsSheet.tsx:53-62: back and a pick both close it).
+public enum ComposerPickerSheetMode: Sendable, Equatable {
+    case twoStage
+    case catalog
+
+    public var showsCollapse: Bool { self == .twoStage }
+    public var closesOnModelPick: Bool { self == .catalog }
+    var detents: Set<PresentationDetent> {
+        self == .catalog ? [.large] : [.height(ComposerPickerLayout.effortStageHeight), .large]
     }
 }
 
