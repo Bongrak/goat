@@ -49,6 +49,21 @@ public struct SettingsConnectorBot: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct SettingsConnectorApprovalOrigin: Equatable, Sendable {
+    public let threadID: String
+    public let parentThreadID: String?
+    public let botName: String?
+    public let role: String?
+    public let depth: Int
+    public init(threadID: String, parentThreadID: String? = nil, botName: String?, role: String?, depth: Int) {
+        self.threadID = threadID; self.parentThreadID = parentThreadID; self.botName = botName; self.role = role; self.depth = depth
+    }
+    public var displayText: String {
+        if let botName, !botName.isEmpty { return "Requested by \(botName) (\(role ?? "subagent"))" }
+        return "Requested from thread \(threadID)"
+    }
+}
+
 public struct SettingsConnectorApproval: Identifiable, Equatable, Sendable {
     public enum Details: Equatable, Sendable {
         case install(displayName: String, serverURL: String?, command: String?, arguments: [String], allowedDomains: [String], scopes: [String], readTools: [String], writeTools: [String], externalSendTools: [String])
@@ -57,9 +72,9 @@ public struct SettingsConnectorApproval: Identifiable, Equatable, Sendable {
     public let id: String
     public let hash: String
     public let connectorID: String
-    public let origin: String?
+    public let origin: SettingsConnectorApprovalOrigin?
     public let details: Details
-    public init(id: String, hash: String, connectorID: String, origin: String?, details: Details) {
+    public init(id: String, hash: String, connectorID: String, origin: SettingsConnectorApprovalOrigin?, details: Details) {
         self.id = id; self.hash = hash; self.connectorID = connectorID; self.origin = origin; self.details = details
     }
 }

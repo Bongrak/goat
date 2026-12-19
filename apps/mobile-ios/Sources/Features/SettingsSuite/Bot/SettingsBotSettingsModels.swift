@@ -13,6 +13,11 @@ final class SettingsBotChannelsModel {
     private(set) var actionFeedback: String?
     private(set) var lastLinkCode: (code: String, expiresAt: String, deepLinkURL: URL?)?
     private(set) var linkCodeConnectionID: String?
+    private var linkCodes: [String: (code: String, expiresAt: String, deepLinkURL: URL?)] = [:]
+    private func linkKey(platform: SettingsBotChannelPlatform, connectionID: String) -> String { platform.rawValue + "\u{0}" + connectionID }
+    func linkCode(platform: SettingsBotChannelPlatform, connectionID: String) -> (code: String, expiresAt: String, deepLinkURL: URL?)? {
+        linkCodes[linkKey(platform: platform, connectionID: connectionID)]
+    }
     private(set) var busy = false
     private(set) var snapshot: SettingsBotChannelsSnapshot?
     private(set) var error: String?
@@ -52,14 +57,16 @@ final class SettingsBotChannelsModel {
         busy = true; actionError = nil; actionFeedback = nil
         do {
             let start = try await perform(.startOAuth(platform: platform, callbackOrigin: platform == .telegram ? nil : "\(callbackScheme)://oauth/callback"))
-            guard case let .oauthStart(url, state, _) = start else { throw GoatCoreError.rpcFailure(message: "Missing onboarding URL") }
+            guard case let .oauthStart(url, state, botHandle) = start else { throw GoatCoreError.rpcFailure(message: "Missing onboarding URL") }
             if platform == .telegram {
                 guard let scheme = url.scheme?.lowercased(), scheme == "tg" ||
                         (scheme == "https" && ["t.me", "telegram.me"].contains(url.host?.lowercased() ?? "")) else {
                     throw GoatCoreError.rpcFailure(message: "Invalid Telegram URL")
                 }
                 try await openTelegram(url)
-                actionFeedback = "Opened Telegram. Tap Start there, then refresh to see your chat."
+                let handle = botHandle?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedHandle = handle.flatMap { $0.isEmpty ? nil : $0 } ?? "trygoat_ai_bot"
+                actionFeedback = "Opened @\(resolvedHandle) in Telegram. Tap Start there, then refresh to see your chat."
             } else {
                 guard url.scheme?.lowercased() == "https", url.host != nil, url.user == nil else {
                     throw GoatCoreError.rpcFailure(message: "Invalid authorization URL")
@@ -67,41 +74,71 @@ final class SettingsBotChannelsModel {
                 let callback = try await authorize(url)
                 let parsed = try SettingsChannelOAuthCallback.parse(callback, expectedScheme: callbackScheme, expectedState: state)
                 let result = try await perform(.completeOAuth(platform: platform, state: parsed.state, handoffCode: parsed.handoff))
-                guard case .connection = result else { throw GoatCoreError.rpcFailure(message: "Missing connection result") }
-                await refresh()
-                actionFeedback = "Connected."
+                guard case let .connection(connection) = result else { throw GoatCoreError.rpcFailure(message: "Missing connection result") }
+                applyConnection(connection)
+                actionFeedback = "Connected \(connection.name)."
             }
+        } catch SettingsChannelAuthorizationError.cancelled {
+            actionFeedback = "Connection was cancelled."
         } catch { actionError = "The action could not be completed. Try again." }
         busy = false
     }
-    func run(_ operation: SettingsBotChannelOperation) async {
-        guard !busy else { return }
+    @discardableResult
+    func run(_ operation: SettingsBotChannelOperation) async -> Bool {
+        guard !busy else { return false }
         busy = true; actionError = nil; actionFeedback = nil
         switch operation {
-        case .issueLinkCode, .legacyIssueLinkCode: lastLinkCode = nil; linkCodeConnectionID = nil
+        case let .issueLinkCode(platform, id):
+            lastLinkCode = nil; linkCodeConnectionID = nil; linkCodes.removeValue(forKey: linkKey(platform: platform, connectionID: id))
+        case let .legacyIssueLinkCode(id):
+            lastLinkCode = nil; linkCodeConnectionID = nil; linkCodes.removeValue(forKey: linkKey(platform: .slack, connectionID: id))
         default: break
         }
         do {
-            switch try await perform(operation) {
+            let result = try await perform(operation)
+            switch result {
             case .oauthStart: throw GoatCoreError.rpcFailure(message: "Unexpected channel result")
-            case .connection: actionFeedback = "Channel settings saved."
-            case let .message(message): actionFeedback = message
+            case let .connection(updated):
+                applyConnection(updated)
+                actionFeedback = "Channel settings saved."
+            case let .message(message): actionFeedback = SettingsChannelPresentation.redact(message)
             case let .linkCode(code, expiresAt, deepLinkURL):
                 lastLinkCode = (code, expiresAt, deepLinkURL)
                 switch operation {
-                case let .issueLinkCode(_, connectionID), let .legacyIssueLinkCode(connectionID): linkCodeConnectionID = connectionID
+                case let .issueLinkCode(platform, connectionID):
+                    linkCodeConnectionID = connectionID
+                    linkCodes[linkKey(platform: platform, connectionID: connectionID)] = (code, expiresAt, deepLinkURL)
+                case let .legacyIssueLinkCode(connectionID):
+                    linkCodeConnectionID = connectionID
+                    linkCodes[linkKey(platform: .slack, connectionID: connectionID)] = (code, expiresAt, deepLinkURL)
                 default: break
                 }
             }
             switch operation {
-            case .unlinkUser, .legacyUnlinkUser, .legacySetToolOptIns, .updateRouting, .configureByob: await refresh()
+            case .configureByob: await refresh()
+            case .unlinkUser, .legacyUnlinkUser, .legacySetToolOptIns, .updateRouting:
+                if case .connection = result {} else { await refresh() }
             default: break
             }
-        } catch { actionError = "The action could not be completed. Try again." }
-        busy = false
+            busy = false
+            return true
+        } catch {
+            actionError = "The action could not be completed. Try again."
+            busy = false
+            return false
+        }
+    }
+    private func applyConnection(_ updated: SettingsBotChannelConnection) {
+        guard case let .available(computer, existing) = snapshot else { return }
+        var connections = existing
+        if let index = connections.firstIndex(where: { $0.id == updated.id && $0.platform == updated.platform }) {
+            connections[index] = updated
+        } else { connections.append(updated) }
+        snapshot = .available(computer: computer, connections: connections)
     }
     func refresh() async {
         loading = true; error = nil
+        linkCodes.removeAll(); lastLinkCode = nil; linkCodeConnectionID = nil
         do { snapshot = try await load() } catch { snapshot = nil; self.error = "The action could not be completed. Try again." }
         loading = false
     }
@@ -190,9 +227,10 @@ final class SettingsBotConnectorsModel {
         guard canOpenBuiltIn(platform: platform) else { return }
         onOpen(SettingsRouteRequest(platform == "github" ? .settingsEnvironmentSourceControl : .settingsChannels))
     }
-    func perform(_ action: SettingsConnectorAction) async {
-        guard !busy else { return }
-        if case let .startOAuth(_, scheme) = action, (!canStartOAuth || scheme != callbackScheme) { return }
+    @discardableResult
+    func perform(_ action: SettingsConnectorAction) async -> Bool {
+        guard !busy else { return false }
+        if case let .startOAuth(_, scheme) = action, (!canStartOAuth || scheme != callbackScheme) { return false }
         busy = true; error = nil
         do {
             let url = try await performAction(action)
@@ -203,8 +241,13 @@ final class SettingsBotConnectorsModel {
                 try await openURL(url)
             }
             await refresh()
-        } catch { self.error = "The action could not be completed. Try again." }
-        busy = false
+            busy = false
+            return true
+        } catch {
+            self.error = "The action could not be completed. Try again."
+            busy = false
+            return false
+        }
     }
     var canOpenChannels: Bool { canOpen(.settingsChannels) }
     func openChannels() { if canOpenChannels { onOpen(SettingsRouteRequest(.settingsChannels)) } }

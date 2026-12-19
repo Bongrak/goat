@@ -78,23 +78,28 @@ struct SettingsBotChannelsPage: View {
                 if let actionFeedback = model.actionFeedback { Text(actionFeedback) }
                 ForEach(model.platforms.filter { model.filter == nil || model.filter == $0 }, id: \.self) { platform in
                     Section(platform.label) {
-                        Text(SettingsChannelPresentation.subtitle(platform)).font(.footnote)
+                        HStack {
+                            if let glyph = GoatChannelKind(rawValue: platform.rawValue) { GoatChannelGlyph(channel: glyph, size: 20) }
+                            Text(SettingsChannelPresentation.subtitle(platform)).font(.footnote)
+                        }
                         if platform == .discord {
                             Text("From your GOAT conversations, the bot can list channels, look up members, read channels and threads, and send messages. Member lists need Server Members Intent; message text needs Message Content Intent. People writing in Discord cannot use these tools.").font(.footnote)
                         }
                         if model.canConnect(platform) {
                             Button(SettingsChannelPresentation.connectLabel(platform, count: connections.filter { $0.platform == platform }.count)) { Task { await model.connect(platform) } }.disabled(model.busy)
+                        } else {
+                            Text("Sign-in is not available for this app build. Use the production app or configure a custom bot.").font(.footnote)
                         }
                         ForEach(connections.filter { $0.platform == platform }) { connection in
                             VStack(alignment: .leading) {
-                                HStack { Text(connection.name); Spacer(); Text(connection.status.capitalized) }
+                                HStack { Text(connection.name); Spacer(); Text(connection.status == "disabled" ? "Off" : connection.status.capitalized) }
                                 if let scope = connection.externalScopeID { Text(scope).font(.footnote) }
                                 if let mode = connection.mode { Text(mode == "oauthManaged" ? "1-Click OAuth" : "BYOB") }
                                 if let authMode = connection.authMode {
-                                    Text(authMode == "workspace" ? "Everyone in the workspace: \(connection.runtimeMode ?? "Custom")" : "Linked accounts only")
+                                    Text(SettingsChannelPresentation.access(authMode: authMode, runtimeMode: connection.runtimeMode))
                                 }
                                 if let note = SettingsChannelPresentation.attachmentDescription(connection) { Text(note).font(.footnote) }
-                                if let error = connection.lastError, !error.isEmpty { Text(SettingsChannelPresentation.redact(error)) }
+                                if let error = connection.lastError, !error.isEmpty { Text(SettingsChannelPresentation.errorDescription(error)) }
                                 if let warning = connection.remoteRevokeWarning, !warning.isEmpty { Text(SettingsChannelPresentation.redact(warning)) }
                                 if connection.platform == .slack { SettingsSlackScopeNotice(report: connection.scopeReport) }
                                 Button("Test ping") { Task { await model.run(.testPing(platform: platform, connectionID: connection.id)) } }
@@ -103,7 +108,7 @@ struct SettingsBotChannelsPage: View {
                                     .disabled(model.busy)
                                 Button("Make link code") { Task { await model.run(.issueLinkCode(platform: platform, connectionID: connection.id)) } }
                                     .disabled(model.busy)
-                                if model.linkCodeConnectionID == connection.id, let code = model.lastLinkCode {
+                                if let code = model.linkCode(platform: platform, connectionID: connection.id) {
                                     SettingsChannelLink(code: code.code, expiresAt: code.expiresAt, url: code.deepLinkURL, platform: platform, mode: connection.mode ?? "")
                                 }
                                 Text("\(connection.linkedUsers.count) linked accounts").font(.footnote)

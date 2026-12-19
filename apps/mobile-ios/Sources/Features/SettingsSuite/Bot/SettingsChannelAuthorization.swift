@@ -13,7 +13,11 @@ final class SettingsChannelAuthorization: NSObject, ASWebAuthenticationPresentat
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] url, error in
-                Task { @MainActor in self?.finish(url: url, error: error) }
+                Task { @MainActor in
+                    let resultError: (any Error)? = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+                        ? SettingsChannelAuthorizationError.cancelled : error
+                    self?.finish(url: url, error: resultError)
+                }
             }
             session.presentationContextProvider = self
             self.session = session

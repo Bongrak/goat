@@ -5,19 +5,21 @@ struct SettingsLegacySlackSections: View {
     @Bindable var model: SettingsBotChannelsModel
     let state: SettingsBotLegacySlackState
     var body: some View {
-        Section("Slack") {
+        Section {
+            HStack { GoatChannelGlyph(channel: .slack, size: 20); Text("Slack") }
             switch state {
             case let .ready(computer, config):
                 if let config, config.hasAppToken, config.hasBotToken {
                     Text("\(computer): \(config.status.capitalized)")
-                    Text(config.access)
+                    Text(SettingsChannelPresentation.access(authMode: config.authMode, runtimeMode: config.runtimeMode))
                     if let teamID = config.teamID { Text("Workspace \(teamID)") }
                     if let botUserID = config.botUserID { Text("Bot \(botUserID)") }
                     SettingsSlackScopeNotice(report: config.scopeReport)
+                    if let error = config.lastError, !error.isEmpty { Text(SettingsChannelPresentation.slackError(error)) }
                     Button("Test ping") { Task { await model.run(.legacyTestPing(connectionID: config.connectionID)) } }.disabled(model.busy)
                     Button("Reconnect") { Task { await model.run(.legacyReconnect(connectionID: config.connectionID)) } }.disabled(model.busy)
                     Button("Generate link code") { Task { await model.run(.legacyIssueLinkCode(connectionID: config.connectionID)) } }.disabled(model.busy)
-                    if model.linkCodeConnectionID == config.connectionID, let code = model.lastLinkCode {
+                    if let code = model.linkCode(platform: .slack, connectionID: config.connectionID) {
                         SettingsChannelLink(code: code.code, expiresAt: code.expiresAt, url: code.deepLinkURL, platform: .slack, mode: "byob")
                     }
                     Text("\(config.linkedUsers.count) linked accounts")
@@ -39,7 +41,7 @@ struct SettingsLegacySlackSections: View {
             if let feedback = model.actionFeedback { Text(feedback) }
         }
         if case let .ready(_, config?) = state, config.hasAppToken, config.hasBotToken {
-            SettingsSlackToolSection(model: model, config: config)
+            SettingsSlackToolSection(model: model, config: config).id(config.toolOptIns)
         }
         switch state {
         case .desktopOnly, .ready(_, nil):

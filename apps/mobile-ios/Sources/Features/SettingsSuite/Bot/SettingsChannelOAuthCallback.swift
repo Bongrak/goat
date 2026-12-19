@@ -1,5 +1,7 @@
 import Foundation
 
+enum SettingsChannelAuthorizationError: Error { case cancelled }
+
 // RN: mobileBotChannels.ts:45-121, checks the redirect URI and its state before completing OAuth.
 enum SettingsChannelOAuthCallback {
     private static func equalState(_ left: String, _ right: String) -> Bool {
@@ -26,8 +28,9 @@ enum SettingsChannelOAuthCallback {
             let matches = items.filter { $0.name == name }
             return matches.count == 1 ? matches[0].value : nil
         }
-        guard value("error") == nil,
-              let handoff = (value("handoff") ?? value("handoff_code") ?? value("code"))?.trimmingCharacters(in: .whitespacesAndNewlines),
+        let handoffs = items.filter { ["handoff", "handoff_code", "code"].contains($0.name) }
+        guard value("error") == nil, handoffs.count == 1,
+              let handoff = handoffs[0].value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !handoff.isEmpty else { throw GoatCoreError.rpcFailure(message: "Invalid OAuth result") }
         if let state = value("state"), !state.isEmpty {
             guard equalState(state, expectedState) else { throw GoatCoreError.rpcFailure(message: "OAuth state mismatch") }

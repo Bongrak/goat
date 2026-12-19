@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsSlackScopeNotice: View {
     let report: SettingsSlackScopeReport?
     @State private var showHelp = false
+    private let descriptions = ["users:read": "People lookup", "im:write": "Direct messages", "channels:join": "Read channels the bot is not in", "chat:write.public": "Post without joining", "mpim:read": "Group direct messages", "mpim:history": "Group direct messages", "team:read": "Workspace name"]
     var body: some View {
         if let report, report.granted != nil {
             if report.missingRequired.isEmpty && report.missingFeature.isEmpty {
@@ -14,7 +15,10 @@ struct SettingsSlackScopeNotice: View {
                 }
                 if !report.missingFeature.isEmpty {
                     Text("Missing permissions for agent tools:")
-                    ForEach(report.missingFeature, id: \.self) { Text($0) }
+                    ForEach(report.missingFeature, id: \.self) { scope in
+                        if let description = descriptions[scope] { Text("\(scope) · \(description)") }
+                        else { Text(scope) }
+                    }
                 }
                 Button("How to fix") { showHelp.toggle() }
                 if showHelp {

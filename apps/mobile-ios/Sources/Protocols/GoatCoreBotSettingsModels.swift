@@ -80,7 +80,7 @@ public struct SettingsBotChannelConnection: Identifiable, Equatable, Sendable {
     }
 }
 
-public struct SettingsSlackToolOptIns: Equatable, Sendable {
+public struct SettingsSlackToolOptIns: Hashable, Sendable {
     public var members: Bool
     public var history: Bool
     public var search: Bool
@@ -95,17 +95,19 @@ public struct SettingsLegacySlackConfiguration: Equatable, Sendable {
     public let hasAppToken: Bool
     public let hasBotToken: Bool
     public let status: String
+    public let lastError: String?
     public let teamID: String?
     public let botUserID: String?
-    public let access: String
+    public let authMode: String
+    public let runtimeMode: String
     public var linkedUsers: [SettingsBotChannelLinkedUser]
     public var toolOptIns: SettingsSlackToolOptIns
     public let hasUserToken: Bool?
     public let scopeReport: SettingsSlackScopeReport?
-    public init(connectionID: String, hasAppToken: Bool, hasBotToken: Bool, status: String, teamID: String?, botUserID: String?, access: String, linkedUsers: [SettingsBotChannelLinkedUser], toolOptIns: SettingsSlackToolOptIns, hasUserToken: Bool? = nil, scopeReport: SettingsSlackScopeReport? = nil) {
+    public init(connectionID: String, hasAppToken: Bool, hasBotToken: Bool, status: String, teamID: String?, botUserID: String?, authMode: String, runtimeMode: String, linkedUsers: [SettingsBotChannelLinkedUser], toolOptIns: SettingsSlackToolOptIns, hasUserToken: Bool? = nil, scopeReport: SettingsSlackScopeReport? = nil, lastError: String? = nil) {
         self.connectionID = connectionID; self.hasAppToken = hasAppToken; self.hasBotToken = hasBotToken
-        self.status = status; self.teamID = teamID; self.botUserID = botUserID; self.access = access
-        self.linkedUsers = linkedUsers; self.toolOptIns = toolOptIns; self.hasUserToken = hasUserToken; self.scopeReport = scopeReport
+        self.status = status; self.teamID = teamID; self.botUserID = botUserID; self.authMode = authMode; self.runtimeMode = runtimeMode
+        self.linkedUsers = linkedUsers; self.toolOptIns = toolOptIns; self.hasUserToken = hasUserToken; self.scopeReport = scopeReport; self.lastError = lastError
     }
 }
 
@@ -134,10 +136,11 @@ public struct SettingsBotConnector: Identifiable, Equatable, Sendable {
     public let healthDetail: String?
     public let oauthSupported: Bool
     public let surfaceHash: String?
-    public init(id: String, displayName: String, enabled: Bool, onboardingState: String, health: String, healthDetail: String? = nil, oauthSupported: Bool = false, surfaceHash: String? = nil) {
+    public let catalogPresetID: String?
+    public init(id: String, displayName: String, enabled: Bool, onboardingState: String, health: String, healthDetail: String? = nil, oauthSupported: Bool = false, surfaceHash: String? = nil, catalogPresetID: String? = nil) {
         self.id = id; self.displayName = displayName; self.enabled = enabled
         self.onboardingState = onboardingState; self.health = health; self.healthDetail = healthDetail
-        self.oauthSupported = oauthSupported; self.surfaceHash = surfaceHash
+        self.oauthSupported = oauthSupported; self.surfaceHash = surfaceHash; self.catalogPresetID = catalogPresetID
     }
 }
 public enum SettingsBotConnectorsSnapshot: Equatable, Sendable {

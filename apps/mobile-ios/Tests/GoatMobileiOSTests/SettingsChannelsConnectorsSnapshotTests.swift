@@ -34,7 +34,7 @@ final class SettingsChannelsConnectorsSnapshotTests: XCTestCase {
             pages.append(("connectors-\(name)", AnyView(NavigationStack { SettingsBotConnectorsPage(model: model) })))
         }
         let legacyOptions = SettingsSlackToolOptIns(members: true, history: true, search: false, historyChannelIDs: ["C12345678"])
-        let legacy = SettingsLegacySlackConfiguration(connectionID: "slack", hasAppToken: true, hasBotToken: true, status: "connected", teamID: "TEAM", botUserID: "BOT", access: "Linked accounts only", linkedUsers: [], toolOptIns: legacyOptions)
+        let legacy = SettingsLegacySlackConfiguration(connectionID: "slack", hasAppToken: true, hasBotToken: true, status: "connected", teamID: "TEAM", botUserID: "BOT", authMode: "linked", runtimeMode: "full-access", linkedUsers: [], toolOptIns: legacyOptions)
         let extraChannelStates: [(String, SettingsBotChannelsSnapshot)] = [
             ("legacy-desktop", .legacySlack(.desktopOnly(computer: "Studio"))),
             ("legacy-connected", .legacySlack(.ready(computer: "Studio", config: legacy))),
@@ -55,6 +55,13 @@ final class SettingsChannelsConnectorsSnapshotTests: XCTestCase {
         let brokenConnectors = SettingsBotConnectorsModel(load: { throw GoatCoreError.rpcFailure(message: "Unavailable") }, canOpen: { _ in false }, onOpen: { _ in })
         await brokenConnectors.refresh()
         pages.append(("connectors-error", AnyView(NavigationStack { SettingsBotConnectorsPage(model: brokenConnectors) })))
+        let approval = SettingsConnectorApproval(id: "approval", hash: "fixture", connectorID: "mail", origin: .init(threadID: "thread", botName: "Helper", role: "subagent", depth: 1), details: .draft(from: "Owner", to: ["recipient@example.invalid"], cc: [], bcc: [], subject: "Draft", body: "Preview", attachmentNames: []))
+        let grant = SettingsConnectorGrant(id: "grant", accountID: "account", connectorID: "mail", action: "send", recipientOrTarget: "recipient@example.invalid")
+        let channel = SettingsConnectorBuiltIn(platform: "slack", displayName: "Slack", connected: true)
+        let snapshot = SettingsBotConnectorsSnapshot.detailed(connectors: [.init(id: "mail", displayName: "Mail", enabled: true, onboardingState: "needs_auth", health: "needs_auth", oauthSupported: true)], bots: [.init(id: "bot", name: "GOAT Bot", defaultAccess: .readWrite, connectorAccess: [:])], grants: [grant], approvals: [approval], builtIns: [channel])
+        let populatedDetails = SettingsBotConnectorsModel(load: { snapshot }, canOpen: { _ in true }, onOpen: { _ in })
+        await populatedDetails.refresh()
+        pages.append(("connectors-details", AnyView(NavigationStack { SettingsBotConnectorsPage(model: populatedDetails) })))
         for (name, page) in pages {
             for scheme in [ColorScheme.light, .dark] {
                 let palette = GoatColorPalette.resolved(for: scheme)
@@ -67,7 +74,10 @@ final class SettingsChannelsConnectorsSnapshotTests: XCTestCase {
                 controller.view.frame = window.bounds
                 controller.view.layoutIfNeeded()
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.6))
-                let image = UIGraphicsImageRenderer(size: size).image { _ in
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 2
+                format.opaque = true
+                let image = UIGraphicsImageRenderer(size: size, format: format).image { _ in
                     controller.view.layer.render(in: UIGraphicsGetCurrentContext()!)
                 }
                 let suffix = scheme == .dark ? "dark" : "light"

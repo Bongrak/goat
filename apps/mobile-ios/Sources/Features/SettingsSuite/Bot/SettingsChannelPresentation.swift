@@ -33,6 +33,42 @@ enum SettingsChannelPresentation {
         for pattern in patterns { value = value.replacingOccurrences(of: pattern, with: "[redacted]", options: .regularExpression) }
         return value
     }
+    static func access(authMode: String, runtimeMode: String?) -> String {
+        guard authMode == "workspace" else { return "Linked accounts only" }
+        let mode: String
+        switch runtimeMode {
+        case "full-access": mode = "Full Access"
+        case "auto": mode = "Auto"
+        case "auto-accept-edits": mode = "Auto-accept edits"
+        case "approval-required": mode = "Approval required"
+        default: mode = "Custom"
+        }
+        return "Everyone in the workspace: \(mode)"
+    }
+    static func slackError(_ error: String) -> String {
+        switch error.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "token_revoked": "Slack revoked the token. Paste a new one."
+        case "app_uninstalled": "The Slack app was uninstalled from the workspace."
+        case "invalid_token": "Slack rejected the token."
+        case "missing_token": "A token is missing."
+        case "owner_missing": "The computer has no owner account for Slack."
+        case "workspace_mismatch": "The tokens belong to different workspaces."
+        case "lease_conflict": "Another computer holds the Slack connection."
+        default: redact(error)
+        }
+    }
+    static func errorDescription(_ error: String) -> String {
+        switch error.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "token_revoked": "Credentials were revoked. Reconnect or update tokens on desktop."
+        case "app_uninstalled": "The bot app was removed from the workspace or server."
+        case "invalid_token": "The platform rejected the credentials."
+        case "missing_token": "Credentials are missing for this connection."
+        case "owner_missing": "This computer has no owner account linked for channel OAuth."
+        case "workspace_mismatch": "Tokens belong to different workspaces."
+        case "lease_conflict": "Another computer currently holds this channel connection."
+        default: redact(error)
+        }
+    }
     static func attachmentDescription(_ connection: SettingsBotChannelConnection) -> String? {
         if let note = connection.attachmentNote, !note.isEmpty { return redact(note) }
         guard let inbound = connection.inboundDirect, let outbound = connection.outboundDirect else { return nil }

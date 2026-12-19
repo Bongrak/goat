@@ -19,7 +19,7 @@ struct SettingsConnectorDetails: View {
                 Picker("Bot", selection: $selectedBotID) {
                     ForEach(bots) { bot in Text(bot.name).tag(Optional(bot.id)) }
                 }
-            }
+            }.onAppear { if selectedBotID == nil { selectedBotID = bots.first?.id } }
         }
         if !approvals.isEmpty {
             Section("Pending owner approvals") {
@@ -39,9 +39,10 @@ struct SettingsConnectorDetails: View {
             Section("Built-in integrations") {
                 ForEach(builtIns) { item in
                     HStack {
+                        SettingsConnectorBrandChip(id: item.platform)
                         VStack(alignment: .leading) {
                             Text(item.displayName)
-                            Text(item.connected ? "Connected" : "Not connected").font(.footnote)
+                            Text("Built-in · " + (item.connected ? "Connected" : "Not connected")).font(.footnote)
                         }
                         Spacer()
                         if model.canOpenBuiltIn(platform: item.platform) {
@@ -57,6 +58,7 @@ struct SettingsConnectorDetails: View {
             Section("Standing grants") {
                 ForEach(grants) { grant in
                     HStack {
+                        SettingsConnectorBrandChip(id: grant.connectorID, small: true)
                         VStack(alignment: .leading) {
                             Text("\(grant.connectorID) · \(grant.action)")
                             Text("\(grant.accountID) → \(grant.recipientOrTarget)").font(.footnote)
@@ -74,8 +76,8 @@ struct SettingsConnectorDetails: View {
                 TextField("Authorization code", text: $callbackCode)
                 Button("Complete sign-in") {
                     Task {
-                        await model.perform(.completeOAuth(state: callbackState.trimmingCharacters(in: .whitespacesAndNewlines), code: callbackCode.trimmingCharacters(in: .whitespacesAndNewlines)))
-                        if model.error == nil { callbackState = ""; callbackCode = ""; showCallback = false }
+                        let saved = await model.perform(.completeOAuth(state: callbackState.trimmingCharacters(in: .whitespacesAndNewlines), code: callbackCode.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        if saved { callbackState = ""; callbackCode = ""; showCallback = false }
                     }
                 }.disabled(model.busy || callbackState.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || callbackCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -94,7 +96,7 @@ private struct SettingsConnectorItem: View {
     private var pending: Bool { connector.onboardingState == "pending_approval" }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack { Text(connector.displayName); Spacer(); Text(status) }
+            HStack { SettingsConnectorBrandChip(id: connector.id, preset: connector.catalogPresetID); Text(connector.displayName); Spacer(); Text(status) }
             if let detail = connector.healthDetail { Text(detail).font(.footnote) }
             if connector.onboardingState == "needs_reconsent" {
                 Button("Approve") { Task { await model.perform(.reconsent(id: connector.id, expectedSurfaceHash: connector.surfaceHash ?? "")) } }.disabled(model.busy)
@@ -104,6 +106,8 @@ private struct SettingsConnectorItem: View {
                     Button(connector.onboardingState == "connected" ? "Re-authenticate" : "Sign in") {
                         Task { await model.perform(.startOAuth(server: connector.id, mobileScheme: model.callbackScheme)) }
                     }.disabled(model.busy || pending)
+                } else {
+                    Text("Sign-in is not available for this app build. Use the production app or the manual callback below.").font(.footnote)
                 }
                 if connector.onboardingState == "connected" {
                     Button("Sign out") { Task { await model.perform(.revokeOAuth(server: connector.id)) } }.disabled(model.busy || pending)
@@ -124,12 +128,12 @@ private struct SettingsConnectorItem: View {
             if showSecret {
                 Text("Write-only vault secret (never shown again)").font(.footnote)
                 TextField("Secret slot name", text: $slotName)
-                SecureField("Enter secret value", text: $secret).onChange(of: secret) { _, _ in saved = false }
+                SecureField("Enter secret value", text: Binding(get: { secret }, set: { secret = $0; saved = false }))
                 if saved { Text("Stored securely.").font(.footnote) }
                 Button("Save secret") {
                     Task {
-                        await model.perform(.saveSecret(connectorID: connector.id, slotName: slotName.trimmingCharacters(in: .whitespacesAndNewlines), value: secret.trimmingCharacters(in: .whitespacesAndNewlines)))
-                        if model.error == nil { secret = ""; saved = true }
+                        let stored = await model.perform(.saveSecret(connectorID: connector.id, slotName: slotName.trimmingCharacters(in: .whitespacesAndNewlines), value: secret.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        if stored { secret = ""; saved = true }
                     }
                 }.disabled(model.busy || secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -173,7 +177,7 @@ private struct SettingsConnectorApprovalRow: View {
                 Text(subject)
                 Text(body)
             }
-            if let origin = approval.origin { Text(origin).font(.footnote) }
+            if let origin = approval.origin { Text(origin.displayText).font(.footnote) }
             HStack {
                 Button("Deny") { Task { await decide(false) } }
                 Button(approveLabel) { Task { await decide(true) } }

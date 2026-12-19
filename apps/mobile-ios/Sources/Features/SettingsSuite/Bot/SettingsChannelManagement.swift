@@ -71,8 +71,8 @@ struct SettingsChannelCustomBot: View {
                 guard !bot.isEmpty else { validation = "Paste a bot token to continue."; return }
                 guard platform != .slack || !app.isEmpty else { validation = "Slack BYOB requires both an App token and Bot token."; return }
                 Task {
-                    await model.run(.configureByob(platform: platform, connectionID: editingID, botToken: bot, appToken: app.isEmpty ? nil : app, signingSecret: signing.isEmpty ? nil : signing))
-                    if model.actionError == nil { botToken = ""; appToken = ""; signingSecret = ""; editingID = nil; validation = nil }
+                    let saved = await model.run(.configureByob(platform: platform, connectionID: editingID, botToken: bot, appToken: app.isEmpty ? nil : app, signingSecret: signing.isEmpty ? nil : signing))
+                    if saved { botToken = ""; appToken = ""; signingSecret = ""; editingID = nil; validation = nil }
                 }
             }
         }.disabled(model.busy)

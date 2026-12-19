@@ -39,7 +39,7 @@ extension PreviewGoatCoreClient {
             let current = previewConnectors[index]
             previewConnectors[index] = .init(id: current.id, displayName: current.displayName, enabled: enabled,
                                               onboardingState: current.onboardingState, health: current.health,
-                                              healthDetail: current.healthDetail, oauthSupported: current.oauthSupported, surfaceHash: current.surfaceHash)
+                                              healthDetail: current.healthDetail, oauthSupported: current.oauthSupported, surfaceHash: current.surfaceHash, catalogPresetID: current.catalogPresetID)
         }
     }
     public func performBotChannelOperation(_ operation: SettingsBotChannelOperation) async throws -> SettingsBotChannelOperationResult {
