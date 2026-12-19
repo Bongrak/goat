@@ -182,6 +182,14 @@ public enum NewTaskDestinations {
             guard let flow else { return }
             open(flow.openDraft(from: handoff))
         }
+        // A draft typed and left (or left by a restart) stays reachable from the Threads tab, as RN lists it there.
+        workspace.pendingNewTaskDrafts = NewTaskPendingDraftList(
+            store: store,
+            projectTitle: { [weak flow] environmentId, projectId in
+                flow?.context?.projects.first { $0.environmentId == environmentId && $0.id == projectId }?.title
+            },
+            open: open
+        )
         navigator.promptLinkHandler = { [weak flow] link in flow?.receivePromptLink(link) }
         // Back, swipe and every other removal of the branch picker wait while its checkout runs (plan R2-5).
         let previousGuard = navigator.removalGuard
