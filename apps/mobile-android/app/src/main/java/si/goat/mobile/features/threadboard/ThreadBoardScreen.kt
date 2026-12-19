@@ -390,7 +390,7 @@ private fun QuickSteer(state: ThreadBoardUiState, viewModel: ThreadBoardViewMode
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            HoldToggle(state.steer.held, viewModel::toggleHold)
+            HoldToggle(held = state.steer.held, enabled = state.canToggleHold, onToggle = viewModel::toggleHold)
             SteerField(state, recipientId, viewModel, Modifier.weight(1f))
             SendButton(state, viewModel::post)
         }
@@ -431,13 +431,18 @@ private fun RecipientCapsule(label: String, selected: Boolean, onClick: () -> Un
 
 /** RN Hold/Resume, placed where iOS keeps its composer toggle. */
 @Composable
-private fun HoldToggle(held: Boolean, onToggle: () -> Unit) {
+private fun HoldToggle(held: Boolean, enabled: Boolean, onToggle: () -> Unit) {
     val colors = GoatTheme.colors
     val label = if (held) "Resume" else "Hold"
+    val tint = when {
+        !enabled -> colors.foregroundTertiary
+        held -> colors.attention
+        else -> colors.foregroundMuted
+    }
     Row(
         Modifier
             .heightIn(min = GoatTokens.MinTouchTarget)
-            .clickable(role = Role.Button, onClick = onToggle)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onToggle)
             .semantics { contentDescription = label }
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -446,10 +451,10 @@ private fun HoldToggle(held: Boolean, onToggle: () -> Unit) {
         Icon(
             if (held) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
             contentDescription = null,
-            tint = if (held) colors.attention else colors.foregroundMuted,
+            tint = tint,
             modifier = Modifier.size(16.dp),
         )
-        BoardText(label, BoardType.Badge, color = if (held) colors.attention else colors.foregroundMuted)
+        BoardText(label, BoardType.Badge, color = tint)
     }
 }
 

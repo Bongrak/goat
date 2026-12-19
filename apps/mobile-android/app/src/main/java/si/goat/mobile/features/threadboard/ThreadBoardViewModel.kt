@@ -75,6 +75,10 @@ data class ThreadBoardUiState(
     val canSend: Boolean
         get() = writable && !steer.held && !sending && selectedMemberId != null && draft.isNotBlank()
 
+    /** RN MobileBoardSteer.tsx:157-163 / N5-210: Hold/Resume is disabled when the board is not writable. */
+    val canToggleHold: Boolean
+        get() = writable
+
     /** RN shows Try again for the selected member's failed attempt while nothing is in flight (MobileBoardSteer.tsx:176-183). */
     val showsTryAgain: Boolean
         get() = selectedMemberId?.let { steer.failed.containsKey(it) } == true && !sending
@@ -234,7 +238,10 @@ class ThreadBoardViewModel(
     }
 
     fun toggleHold() {
-        _uiState.update { it.copy(steer = it.steer.copy(held = !it.steer.held)) }
+        _uiState.update { state ->
+            if (!state.canToggleHold) return@update state
+            state.copy(steer = state.steer.copy(held = !state.steer.held))
+        }
     }
 
     fun resolve(rootEventId: String) {

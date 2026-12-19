@@ -61,6 +61,10 @@ data class RemoteBrowserUiState(
             !takeControlBlocked && !desktopStopped && !stopInFlight &&
             pendingReleaseCount == 0 && !takeInFlight && !addressOpening
 
+    /** RN BrowserPreviewRouteScreen.tsx:760: Release control disables while release, open, or stop is in flight. */
+    val canReleaseControl: Boolean
+        get() = hasControlLease && pendingReleaseCount == 0 && !addressOpening && !stopInFlight
+
     val canInteract: Boolean
         get() = hasControlLease && phoneMayOperate && hostAdvertisesControl &&
             liveAccess == RemoteBrowserLiveAccess.CONTROL && !stopInFlight && !desktopStopped && unavailableReason == null

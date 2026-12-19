@@ -442,7 +442,7 @@ private fun ControlRow(state: RemoteBrowserUiState, viewModel: RemoteBrowserView
                 val leased = state.hasControlLease
                 DockSecondaryCapsuleButton(
                     label = if (leased) "Release control" else "Take control",
-                    enabled = if (leased) !state.stopInFlight else state.canTakeControl,
+                    enabled = if (leased) state.canReleaseControl else state.canTakeControl,
                     onClick = { if (leased) viewModel.releaseControl() else viewModel.takeControl() },
                 )
             }
