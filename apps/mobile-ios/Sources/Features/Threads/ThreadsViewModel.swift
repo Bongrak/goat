@@ -198,7 +198,11 @@ public final class ThreadsViewModel {
     /// The chosen project's label; a key no listed thread carries reads as its own label unless it is an id.
     public func selectedProjectLabel(in options: [ThreadProjectOption]) -> String? {
         guard let key = selectedProjectName else { return nil }
-        return options.first { $0.key == key }?.label ?? ThreadProjectLabel.folderLabel(nil, key) ?? "Project"
+        if let option = options.first(where: { $0.key == key }) { return option.label }
+        // A key no listed thread carries is `<machine>:<project id>` (or an older project name); only the project part
+        // can name it, and a UUID never prints (`folderPlacement.ts:58-71`).
+        let project = key.split(separator: ":").last.map(String.init) ?? key
+        return ThreadProjectLabel.folderLabel(nil, project) ?? "Project"
     }
 
     // MARK: Search (RN ThreadsTabHeader.tsx:40-118)
