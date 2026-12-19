@@ -53,7 +53,14 @@ extension ThreadDetailViewModel {
     public func markJumpedToBottom() {
         scrollState.isPinnedToBottom = true
         scrollState.unreadWhileDetachedCount = 0
+        scrollState.latestJumps += 1
         detachedCountedMessageIDs.removeAll()
+    }
+
+    /// Find in thread moved the feed to a match (RN suspends following the end for a find jump, `ThreadFeed.tsx:430-433`).
+    /// The find bar's reveal calls this next to setting the scroll target.
+    public func markFindReveal() {
+        scrollState.findReveals += 1
     }
 
     // MARK: - Internal State Helpers

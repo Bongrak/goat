@@ -46,6 +46,14 @@ public struct ThreadRowStatusPresentation: Sendable, Equatable {
     }
 }
 
+/// RN's row mark (`thread-list-v2-items.tsx:1045-1081`): the thread's provider, or nothing when it is unknown.
+enum ThreadRowLeadingMark {
+    static func providerID(for thread: ThreadSummary) -> String? {
+        guard let provider = thread.providerID, !provider.isEmpty else { return nil }
+        return provider
+    }
+}
+
 /// RN `ThreadListV2Row`: a card row (title, status or time, origin line) or a slim settled/snoozed row,
 /// with RN's left swipe (`swipeActions`) and long-press menu (`contextMenu`).
 struct ThreadRowView: View {
@@ -78,13 +86,13 @@ struct ThreadRowView: View {
                             pullRequestBadge(pullRequest)
                         }
                     }
-                    .padding(.leading, 22)
+                    .padding(.leading, leadingInset)
                     if showsPreview && !thread.previewText.isEmpty {
                         Text(thread.previewText)
                             .font(.subheadline)
                             .foregroundStyle(palette.foregroundMuted.color)
                             .lineLimit(1)
-                            .padding(.leading, 22)
+                            .padding(.leading, leadingInset)
                     }
                 }
             }
@@ -196,16 +204,15 @@ struct ThreadRowView: View {
 
     @ViewBuilder
     private var leadingMark: some View {
-        if thread.isOwnedAgent {
-            GoatBotGlyphView(size: 14, inkColor: palette.iconMuted.color, eyeColor: palette.screen.color)
-        } else {
-            Image(systemName: "person.2")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(palette.iconMuted.color)
-                .frame(width: 14, height: 14)
+        if let provider = ThreadRowLeadingMark.providerID(for: thread) {
+            GoatProviderGlyph(provider: provider, size: 14)
+                .foregroundStyle(palette.foreground.color)
                 .accessibilityHidden(true)
         }
     }
+
+    /// The origin and preview lines line up under the title, past the provider mark when there is one.
+    private var leadingInset: CGFloat { ThreadRowLeadingMark.providerID(for: thread) == nil ? 0 : 22 }
 
     private var isUnread: Bool { thread.unreadCount > 0 }
 
@@ -236,7 +243,7 @@ struct ThreadRowView: View {
     }
 
     private var accessibilityLabel: String {
-        var parts = [thread.title, thread.projectLabel ?? "", thread.machineName]
+        var parts = [thread.title, thread.rowProjectLabel ?? "", thread.machineName]
         if let status = ThreadRowStatusPresentation.presentation(for: thread.status) { parts.append(status.label) }
         if row.pinned { parts.append("Pinned") }
         if isUnread { parts.append("Unread") }
