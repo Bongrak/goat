@@ -11,9 +11,17 @@ struct ThreadFeedTapRecognizer: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    /// Touches the feed tap leaves alone.
+    /// Touches the feed tap leaves alone: a text input over the feed (the find bar's field, an editor) takes the tap to
+    /// focus, and closing the keyboard on that same tap would take the focus away again (relay Job 13 step i).
+    /// Selectable, non-editable feed text is not an input, so a tap there still closes the keyboard.
     static func ignoresTouch(on view: UIView) -> Bool {
-        false
+        var current: UIView? = view
+        while let candidate = current {
+            if candidate is UITextField { return true }
+            if let textView = candidate as? UITextView, textView.isEditable { return true }
+            current = candidate.superview
+        }
+        return false
     }
 
     func makeUIView(context: Context) -> MarkerView {
