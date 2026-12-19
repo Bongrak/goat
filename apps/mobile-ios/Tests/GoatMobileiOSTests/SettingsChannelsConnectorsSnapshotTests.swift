@@ -18,7 +18,7 @@ final class SettingsChannelsConnectorsSnapshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let channelStates: [(String, SettingsBotChannelsSnapshot)] = [
             ("empty", .available(computer: "Studio", connections: [])),
-            ("connected", .available(computer: "Studio", connections: [.init(id: "slack", platform: .slack, name: "Slack", status: "connected")])),
+            ("connected", .available(computer: "Studio", connections: [.init(id: "slack", platform: .slack, name: "Slack", status: "connected", linkedUsers: [.init(id: "user", displayName: "Sample user", goatAccountID: "account")], mode: "oauthManaged", authMode: "linked", runtimeMode: "full-access", inboundDirect: false, outboundDirect: false, bindings: [.init(scopeID: "C12345678", botID: "bot")])])),
             ("offline", .offline(computer: "Studio")),
             ("unpaired", .noComputer),
         ]
@@ -62,6 +62,16 @@ final class SettingsChannelsConnectorsSnapshotTests: XCTestCase {
         let populatedDetails = SettingsBotConnectorsModel(load: { snapshot }, canOpen: { _ in true }, onOpen: { _ in })
         await populatedDetails.refresh()
         pages.append(("connectors-details", AnyView(NavigationStack { SettingsBotConnectorsPage(model: populatedDetails) })))
+        let loadingChannels = SettingsBotChannelsModel(load: {
+            try await Task.sleep(for: .seconds(60))
+            return .noComputer
+        })
+        pages.append(("channels-loading", AnyView(NavigationStack { SettingsBotChannelsPage(model: loadingChannels) })))
+        let loadingConnectors = SettingsBotConnectorsModel(load: {
+            try await Task.sleep(for: .seconds(60))
+            return .noComputer
+        }, canOpen: { _ in false }, onOpen: { _ in })
+        pages.append(("connectors-loading", AnyView(NavigationStack { SettingsBotConnectorsPage(model: loadingConnectors) })))
         for (name, page) in pages {
             for scheme in [ColorScheme.light, .dark] {
                 let palette = GoatColorPalette.resolved(for: scheme)

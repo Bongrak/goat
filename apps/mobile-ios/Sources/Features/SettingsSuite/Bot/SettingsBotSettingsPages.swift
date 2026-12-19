@@ -156,8 +156,12 @@ struct SettingsBotConnectorsPage: View {
     var body: some View {
         List {
             if let error = model.error {
-                Section { Text(error); Button("Try again") { Task { await model.refresh() } } }
-            } else if let snapshot = model.snapshot {
+                Section {
+                    Text(error)
+                    if !model.showsLoadedContent { Button("Try again") { Task { await model.refresh() } } }
+                }
+            }
+            if let snapshot = model.snapshot {
                 switch snapshot {
                 case .noComputer:
                     Text("Pair a computer to manage personal connectors, OAuth sign-in, and standing grants.")
@@ -166,7 +170,7 @@ struct SettingsBotConnectorsPage: View {
                 case let .detailed(connectors, bots, grants, approvals, builtIns):
                     SettingsConnectorDetails(model: model, connectors: connectors, bots: bots, grants: grants, approvals: approvals, builtIns: builtIns)
                 }
-            } else { ProgressView() }
+            } else if model.error == nil { ProgressView() }
         }
         #if os(iOS)
         .listStyle(.insetGrouped)

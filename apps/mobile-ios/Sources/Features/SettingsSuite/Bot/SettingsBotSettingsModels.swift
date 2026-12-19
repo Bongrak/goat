@@ -213,6 +213,7 @@ final class SettingsBotConnectorsModel {
          }) {
         self.load = load; self.canOpen = canOpen; self.onOpen = onOpen; self.callbackScheme = callbackScheme; self.setEnabled = setEnabled; self.performAction = perform; self.openURL = openURL
     }
+    var showsLoadedContent: Bool { snapshot != nil }
     var canStartOAuth: Bool { ["goat2", "goat2-dev", "goat2-preview"].contains(callbackScheme) }
     func handleOAuthReturn(_ url: URL) async {
         guard let result = SettingsConnectorOAuthReturn.parse(url, scheme: callbackScheme) else { return }
@@ -252,7 +253,8 @@ final class SettingsBotConnectorsModel {
     var canOpenChannels: Bool { canOpen(.settingsChannels) }
     func openChannels() { if canOpenChannels { onOpen(SettingsRouteRequest(.settingsChannels)) } }
     func refresh() async {
-        do { snapshot = try await load(); error = nil } catch { self.error = "The action could not be completed. Try again." }
+        do { snapshot = try await load(); error = nil }
+        catch { snapshot = nil; self.error = "The action could not be completed. Try again." }
     }
     func toggle(_ connector: SettingsBotConnector) async {
         guard !busy, connector.onboardingState != "pending_approval" else { return }
