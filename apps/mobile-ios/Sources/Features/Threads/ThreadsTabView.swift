@@ -63,6 +63,9 @@ public struct ThreadsTabView: View {
         .overlay(alignment: .bottom) { undoToast }
         .modifier(ThreadsDialogs(viewModel: viewModel, client: workspace.client, refresh: refreshAll))
         .onChange(of: layout.priorityThreadIDs) { _, ids in viewModel.notePriorityRows(ids) }
+        .onChange(of: viewModel.pager.isPending) { _, pending in
+            if !pending { viewModel.notePriorityRows(layout.priorityThreadIDs) }
+        }
         .onChange(of: workspace.pendingThreadsComposeNonce) { _, _ in consumeCompose() }
         .task(id: destinations.openTerminal != nil) {
             // Without the ThreadTerminal route there is no roster, so a session's Terminals choice reads as All.

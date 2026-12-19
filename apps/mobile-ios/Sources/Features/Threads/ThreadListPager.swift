@@ -53,14 +53,22 @@ public final class ThreadListPager {
         extra += Self.pageStep
     }
 
+    /// A refresh in the same scope keeps the last ready page on screen until the new one arrives; a new scope or
+    /// a failed page shows none (RN `useRustShellThreadListQuery`, `useRustShellQueries.ts:443-450`).
     public func load(scope: Scope, pageLimit: Int, fetch: Fetch) async {
-        if scope != self.scope {
+        let sameScope = scope == self.scope
+        if !sameScope {
             self.scope = scope
             extra = 0
         }
         generation &+= 1
         let current = generation
-        threads = []
+        if !sameScope || failed {
+            threads = []
+            hostCount = 0
+            hasMore = false
+            totalCount = 0
+        }
         isPending = true
         failed = false
         let limit = requestLimit(pageLimit: pageLimit)

@@ -190,8 +190,10 @@ public final class ThreadsViewModel {
         return ThreadListPartition.build(input)
     }
 
-    /// RN holds every row Priority shows until Clear read threads releases it (`threadListPriority.ts:187-205`).
+    /// RN holds every row Priority shows until Clear read threads releases it (`threadListPriority.ts:187-205`),
+    /// observing only once the page is no longer pending (`useThreadListV2.ts:292-296`).
     public func notePriorityRows(_ ids: [String]) {
+        guard !pager.isPending else { return }
         for id in ids where priorityHolds[id] == nil {
             priorityHolds[id] = lifecycle.lifecycle(for: id).settled
         }
