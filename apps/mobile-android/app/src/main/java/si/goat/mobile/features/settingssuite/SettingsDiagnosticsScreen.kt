@@ -59,7 +59,10 @@ import si.goat.mobile.ui.theme.GoatTokens
  */
 @Composable
 fun SettingsDiagnosticsScreen(
-    service: SettingsSuiteService,
+    crashes: SettingsCrashLogSource?,
+    streams: SettingsStreamDiagnosticsSource?,
+    version: String,
+    build: String,
     actions: SettingsActions,
     modifier: Modifier = Modifier,
 ) {
@@ -67,7 +70,7 @@ fun SettingsDiagnosticsScreen(
         factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                SettingsDiagnosticsViewModel(service) as T
+                SettingsDiagnosticsViewModel(crashes, streams, version, build) as T
         },
     )
     SettingsDiagnosticsScreen(viewModel = vm, actions = actions, modifier = modifier)
@@ -144,7 +147,7 @@ fun SettingsDiagnosticsScreen(
                 }
             }
 
-            item {
+            if (state.showsThreadStreams) item {
                 DiagnosticsSection(title = SettingsDiagnosticsCopy.THREAD_STREAMS_SECTION) {
                     if (state.streamLines.isEmpty()) {
                         Text(
@@ -186,17 +189,19 @@ fun SettingsDiagnosticsScreen(
                             }
                         },
                     )
-                    HorizontalDivider(color = colors.divider)
-                    DiagnosticsActionRow(
-                        icon = if (state.streamCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                        label = state.copyStreamLabel,
-                        enabled = state.canCopyStreamReport,
-                        onClick = {
-                            viewModel.copyStreamReport { text ->
-                                runCatching { clipboard.setText(AnnotatedString(text)) }.isSuccess
-                            }
-                        },
-                    )
+                    if (state.showsThreadStreams) {
+                        HorizontalDivider(color = colors.divider)
+                        DiagnosticsActionRow(
+                            icon = if (state.streamCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            label = state.copyStreamLabel,
+                            enabled = state.canCopyStreamReport,
+                            onClick = {
+                                viewModel.copyStreamReport { text ->
+                                    runCatching { clipboard.setText(AnnotatedString(text)) }.isSuccess
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }

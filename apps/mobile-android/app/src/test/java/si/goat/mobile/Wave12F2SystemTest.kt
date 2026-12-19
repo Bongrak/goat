@@ -1,5 +1,6 @@
 package si.goat.mobile
 
+import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -27,7 +28,10 @@ import si.goat.mobile.features.settingssuite.SettingsControlIds
 import si.goat.mobile.features.settingssuite.SettingsCrashRecord
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsCopy
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsCrashState
-import si.goat.mobile.features.settingssuite.SettingsDiagnosticsSnapshot
+import si.goat.mobile.features.settingssuite.SettingsCrashLogSnapshot
+import si.goat.mobile.features.settingssuite.SettingsExitKind
+import si.goat.mobile.features.settingssuite.SettingsExitRecord
+import si.goat.mobile.features.settingssuite.settingsCrashLogOf
 import si.goat.mobile.features.settingssuite.SettingsDiagnosticsViewModel
 import si.goat.mobile.features.settingssuite.SettingsEnvironment
 import si.goat.mobile.features.settingssuite.SettingsEnvironmentKind
@@ -84,98 +88,86 @@ class Wave12F2SystemTest {
     }
 
     @Test
-    fun n304UnconfiguredDiagnosticsFailsAsNotAttachedAndShowsUnavailable() = runTest(dispatcher) {
-        val unconfigured = UnconfiguredSettingsSuiteService()
-        val raw = unconfigured.loadDiagnostics()
-        assertTrue(raw is M4CResult.Failure)
-        assertTrue((raw as M4CResult.Failure).error is M4CServiceError.CoreBindingNotAttached)
-
-        val vm = SettingsDiagnosticsViewModel(unconfigured)
+    fun n306DiagnosticsWithoutCrashSourceIsUnavailableAndBothReportsStillCopy() = runTest(dispatcher) {
+        val lines = listOf("env:env-studio thread:thr-demo status=idle replies=2")
+        val vm = SettingsDiagnosticsViewModel(
+            crashes = null,
+            streams = { lines },
+            version = "2.0.0",
+            build = "42",
+            clock = { 1_700_000_000_000L },
+        )
         vm.load()
         advanceUntilIdle()
         assertEquals(SettingsDiagnosticsCrashState.Unavailable, vm.uiState.value.crashState)
-        assertFalse(vm.uiState.value.canCopyCrashReport)
-        assertFalse(vm.uiState.value.canCopyStreamReport)
+        assertTrue(vm.uiState.value.canCopyCrashReport)
+        assertTrue(vm.uiState.value.canCopyStreamReport)
+        assertEquals(lines, vm.uiState.value.streamLines)
+
+        val copied = mutableListOf<String>()
+        assertTrue(vm.copyCrashReport { copied += it; true })
+        assertTrue(vm.copyStreamReport { copied += it; true })
+        assertEquals("Copied", vm.uiState.value.copyCrashLabel)
+        assertEquals("Copied", vm.uiState.value.copyStreamLabel)
+        assertEquals(
+            listOf(
+                "GOAT 2.0.0 (42)\nNo startup crashes recorded.",
+                "GOAT 2.0.0 (42), copied 2023-11-14T22:13:20.000Z\n\n" + lines.single(),
+            ),
+            copied,
+        )
     }
 
     @Test
-    fun n304DiagnosticsStatesCopyReportsAndLabelsMatchRn() = runTest(dispatcher) {
-        val gate = CompletableDeferred<M4CResult<SettingsDiagnosticsSnapshot>>()
-        val delegate = PreviewSettingsSuiteService()
-        val deferredService = object : SettingsSuiteService by delegate {
-            override suspend fun loadDiagnostics(): M4CResult<SettingsDiagnosticsSnapshot> = gate.await()
-        }
-        val vm = SettingsDiagnosticsViewModel(deferredService)
+    fun n306FailedCrashReadShowsUnavailableAndKeepsTheStreamReport() = runTest(dispatcher) {
+        val vm = SettingsDiagnosticsViewModel(
+            crashes = { error("unreadable") },
+            streams = { emptyList() },
+            version = "2.0.0",
+            build = "42",
+            clock = { 1_700_000_000_000L },
+        )
+        vm.load()
+        advanceUntilIdle()
+        assertEquals(SettingsDiagnosticsCrashState.Unavailable, vm.uiState.value.crashState)
+        assertTrue(vm.uiState.value.canCopyCrashReport)
+        val copied = mutableListOf<String>()
+        assertTrue(vm.copyStreamReport { copied += it; true })
+        assertEquals("GOAT 2.0.0 (42), copied 2023-11-14T22:13:20.000Z\n\nNo active thread streams.", copied.single())
+    }
+
+    @Test
+    fun n306DiagnosticsLoadingEmptyAndRecordStatesMatchRn() = runTest(dispatcher) {
+        val gate = CompletableDeferred<SettingsCrashLogSnapshot>()
+        val vm = SettingsDiagnosticsViewModel(crashes = { gate.await() }, streams = { emptyList() })
         vm.load()
         runCurrent()
         assertEquals(SettingsDiagnosticsCrashState.Loading, vm.uiState.value.crashState)
         assertFalse(vm.uiState.value.canCopyCrashReport)
+        assertTrue(vm.uiState.value.canCopyStreamReport)
         assertEquals("Copy crash report", vm.uiState.value.copyCrashLabel)
         assertEquals("Copy stream report", vm.uiState.value.copyStreamLabel)
-
-        val preview = delegate.loadDiagnostics() as M4CResult.Success
-        gate.complete(preview)
+        gate.complete(SettingsCrashLogSnapshot())
         advanceUntilIdle()
-
         val emptyState = vm.uiState.value.crashState as SettingsDiagnosticsCrashState.Empty
         assertEquals("No JavaScript error has closed the app in the last 7 days.", emptyState.detail)
-        assertEquals(preview.value.streamLines, vm.uiState.value.streamLines)
-        assertTrue(vm.uiState.value.canCopyCrashReport)
-        assertTrue(vm.uiState.value.canCopyStreamReport)
 
-        val copied = mutableListOf<String>()
-        assertTrue(vm.copyCrashReport { copied += it; true })
-        assertEquals("Copied", vm.uiState.value.copyCrashLabel)
-        assertEquals("Copy stream report", vm.uiState.value.copyStreamLabel)
-        assertTrue(vm.copyStreamReport { copied += it; true })
-        assertEquals("Copied", vm.uiState.value.copyStreamLabel)
-        assertEquals(listOf(preview.value.crashReportText, preview.value.streamReportText), copied)
-
-        // Populated records + unavailable recordedLog + empty detail variants
         val record = SettingsCrashRecord(
             timestampMillis = 1_700_000_000_000L,
             timestampLabel = "Nov 14, 2023",
-            description = "TypeError: undefined is not a function",
-            frames = listOf("render (App.js:12)", "commit (React.js:99)"),
-            detail = "Description: TypeError: undefined is not a function",
+            description = "java.lang.IllegalStateException: boom",
+            detail = "App crashed: java.lang.IllegalStateException: boom",
         )
         val formatted = SettingsDiagnosticsCopy.formatCrashReport(listOf(record), "2.0.0", "42")
-        assertTrue(formatted.startsWith("GOAT 2.0.0 (42)"))
-        assertTrue(formatted.contains("2023-11-14T22:13:20.000Z"))
-        assertTrue(formatted.contains(record.detail))
-
-        val recordsVm = SettingsDiagnosticsViewModel(
-            PreviewSettingsSuiteService(
-                diagnosticsSnapshot = SettingsDiagnosticsSnapshot(
-                    records = listOf(record),
-                    startupLog = SettingsStartupCrashLogStatus.KEPT,
-                    recordedLog = true,
-                    streamLines = emptyList(),
-                    crashReportText = formatted,
-                    streamReportText = "stream",
-                ),
-            ),
-        )
+        assertEquals("GOAT 2.0.0 (42)\n\n--- 2023-11-14T22:13:20.000Z ---\n" + record.detail, formatted)
+        val recordsVm = SettingsDiagnosticsViewModel(crashes = { SettingsCrashLogSnapshot(records = listOf(record)) })
         recordsVm.load()
         advanceUntilIdle()
         assertEquals(SettingsDiagnosticsCrashState.Records(listOf(record)), recordsVm.uiState.value.crashState)
-
-        val unreadableVm = SettingsDiagnosticsViewModel(
-            PreviewSettingsSuiteService(
-                diagnosticsSnapshot = SettingsDiagnosticsSnapshot(
-                    records = emptyList(),
-                    startupLog = SettingsStartupCrashLogStatus.UNREADABLE,
-                    recordedLog = false,
-                    streamLines = emptyList(),
-                    crashReportText = "empty",
-                    streamReportText = "stream",
-                ),
-            ),
-        )
+        val unreadableVm = SettingsDiagnosticsViewModel(crashes = { SettingsCrashLogSnapshot(recordedLog = false) })
         unreadableVm.load()
         advanceUntilIdle()
         assertEquals(SettingsDiagnosticsCrashState.Unavailable, unreadableVm.uiState.value.crashState)
-        assertTrue(unreadableVm.uiState.value.canCopyCrashReport)
 
         assertEquals(
             "No JavaScript error has closed the app in the last 7 days. Errors during launch are kept only in store and TestFlight builds.",
@@ -185,6 +177,34 @@ class Wave12F2SystemTest {
             "No JavaScript error has closed the app in the last 7 days. The launch crash log could not be read.",
             SettingsDiagnosticsCopy.emptyCrashLogDetail(SettingsStartupCrashLogStatus.UNREADABLE),
         )
+    }
+
+    @Test
+    fun n306WithoutAStreamStoreThreadStreamsAndItsCopyRowAreHidden() = runTest(dispatcher) {
+        val vm = SettingsDiagnosticsViewModel(crashes = null, streams = null)
+        assertFalse(vm.uiState.value.showsThreadStreams)
+        assertFalse(vm.uiState.value.canCopyStreamReport)
+        assertFalse(vm.copyStreamReport { true })
+    }
+
+    @Test
+    fun n306AndroidExitHistoryKeepsSevenDaysNewestFirst() {
+        val day = 24L * 60 * 60 * 1000
+        val now = 30 * day
+        val log = settingsCrashLogOf(
+            listOf(
+                SettingsExitRecord(now - 8 * day, SettingsExitKind.CRASH, "too old"),
+                SettingsExitRecord(now - 2 * day, SettingsExitKind.NOT_RESPONDING, null),
+                SettingsExitRecord(now - day, SettingsExitKind.CRASH, " java.lang.RuntimeException: x "),
+            ),
+            now,
+            Locale.US,
+        )
+        assertTrue(log.recordedLog)
+        assertEquals(SettingsStartupCrashLogStatus.KEPT, log.startupLog)
+        assertEquals(listOf("java.lang.RuntimeException: x", "App not responding"), log.records.map { it.description })
+        assertEquals("App crashed: java.lang.RuntimeException: x", log.records.first().detail)
+        assertEquals("App not responding", log.records.last().detail)
     }
 
     @Test

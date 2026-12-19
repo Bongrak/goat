@@ -2,12 +2,12 @@ package si.goat.mobile.features.settingssuite
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import si.goat.mobile.features.settings.M4CResult
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -30,17 +30,31 @@ data class SettingsCrashRecord(
 )
 
 /**
- * Diagnostics payload loaded via [SettingsSuiteService.loadDiagnostics]
- * (RN SettingsDiagnosticsRouteScreen.tsx:62-79, ThreadStreamsSection.tsx:26-33).
+ * What the app's own crash history holds (RN SettingsDiagnosticsRouteScreen.tsx:33-43 CrashLogState).
+ * [recordedLog] is false when the history could not be read.
  */
-data class SettingsDiagnosticsSnapshot(
+data class SettingsCrashLogSnapshot(
     val records: List<SettingsCrashRecord> = emptyList(),
     val startupLog: SettingsStartupCrashLogStatus = SettingsStartupCrashLogStatus.KEPT,
     val recordedLog: Boolean = true,
-    val streamLines: List<String> = emptyList(),
-    val crashReportText: String,
-    val streamReportText: String,
 )
+
+/**
+ * Reads crash records on this device. RN reads its logs locally (expo-updates and the fatal error file,
+ * SettingsDiagnosticsRouteScreen.tsx:49-79); nothing goes through the host.
+ */
+fun interface SettingsCrashLogSource {
+    suspend fun load(nowMillis: Long): SettingsCrashLogSnapshot
+}
+
+/**
+ * Thread stream lines (RN ThreadStreamsSection.tsx:18-33, readThreadStreamDiagnostics). Android has no stream
+ * store yet, so production passes null and the Thread streams section and its copy row stay hidden, as on the
+ * iOS trunk (SettingsDiagnosticsViewModel.swift).
+ */
+fun interface SettingsStreamDiagnosticsSource {
+    fun lines(): List<String>
+}
 
 /** Copy constants matching RN SettingsDiagnosticsRouteScreen.tsx:117-196 and ThreadStreamsSection.tsx:40-44. */
 object SettingsDiagnosticsCopy {
@@ -81,7 +95,7 @@ object SettingsDiagnosticsCopy {
             append(header)
             records.forEach { record ->
                 append("\n\n--- ")
-                append(formatIsoUtc(record.timestampMillis))
+                append(isoUtc(record.timestampMillis))
                 append(" ---\n")
                 append(record.detail)
             }
@@ -99,7 +113,7 @@ object SettingsDiagnosticsCopy {
         return "GOAT $version ($build), copied $copiedAtIso\n\n$body"
     }
 
-    private fun formatIsoUtc(timestampMillis: Long): String {
+    fun isoUtc(timestampMillis: Long): String {
         val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
         format.timeZone = TimeZone.getTimeZone("UTC")
         return format.format(Date(timestampMillis))
@@ -115,17 +129,18 @@ sealed interface SettingsDiagnosticsCrashState {
 
 data class SettingsDiagnosticsUiState(
     val crashState: SettingsDiagnosticsCrashState = SettingsDiagnosticsCrashState.Loading,
+    val showsThreadStreams: Boolean = false,
     val streamLines: List<String> = emptyList(),
-    val crashReportText: String? = null,
-    val streamReportText: String? = null,
     val crashCopied: Boolean = false,
     val streamCopied: Boolean = false,
 ) {
+    /** RN disables Copy crash report only while the log loads (SettingsDiagnosticsRouteScreen.tsx:160). */
     val canCopyCrashReport: Boolean
-        get() = crashState !is SettingsDiagnosticsCrashState.Loading && crashReportText != null
+        get() = crashState !is SettingsDiagnosticsCrashState.Loading
 
+    /** RN never disables Copy stream report (SettingsDiagnosticsRouteScreen.tsx:164-168). */
     val canCopyStreamReport: Boolean
-        get() = crashState !is SettingsDiagnosticsCrashState.Loading && streamReportText != null
+        get() = showsThreadStreams
 
     val copyCrashLabel: String
         get() = if (crashCopied) SettingsDiagnosticsCopy.COPIED else SettingsDiagnosticsCopy.COPY_CRASH_REPORT
@@ -135,81 +150,79 @@ data class SettingsDiagnosticsUiState(
 }
 
 /**
- * State holder for [SettingsDiagnosticsScreen] (RN SettingsDiagnosticsRouteScreen.tsx:95-179).
+ * State holder for [SettingsDiagnosticsScreen] (RN SettingsDiagnosticsRouteScreen.tsx:95-179). Both reports are
+ * built on this device when copied. A null [crashes] source is the unavailable state; a failed read is too, and
+ * neither blocks the stream report.
  */
 class SettingsDiagnosticsViewModel(
-    private val service: SettingsSuiteService = UnconfiguredSettingsSuiteService(),
+    private val crashes: SettingsCrashLogSource?,
+    private val streams: SettingsStreamDiagnosticsSource? = null,
+    private val version: String = "0.0.0",
+    private val build: String = "dev",
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
-    private val state = MutableStateFlow(SettingsDiagnosticsUiState())
+    private val state = MutableStateFlow(
+        SettingsDiagnosticsUiState(
+            crashState = if (crashes == null) SettingsDiagnosticsCrashState.Unavailable else SettingsDiagnosticsCrashState.Loading,
+            showsThreadStreams = streams != null,
+            streamLines = streams?.lines().orEmpty(),
+        ),
+    )
     val uiState: StateFlow<SettingsDiagnosticsUiState> = state.asStateFlow()
+    private var records: List<SettingsCrashRecord> = emptyList()
     private var loadGeneration = 0
 
+    /** Each visit re-reads the log (RN crashLogAtom is not kept alive). */
     fun load() {
+        refreshStreams()
+        val source = crashes ?: return
         val generation = ++loadGeneration
-        state.update {
-            it.copy(
-                crashState = SettingsDiagnosticsCrashState.Loading,
-                crashReportText = null,
-                streamReportText = null,
-                crashCopied = false,
-                streamCopied = false,
-            )
-        }
+        state.update { it.copy(crashState = SettingsDiagnosticsCrashState.Loading, crashCopied = false, streamCopied = false) }
         viewModelScope.launch {
-            when (val result = service.loadDiagnostics()) {
-                is M4CResult.Success -> {
-                    if (generation != loadGeneration) return@launch
-                    val snapshot = result.value
-                    val crashState = when {
-                        snapshot.records.isEmpty() && !snapshot.recordedLog ->
-                            SettingsDiagnosticsCrashState.Unavailable
-                        snapshot.records.isEmpty() ->
-                            SettingsDiagnosticsCrashState.Empty(
-                                SettingsDiagnosticsCopy.emptyCrashLogDetail(snapshot.startupLog),
-                            )
-                        else -> SettingsDiagnosticsCrashState.Records(snapshot.records)
-                    }
-                    state.update {
-                        it.copy(
-                            crashState = crashState,
-                            streamLines = snapshot.streamLines,
-                            crashReportText = snapshot.crashReportText,
-                            streamReportText = snapshot.streamReportText,
-                        )
-                    }
-                }
-                is M4CResult.Failure -> {
-                    if (generation != loadGeneration) return@launch
-                    state.update {
-                        it.copy(
-                            crashState = SettingsDiagnosticsCrashState.Unavailable,
-                            streamLines = emptyList(),
-                            crashReportText = null,
-                            streamReportText = null,
-                        )
-                    }
-                }
+            val snapshot = try {
+                source.load(clock())
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                SettingsCrashLogSnapshot(startupLog = SettingsStartupCrashLogStatus.UNREADABLE, recordedLog = false)
             }
+            if (generation != loadGeneration) return@launch
+            records = snapshot.records
+            state.update { it.copy(crashState = crashStateOf(snapshot)) }
         }
+    }
+
+    fun refreshStreams() {
+        val source = streams ?: return
+        state.update { it.copy(streamLines = source.lines()) }
     }
 
     /** Copies the crash report through [copyText] and flips the row label to "Copied" on success. */
     fun copyCrashReport(copyText: (String) -> Boolean): Boolean {
-        val current = state.value
-        val report = current.crashReportText ?: return false
-        if (!current.canCopyCrashReport) return false
-        val copied = copyText(report)
+        if (!state.value.canCopyCrashReport) return false
+        val copied = copyText(SettingsDiagnosticsCopy.formatCrashReport(records, version, build))
         if (copied) state.update { it.copy(crashCopied = true) }
         return copied
     }
 
-    /** Copies the thread stream report through [copyText] and flips the row label to "Copied" on success. */
+    /** Copies the thread stream report, read at the moment of copying, and flips its label on success. */
     fun copyStreamReport(copyText: (String) -> Boolean): Boolean {
-        val current = state.value
-        val report = current.streamReportText ?: return false
-        if (!current.canCopyStreamReport) return false
+        val source = streams ?: return false
+        val report = SettingsDiagnosticsCopy.formatStreamReport(
+            streamLines = source.lines(),
+            version = version,
+            build = build,
+            copiedAtIso = SettingsDiagnosticsCopy.isoUtc(clock()),
+        )
         val copied = copyText(report)
         if (copied) state.update { it.copy(streamCopied = true) }
         return copied
+    }
+
+    private fun crashStateOf(snapshot: SettingsCrashLogSnapshot): SettingsDiagnosticsCrashState = when {
+        snapshot.records.isEmpty() && !snapshot.recordedLog -> SettingsDiagnosticsCrashState.Unavailable
+        snapshot.records.isEmpty() ->
+            SettingsDiagnosticsCrashState.Empty(SettingsDiagnosticsCopy.emptyCrashLogDetail(snapshot.startupLog))
+        else -> SettingsDiagnosticsCrashState.Records(snapshot.records)
     }
 }

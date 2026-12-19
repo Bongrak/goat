@@ -7,8 +7,6 @@ interface SettingsSuiteService {
     suspend fun loadSnapshot(): M4CResult<SettingsSuiteSnapshot>
     suspend fun apply(mutation: SettingsMutation): M4CResult<SettingsSuiteSnapshot>
     suspend fun deleteAccount(email: String, phrase: String): M4CResult<SettingsSuiteSnapshot>
-    suspend fun loadDiagnostics(): M4CResult<SettingsDiagnosticsSnapshot> =
-        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadDiagnostics"))
     suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadLicenses"))
 
@@ -142,8 +140,6 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
     override suspend fun deleteAccount(email: String, phrase: String): M4CResult<SettingsSuiteSnapshot> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("deleteAccount"))
 
-    override suspend fun loadDiagnostics(): M4CResult<SettingsDiagnosticsSnapshot> =
-        M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadDiagnostics"))
 
     override suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
         M4CResult.Failure(M4CServiceError.CoreBindingNotAttached("loadLicenses"))
@@ -200,7 +196,6 @@ class UnconfiguredSettingsSuiteService : SettingsSuiteService {
 class PreviewSettingsSuiteService(
     initial: SettingsSuiteSnapshot = SettingsSuiteFixtures.snapshot(),
     private val deletionPollsUntilDeleted: Int? = null,
-    private val diagnosticsSnapshot: SettingsDiagnosticsSnapshot = SettingsSuiteFixtures.diagnostics(),
     private val licensesSnapshot: List<SettingsLicenseEntry> = SettingsSuiteFixtures.licenses(),
 ) : SettingsSuiteService {
     private var current = initial
@@ -253,9 +248,6 @@ class PreviewSettingsSuiteService(
         current = next
         return M4CResult.Success(next)
     }
-
-    override suspend fun loadDiagnostics(): M4CResult<SettingsDiagnosticsSnapshot> =
-        M4CResult.Success(diagnosticsSnapshot)
 
     override suspend fun loadLicenses(): M4CResult<List<SettingsLicenseEntry>> =
         M4CResult.Success(licensesSnapshot)
@@ -732,23 +724,6 @@ object SettingsSuiteFixtures {
                     connected = true,
                     remainingLabel = "42m left",
                 ),
-            ),
-        )
-    }
-
-    fun diagnostics(): SettingsDiagnosticsSnapshot {
-        val streamLines = listOf("env:env-studio thread:thr-demo status=idle replies=2")
-        return SettingsDiagnosticsSnapshot(
-            records = emptyList(),
-            startupLog = SettingsStartupCrashLogStatus.KEPT,
-            recordedLog = true,
-            streamLines = streamLines,
-            crashReportText = SettingsDiagnosticsCopy.formatCrashReport(emptyList(), "2.0.0", "preview"),
-            streamReportText = SettingsDiagnosticsCopy.formatStreamReport(
-                streamLines = streamLines,
-                version = "2.0.0",
-                build = "preview",
-                copiedAtIso = "2026-12-19T00:00:00.000Z",
             ),
         )
     }

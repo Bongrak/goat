@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.compose.viewModel
+import si.goat.mobile.BuildConfig
 import si.goat.mobile.core.GoatCoreClient
 import si.goat.mobile.navigation.GoatDestinationRegistry
 import si.goat.mobile.navigation.GoatNavigator
@@ -45,8 +46,12 @@ fun GoatDestinationRegistry.registerSettingsSuite(coreClient: GoatCoreClient) {
         )
     }
     register(GoatRouteName.SettingsDiagnostics) {
+        val context = LocalContext.current
         SettingsDiagnosticsScreen(
-            service = coreClient.settingsSuite,
+            crashes = remember(context) { AndroidExitInfoCrashLogSource(context.applicationContext) },
+            streams = null, // Android has no thread stream store yet (hook for the thread lane).
+            version = BuildConfig.VERSION_NAME,
+            build = BuildConfig.VERSION_CODE.toString(),
             actions = rememberSettingsActions(),
         )
     }
