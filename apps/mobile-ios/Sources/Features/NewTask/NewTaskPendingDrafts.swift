@@ -10,6 +10,10 @@ public struct NewTaskPendingDraft: Identifiable, Equatable, Sendable {
     public let title: String
     public let branch: String?
     public let updatedAt: Date
+    /// The draft's first message was handed to the outbox and that has not been confirmed.
+    public var isSending: Bool = false
+    /// RN offers Discard on drafts only.
+    public var canDiscard: Bool { true }
 
     /// RN `scopedProjectKey`: the key the Threads project filter uses (`ThreadSummary.projectKey`).
     public var projectKey: String { "\(environmentId):\(projectId)" }
