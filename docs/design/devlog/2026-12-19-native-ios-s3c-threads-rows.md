@@ -56,9 +56,18 @@ the screen makes the text, as RN does.
   A failed load shows no badge (fail closed).
 - Woke and queued indicators stay fix-forward. Repository rule: at most two review rounds.
 
+## Fix-check (same reviewer, head 87a2023937): FAIL, fixed
+
+- The stale-badge P1 was not resolved by workspace updates alone: a link made in the thread pull request sheet
+  changes only the client's links. Closing a sheet or popping a pushed screen now reloads the row data (red
+  9ccd68a4c8).
+- (a) Nothing outside Threads depends on the removed label or a stored runState; MachineFormFactor reads runState.
+- (b) Priority matches RN; a waiting runtime no longer ranks a Request thread. RN's exclusion of remote delegated
+  children is not ported: the summary has no lineage.
+
 ## Verification
 
-- `swift test` (package, macOS host, merged head): 1616 tests, 33 skipped, 0 failures (merged with trunk 106f40ee36).
+- `swift test` (package, macOS host, merged head): 1618 tests, 33 skipped, 0 failures (merged with trunk 106f40ee36).
 - `swift build -Xswiftc -warnings-as-errors`: exit 0.
 - `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
 - Headless `UIHostingController` renders on the iPhone simulator, Light and Dark.
