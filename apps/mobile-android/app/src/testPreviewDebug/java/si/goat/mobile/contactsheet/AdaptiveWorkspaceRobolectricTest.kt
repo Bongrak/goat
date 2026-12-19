@@ -154,15 +154,29 @@ class AdaptiveWorkspaceRobolectricTest {
         h.openThread()
         ui.settle()
         val title = h.client.workspace.value.threads[0].title
-        // U6-14: folding shows the open thread full screen in the phone shell, unfolding puts it back in the detail.
+        val route = h.navigator.stack.single().route
+        // N1-02 / U6-14: one thread screen and the same route at every size. The thread screen has one Diff control.
+        fun assertOneThreadScreen() {
+            assertEquals(1, Regex("Open Diff").findAll(clickables()).count())
+            assertEquals(listOf(route), h.navigator.stack.map { it.route })
+        }
+        assertOneThreadScreen()
+        // Widening past 840dp keeps the thread in the detail column beside the rail and the list.
+        h.size = DpSize(1280.dp, 800.dp)
+        ui.settle()
+        ui.assertShows("Navigation")
+        assertOneThreadScreen()
+        // Folding shows the open thread full screen in the phone shell, unfolding puts it back in the detail.
         h.size = DpSize(400.dp, 800.dp)
         ui.settle()
         ui.assertShows(title)
         assertFalse(clickables().contains("Navigation"))
+        assertOneThreadScreen()
         h.size = DpSize(700.dp, 800.dp)
         ui.settle()
         ui.assertShows(title)
         ui.assertShows("Navigation")
+        assertOneThreadScreen()
         // U6-02: a wide but short window is compact.
         h.size = DpSize(700.dp, 400.dp)
         ui.settle()
