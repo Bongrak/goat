@@ -78,7 +78,15 @@ struct ThreadFeedTapRecognizer: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let marker, let window = marker.window, let touched = touch.view else { return false }
-            guard marker.bounds.contains(touch.location(in: marker)) else { return false }
+            // The feed, plus the card slot's gaps, minus whatever floats over them (find bar, menus, floating control,
+            // cards): RN's feed only gets the touches nothing above it takes.
+            let registry = ThreadFeedTapRegionRegistry.shared
+            let areas = [marker.convert(marker.bounds, to: window)] + registry.frames(.area, in: window)
+            guard ThreadFeedTapRegions.accepts(
+                location: touch.location(in: window),
+                areas: areas,
+                excluded: registry.frames(.excluded, in: window)
+            ) else { return false }
             // Only this screen's branch of the window: a sheet or another presented layer over the feed is not the feed.
             guard let branch = window.subviews.last(where: { marker.isDescendant(of: $0) }) else { return false }
             guard !ThreadFeedTapRecognizer.ignoresTouch(on: touched) else { return false }

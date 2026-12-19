@@ -8,6 +8,7 @@ extension View {
         overlay(alignment: .top) {
             VStack(alignment: .leading, spacing: spacing) { menus() }
                 .fixedSize(horizontal: false, vertical: true)
+                .threadFeedTapExcluded()
                 .alignmentGuide(.top) { dimensions in dimensions[.bottom] + spacing }
         }
     }

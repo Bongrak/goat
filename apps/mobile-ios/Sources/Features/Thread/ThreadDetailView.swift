@@ -63,6 +63,7 @@ public struct ThreadDetailView: View {
                         onOpenStatus: openBackgroundWork,
                         onWidth: { floatingWidth = $0 }
                     )
+                    .threadFeedTapExcluded()
                 }
                 .overlay(alignment: .top) {
                     findBar
@@ -368,6 +369,7 @@ public struct ThreadDetailView: View {
                     : nil,
                 onClose: { chrome.closeFind() }
             )
+            .threadFeedTapExcluded()
             .padding(.horizontal, 12)
             .padding(.top, 8)
         }

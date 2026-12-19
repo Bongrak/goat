@@ -44,6 +44,8 @@ struct ThreadComposerColumn<Feed: View, Pending: View, Composer: View>: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pendingContentHeight = $0 }
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                // RN's cards float over the feed, so a tap between them is a feed tap (pointerEvents box-none).
+                .threadFeedTapArea()
                 .frame(height: min(
                     pendingContentHeight,
                     ThreadPendingRequestsLayout.cap(available: proxy.size.height, composerHeight: composerHeight)

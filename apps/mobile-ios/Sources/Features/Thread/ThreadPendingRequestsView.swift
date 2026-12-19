@@ -28,6 +28,7 @@ public struct ThreadPendingRequestsView: View {
                             }
                         )
                     }
+                    .threadFeedTapExcluded()
                 }
                 if let question = questions[safe: min(questionIndex, questions.count - 1)] {
                     VStack(spacing: 8) {
@@ -52,6 +53,7 @@ public struct ThreadPendingRequestsView: View {
                             }
                         )
                     }
+                    .threadFeedTapExcluded()
                 }
             }
             .padding(.horizontal, 16)
