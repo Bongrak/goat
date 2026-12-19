@@ -104,13 +104,17 @@ struct SettingsBotProactiveSection: View {
         }
         }
         .task { await load() }
+        .onChange(of: model.snapshot?.settings) { _, settings in
+            if let settings { hydrate(settings) }
+        }
     }
     private func load() async {
         await model.refresh()
-        if let settings = model.snapshot?.settings {
-            time = settings.morningBriefingTime; slackIDs = settings.sources.slackChannelIDs.joined(separator: ", ")
-            discordIDs = settings.sources.discordChannelIDs.joined(separator: ", ")
-        }
+        if let settings = model.snapshot?.settings { hydrate(settings) }
+    }
+    private func hydrate(_ settings: SettingsBotProactiveSettings) {
+        time = settings.morningBriefingTime; slackIDs = settings.sources.slackChannelIDs.joined(separator: ", ")
+        discordIDs = settings.sources.discordChannelIDs.joined(separator: ", ")
     }
     private func toggle(_ title: String, value: Bool, disabled: Bool,
                         change: @escaping (inout SettingsBotProactiveSettings, Bool) -> Void) -> some View {

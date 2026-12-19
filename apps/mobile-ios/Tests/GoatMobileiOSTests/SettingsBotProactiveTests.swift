@@ -83,4 +83,17 @@ struct SettingsBotProactiveTests {
         #expect(writes == 0)
         #expect(model.error != nil)
     }
+
+    @Test func runAndUnmuteUseOperatingPermissionAndTarget() async {
+        var calls: [String] = []
+        let model = SettingsBotProactiveModel(
+            load: { .preview(environmentID: "home") }, save: { _, _ in },
+            run: { environment in calls.append("run:\(environment)"); return "Done" },
+            unmute: { environment, kind, source in calls.append("unmute:\(environment):\(kind):\(source)") }
+        )
+        await model.refresh()
+        await model.runNow()
+        await model.unmuteSource(kind: "github", sourceID: "repo")
+        #expect(calls == ["run:home", "unmute:home:github:repo"])
+    }
 }
