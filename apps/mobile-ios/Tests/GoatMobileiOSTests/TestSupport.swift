@@ -498,8 +498,27 @@ final class TestGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendable {
         try await inner.fileKind(scope: scope, path: path)
     }
 
+    func loadFileContent(scope: FilesScope, path: String) async throws -> GoatFileContent {
+        try await inner.loadFileContent(scope: scope, path: path)
+    }
+
+    /// Makes `fileAssetURL` fail while the other file calls succeed.
+    var failsAssetURL = false
+    /// Holds `fileAssetURL` until `releaseAssetURL()`.
+    var holdsAssetURL = false
+    private var heldAssetURLs: [CheckedContinuation<Void, Never>] = []
+    var hasHeldAssetURL: Bool { !heldAssetURLs.isEmpty }
+
+    func releaseAssetURL() {
+        let held = heldAssetURLs
+        heldAssetURLs = []
+        held.forEach { $0.resume() }
+    }
+
     func fileAssetURL(scope: FilesScope, path: String) async throws -> URL {
-        try await inner.fileAssetURL(scope: scope, path: path)
+        if holdsAssetURL { await withCheckedContinuation { heldAssetURLs.append($0) } }
+        if failsAssetURL { throw GoatCoreError.rpcFailure(message: "asset URL unavailable") }
+        return try await inner.fileAssetURL(scope: scope, path: path)
     }
 
     func canReadFiles(scope: FilesScope) async throws -> Bool {

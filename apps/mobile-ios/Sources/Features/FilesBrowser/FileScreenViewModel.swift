@@ -184,9 +184,9 @@ final class FileScreenViewModel {
             if kind == .directory {
                 state = .directory
             } else if needsAsset {
-                let url = FileAssetState.revised(try await client.fileAssetURL(scope: scope, path: path), revision: previewRevision)
-                guard current() else { return }
-                assetURL = url
+                // RN builds the media source once metadata resolves, before and regardless of the URL mint
+                // (`ThreadFilesRouteScreen.tsx:636-668`, `workspaceFileAssetUrl.ts:20-50`), so the path copies stay
+                // available while the URL is pending or failed.
                 if mediaActions == nil { mediaActions = makeMediaActions() }
                 if let media = mediaActions {
                     // Every load refreshes the grant; a superseded load leaves the newer value alone.
@@ -194,6 +194,9 @@ final class FileScreenViewModel {
                     guard current() else { return }
                     media.canReadMedia = granted
                 }
+                let url = FileAssetState.revised(try await client.fileAssetURL(scope: scope, path: path), revision: previewRevision)
+                guard current() else { return }
+                assetURL = url
                 if presentation.isBrowser || presentation.isSVG || presentation.isAudio || presentation.isVideo {
                     state = .asset(url)
                 } else if url.isFileURL {
@@ -209,15 +212,24 @@ final class FileScreenViewModel {
             } else {
                 // RN resolves a browser file's asset URL in either mode (`ThreadFilesRouteScreen.tsx:636-649`), so Open in
                 // Safari and Open PDF stay in Source, even when the text itself cannot be read (a PDF). The text does not
-                // depend on it; without a URL RN simply omits those two actions (`:826-849`).
-                if presentation.isBrowser,
-                   let url = try? await client.fileAssetURL(scope: scope, path: path) {
+                // depend on it and RN runs the two reads independently (`:596-613,636-648`); without a URL RN simply
+                // omits those two actions (`:826-849`).
+                let asset: Task<URL?, Never>? = presentation.isBrowser
+                    ? Task { [client, scope, path] in try? await client.fileAssetURL(scope: scope, path: path) }
+                    : nil
+                let content: GoatFileContent
+                do {
+                    content = try await client.loadFileContent(scope: scope, path: path)
+                } catch {
+                    if let url = await asset?.value, current() { assetURL = FileAssetState.revised(url, revision: previewRevision) }
+                    throw error
+                }
+                guard current() else { return }
+                state = .content(content)
+                if let url = await asset?.value {
                     guard current() else { return }
                     assetURL = FileAssetState.revised(url, revision: previewRevision)
                 }
-                let content = try await client.loadFileContent(scope: scope, path: path)
-                guard current() else { return }
-                state = .content(content)
             }
         } catch {
             guard current() else { return }

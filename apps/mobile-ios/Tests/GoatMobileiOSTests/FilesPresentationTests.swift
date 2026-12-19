@@ -312,5 +312,36 @@ final class FilesPresentationTests: XCTestCase {
         XCTAssertEqual(client.reconnectedMachineIDs, ["mac"])
         XCTAssertEqual(image.previewRevision, 1, "the preview retries with a fresh URL")
     }
+
+    /// #6666 review P2: RN builds the media source when metadata resolves, whether or not the URL mint works
+    /// (`ThreadFilesRouteScreen.tsx:636-668`), so the path copies stay when it fails.
+    @MainActor
+    func testMediaActionsDoNotWaitForTheAssetURL() async throws {
+        let client = TestGoatCoreClient()
+        client.failsAssetURL = true
+        let image = FileScreenViewModel(scope: FilesScope(environmentId: "mac", threadId: "t1", cwd: "/repo"), client: client, path: "assets/goat-icon.png", line: nil)
+        await image.load()
+        guard case .failed = image.state else { return XCTFail("the preview fails without a URL") }
+        let media = try XCTUnwrap(image.mediaActions)
+        XCTAssertEqual(media.actions.first?.title, "Copy full path")
+    }
+
+    /// #6666 review P2: Source shows the text while the asset URL is still pending (RN runs the reads independently,
+    /// `ThreadFilesRouteScreen.tsx:596-613,636-648`).
+    @MainActor
+    func testSourceTextDoesNotWaitForTheAssetURL() async throws {
+        let client = TestGoatCoreClient()
+        client.holdsAssetURL = true
+        let html = FileScreenViewModel(scope: .thread("t1"), client: client, path: "fixtures/example.html", line: nil)
+        html.mode = .source
+        let loading = Task { await html.load() }
+        for _ in 0..<500 where !client.hasHeldAssetURL { await Task.yield() }
+        for _ in 0..<500 { if case .content = html.state { break }; await Task.yield() }
+        guard case .content = html.state else { client.releaseAssetURL(); await loading.value; return XCTFail("text waits for the URL") }
+        XCTAssertFalse(html.actions.contains(.openSafari), "Open in Safari waits for its URL")
+        client.releaseAssetURL()
+        await loading.value
+        XCTAssertTrue(html.actions.contains(.openSafari))
+    }
 }
 
