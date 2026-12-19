@@ -44,3 +44,13 @@ Button is no longer nested.
 
 - P1: a project change at the default window kept pageRequestKey while pagerScope changed, so the list sat on a
   stale page reading Loading. The key now carries the project (red baeeac1ff0, fix eb14b92000).
+
+## Review round 2 (same reviewer, head 10929a5259): PASS
+
+- No P0/P1. P2 fix-forward: a nil project and a literal `*` project name share one request key string.
+
+## Verification after merging the trunk (2127a7ccce, trunk with #6671)
+
+- `swift test -j 4` (package, macOS host): 1848 tests, 40 skipped, 0 failures.
+- `swift build -Xswiftc -warnings-as-errors`: Build complete, exit 0.
+- `node scripts/check-discipline.ts origin/goat2_native_ios_trunk HEAD`: 0 findings.
