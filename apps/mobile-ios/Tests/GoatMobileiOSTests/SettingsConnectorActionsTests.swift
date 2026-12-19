@@ -159,3 +159,21 @@ extension SettingsConnectorActionsTests {
         #expect(model.showsLoadedContent)
     }
 }
+
+extension SettingsConnectorActionsTests {
+    @Test func previewReconsentRequiresMatchingSurfaceHash() async throws {
+        let client = PreviewGoatCoreClient()
+        client.previewConnectors = [.init(id: "mail", displayName: "Mail", enabled: true, onboardingState: "needs_reconsent", health: "degraded", healthDetail: "Changed", oauthSupported: true, surfaceHash: "fixture-hash")]
+        await #expect(throws: GoatCoreError.self) {
+            _ = try await client.performSettingsConnectorAction(.reconsent(id: "mail", expectedSurfaceHash: "wrong"))
+        }
+        _ = try await client.performSettingsConnectorAction(.reconsent(id: "mail", expectedSurfaceHash: "fixture-hash"))
+        guard case let .detailed(connectors, _, _, _, _) = try await client.loadBotSettingsConnectors() else {
+            Issue.record("Expected preview connectors")
+            return
+        }
+        #expect(connectors.first?.onboardingState == "connected")
+        #expect(connectors.first?.health == "healthy")
+        #expect(connectors.first?.healthDetail == nil)
+    }
+}
