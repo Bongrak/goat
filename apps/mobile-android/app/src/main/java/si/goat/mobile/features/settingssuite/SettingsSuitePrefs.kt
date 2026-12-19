@@ -427,6 +427,13 @@ object SettingsAccountDeletion {
         "failed", "error" -> "Failed"
         else -> raw.replace(Regex("[_-]+"), " ")
     }
+
+    /** Formats a deletion step's status and optional detail matching RN SettingsAccountDeleteRouteScreen.tsx:347. */
+    fun stepDetailText(step: SettingsDeletionStep): String {
+        val statusLabel = stepStatus(step.status)
+        val detail = step.detail?.trim().orEmpty()
+        return if (detail.isEmpty()) statusLabel else "$statusLabel \u00b7 $detail"
+    }
 }
 
 data class SettingsSuiteSnapshot(

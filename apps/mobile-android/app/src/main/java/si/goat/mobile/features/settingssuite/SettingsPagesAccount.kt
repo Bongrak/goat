@@ -104,6 +104,16 @@ internal fun deletion(snapshot: SettingsSuiteSnapshot): SettingsPage {
                 ),
             )
         }
+        if (snapshot.account.deletionSteps.isNotEmpty()) {
+            val stepRows = snapshot.account.deletionSteps.mapIndexed { idx, step ->
+                info(
+                    "account.delete.step.$idx.${step.step}",
+                    SettingsAccountDeletion.stepLabel(step.step),
+                    SettingsAccountDeletion.stepDetailText(step),
+                )
+            }
+            add(section(*stepRows.toTypedArray(), title = "Deletion steps"))
+        }
     }
     return SettingsPage(SettingsRoute.ACCOUNT_DELETE, SettingsAccountDeletion.title(pending), blocks)
 }

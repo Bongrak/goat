@@ -22,12 +22,14 @@ import si.goat.mobile.features.settings.M4CServiceError
 import si.goat.mobile.features.settingssuite.ENVIRONMENT_DETAIL_EXTERNAL_PREFIX
 import si.goat.mobile.features.settingssuite.PreviewSettingsSuiteService
 import si.goat.mobile.features.settingssuite.SettingsAccountBusyAction
+import si.goat.mobile.features.settingssuite.SettingsAccountDeletion
 import si.goat.mobile.features.settingssuite.SettingsAccountFormat
 import si.goat.mobile.features.settingssuite.SettingsActionEffect
 import si.goat.mobile.features.settingssuite.SettingsActions
 import si.goat.mobile.features.settingssuite.SettingsConfirmation
 import si.goat.mobile.features.settingssuite.SettingsControl
 import si.goat.mobile.features.settingssuite.SettingsControlIds
+import si.goat.mobile.features.settingssuite.SettingsDeletionForm
 import si.goat.mobile.features.settingssuite.SettingsDeletionStep
 import si.goat.mobile.features.settingssuite.SettingsMachine
 import si.goat.mobile.features.settingssuite.SettingsMutation
@@ -44,6 +46,8 @@ import si.goat.mobile.features.settingssuite.SettingsTarget
 import si.goat.mobile.features.settingssuite.SettingsWebSession
 import si.goat.mobile.features.settingssuite.UnconfiguredSettingsSuiteService
 import si.goat.mobile.features.settingssuite.accountModel
+import si.goat.mobile.features.settingssuite.deletionInputsEnabled
+import si.goat.mobile.features.settingssuite.deletionShowsProgress
 import si.goat.mobile.features.settingssuite.resolveExternalTarget
 import si.goat.mobile.features.settingssuite.shouldShowEmptyState
 import si.goat.mobile.features.settingssuite.visibleControls
@@ -313,5 +317,52 @@ class Wave12F2AccountTest {
         assertEquals("No Hub selected", noHubSection.controls.filterIsInstance<SettingsControl.Info>().first { it.label == "Hub" }.value)
         assertEquals("Fleet 1/2 online", noHubSection.controls.filterIsInstance<SettingsControl.Info>().first { it.label == "Fleet" }.value)
         assertEquals("Pair a machine", (noHubPage.sections.first().controls.single() as SettingsControl.Action).label)
+    }
+
+    @Test
+    fun n307DeleteFormTitleInputLocksDeletionStepsAndProgressState() {
+        val base = SettingsSuiteFixtures.snapshot()
+
+        // Title uses model ('Complete account deletion' in retry mode).
+        val normalPage = SettingsPages.build(SettingsRoute.ACCOUNT_DELETE, base, SettingsPageUi())
+        assertEquals("Delete account", normalPage.title)
+        val retrySnap = base.copy(account = base.account.copy(deletionPending = true))
+        val retryPage = SettingsPages.build(SettingsRoute.ACCOUNT_DELETE, retrySnap, SettingsPageUi())
+        assertEquals("Complete account deletion", retryPage.title)
+
+        // Email & phrase inputs disabled while submitting, mutating, or polling (deletionInFlight).
+        val idleForm = SettingsDeletionForm()
+        assertTrue(deletionInputsEnabled(base.account, idleForm, isMutating = false))
+        assertFalse(deletionInputsEnabled(base.account, idleForm.copy(submitting = true), isMutating = false))
+        assertFalse(deletionInputsEnabled(base.account, idleForm, isMutating = true))
+        assertFalse(deletionInputsEnabled(base.account.copy(deletionInFlight = true), idleForm, isMutating = false))
+
+        // Progress indicator shown while busy or polling.
+        assertFalse(deletionShowsProgress(base.account, idleForm))
+        assertTrue(deletionShowsProgress(base.account, idleForm.copy(submitting = true)))
+        assertTrue(deletionShowsProgress(base.account.copy(deletionInFlight = true), idleForm))
+
+        // Deletion steps card populates from stepLabel / stepStatus / detail.
+        val withSteps = base.copy(
+            account = base.account.copy(
+                deletionSteps = listOf(
+                    SettingsDeletionStep("cloud_account", "ok"),
+                    SettingsDeletionStep("mesh_unbind", "failed", "Host unreachable"),
+                    SettingsDeletionStep("relay_revoke", "in_progress"),
+                ),
+            ),
+        )
+        val stepsPage = SettingsPages.build(SettingsRoute.ACCOUNT_DELETE, withSteps, SettingsPageUi())
+        val stepsSection = stepsPage.sections.first { it.title == "Deletion steps" }
+        val stepRows = stepsSection.controls.filterIsInstance<SettingsControl.Info>()
+        assertEquals(
+            listOf(
+                "Cloud account" to "Done",
+                "Mesh binding" to "Failed \u00b7 Host unreachable",
+                "Relay access" to "In progress",
+            ),
+            stepRows.map { it.label to it.value },
+        )
+        assertEquals("Done", SettingsAccountDeletion.stepDetailText(SettingsDeletionStep("cloud_account", "ok")))
     }
 }
