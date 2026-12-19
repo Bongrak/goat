@@ -78,6 +78,30 @@ public enum GoatAppDestinations {
         registry.register(.settingsDecisionInbox) { [weak workspace] _ in
             if let workspace { DecisionInboxRouteScreen(workspace: workspace) }
         }
+        // Files, Terminal and Project Files (lane s6b, #6561).
+        registry.register(.threadFiles) { [weak workspace] route in
+            if let workspace, case .threadFiles(let context) = route {
+                FilesRouteScreen(context: context, client: workspace.client)
+            }
+        }
+        registry.register(.projectFiles) { [weak workspace] route in
+            if let workspace, case .projectFiles(let environmentId, let projectId, let cwd, let projectName) = route {
+                FilesRouteScreen(
+                    context: GoatFilesContext(environmentId: environmentId, projectId: projectId, cwd: cwd, projectName: projectName),
+                    client: workspace.client
+                )
+            }
+        }
+        registry.register(.threadFile) { [weak workspace] route in
+            if let workspace, case .threadFile(let context, let path, let line) = route {
+                FileRouteScreen(context: context, path: path, line: line, client: workspace.client)
+            }
+        }
+        registry.register(.threadTerminal) { [weak workspace] route in
+            if let workspace, case .threadTerminal(let ref, let target) = route {
+                TerminalRouteScreen(ref: ref, target: target, client: workspace.client)
+            }
+        }
     }
 
     /// Opens a Settings route through the navigator once its screen is registered (this lane's pages, Decision
