@@ -138,6 +138,34 @@ extension WorkspaceViewModel {
         return GoatThreadRef(environmentId: context.environmentId, threadId: threadId)
     }
 
+    /// The file screen's split-view controls, or nil without the column (RN `FileHeader`,
+    /// `ThreadFilesHeaders.tsx:96-118`): `sidebar.right` shows or hides the navigator (RN `toggleAuxiliaryPane`), and
+    /// Return to chat replaces the file with its thread, or with the empty detail when it has none
+    /// (`ThreadFilesRouteScreen.tsx:867-878`). A file opened over its own thread goes back to that page.
+    func fileInspectorControls(for context: GoatFilesContext) -> FileInspectorControls? {
+        guard inspectorLayout.supported else { return nil }
+        return FileInspectorControls(
+            isNavigatorVisible: isFilesInspectorPresented,
+            toggleNavigator: { [weak self] in
+                guard let self else { return }
+                self.filesInspectorPreferredVisible = !self.isFilesInspectorPresented
+            },
+            returnToThread: { [weak self] in
+                guard let self, !self.navigator.path.isEmpty else { return }
+                guard let threadId = context.threadId else {
+                    self.navigator.path.removeAll()
+                    return
+                }
+                let thread = GoatRoute.thread(.existing(GoatThreadRef(environmentId: context.environmentId, threadId: threadId)))
+                if self.navigator.path.dropLast().last == thread {
+                    self.navigator.path.removeLast()
+                } else {
+                    self.navigator.path[self.navigator.path.count - 1] = thread
+                }
+            }
+        )
+    }
+
     /// The thread chrome's destinations (the client for the Git bridge and View PR routing), with the files inspector
     /// when the shell has the column.
     func threadChromeDestinations(for ref: GoatThreadRef) -> ThreadChromeDestinations {

@@ -170,4 +170,33 @@ final class S1FilesInspectorTests: XCTestCase {
         let project = GoatFilesContext(environmentId: "mac-studio", projectId: "proj-goat", cwd: "/srv/goat")
         XCTAssertNil(workspace.threadFilesPageThread(project), "Without a thread the page is the Files browser")
     }
+
+    /// RN `FileHeader` with the files inspector (`ThreadFilesHeaders.tsx:96-118`): `sidebar.right` shows or hides
+    /// the navigator, and Return to chat brings back the file's thread, or the empty detail without one
+    /// (`ThreadFilesRouteScreen.tsx:867-878`).
+    func testAFileInSplitViewOffersReturnToChatAndTheNavigatorToggle() async throws {
+        let workspace = await padWorkspace()
+        let context = GoatFilesContext(ref)
+        try XCTUnwrap(workspace.threadChromeDestinations(for: ref).openFiles)()
+        workspace.selectInspectorFile("README.md")
+        let controls = try XCTUnwrap(workspace.fileInspectorControls(for: context))
+        XCTAssertTrue(controls.isNavigatorVisible)
+
+        controls.toggleNavigator()
+        XCTAssertFalse(workspace.isFilesInspectorPresented, "Hide file navigator closes the column")
+        XCTAssertEqual(workspace.fileInspectorControls(for: context)?.isNavigatorVisible, false)
+        controls.toggleNavigator()
+        XCTAssertTrue(workspace.isFilesInspectorPresented, "Show file navigator opens it again")
+
+        controls.returnToThread()
+        XCTAssertEqual(workspace.navigator.path, [.thread(.existing(ref))], "Return to chat shows the thread")
+
+        let project = GoatFilesContext(environmentId: "mac-studio", projectId: "proj-goat", cwd: "/srv/goat")
+        workspace.navigator.navigate(.threadFile(project, path: "README.md"))
+        try XCTUnwrap(workspace.fileInspectorControls(for: project)).returnToThread()
+        XCTAssertEqual(workspace.navigator.path, [], "Without a thread RN returns to the empty detail")
+
+        let narrow = await padWorkspace(width: 700)
+        XCTAssertNil(narrow.fileInspectorControls(for: context), "Without the column the file keeps its usual chrome")
+    }
 }

@@ -119,7 +119,8 @@ public enum GoatAppDestinations {
             if let workspace, case .threadFile(let context, let path, let line) = route {
                 FileRouteScreen(
                     context: context, path: path, line: line, client: workspace.client,
-                    machineName: workspace.snapshot?.machines.first { $0.id == context.environmentId }?.name
+                    machineName: workspace.snapshot?.machines.first { $0.id == context.environmentId }?.name,
+                    inspector: workspace.fileInspectorControls(for: context)
                 )
             }
         }
