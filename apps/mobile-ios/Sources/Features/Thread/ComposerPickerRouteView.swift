@@ -37,15 +37,9 @@ public struct ComposerPickerRouteView: View {
 @MainActor
 public enum ComposerPickerNavigation {
     public static func threadRef(for viewModel: ThreadDetailViewModel) -> GoatThreadRef {
-        let environmentID: String
-        if let machineID = viewModel.machineID, !machineID.isEmpty {
-            environmentID = machineID
-        } else if case .loaded(let detail) = viewModel.loadState {
-            environmentID = detail.summary.machineID
-        } else {
-            environmentID = ""
-        }
-        return GoatThreadRef(environmentId: environmentID, threadId: viewModel.threadID)
+        // The view model's own machine key, even when empty: the routed sheet asks the workspace for the view model
+        // under this key, and another key would make a new, idle one (pass 11 P11T-03).
+        GoatThreadRef(environmentId: viewModel.machineID ?? "", threadId: viewModel.threadID)
     }
 
     /// Opens `.threadSettingsSheet` (or `.threadModelPicker` for `.models`) via `GoatNavigator` when registered;
