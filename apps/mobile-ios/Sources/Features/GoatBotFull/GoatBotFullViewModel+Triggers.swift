@@ -29,7 +29,16 @@ extension GoatBotFullViewModel {
             swallowTrailingSpace: item.insert == nil ? true : nil
         )
         composerText = result.text
-        dismissedTriggerKey = nil
+        // RN GoatBotComposer.tsx:219-237: the inserted @handle can still read as a trigger (a machine name, or a thread
+        // title of up to three words); when it would still list rows it is dismissed, so the menu closes.
+        if let residual = detectComposerTrigger(text: result.text, cursorUTF16: result.text.utf16.count),
+           let sources = triggerSources,
+           !goatBotSuggestions(trigger: residual, sources: botRelative(sources), canClear: canClearSession).isEmpty {
+            dismissedTriggerKey = Self.key(residual)
+            dismissedTriggerMinLength = result.text.utf16.count
+        } else {
+            dismissedTriggerKey = nil
+        }
         if item.action == .clear {
             Task { await resetSession() }
         }
