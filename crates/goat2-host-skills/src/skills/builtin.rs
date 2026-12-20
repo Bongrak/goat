@@ -833,4 +833,6 @@ pub fn materialize_capability_delta_in_scope(
 }
 
 #[cfg(test)]
+mod skill_claim_tests;
+#[cfg(test)]
 mod tests;
