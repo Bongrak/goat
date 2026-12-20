@@ -245,6 +245,7 @@ public final class GoatAppBootstrap: @unchecked Sendable {
     public let cutoverGate: BootstrapCutoverGate
     public let suspensionCoordinator: SerialSuspensionCoordinator
     public let suspensionDriver: GoatSuspensionDriver
+    public let crashCaptureManager: CrashCaptureManager
 
     private let keychainBackend: any KeychainStorageBackend
     private let localCatalogMetadataProvider: any LocalCatalogMetadataProvider
@@ -301,7 +302,8 @@ public final class GoatAppBootstrap: @unchecked Sendable {
         suspensionNotifications: SuspensionLifecycleNotifications? = nil,
         lowPowerModeProvider: @escaping @Sendable () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled },
         onQuiesceMark: (@Sendable (_ markMs: Int, _ lowPowerMode: Bool) -> Void)? = nil,
-        onLowPowerModeChanged: (@Sendable (_ lowPowerMode: Bool) -> Void)? = nil
+        onLowPowerModeChanged: (@Sendable (_ lowPowerMode: Bool) -> Void)? = nil,
+        crashCaptureManager: CrashCaptureManager? = nil
     ) {
         self.identity = identity
         self.protectedDataGate = protectedDataGate
@@ -346,6 +348,7 @@ public final class GoatAppBootstrap: @unchecked Sendable {
             notifications: suspensionNotifications,
             lowPowerModeProvider: lowPowerModeProvider
         )
+        self.crashCaptureManager = crashCaptureManager ?? CrashCaptureManager.makeDefault()
         self.suspensionDriver.setQuiesceHandlers(
             onQuiesceMark: { [weak self] markMs, lowPowerMode in
                 self?.handleQuiesceMark(markMs: markMs, lowPowerMode: lowPowerMode)
