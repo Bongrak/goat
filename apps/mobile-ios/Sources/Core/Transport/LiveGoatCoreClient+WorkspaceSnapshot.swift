@@ -334,13 +334,17 @@ extension LiveGoatCoreClient {
         )
         bots.append(contentsOf: hydratedCachedBots.map { $0.toBotRosterItem() })
         let anyOnlineBotsPending: Bool = {
-            guard !connectedEnvs.isEmpty else { return false }
+            guard bots.isEmpty, !connectedEnvs.isEmpty else { return false }
             if lock.withLock({ remotePoolBotsRefreshInFlight }) { return true }
-            for envID in connectedEnvs {
-                let botSnap = frames.botSettings.snapshot(for: envID)
-                if !botSnap.botsSnapshotReady && rawBotsByEnv[envID] == nil {
-                    return true
-                }
+            let primaryEnv: String? = activeID.flatMap { id in
+                connectedEnvs.contains(id) ? id : rawFleetPeers.first(where: { $0.nodeID == id && connectedEnvs.contains($0.transportEnvironmentID) })?.transportEnvironmentID
+            } ?? envOrder.first(where: { connectedEnvs.contains($0) })
+            guard let primaryEnv else { return false }
+            if !frames.botSettings.snapshot(for: primaryEnv).botsSnapshotReady && rawBotsByEnv[primaryEnv] == nil { return true }
+            if let ownerNode = frames.catalog.poolOwner(for: primaryEnv)?.nodeID,
+               let ownerEnv = frames.catalog.transportEnvironmentID(forLocalNodeID: ownerNode),
+               ownerEnv != primaryEnv, connectedEnvs.contains(ownerEnv) {
+                return !frames.botSettings.snapshot(for: ownerEnv).botsSnapshotReady && rawBotsByEnv[ownerEnv] == nil
             }
             return false
         }()
