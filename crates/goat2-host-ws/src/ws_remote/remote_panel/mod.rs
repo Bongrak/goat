@@ -36,6 +36,8 @@ const PEER_RPC_ENVELOPE_HEADROOM: usize = 256;
 /// Caps concurrent peer `vcs_diff` / `vcs_patch` reads on the owning host, matching local `VCS_READS_IN_FLIGHT`.
 static PEER_VCS_READS: Semaphore = Semaphore::const_new(4);
 
+mod bot_media;
+pub(crate) use bot_media::mint_peer_workspace_asset;
 mod forge_panel;
 use forge_panel::execute_forge_panel;
 
@@ -269,31 +271,6 @@ pub(crate) async fn execute_peer_panel_frame(
             "unsupported remote panel frame",
         )),
     }
-}
-
-/// The owner side of a person's `workspace_asset_url` for one of this host's threads from another
-/// machine (H3): the thread and its workspace are checked as for any peer panel read, then the file
-/// is resolved and minted with the Files viewer's asset rules.
-pub(crate) async fn mint_peer_workspace_asset(
-    host: &Host,
-    thread_id: &ThreadId,
-    cwd: &str,
-    relative_path: String,
-) -> Result<goat2_contracts::mcp_app::AssetUrl, CommandError> {
-    let ws = validate_peer_thread_cwd(host, thread_id, Some(cwd), WorkspaceAccess::Read)
-        .await?
-        .ok_or_else(|| command_error(Reason::NotAvailable, "Thread has no workspace folder."))?;
-    let canonical = ws.canonical_cwd;
-    let assets = host.asset_service().clone();
-    let thread_id = thread_id.clone();
-    tokio::task::spawn_blocking(move || {
-        assets
-            .mint_workspace_asset(&canonical, &relative_path, Some(&thread_id))
-            .map_err(|failure| Box::new(failure.to_command_error()))
-    })
-    .await
-    .map_err(|e| command_error(Reason::Internal, e.to_string()))?
-    .map_err(|error| *error)
 }
 
 async fn execute_workspace_panel(

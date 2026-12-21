@@ -95,7 +95,7 @@ fn normalize_screenshot_spaces(name: &str) -> String {
 /// When a requested path is absent on disk and its basename contains spaces (typical of macOS
 /// `Screenshot YYYY-MM-DD at H.MM.SS\u{202F}AM.png` referenced with ASCII spaces), scans the parent
 /// directory (bounded) for a unique normalized-whitespace match.
-fn resolve_unicode_whitespace_fallback(candidate: &Path) -> Option<PathBuf> {
+pub(super) fn resolve_unicode_whitespace_fallback(candidate: &Path) -> Option<PathBuf> {
     if std::fs::symlink_metadata(candidate).is_ok() {
         return None;
     }
@@ -127,7 +127,7 @@ fn resolve_unicode_whitespace_fallback(candidate: &Path) -> Option<PathBuf> {
     found
 }
 
-fn names_dos_device_segment(path: &Path) -> bool {
+pub(super) fn names_dos_device_segment(path: &Path) -> bool {
     cfg!(windows)
         && path.components().any(|c| match c {
             Component::Normal(name) => {
@@ -396,7 +396,10 @@ pub(crate) fn open_windows_handle_verified(
 }
 
 impl AssetService {
-    fn thread_internal_scope(&self, thread_id: Option<&ThreadId>) -> Option<ThreadInternalScope> {
+    pub(super) fn thread_internal_scope(
+        &self,
+        thread_id: Option<&ThreadId>,
+    ) -> Option<ThreadInternalScope> {
         let tid = thread_id?;
         let card = self.store.card(tid)?;
         Some(ThreadInternalScope::from_card(tid, Some(&card)))
@@ -502,41 +505,13 @@ impl AssetService {
             }
         }
 
-        #[cfg(unix)]
-        let (mut file, file_len, dev, ino) = open_canonical_no_follow(&canonical_path, None)?;
-        #[cfg(windows)]
-        let (mut file, file_len, canonical_path) = open_windows_handle_verified(
-            &canonical_path,
-            allowed_network_root.as_deref(),
-            Some((&guard, scope.as_ref())),
-        )?;
-        #[cfg(not(any(unix, windows)))]
-        let (mut file, file_len) = {
-            let file = File::open(&canonical_path).map_err(|_| HostMediaReject::Outside)?;
-            let meta = file.metadata().map_err(|_| HostMediaReject::Outside)?;
-            if !meta.is_file() {
-                return Err(HostMediaReject::Outside);
-            }
-            (file, meta.len())
-        };
-
-        let mime = verify_host_media_fd(&mut file, &canonical_path, file_len)?;
-        let name = canonical_path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("file")
-            .to_owned();
-        let source = AssetSource::HostMediaFile {
+        self.open_and_verify_host_media(
             canonical_path,
-            #[cfg(unix)]
-            dev,
-            #[cfg(unix)]
-            ino,
-            mime: mime.to_owned(),
-            thread_id: thread_id.cloned(),
+            thread_id,
             allowed_network_root,
-        };
-        Ok((source, file, name, mime.to_owned()))
+            &guard,
+            scope.as_ref(),
+        )
     }
 
     /// Re-opens a pinned [`AssetSource::HostMediaFile`] at serve time with full TOCTOU and policy
