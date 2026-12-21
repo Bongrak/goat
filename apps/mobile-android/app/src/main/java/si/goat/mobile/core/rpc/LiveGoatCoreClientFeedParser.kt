@@ -31,6 +31,7 @@ internal object LiveGoatCoreClientFeedParser {
         val root = runCatching { JSONObject(rawJson) }.getOrNull()
             ?: return ParsedThreadPage(emptyList(), 0L)
         val pageObj = root.optJSONObject("page")
+        Beta18TurnItemHelpers.recordFoldedTurns(root, pageObj)
         val hasMore = when {
             root.has("hasMore") -> root.optBoolean("hasMore", false)
             pageObj != null && pageObj.has("hasMore") -> pageObj.optBoolean("hasMore", false)
@@ -178,6 +179,7 @@ internal object LiveGoatCoreClientFeedParser {
             incomingChronological = result,
             evictStreamingPlaceholders = !openRunIds.isNotEmpty(),
         )
+        val foldProjection = si.goat.mobile.features.threads.detail.ThreadHeldInputsParser.parsePageFoldAndResends(array)
         val resolvedMinSeq = if (minSeq < Long.MAX_VALUE) minSeq else 0L
         return ParsedThreadPage(
             items = orderedNewestFirst,
@@ -188,6 +190,9 @@ internal object LiveGoatCoreClientFeedParser {
             sawRunLifecycle = sawRunLifecycle,
             hasOpenRun = openRunIds.isNotEmpty(),
             oldestSeq = resolvedMinSeq.takeIf { it > 0L },
+            pendingResends = foldProjection.pendingResends,
+            foldApprovals = foldProjection.pendingApprovals,
+            foldUserInputs = foldProjection.pendingUserInputs,
         )
     }
 
@@ -428,11 +433,35 @@ internal object LiveGoatCoreClientFeedParser {
         val timestampLabel = obj.optNonNullString("timestampLabel").ifBlank {
             if (tsMs != null && tsMs > 0L) LiveGoatCoreClientProjections.formatRelativeTime(tsMs) else "now"
         }
+        if (lineType == "session.cleared") {
+            val reason = obj.optNonNullString("reason").trim().lowercase()
+            val explicitId = obj.optNonNullString("id").trim()
+            val clearedId = when {
+                explicitId.startsWith("session_cleared:") -> explicitId
+                reason == "bot_session_reset" -> if (seq > 0L) "session_cleared:bot_session_reset:$seq" else "session_cleared:bot_session_reset:$index"
+                else -> if (seq > 0L) "session_cleared:$seq" else "session_cleared:$index"
+            }
+            val label = if (clearedId.startsWith("session_cleared:bot_session_reset:")) {
+                "Bot session reset"
+            } else {
+                "Context cleared"
+            }
+            return ThreadFeedItem(
+                id = clearedId,
+                kind = ThreadMessageKind.SYSTEM,
+                authorLabel = "System",
+                body = label,
+                timestampLabel = timestampLabel,
+                runId = runId,
+                createdAtEpochMs = tsMs,
+                seq = seq.takeIf { it > 0L },
+            )
+        }
         if (lineType == "user.notified") {
             val notifyKind = obj.optNonNullString("kind").trim().lowercase()
             val text = obj.optNonNullString("text").trim()
             val stallObj = obj.optJSONObject("stall")
-            if (stallObj == null && (text.isEmpty() || text.equals("NO_REPLY", ignoreCase = true) || text.equals("[SILENT]", ignoreCase = true))) {
+            if (stallObj == null && (text.isEmpty() || Beta18NoReplySuppression.isSuppressedSettledAssistant(text))) {
                 return null
             }
             val itemId = obj.optNonNullString("id").ifBlank {
@@ -542,11 +571,12 @@ internal object LiveGoatCoreClientFeedParser {
                         seq = seq.takeIf { it > 0L },
                     )
                 }
-                "question", "decision", "resend" -> {
+                "resend" -> null
+                "question", "decision" -> {
                     val q0 = nestedItem?.optJSONArray("questions")?.optJSONObject(0)
                         ?: obj.optJSONArray("questions")?.optJSONObject(0)
                     val questionId = q0?.optNonNullString("id")?.trim()?.ifEmpty { null } ?: reqId
-                    val allowCustom = if (reqKind == "resend") false else (q0?.optBoolean("allowCustomAnswer", true) ?: true)
+                    val allowCustom = q0?.optBoolean("allowCustomAnswer", true) ?: true
                     val dismissible = obj.optBoolean("dismissible", nestedItem?.optBoolean("dismissible", false) ?: false)
                     val rawOptsArr = obj.optJSONArray("options") ?: q0?.optJSONArray("options")
                     val idToLabel = LinkedHashMap<String, String>()
@@ -558,13 +588,7 @@ internal object LiveGoatCoreClientFeedParser {
                             if (oid.isNotEmpty() && olabel.isNotEmpty()) idToLabel[oid] = olabel
                         }
                     }
-                    val opts = if (reqKind == "resend" && rawOptsArr == null) {
-                        idToLabel["resend"] = "Resend"
-                        idToLabel["dropped"] = "Drop"
-                        listOf("Resend", "Drop")
-                    } else {
-                        LiveGoatCoreClientItemParser.extractAskOptions(rawOptsArr)
-                    }
+                    val opts = LiveGoatCoreClientItemParser.extractAskOptions(rawOptsArr)
                     ThreadFeedItem(
                         id = reqId, kind = ThreadMessageKind.ASK, authorLabel = "Assistant",
                         body = summary.ifEmpty { context }, timestampLabel = timestampLabel,
@@ -702,7 +726,7 @@ internal object LiveGoatCoreClientFeedParser {
         "item.started", "item.updated", "item.delta",
         "input.delivered", "input.changed", "input.steering", "input.steer_read",
         "input.cancelled", "input.dropped",
-        "checkpoint", "goal.updated", "provider.switched", "session.cleared",
+        "checkpoint", "goal.updated", "provider.switched",
         "branch.switched", "child.started", "child.reported",
     )
 }

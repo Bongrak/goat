@@ -784,6 +784,26 @@ class LiveTF5CBotsMcpLibraryTest {
         val bridge = FakeNativeClientBridge()
         val (client, socketId) = attachLiveClient(bridge, dispatcher)
 
+        bridge.rpcResponder = { req ->
+            when (req.method) {
+                "list_bots" -> true to JSONObject()
+                    .put(
+                        "bots",
+                        JSONArray().put(
+                            JSONObject()
+                                .put("botId", "bot-member-1")
+                                .put("role", "member")
+                                .put("name", "Release Bot")
+                                .put("sessionThreadId", "thr-rel-1")
+                                .put("face", JSONObject().put("shape", "cat").put("color", "#224466").put("goat", false)),
+                        ),
+                    )
+                    .toString()
+                "read_page" -> true to JSONObject().put("lines", JSONArray()).toString()
+                else -> true to "{}"
+            }
+        }
+
         // Announce a Ready Pool Hub ("hub-node-9") with bot "bot-member-1" in poolOwner.roster,
         // plus an unrelated non-Hub peer ("peer-worker-7").
         bridge.emitInboundFrame(
@@ -816,26 +836,6 @@ class LiveTF5CBotsMcpLibraryTest {
                 )
                 .toString(),
         )
-
-        bridge.rpcResponder = { req ->
-            when (req.method) {
-                "list_bots" -> true to JSONObject()
-                    .put(
-                        "bots",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("botId", "bot-member-1")
-                                .put("role", "member")
-                                .put("name", "Release Bot")
-                                .put("sessionThreadId", "thr-rel-1")
-                                .put("face", JSONObject().put("shape", "cat").put("color", "#224466").put("goat", false)),
-                        ),
-                    )
-                    .toString()
-                "read_page" -> true to JSONObject().put("lines", JSONArray()).toString()
-                else -> true to "{}"
-            }
-        }
 
         // Selecting non-Hub peer must NOT dispatch list_bots { machine: peer-worker-7 }
         client.selectBotRosterMachine("peer-worker-7")
@@ -1113,18 +1113,11 @@ class LiveTF5CBotsMcpLibraryTest {
                 else -> true to "{}"
             }
         }
-        // Remote peer must be refused locally (1-hop only, no RPC sent)
-        var remoteRejected = false
-        try {
-            client.memoryListFiles("peer-remote")
-        } catch (ex: si.goat.mobile.features.library.MemoryClientException) {
-            remoteRejected = ex.code == "not_available"
-        }
-        assertTrue("Remote peer memory_list_files must fail cleanly as 1-hop only", remoteRejected)
-        assertTrue(
-            "Must never send memory_list_files for a remote peer",
-            bridge.sentRpcs.none { it.method == "memory_list_files" },
-        )
+        // Beta .18 P0-A2: remote peer memory_list_files routes via Hub with `machine`
+        client.memoryListFiles("peer-remote")
+        val remoteListRpc = bridge.sentRpcs.last { it.method == "memory_list_files" }
+        assertEquals("env-hub-1", remoteListRpc.environmentId)
+        assertEquals("peer-remote", JSONObject(remoteListRpc.paramsJson).getJSONObject("machine").getString("nodeId"))
 
         // Read populates tracked revision; write automatically forwards baseRevision with no machine field
         client.memoryReadFile("env-hub-1", "notes/today.md")

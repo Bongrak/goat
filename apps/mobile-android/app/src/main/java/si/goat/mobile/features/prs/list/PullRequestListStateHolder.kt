@@ -1,6 +1,8 @@
 package si.goat.mobile.features.prs.list
 
+import si.goat.mobile.features.prs.data.PullRequestLiveSubscriptionStore
 import si.goat.mobile.features.prs.data.PullRequestRefreshSignals
+import si.goat.mobile.features.prs.data.recordChangedRefreshEpochs
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -70,6 +72,9 @@ class PullRequestListStateHolder(
     private var refreshJob: Job? = null
     private var loadMoreJob: Job? = null
     private var statsJob: Job? = null
+    private var liveSubscriptionJob: Job? = null
+    private var liveEpochsSeeded = false
+    private val seenRefreshEpochByEnv = mutableMapOf<String, Long>()
     private var actionPending = false
 
     private val pagesByEnv = LinkedHashMap<String, PullRequestListPages>()
@@ -121,7 +126,26 @@ class PullRequestListStateHolder(
         scope.launch(dispatcher) {
             PullRequestRefreshSignals.anyChange.collect { if (environmentsLoaded) reloadForCurrentScope(resetPages = true) }
         }
+        startLiveSubscriptions()
     }
+
+    fun startLiveSubscriptions() {
+        if (liveSubscriptionJob?.isActive == true) return
+        if (!liveEpochsSeeded) {
+            seenRefreshEpochByEnv.putAll(PullRequestLiveSubscriptionStore.refreshEpochByEnv.value)
+            liveEpochsSeeded = true
+        }
+        liveSubscriptionJob = scope.launch(dispatcher) {
+            PullRequestLiveSubscriptionStore.refreshEpochByEnv.collect { epochs ->
+                val targetEnvs = environments.mapTo(mutableSetOf()) { it.id }
+                if (recordChangedRefreshEpochs(epochs, targetEnvs, seenRefreshEpochByEnv) && environmentsLoaded) {
+                    reloadForCurrentScope(resetPages = true)
+                }
+            }
+        }
+    }
+
+    fun stopLiveSubscriptions() { liveSubscriptionJob?.cancel(); liveSubscriptionJob = null }
 
     private suspend fun refreshEnvironmentsAndReload() {
         when (val res = coreClient.loadPullRequestEnvironments()) {
@@ -728,10 +752,7 @@ class PullRequestListStateHolder(
         val controls = currentControls(envId)
         val input = PullRequestListLogic.pullRequestListInput(controls, if (searchOpen) debouncedQuery else "")
         return environments
-            .filter { env ->
-                (envId == null || env.id == envId) &&
-                    (controls.projectEnvironmentId == null || env.id == controls.projectEnvironmentId)
-            }
+            .filter { (envId == null || it.id == envId) && (controls.projectEnvironmentId == null || it.id == controls.projectEnvironmentId) }
             .sortedBy { it.id }
             .map { PullRequestListTarget(it, input) }
     }
@@ -739,28 +760,14 @@ class PullRequestListStateHolder(
     private fun publish() {
         val envId = resolvedEnvironmentId()
         val projected = projectPullRequestListUiState(
-            environments = environments,
-            environmentsError = environmentsError,
-            selectedEnvironmentId = envId,
-            controls = currentControls(envId),
-            targets = currentTargets(),
-            pagesByEnv = pagesByEnv,
-            errorsByEnv = errorsByEnv,
-            statsCacheByEnv = statsCacheByEnv,
-            knownProjects = knownProjects.values,
-            previousFacets = facetMemory,
-            prefsState = prefsState,
-            previousSelectedSavedViewId = selectedSavedViewId,
-            searchOpen = searchOpen,
-            typedQuery = typedQuery,
-            debouncedQuery = debouncedQuery,
-            savedViewsBusy = savedViewsBusy,
-            isPending = isPending,
-            refreshing = refreshing,
-            loadingMore = loadingMore,
-            loadMoreError = loadMoreError,
-            busyRowKey = busyRowKey,
-            actionError = actionError,
+            environments = environments, environmentsError = environmentsError,
+            selectedEnvironmentId = envId, controls = currentControls(envId), targets = currentTargets(),
+            pagesByEnv = pagesByEnv, errorsByEnv = errorsByEnv, statsCacheByEnv = statsCacheByEnv,
+            knownProjects = knownProjects.values, previousFacets = facetMemory, prefsState = prefsState,
+            previousSelectedSavedViewId = selectedSavedViewId, searchOpen = searchOpen,
+            typedQuery = typedQuery, debouncedQuery = debouncedQuery, savedViewsBusy = savedViewsBusy,
+            isPending = isPending, refreshing = refreshing, loadingMore = loadingMore,
+            loadMoreError = loadMoreError, busyRowKey = busyRowKey, actionError = actionError,
             savedViewAlert = savedViewAlert,
         )
         facetMemory = projected.facetMemory

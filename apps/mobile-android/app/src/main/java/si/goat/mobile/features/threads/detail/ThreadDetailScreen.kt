@@ -63,6 +63,9 @@ import si.goat.mobile.features.threads.attach.ComposerAttachmentStrip
 import si.goat.mobile.features.threads.attach.resolve
 import si.goat.mobile.features.git.GitActionProgressOverlay
 import si.goat.mobile.features.liveview.overlay.Wave11FThreadSurfaces
+import si.goat.mobile.features.voice.live.ThreadLiveVoiceOverlayCard
+import si.goat.mobile.features.voice.live.rememberLiveVoiceActive
+import si.goat.mobile.features.voice.live.rememberThreadLiveVoiceController
 import si.goat.mobile.navigation.GoatThreadRef
 import si.goat.mobile.designsystem.components.GoatFeedbackBanner
 import si.goat.mobile.designsystem.theme.GoatTheme
@@ -642,12 +645,23 @@ private fun ThreadFeedPane(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            var hadPendingResend by remember(coreClient, ref) { mutableStateOf(feed.pendingResend != null) }
+            LaunchedEffect(feed.pendingResend) {
+                val nowPresent = feed.pendingResend != null
+                if (hadPendingResend && !nowPresent) {
+                    viewModel.clearResendSwitchFeedback()
+                    feedController.dismissError()
+                }
+                hadPendingResend = nowPresent
+            }
+
             ThreadPendingRequestSlot(
                 feed = feed,
                 controller = feedController,
                 environmentId = ref.environmentId,
                 hostCalls = coreClient,
                 onStop = viewModel::stopRun,
+                onResendResolved = { viewModel.clearResendSwitchFeedback(); feedController.dismissError() },
             )
         }
     }
@@ -671,7 +685,7 @@ private fun ThreadComposerSection(
             .map {
                 ThreadComposerFeedSlice(
                     errorMessage = it.errorMessage,
-                    hasOpenRequest = it.question != null || it.approval != null || it.secretRequest != null || it.handoffRequest != null || it.usageLimitRecovery != null,
+                    hasOpenRequest = it.question != null || it.approval != null || it.secretRequest != null || it.handoffRequest != null || it.pendingResend != null || it.usageLimitRecovery != null,
                     hasPendingApproval = it.approval != null && !it.approvalClosed,
                     canOperateThread = it.canOperateThread,
                     heldTurnId = it.heldTurnId,
@@ -683,7 +697,7 @@ private fun ThreadComposerSection(
         val current = feedController.uiState.value
         ThreadComposerFeedSlice(
             errorMessage = current.errorMessage,
-            hasOpenRequest = current.question != null || current.approval != null || current.secretRequest != null || current.handoffRequest != null || current.usageLimitRecovery != null,
+            hasOpenRequest = current.question != null || current.approval != null || current.secretRequest != null || current.handoffRequest != null || current.pendingResend != null || current.usageLimitRecovery != null,
             hasPendingApproval = current.approval != null && !current.approvalClosed,
             canOperateThread = current.canOperateThread,
             heldTurnId = current.heldTurnId,
@@ -714,6 +728,13 @@ private fun ThreadComposerSection(
                 onDismiss = { viewModel.dismissFeedback(); feedController.dismissError() },
             )
         }
+    }
+
+    val liveVoice = rememberThreadLiveVoiceController(coreClient, environmentId, threadId)
+    var liveVoiceOpen by remember(coreClient, threadId) { mutableStateOf(false) }
+    val liveVoiceActive = rememberLiveVoiceActive(liveVoice)
+    if (liveVoiceOpen && liveVoice != null) {
+        ThreadLiveVoiceOverlayCard(controller = liveVoice, onDismiss = { liveVoiceOpen = false })
     }
 
     ThreadQueueStripSlot(
@@ -750,7 +771,10 @@ private fun ThreadComposerSection(
         },
         dictation = if (wave11f.dictationTranscriber == null) null else { m -> Wave11FDictationControl(wave11f, draftStore, state.title, !state.hasSnapshot || state.isSending, state.draftText, viewModel::updateDraftText, viewModel::sendMessage, m) }, // Hook for Wave 11F (N5-201)
         dictationActive = wave11fDictationActive(wave11f), // Hook for Wave 11F (N5-201)
+        sendAllowed = feedSlice.canOperateThread,
         hasPendingApproval = feedSlice.hasPendingApproval,
+        onStartLiveVoice = liveVoice?.let { c -> { liveVoiceOpen = true; if (!c.snapshot.value.isActive) c.start() } },
+        liveVoiceActive = liveVoiceActive,
     )
 }
 
