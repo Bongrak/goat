@@ -35,6 +35,8 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
 
     let lock = NSLock()
     let drainQueue = DispatchQueue(label: "si.goat.native.live-client.drain", qos: .userInitiated)
+    let pairingCancelQueue = DispatchQueue(label: "si.goat.native.live-client.pairing-cancel", qos: .userInitiated)
+    let pairingCancelGroup = DispatchGroup()
     let reconnectQueue = DispatchQueue(label: "si.goat.native.live-client.reconnect", qos: .utility)
     let workspaceNotifyQueue = DispatchQueue(label: "si.goat.native.live-client.workspace-notify", qos: .utility)
     var wakeToken: UInt64?
@@ -302,7 +304,17 @@ public final class LiveGoatCoreClient: GoatCoreClientProtocol, @unchecked Sendab
             sig.signal()
         }
         if let openPairingHandle {
-            bridge.pairClose(handleID: openPairingHandle)
+            let bridgeRef = bridge
+            pairingCancelQueue.async {
+                _ = try? bridgeRef.pairHttp(
+                    handleID: openPairingHandle,
+                    method: "POST",
+                    path: "/api/pen/pair/cancel",
+                    bodyText: nil,
+                    timeoutMs: 5_000
+                )
+                bridgeRef.pairClose(handleID: openPairingHandle)
+            }
         }
         bridge.setInboundFrameHandler(nil)
         if let token = wakeToken {
