@@ -9,11 +9,21 @@
 //! a store counts only what removing it would free, as the contract's `sizeBytes` says. A walk that
 //! hits a bound or an unreadable folder answers [Incomplete]: callers show "not measured", never a
 //! partial number.
+//!
+//! P0-1 (a host thread spent 80% of its samples walking pnpm worktrees): on macOS one
+//! `getattrlistbulk` call reads a batch of a folder's entries (`disk_usage_macos.rs`) and the walk
+//! runs at background QoS; a walk that gave no answer is remembered for [CACHE_FOR] whatever the
+//! next caller's bounds, so no inventory restarts it; and every walk logs one line with its caller,
+//! entries, time and result.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+#[cfg(target_os = "macos")]
+#[path = "disk_usage_macos.rs"]
+mod macos;
 
 /// What a finished walk found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +47,17 @@ pub enum Incomplete {
     OutOfTime,
 }
 
+impl Incomplete {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::NotAFolder => "not_a_folder",
+            Self::Unreadable => "unreadable",
+            Self::TooManyEntries => "too_many_entries",
+            Self::OutOfTime => "out_of_time",
+        }
+    }
+}
+
 /// Bounds of one walk.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -54,32 +75,69 @@ impl Limits {
     }
 }
 
-/// Measures `root` (blocking; call it from `spawn_blocking`).
-pub fn measure(root: &Path, limits: &Limits) -> Result<Usage, Incomplete> {
-    let meta = std::fs::symlink_metadata(root).map_err(|_| Incomplete::NotAFolder)?;
-    if meta.file_type().is_symlink() || !meta.is_dir() {
-        return Err(Incomplete::NotAFolder);
+/// One walk's answer and the entries it visited on the way.
+struct Walk {
+    result: Result<Usage, Incomplete>,
+    entries: u64,
+}
+
+/// Measures `root` (blocking; call it from `spawn_blocking`) without the cache; `caller` names the
+/// walk in the log.
+pub fn measure(root: &Path, limits: &Limits, caller: &'static str) -> Result<Usage, Incomplete> {
+    let started = Instant::now();
+    let walk = walk(root, limits);
+    log_walk(root, caller, walk.entries, started, walk.result, false);
+    walk.result
+}
+
+fn walk(root: &Path, limits: &Limits) -> Walk {
+    #[cfg(test)]
+    test_hooks::walked(root);
+    let meta = match std::fs::symlink_metadata(root) {
+        Ok(meta) if !meta.file_type().is_symlink() && meta.is_dir() => meta,
+        _ => {
+            return Walk {
+                result: Err(Incomplete::NotAFolder),
+                entries: 0,
+            };
+        }
+    };
+    let _background = qos::Background::enter();
+    #[cfg(target_os = "macos")]
+    if let Some(walk) = macos::walk(root, device_of(&meta), limits) {
+        return walk;
     }
-    let device = device_of(&meta);
+    portable_walk(root, device_of(&meta), limits)
+}
+
+/// The walk on any platform: `read_dir`, then an lstat per entry (and on macOS a getattrlist per
+/// file). macOS uses it only where the volume does not support `getattrlistbulk`.
+fn portable_walk(root: &Path, device: u64, limits: &Limits) -> Walk {
     let mut seen_links: HashSet<(u64, u64)> = HashSet::new();
     let mut usage = Usage { bytes: 0, files: 0 };
     let mut stack: Vec<PathBuf> = vec![root.to_path_buf()];
+    let stop = |reason: Incomplete, usage: &Usage| Walk {
+        result: Err(reason),
+        entries: usage.files,
+    };
     while let Some(dir) = stack.pop() {
-        let entries = std::fs::read_dir(&dir).map_err(|_| Incomplete::Unreadable)?;
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return stop(Incomplete::Unreadable, &usage);
+        };
         for entry in entries {
-            let entry = entry.map_err(|_| Incomplete::Unreadable)?;
+            let Ok(entry) = entry else {
+                return stop(Incomplete::Unreadable, &usage);
+            };
             usage.files += 1;
             if usage.files > limits.max_entries {
-                return Err(Incomplete::TooManyEntries);
+                return stop(Incomplete::TooManyEntries, &usage);
             }
-            if usage.files.is_multiple_of(512)
-                && limits.deadline.is_some_and(|d| Instant::now() >= d)
-            {
-                return Err(Incomplete::OutOfTime);
+            if usage.files.is_multiple_of(512) && past(root, limits.deadline) {
+                return stop(Incomplete::OutOfTime, &usage);
             }
             // DirEntry::metadata never follows a symbolic link.
             let Ok(meta) = entry.metadata() else {
-                return Err(Incomplete::Unreadable);
+                return stop(Incomplete::Unreadable, &usage);
             };
             if device_of(&meta) != device {
                 // Another file system mounted inside the worktree: not part of it.
@@ -104,7 +162,138 @@ pub fn measure(root: &Path, limits: &Limits) -> Result<Usage, Incomplete> {
             usage.bytes = usage.bytes.saturating_add(bytes);
         }
     }
-    Ok(usage)
+    Walk {
+        result: Ok(usage),
+        entries: usage.files,
+    }
+}
+
+/// Whether a walk of `root` is past `deadline` (never without one).
+fn past(root: &Path, deadline: Option<Instant>) -> bool {
+    let Some(deadline) = deadline else {
+        return false;
+    };
+    #[cfg(test)]
+    if test_hooks::forced_out_of_time(root) {
+        return true;
+    }
+    let _ = root;
+    Instant::now() >= deadline
+}
+
+/// One line per walk, or per remembered answer that stood in for one, so host.jsonl always says
+/// who asked for a walk, how far it got and how it ended.
+fn log_walk(
+    root: &Path,
+    caller: &'static str,
+    entries: u64,
+    started: Instant,
+    result: Result<Usage, Incomplete>,
+    cache_hit: bool,
+) {
+    let outcome = match result {
+        Ok(_) => "complete",
+        Err(reason) => reason.tag(),
+    };
+    tracing::info!(
+        root = %root.display(),
+        caller,
+        entries,
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        result = if cache_hit { "cache_hit" } else { outcome },
+        cached = cache_hit.then_some(outcome),
+        bytes = result.ok().map(|usage| usage.bytes),
+        "worktree disk usage walk"
+    );
+}
+
+/// macOS: the calling thread runs at QoS background while a walk lasts and gets its own class back
+/// when the walk ends, before the thread returns to tokio's blocking pool (the host runs its
+/// threads at user-initiated). Elsewhere nothing changes.
+mod qos {
+    #[cfg(target_os = "macos")]
+    pub(super) struct Background {
+        class: libc::qos_class_t,
+        relative: libc::c_int,
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(super) struct Background;
+
+    impl Background {
+        #[cfg(target_os = "macos")]
+        pub(super) fn enter() -> Option<Self> {
+            let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
+            let mut relative: libc::c_int = 0;
+            // SAFETY: reads the calling thread's own QoS into two locals.
+            let read = unsafe {
+                libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut relative)
+            };
+            if read != 0 {
+                return None;
+            }
+            // SAFETY: changes the QoS class of the calling thread only; no memory is touched.
+            let set = unsafe {
+                libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_BACKGROUND, 0)
+            };
+            (set == 0).then_some(Self { class, relative })
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        pub(super) fn enter() -> Option<Self> {
+            None
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    impl Drop for Background {
+        fn drop(&mut self) {
+            // A thread that had no class set gets the default one (unspecified cannot be set).
+            let class = match self.class {
+                libc::qos_class_t::QOS_CLASS_UNSPECIFIED => libc::qos_class_t::QOS_CLASS_DEFAULT,
+                class => class,
+            };
+            // SAFETY: changes the QoS class of the calling thread only; no memory is touched.
+            let restored = unsafe { libc::pthread_set_qos_class_self_np(class, self.relative) };
+            if restored != 0 {
+                tracing::warn!(
+                    restored,
+                    "disk usage walk could not restore the thread's QoS"
+                );
+            }
+        }
+    }
+}
+
+/// Test hooks: how many walks of each root started, and roots whose walk is past its deadline at
+/// the first check (a tree too large for any budget, without depending on the machine's speed).
+#[cfg(test)]
+pub(crate) mod test_hooks {
+    use std::collections::{HashMap, HashSet};
+    use std::path::{Path, PathBuf};
+    use std::sync::{LazyLock, Mutex};
+
+    static WALKS: LazyLock<Mutex<HashMap<PathBuf, u32>>> = LazyLock::new(Default::default);
+    static OUT_OF_TIME: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+
+    // Read by the tests, which run on Unix only (Windows builds the test target without them).
+    #[cfg(unix)]
+    pub(crate) fn walks(root: &Path) -> u32 {
+        WALKS.lock().unwrap().get(root).copied().unwrap_or(0)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn force_out_of_time(root: &Path) {
+        OUT_OF_TIME.lock().unwrap().insert(root.to_path_buf());
+    }
+
+    pub(super) fn walked(root: &Path) {
+        *WALKS.lock().unwrap().entry(root.to_path_buf()).or_default() += 1;
+    }
+
+    pub(super) fn forced_out_of_time(root: &Path) -> bool {
+        OUT_OF_TIME.lock().unwrap().contains(root)
+    }
 }
 
 #[cfg(unix)]
@@ -206,17 +395,16 @@ fn private_size(_path: &Path) -> Option<u64> {
 }
 
 /// How long a measured size is reused (the inventory asks often; a cleanup run measures again).
+/// A walk that gave no answer (out of time, too many entries, an unreadable folder) is reused for
+/// as long, whatever the bounds of the caller that asks next: P0-1, a larger budget used to restart
+/// the whole walk from zero on every inventory.
 const CACHE_FOR: Duration = Duration::from_secs(10 * 60);
 const CACHE_MAX: usize = 4096;
 
 #[derive(Debug, Clone, Copy)]
 enum CachedResult {
     Complete(Usage),
-    Incomplete {
-        reason: Incomplete,
-        max_entries: u64,
-        budget: Option<Duration>,
-    },
+    Incomplete(Incomplete),
 }
 
 #[derive(Default)]
@@ -236,34 +424,6 @@ fn cache_state() -> std::sync::MutexGuard<'static, CacheState> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn incomplete_is_sufficient(
-    cached: CachedResult,
-    limits: &Limits,
-    now: Instant,
-) -> Option<Incomplete> {
-    let CachedResult::Incomplete {
-        reason,
-        max_entries,
-        budget,
-    } = cached
-    else {
-        return None;
-    };
-    match reason {
-        Incomplete::TooManyEntries if limits.max_entries <= max_entries => Some(reason),
-        Incomplete::OutOfTime
-            if budget.is_some_and(|budget| {
-                limits
-                    .deadline
-                    .is_some_and(|deadline| deadline.saturating_duration_since(now) <= budget)
-            }) =>
-        {
-            Some(reason)
-        }
-        _ => None,
-    }
-}
-
 /// A size measured in the last ten minutes, if any.
 pub fn cached(root: &Path) -> Option<Usage> {
     let cache = cache_state();
@@ -273,31 +433,39 @@ pub fn cached(root: &Path) -> Option<Usage> {
         .filter(|(at, _)| at.elapsed() < CACHE_FOR)
         .and_then(|(_, result)| match result {
             CachedResult::Complete(usage) => Some(*usage),
-            CachedResult::Incomplete { .. } => None,
+            CachedResult::Incomplete(_) => None,
         })
 }
 
-/// [measure], remembering a finished answer for [cached].
-pub fn measure_and_remember(root: &Path, limits: &Limits) -> Result<Usage, Incomplete> {
+/// [measure], remembering the answer: a finished one for [cached], and one that gave no answer
+/// (out of time, too many entries, unreadable) is returned to every caller for [CACHE_FOR] without
+/// a new walk. Only one walk of a root runs at a time; a second caller waits for its answer.
+pub fn measure_and_remember(
+    root: &Path,
+    limits: &Limits,
+    caller: &'static str,
+) -> Result<Usage, Incomplete> {
+    let started = Instant::now();
     let mut waited_for_another_walk = false;
     loop {
         let mut cache = cache_state();
         cache.entries.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
-        if let Some((at, result)) = cache.entries.get(root).copied()
-            && at.elapsed() < CACHE_FOR
-        {
-            if waited_for_another_walk && let CachedResult::Complete(usage) = result {
-                return if usage.files <= limits.max_entries {
-                    Ok(usage)
+        let remembered = match cache.entries.get(root) {
+            Some((_, CachedResult::Incomplete(reason))) => Some(Err(*reason)),
+            Some((_, CachedResult::Complete(usage))) if waited_for_another_walk => {
+                Some(if usage.files <= limits.max_entries {
+                    Ok(*usage)
                 } else {
                     Err(Incomplete::TooManyEntries)
-                };
+                })
             }
-            if at.elapsed() < CACHE_FOR
-                && let Some(reason) = incomplete_is_sufficient(result, limits, Instant::now())
-            {
-                return Err(reason);
-            }
+            // A caller that measures gets a fresh number ([cached] serves remembered ones).
+            Some((_, CachedResult::Complete(_))) | None => None,
+        };
+        if let Some(result) = remembered {
+            drop(cache);
+            log_walk(root, caller, 0, started, result, true);
+            return result;
         }
         if cache.in_flight.insert(root.to_path_buf()) {
             cache.invalidated.remove(root);
@@ -324,23 +492,15 @@ pub fn measure_and_remember(root: &Path, limits: &Limits) -> Result<Usage, Incom
         waited_for_another_walk = true;
     }
 
-    let walk_started = Instant::now();
-    let result = measure(root, limits);
-    let cached_result = match result {
+    let walk = walk(root, limits);
+    log_walk(root, caller, walk.entries, started, walk.result, false);
+    let cached_result = match walk.result {
         Ok(usage) => Some(CachedResult::Complete(usage)),
-        Err(Incomplete::TooManyEntries) => Some(CachedResult::Incomplete {
-            reason: Incomplete::TooManyEntries,
-            max_entries: limits.max_entries,
-            budget: None,
-        }),
-        Err(Incomplete::OutOfTime) => Some(CachedResult::Incomplete {
-            reason: Incomplete::OutOfTime,
-            max_entries: limits.max_entries,
-            budget: limits
-                .deadline
-                .map(|deadline| deadline.saturating_duration_since(walk_started)),
-        }),
-        Err(Incomplete::NotAFolder | Incomplete::Unreadable) => None,
+        Err(
+            reason @ (Incomplete::TooManyEntries | Incomplete::OutOfTime | Incomplete::Unreadable),
+        ) => Some(CachedResult::Incomplete(reason)),
+        // One lstat: cheap to ask again, and the folder may appear.
+        Err(Incomplete::NotAFolder) => None,
     };
     let mut cache = cache_state();
     cache.in_flight.remove(root);
@@ -358,23 +518,35 @@ pub fn measure_and_remember(root: &Path, limits: &Limits) -> Result<Usage, Incom
             .insert(root.to_path_buf(), (Instant::now(), cached_result));
     }
     CACHE.1.notify_all();
-    result
+    walk.result
 }
 
-/// Forgets `root` (it was removed).
+/// Forgets `root` and every folder measured inside it (a worktree's `node_modules` and `target`):
+/// it was removed or its build output was cleaned.
 pub fn forget(root: &Path) {
     let mut cache = cache_state();
-    cache.entries.remove(root);
-    if cache.in_flight.contains(root) {
-        cache.invalidated.insert(root.to_path_buf());
-    }
+    cache.entries.retain(|path, _| !path.starts_with(root));
+    let walking: Vec<PathBuf> = cache
+        .in_flight
+        .iter()
+        .filter(|path| path.starts_with(root))
+        .cloned()
+        .collect();
+    cache.invalidated.extend(walking);
 }
 
 /// One worktree measured for a cleanup report (a removal or a planned one), off the async runtime:
-/// up to a million entries and 15 seconds, remembered for the inventory; `None` when not measured.
+/// up to a million entries and 15 seconds, remembered for the inventory. A worktree whose walk gave
+/// no answer in the last ten minutes (an inventory ran out of time on it) is not walked again;
+/// `None` when not measured.
 pub async fn measure_for_report(root: PathBuf) -> Option<Usage> {
     tokio::task::spawn_blocking(move || {
-        measure_and_remember(&root, &Limits::within(1_000_000, Duration::from_secs(15))).ok()
+        measure_and_remember(
+            &root,
+            &Limits::within(1_000_000, Duration::from_secs(15)),
+            "cleanup.report",
+        )
+        .ok()
     })
     .await
     .ok()
@@ -382,8 +554,9 @@ pub async fn measure_for_report(root: PathBuf) -> Option<Usage> {
 }
 
 /// The sizes of `roots` an inventory can show at once: every remembered one, then the others
-/// measured one by one until `budget` is spent (a later inventory picks up where this one stopped,
-/// and a cleanup run measures with a larger bound). Missing ones were not measured.
+/// measured one by one until `budget` is spent. A root whose walk gave no answer in the last ten
+/// minutes is skipped at once, so the budget goes to roots not tried yet and a later inventory
+/// picks up the roots this one did not reach. Missing ones were not measured.
 pub async fn sizes_within(roots: Vec<PathBuf>, budget: Duration) -> HashMap<PathBuf, Usage> {
     tokio::task::spawn_blocking(move || {
         let deadline = Instant::now() + budget;
@@ -405,7 +578,7 @@ pub async fn sizes_within(roots: Vec<PathBuf>, budget: Duration) -> HashMap<Path
                 max_entries: 1_000_000,
                 deadline: Some(deadline),
             };
-            if let Ok(usage) = measure_and_remember(&root, &limits) {
+            if let Ok(usage) = measure_and_remember(&root, &limits, "inventory.size") {
                 out.insert(root, usage);
             }
         }
@@ -416,207 +589,5 @@ pub async fn sizes_within(roots: Vec<PathBuf>, budget: Duration) -> HashMap<Path
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    fn big() -> Limits {
-        Limits {
-            max_entries: 1_000_000,
-            deadline: None,
-        }
-    }
-
-    /// Writes `bytes` and flushes them, so APFS has allocated the blocks before a test measures
-    /// them (a write still in delayed allocation reports 0 private bytes).
-    fn write_synced(path: &Path, bytes: &[u8]) {
-        use std::io::Write;
-        let mut file = std::fs::File::create(path).unwrap();
-        file.write_all(bytes).unwrap();
-        file.sync_all().unwrap();
-    }
-
-    #[test]
-    fn counts_real_bytes_and_never_follows_a_link() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("wt");
-        std::fs::create_dir_all(root.join("src/deep")).unwrap();
-        write_synced(&root.join("src/deep/a.bin"), &vec![7u8; 256 * 1024]);
-        write_synced(&root.join("b.txt"), b"hello");
-        // A link to a large folder outside, and one to a large file: neither may count.
-        let outside = dir.path().join("outside");
-        std::fs::create_dir_all(&outside).unwrap();
-        write_synced(&outside.join("huge.bin"), &vec![1u8; 4 * 1024 * 1024]);
-        std::os::unix::fs::symlink(&outside, root.join("node_modules")).unwrap();
-        std::os::unix::fs::symlink(outside.join("huge.bin"), root.join("huge-link")).unwrap();
-        // A loop must not hang the walk.
-        std::os::unix::fs::symlink(&root, root.join("src/loop")).unwrap();
-
-        let usage = measure(&root, &big()).unwrap();
-        assert!(usage.bytes >= 256 * 1024, "{usage:?}");
-        assert!(usage.bytes < 4 * 1024 * 1024, "followed a link: {usage:?}");
-        // src, deep, a.bin, b.txt, node_modules, huge-link, loop.
-        assert_eq!(usage.files, 7, "{usage:?}");
-    }
-
-    #[test]
-    fn a_hard_linked_file_counts_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("wt");
-        std::fs::create_dir_all(&root).unwrap();
-        write_synced(&root.join("a.bin"), &vec![3u8; 1024 * 1024]);
-        let one = measure(&root, &big()).unwrap();
-        assert!(one.bytes >= 1024 * 1024, "{one:?}");
-        std::fs::hard_link(root.join("a.bin"), root.join("b.bin")).unwrap();
-        let two = measure(&root, &big()).unwrap();
-        assert_eq!(two.files, 2, "{two:?}");
-        assert!(
-            two.bytes >= one.bytes && two.bytes < one.bytes + 512 * 1024,
-            "{one:?} {two:?}"
-        );
-    }
-
-    #[test]
-    fn a_link_root_or_a_bound_gives_no_number() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("wt");
-        std::fs::create_dir_all(&root).unwrap();
-        for i in 0..20 {
-            std::fs::write(root.join(format!("f{i}")), b"x").unwrap();
-        }
-        let link = dir.path().join("link");
-        std::os::unix::fs::symlink(&root, &link).unwrap();
-        assert_eq!(measure(&link, &big()), Err(Incomplete::NotAFolder));
-        assert_eq!(
-            measure(&dir.path().join("missing"), &big()),
-            Err(Incomplete::NotAFolder)
-        );
-        let few = Limits {
-            max_entries: 5,
-            deadline: None,
-        };
-        assert_eq!(measure(&root, &few), Err(Incomplete::TooManyEntries));
-    }
-
-    #[test]
-    fn remembered_sizes_are_reused_and_forgotten() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("wt");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("a"), vec![0u8; 8192]).unwrap();
-        assert_eq!(cached(&root), None);
-        let usage = measure_and_remember(&root, &big()).unwrap();
-        assert_eq!(cached(&root), Some(usage));
-        forget(&root);
-        assert_eq!(cached(&root), None);
-    }
-
-    #[test]
-    fn an_out_of_time_measurement_is_not_rewalked_during_the_cooldown() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("wt");
-        std::fs::create_dir_all(&root).unwrap();
-        for index in 0..600 {
-            std::fs::write(root.join(format!("f{index}")), b"x").unwrap();
-        }
-
-        let limits = Limits {
-            max_entries: 1_000_000,
-            deadline: Some(Instant::now()),
-        };
-        assert_eq!(
-            measure_and_remember(&root, &limits),
-            Err(Incomplete::OutOfTime)
-        );
-        std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(
-            measure_and_remember(&root, &limits),
-            Err(Incomplete::OutOfTime),
-            "the cached bound result avoids a second walk"
-        );
-
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("small"), b"x").unwrap();
-        assert!(
-            measure_and_remember(&root, &big()).is_ok(),
-            "a larger report budget may upgrade the short inventory result"
-        );
-    }
-
-    #[test]
-    fn a_too_many_entries_measurement_is_reused_until_a_larger_limit_is_requested() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("wt");
-        std::fs::create_dir_all(&root).unwrap();
-        for index in 0..20 {
-            std::fs::write(root.join(format!("f{index}")), b"x").unwrap();
-        }
-
-        let small = Limits {
-            max_entries: 5,
-            deadline: None,
-        };
-        assert_eq!(
-            measure_and_remember(&root, &small),
-            Err(Incomplete::TooManyEntries)
-        );
-        std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(
-            measure_and_remember(&root, &small),
-            Err(Incomplete::TooManyEntries),
-            "the cached entry bound avoids a second walk"
-        );
-
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("small"), b"x").unwrap();
-        assert!(measure_and_remember(&root, &big()).is_ok());
-    }
-
-    #[test]
-    fn disk_usage_cpu_spin_harness_reports_repeat_calls_and_thread_cpu() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("wt");
-        std::fs::create_dir_all(&root).unwrap();
-        for index in 0..600 {
-            std::fs::write(root.join(format!("f{index}")), b"x").unwrap();
-        }
-        let limits = Limits {
-            max_entries: 1_000_000,
-            deadline: Some(Instant::now()),
-        };
-        assert_eq!(
-            measure_and_remember(&root, &limits),
-            Err(Incomplete::OutOfTime)
-        );
-
-        let started = {
-            let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
-            // SAFETY: clock_gettime initializes the supplied timespec on success.
-            let result =
-                unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) };
-            assert_eq!(result, 0);
-            let time = unsafe { time.assume_init() };
-            Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
-        };
-        let mut calls = 0;
-        for _ in 0..100 {
-            assert_eq!(
-                measure_and_remember(&root, &limits),
-                Err(Incomplete::OutOfTime)
-            );
-            calls += 1;
-        }
-        let ended = {
-            let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
-            // SAFETY: clock_gettime initializes the supplied timespec on success.
-            let result =
-                unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) };
-            assert_eq!(result, 0);
-            let time = unsafe { time.assume_init() };
-            Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
-        };
-        println!(
-            "disk_usage_harness repeat_calls={calls} thread_cpu_us={}",
-            (ended - started).as_micros()
-        );
-    }
-}
+#[path = "disk_usage_tests.rs"]
+mod tests;
