@@ -30,6 +30,7 @@ internal data class LiveProjectRecord(
     val workspaceRoot: String,
     val pinned: Boolean = false,
     val archived: Boolean = false,
+    val repositoryKey: String? = null,
 )
 
 /**

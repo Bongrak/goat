@@ -78,9 +78,12 @@ internal object LiveThreadCardParser {
 
         val rawProjectId = obj.optNonNullString("projectId").trim().takeIf { it.isNotEmpty() }
         val resolvedProject = rawProjectId?.let { projectNames[it] }
-            ?: obj.optNonNullString("projectName").trim().takeIf { it.isNotEmpty() && !LiveGoatCoreClientProjections.looksLikeUuid(it) }
-            ?: LiveGoatCoreClientProjections.lastPathSegment(resolvedWorkspaceRoot ?: resolvedThreadCwd.orEmpty())
+            ?: obj.optNonNullString("projectName").trim()
+                .takeIf { it.isNotEmpty() && !LiveGoatCoreClientProjections.looksLikeUuid(it) }
+                ?.let(ThreadProjectLabel::stripManagedBareRepoSuffix)
+            ?: ThreadProjectLabel.folderLabel(checkoutMainRoot ?: resolvedWorkspaceRoot ?: resolvedThreadCwd)
             ?: rawProjectId?.takeIf { !LiveGoatCoreClientProjections.looksLikeUuid(it) }
+                ?.let(ThreadProjectLabel::stripManagedBareRepoSuffix)
             ?: ""
         val rawStatus = obj.optNonNullString("status").ifBlank { "idle" }.lowercase()
         val needsYouObj = obj.optJSONObject("needsYou")
