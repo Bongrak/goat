@@ -462,8 +462,10 @@ fn ms(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1000.0
 }
 
+/// A contended lock is waited for off the Tokio async workers ([crate::lock_off_async_workers]):
+/// a thread's slot is held across its log's sync, and every reader of the thread waits for it.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    crate::lock_off_async_workers(m).unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// True when an item is done: a terminal status and no body still marked `streaming`.
@@ -657,6 +659,29 @@ impl Drop for Store {
 /// Fault hooks for crash tests and benchmarks. Not part of the API.
 pub mod testing {
     use super::*;
+
+    /// Hold every log sync of `store` at its barrier (after the lines are written, before they are
+    /// synced) until the returned guard drops.
+    pub fn hold_log_syncs(store: &Store) -> LogSyncHold<'_> {
+        store.sync_group.hold.set(true);
+        LogSyncHold(store)
+    }
+
+    /// [hold_log_syncs]: released on drop.
+    pub struct LogSyncHold<'a>(&'a Store);
+
+    impl LogSyncHold<'_> {
+        /// Whether `n` log syncs are waiting at the held barrier within `timeout`.
+        pub fn wait_for_waiters(&self, n: usize, timeout: std::time::Duration) -> bool {
+            self.0.sync_group.hold.wait_for_waiters(n, timeout)
+        }
+    }
+
+    impl Drop for LogSyncHold<'_> {
+        fn drop(&mut self) {
+            self.0.sync_group.hold.set(false);
+        }
+    }
 
     /// Make every `create_thread` wait on `reached` and then `release` right before it announces
     /// the new card (`None` turns the pause off).
