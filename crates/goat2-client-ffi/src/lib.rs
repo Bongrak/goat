@@ -62,6 +62,8 @@ pub mod thread_control_ffi;
 pub use thread_control_ffi::*;
 pub mod thread_session_ffi;
 mod types;
+pub mod usage_omitted_ffi;
+pub use usage_omitted_ffi::*;
 pub mod wire_rich_ffi;
 pub use wire_rich_ffi::*;
 pub mod workspace_ffi;
