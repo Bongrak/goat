@@ -7,8 +7,8 @@ import Foundation
 /// never leak into approval work-log rows.
 extension LiveGoatCoreClientFeedProjection {
     /// Request kinds handled by dedicated Thread Detail interactive cards (`SecretRequestCard`,
-    /// `HumanHandoffCard`, `UsageLimitRecoveryCard`) rather than approval work-log rows.
-    private static let dedicatedCardRequestKinds: Set<String> = ["usage_limit", "secret", "handoff"]
+    /// `HumanHandoffCard`, `UsageLimitRecoveryCard`, `ThreadDetailResendCardView`) rather than approval work-log rows.
+    private static let dedicatedCardRequestKinds: Set<String> = ["usage_limit", "secret", "handoff", "resend"]
 
     struct OpenedRequestMeta {
         let requestID: String
@@ -65,44 +65,53 @@ extension LiveGoatCoreClientFeedProjection {
         var requestIDByScopedItem: [String: String] = [:]
         var requestIDByRunlessItemID: [String: String] = [:]
 
+        func recordOpenedRequest(_ entry: [String: Any]) {
+            guard let reqID = (entry["requestId"] as? String)?.feedTrimmedNonEmpty else { return }
+            let kind = ((entry["kind"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let runID = (entry["runId"] as? String)?.feedTrimmedNonEmpty
+            let rawItem = entry["item"] as? [String: Any]
+            let itemID = (entry["itemId"] as? String)?.feedTrimmedNonEmpty
+                ?? (rawItem?["id"] as? String)?.feedTrimmedNonEmpty
+            let summary = (entry["summary"] as? String)?.feedTrimmedNonEmpty
+                ?? (entry["title"] as? String)?.feedTrimmedNonEmpty
+                ?? ((entry["approval"] as? [String: Any])?["prompt"] as? String)?.feedTrimmedNonEmpty
+                ?? ""
+            let context = (entry["context"] as? String)?.feedTrimmedNonEmpty
+                ?? ((entry["approval"] as? [String: Any])?["reason"] as? String)?.feedTrimmedNonEmpty
+            let openedAt = LiveGoatCoreClientProjections.parseSingleDate(
+                entry,
+                keys: ["openedAt", "at", "createdAt", "createdAtMs", "created_at_ms"]
+            )
+            // Always record every opened kind (including `usage_limit`, `secret`, `handoff`, `resend`) so later
+            // `request.resolved` lines recognize and suppress them instead of falling into approval fallback.
+            openedByID[reqID] = OpenedRequestMeta(
+                requestID: reqID,
+                runID: runID,
+                itemID: itemID,
+                kind: kind,
+                summary: summary,
+                context: context,
+                openedAt: openedAt,
+                rawItem: rawItem,
+                rawEntry: entry
+            )
+            if let itemID {
+                requestIDByScopedItem["\(runID ?? "")\u{0000}\(itemID)"] = reqID
+                if runID == nil {
+                    requestIDByRunlessItemID[itemID] = reqID
+                }
+            }
+        }
+
         for entry in rawEntries {
             let tag = ((entry["type"] as? String) ?? "").lowercased()
-            if tag == "request.opened" || tag == "request_opened" {
-                guard let reqID = (entry["requestId"] as? String)?.feedTrimmedNonEmpty else { continue }
-                let kind = ((entry["kind"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let runID = (entry["runId"] as? String)?.feedTrimmedNonEmpty
-                let rawItem = entry["item"] as? [String: Any]
-                let itemID = (entry["itemId"] as? String)?.feedTrimmedNonEmpty
-                    ?? (rawItem?["id"] as? String)?.feedTrimmedNonEmpty
-                let summary = (entry["summary"] as? String)?.feedTrimmedNonEmpty
-                    ?? (entry["title"] as? String)?.feedTrimmedNonEmpty
-                    ?? ((entry["approval"] as? [String: Any])?["prompt"] as? String)?.feedTrimmedNonEmpty
-                    ?? ""
-                let context = (entry["context"] as? String)?.feedTrimmedNonEmpty
-                    ?? ((entry["approval"] as? [String: Any])?["reason"] as? String)?.feedTrimmedNonEmpty
-                let openedAt = LiveGoatCoreClientProjections.parseSingleDate(
-                    entry,
-                    keys: ["openedAt", "at", "createdAt", "createdAtMs", "created_at_ms"]
-                )
-                // Always record every opened kind (including `usage_limit`, `secret`, `handoff`) so later
-                // `request.resolved` lines recognize and suppress them instead of falling into approval fallback.
-                openedByID[reqID] = OpenedRequestMeta(
-                    requestID: reqID,
-                    runID: runID,
-                    itemID: itemID,
-                    kind: kind,
-                    summary: summary,
-                    context: context,
-                    openedAt: openedAt,
-                    rawItem: rawItem,
-                    rawEntry: entry
-                )
-                if let itemID {
-                    requestIDByScopedItem["\(runID ?? "")\u{0000}\(itemID)"] = reqID
-                    if runID == nil {
-                        requestIDByRunlessItemID[itemID] = reqID
-                    }
+            if tag == "checkpoint", let fold = entry["fold"] as? [String: Any],
+               let openReqs = fold["openRequests"] as? [[String: Any]] {
+                for req in openReqs {
+                    recordOpenedRequest(req)
                 }
+            } else if tag == "request.opened" || tag == "request_opened" {
+                recordOpenedRequest(entry)
             } else if tag == "request.resolved" || tag == "request_resolved" {
                 guard let reqID = (entry["requestId"] as? String)?.feedTrimmedNonEmpty else { continue }
                 let outcome = ((entry["outcome"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -166,9 +175,13 @@ extension LiveGoatCoreClientFeedProjection {
         guard let reqID = (entry["requestId"] as? String)?.feedTrimmedNonEmpty else { return }
         let opened = requestLookup.openedByID[reqID]
         if let kind = opened?.kind, dedicatedCardRequestKinds.contains(kind) { return }
+        let rawOutcome = ((entry["outcome"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if reqID.hasPrefix("resend:") || reqID.hasPrefix("usage_limit:") || rawOutcome == "resend" || rawOutcome == "dropped" {
+            return
+        }
         let resolved = requestLookup.resolvedByID[reqID] ?? ResolvedRequestMeta(
             requestID: reqID,
-            outcome: ((entry["outcome"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+            outcome: rawOutcome,
             resolvedAt: LiveGoatCoreClientProjections.parseDates(entry).createdAt,
             rawEntry: entry
         )
@@ -210,7 +223,7 @@ extension LiveGoatCoreClientFeedProjection {
         if ((item?["type"] as? String)?.lowercased()) == "user_input_request" { return true }
         if let kind {
             switch kind {
-            case "question", "decision", "resend", "user_input", "user_input_request":
+            case "question", "decision", "user_input", "user_input_request":
                 return true
             default:
                 break
@@ -220,7 +233,7 @@ extension LiveGoatCoreClientFeedProjection {
             if let answers = resolved.rawEntry["answers"] as? [String: Any], !answers.isEmpty {
                 return true
             }
-            if resolved.outcome == "answered" || resolved.outcome == "decided" || resolved.outcome == "resend" {
+            if resolved.outcome == "answered" || resolved.outcome == "decided" {
                 return true
             }
         }

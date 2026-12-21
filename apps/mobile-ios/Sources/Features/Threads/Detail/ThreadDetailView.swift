@@ -30,6 +30,7 @@ public struct ThreadDetailView: View {
     @State private var scrolledMessageID: String?
     @State private var windowMetrics: ThreadWindowMetrics?
     @State private var historySearchViewModel: HistorySearchViewModel?
+    @State private var isSessionStatusSheetPresented = false
     private let destinations: ThreadChromeDestinations
     private let liveSurfaces: LiveSurfaceClients
 
@@ -138,9 +139,11 @@ public struct ThreadDetailView: View {
                 )
             }
             // Pending approvals, questions, secret requests, human handoffs, usage-limit recovery, and queue/revert strips.
+            ThreadRunStopBannerView(viewModel: viewModel)
             ThreadHeldTurnStopBannerView(viewModel: viewModel)
             ThreadCheckpointRevertUndoBannerView(viewModel: viewModel)
             ThreadQueueStripView(viewModel: viewModel)
+            ThreadDetailResendCardsContainerView(viewModel: viewModel)
             ThreadPendingRequestsView(viewModel: viewModel)
         } composer: {
             // A question alone takes input on its card. An approval keeps the feedback editor mounted and visible.
@@ -148,6 +151,7 @@ public struct ThreadDetailView: View {
             // Status, Fork and Clear stay nil until their screens and client calls exist, which hides their rows.
             ThreadComposerBarView(
                 viewModel: viewModel,
+                onOpenStatus: { isSessionStatusSheetPresented = true },
                 onOpenBoard: composerBoardOpener,
                 onFork: viewModel.canForkThread ? { Task { await viewModel.forkThread() } } : nil,
                 onClear: viewModel.canClearSession ? { Task { await viewModel.clearSession() } } : nil,
@@ -271,6 +275,20 @@ public struct ThreadDetailView: View {
                 .environment(\.goatPalette, palette)
             }
         }
+        .sheet(isPresented: $isSessionStatusSheetPresented) {
+            ThreadSessionStatusSheetView(viewModel: viewModel, chrome: chrome)
+                .environment(\.goatPalette, palette)
+        }
+        .modifier(
+            ThreadSlashAndStopLifecycleModifier(
+                viewModel: viewModel,
+                chrome: chrome,
+                hasBoard: composerBoardOpener != nil,
+                canOpenUsage: navigator?.canOpen(.settingsUsage) == true,
+                navigator: navigator,
+                isSessionStatusSheetPresented: $isSessionStatusSheetPresented
+            )
+        )
         .sheet(isPresented: historySearchPresented) {
             if let history = historySearchViewModel {
                 HistorySearchSheetView(

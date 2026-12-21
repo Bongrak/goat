@@ -57,6 +57,7 @@ extension LiveGoatCoreClient {
     ) -> GoatNoteFeedSnapshot? {
         guard let root = LiveGoatCoreClientProjections.parseJSONObject(rawJSON) else { return nil }
         let container = (root["result"] as? [String: Any])
+            ?? (root["value"] as? [String: Any])
             ?? (root["notesList"] as? [String: Any])
             ?? root
         guard let rawNotes = container["notes"] as? [[String: Any]] else {
@@ -91,6 +92,7 @@ extension LiveGoatCoreClient {
     ) -> GoatNoteDocument? {
         guard let root = LiveGoatCoreClientProjections.parseJSONObject(rawJSON) else { return nil }
         let container = (root["result"] as? [String: Any])
+            ?? (root["value"] as? [String: Any])
             ?? (root["note"] as? [String: Any])
             ?? root
         return parseNotesHubDocumentObject(
@@ -102,6 +104,25 @@ extension LiveGoatCoreClient {
         )
     }
 
+    /// Extracts a structured error message from a JSON `NoteError` or `NoteConflictError` payload,
+    /// returning `nil` for non-error responses (`packages/contracts/src/notes.ts:280-296`).
+    static func parseNotesHubErrorMessage(
+        _ obj: [String: Any],
+        defaultMessage: String
+    ) -> String? {
+        let isNoteError = (obj["_tag"] as? String) == "NoteError"
+            || (obj["error"] as? String) == "NoteError"
+        let isConflict = isNoteConflictPayload(obj)
+        guard isNoteError || isConflict else { return nil }
+        let msg = (obj["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let msg, !msg.isEmpty { return msg }
+        let reason = (obj["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !reason.isEmpty {
+            return "\(defaultMessage) (\(reason))."
+        }
+        return defaultMessage
+    }
+
     static func parseNotesHubDocumentObject(
         environmentID: String,
         fallbackPath: String,
@@ -109,6 +130,11 @@ extension LiveGoatCoreClient {
         fallbackBody: String? = nil,
         fallbackStatus: GoatNoteStatus? = nil
     ) -> GoatNoteDocument? {
+        // Never misparse a structured `NoteError` / `NoteConflictError` envelope (which carries `path`)
+        // as a valid empty note document (`packages/contracts/src/notes.ts:280-296`).
+        if parseNotesHubErrorMessage(obj, defaultMessage: "") != nil {
+            return nil
+        }
         let hasSignal = obj["body"] != nil
             || obj["contents"] != nil
             || obj["content"] != nil
@@ -149,7 +175,9 @@ extension LiveGoatCoreClient {
         allModels: [String: NewTaskEnvironmentModels]
     ) -> GoatNoteWorkTargetsSnapshot? {
         guard let root = LiveGoatCoreClientProjections.parseJSONObject(rawJSON) else { return nil }
-        let container = (root["result"] as? [String: Any]) ?? root
+        let container = (root["result"] as? [String: Any])
+            ?? (root["value"] as? [String: Any])
+            ?? root
         guard let hubObj = container["hub"] as? [String: Any],
               let rawHubProjects = hubObj["projects"] as? [[String: Any]] else {
             return nil
@@ -186,7 +214,9 @@ extension LiveGoatCoreClient {
         hostID: String
     ) -> [GoatNoteWorkProject]? {
         guard let root = LiveGoatCoreClientProjections.parseJSONObject(rawJSON) else { return nil }
-        let container = (root["result"] as? [String: Any]) ?? root
+        let container = (root["result"] as? [String: Any])
+            ?? (root["value"] as? [String: Any])
+            ?? root
         guard let rawProjects = container["projects"] as? [[String: Any]] else { return nil }
         return rawProjects.compactMap { entry in
             let path = (entry["path"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -229,7 +259,8 @@ extension LiveGoatCoreClient {
                 || reason == "unsupported"
                 || reason == "unknown_method"
                 || reason == "method_not_found"
-                || reason == "not_implemented" {
+                || reason == "not_implemented"
+                || reason == "wire_collision" {
                 return true
             }
             if (reason == "invalid_request" || reason == "invalid_params")

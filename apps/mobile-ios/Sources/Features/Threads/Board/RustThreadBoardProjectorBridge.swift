@@ -70,6 +70,8 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
         var snapshot: ThreadBoardSnapshot
         var lastReadSeq: UInt64
         var membersByID: [String: ThreadBoardMember]
+        var memberIndexByID: [String: Int]
+        var postIndexByID: [String: Int]
         var resolvedEventIDs: Set<String>
     }
     private let lock = NSLock()
@@ -98,8 +100,12 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
         }
         let membersResult = root["members"] as? [String: Any]
         let rawMembers = (membersResult?["members"] as? [[String: Any]]) ?? []
-        let members = rawMembers.compactMap(MobileWireBoardProjector.decodeMember)
-        let membersByID = Dictionary(uniqueKeysWithValues: members.map { ($0.id, $0) })
+        let decodedMembers = rawMembers.compactMap(MobileWireBoardProjector.decodeMember)
+        let members = Self.deduplicateLatest(decodedMembers)
+        let membersByID = Dictionary(
+            members.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         let rawChannels = (root["channels"] as? [[String: Any]])
             ?? (membersResult?["channels"] as? [[String: Any]])
             ?? []
@@ -114,11 +120,12 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
         })
         let rawEvents = (readObj["events"] as? [[String: Any]]) ?? []
         let untrustedIDs = MobileWireBoardProjector.extractUntrustedEventIDs(from: rawEvents)
-        let posts = rawEvents.compactMap {
+        let decodedPosts = rawEvents.compactMap {
             MobileWireBoardProjector.decodeEvent(
                 $0, membersByID: membersByID, resolvedEventIDs: resolvedIDs, untrustedEventIDs: untrustedIDs
             )
         }
+        let posts = Self.deduplicateLatest(decodedPosts)
         let planObj = ((root["plan"] as? [String: Any])?["plan"] as? [String: Any])
             ?? (root["plan"] as? [String: Any])
         let parsedPlan = planObj.map(MobileWireBoardProjector.decodePlan) ?? (goal: nil, outcomes: [])
@@ -135,11 +142,20 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
             channels: channelNames.isEmpty ? ["main"] : channelNames,
             isReadOnly: readOnly, canResolve: !readOnly, highWaterSeq: highWater
         )
+        let memberIndexByID = Dictionary(
+            members.enumerated().map { ($1.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let postIndexByID = Dictionary(
+            posts.enumerated().map { ($1.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         let rev: UInt64 = lock.withLock {
             let nextRev = (scopes[scope]?.revision ?? 0) &+ 1
             scopes[scope] = LocalScopeState(
                 revision: nextRev, snapshot: snapshot, lastReadSeq: lastRead,
-                membersByID: membersByID, resolvedEventIDs: resolvedIDs
+                membersByID: membersByID, memberIndexByID: memberIndexByID,
+                postIndexByID: postIndexByID, resolvedEventIDs: resolvedIDs
             )
             return nextRev
         }
@@ -178,10 +194,11 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
                       ) else {
                     return ThreadBoardApplyUpdateResult(revision: state.revision, applied: false, ignoreReason: "unchanged")
                 }
-                if state.snapshot.posts.contains(where: { $0.id == post.id }) {
+                if state.postIndexByID[post.id] != nil {
                     return ThreadBoardApplyUpdateResult(revision: state.revision, applied: false, ignoreReason: "duplicateEvent")
                 }
                 var posts = state.snapshot.posts
+                state.postIndexByID[post.id] = posts.count
                 posts.append(post)
                 state.snapshot = state.snapshot.with(posts: posts, highWaterSeq: max(state.snapshot.highWaterSeq, post.seq))
             case "member":
@@ -190,8 +207,13 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
                     return ThreadBoardApplyUpdateResult(revision: state.revision, applied: false, ignoreReason: "unchanged")
                 }
                 state.membersByID[member.id] = member
-                var members = state.snapshot.members.filter { $0.id != member.id }
-                members.append(member)
+                var members = state.snapshot.members
+                if let existingIdx = state.memberIndexByID[member.id], existingIdx < members.count {
+                    members[existingIdx] = member
+                } else {
+                    state.memberIndexByID[member.id] = members.count
+                    members.append(member)
+                }
                 state.snapshot = state.snapshot.with(members: members)
             case "receipt":
                 guard let receipt = root["receipt"] as? [String: Any],
@@ -200,8 +222,11 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
                 }
                 if ((receipt["state"] as? String)?.lowercased() ?? "") == "resolved" {
                     state.resolvedEventIDs.insert(evID)
-                    let updatedPosts = state.snapshot.posts.map { $0.id == evID ? $0.resolving() : $0 }
-                    state.snapshot = state.snapshot.with(posts: updatedPosts)
+                    if let idx = state.postIndexByID[evID], idx < state.snapshot.posts.count {
+                        var updatedPosts = state.snapshot.posts
+                        updatedPosts[idx] = updatedPosts[idx].resolving()
+                        state.snapshot = state.snapshot.with(posts: updatedPosts)
+                    }
                 }
             case "plan":
                 if let planObj = ((root["plan"] as? [String: Any])?["plan"] as? [String: Any]) ?? (root["plan"] as? [String: Any]) {
@@ -290,6 +315,27 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
         #endif
     }
 
+    #if !canImport(GoatClientCore)
+    private static func deduplicateLatest<T: Identifiable>(_ items: [T]) -> [T] {
+        guard items.count > 1 else { return items }
+        var lastIndexByID: [T.ID: Int] = [:]
+        lastIndexByID.reserveCapacity(items.count)
+        var hasDuplicate = false
+        for (idx, item) in items.enumerated() {
+            if lastIndexByID.updateValue(idx, forKey: item.id) != nil {
+                hasDuplicate = true
+            }
+        }
+        guard hasDuplicate else { return items }
+        var unique: [T] = []
+        unique.reserveCapacity(lastIndexByID.count)
+        for (idx, item) in items.enumerated() where lastIndexByID[item.id] == idx {
+            unique.append(item)
+        }
+        return unique
+    }
+    #endif
+
     #if canImport(GoatClientCore)
     private static func ffiScope(_ scope: ThreadBoardProjectorScope) -> FfiBoardScope {
         FfiBoardScope(
@@ -311,17 +357,23 @@ public final class RustThreadBoardProjectorBridge: @unchecked Sendable {
             var state = patch.full ? MaterializedScope() : (materializedByScope[scope] ?? MaterializedScope())
             // Apply removals first per `FfiBoardPatch` contract (`board_ffi.rs:581`).
             if !patch.full {
-                for id in patch.removedMemberIds {
-                    state.membersByID.removeValue(forKey: id)
-                    state.memberOrder.removeAll { $0 == id }
+                if !patch.removedMemberIds.isEmpty {
+                    let removedMembers = Set(patch.removedMemberIds)
+                    for id in removedMembers {
+                        state.membersByID.removeValue(forKey: id)
+                    }
+                    state.memberOrder.removeAll { removedMembers.contains($0) }
                 }
                 for id in patch.removedEventIds {
                     state.eventsByID.removeValue(forKey: id)
                     state.resolvedEventIDs.remove(id)
                 }
-                for id in patch.removedOutcomeIds {
-                    state.outcomesByID.removeValue(forKey: id)
-                    state.outcomeOrder.removeAll { $0 == id }
+                if !patch.removedOutcomeIds.isEmpty {
+                    let removedOutcomes = Set(patch.removedOutcomeIds)
+                    for id in removedOutcomes {
+                        state.outcomesByID.removeValue(forKey: id)
+                    }
+                    state.outcomeOrder.removeAll { removedOutcomes.contains($0) }
                 }
                 if !patch.removedChannelNames.isEmpty {
                     let removedChannels = Set(patch.removedChannelNames)

@@ -692,6 +692,7 @@ extension LiveGoatCoreClient {
         frames.livePreview.handleDisconnected(environmentID: environmentID)
         frames.botSettings.cancelHostStatusWaiters(for: environmentID)
         frames.catalog.clearPoolOwner(for: environmentID)
+        cancelRemoteProviderHydrations(forTransport: environmentID)
         pruneStaleRemotePoolBots()
         failPendingRPCs(for: environmentID, error: GoatCoreError.environmentOffline(environmentID: environmentID))
     }

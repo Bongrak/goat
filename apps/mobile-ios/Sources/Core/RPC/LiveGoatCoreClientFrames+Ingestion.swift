@@ -88,10 +88,19 @@ extension LiveGoatCoreClientFrames {
         case "providers":
             let catalogUpdated = catalog.updateProviders(from: root, environmentID: environmentID)
             let driversUpdated = threadList.updateProviders(from: root, environmentID: environmentID)
+            let targetEnv = LiveHostCatalogStore.nonEmpty((root["machine"] as? [String: Any])?["nodeId"]) ?? environmentID
             if driversUpdated {
-                backPatchProviderDrivers(for: environmentID)
+                backPatchProviderDrivers(for: targetEnv)
+                if targetEnv != environmentID {
+                    backPatchProviderDrivers(for: environmentID)
+                }
             }
-            receiveProviderAccounts(root, environmentID: environmentID, socketID: socketID, label: machineNameLookup(environmentID))
+            if targetEnv == environmentID {
+                receiveProviderAccounts(root, environmentID: environmentID, socketID: socketID, label: machineNameLookup(environmentID))
+            }
+            if catalogUpdated {
+                onProvidersUpdated?(targetEnv)
+            }
             if catalogUpdated || driversUpdated { workspaceChanged = true }
 
         case "fleet":
@@ -493,7 +502,17 @@ extension LiveGoatCoreClientFrames {
             createdAt: createdAt,
             expiresAt: expiresAt
         )
-        onTemporaryWebSessionAlert?(environmentID, alert)
+        let handler: (@Sendable (_ environmentID: String, _ alert: HostTemporaryWebSessionAlertEvent) -> Void)? = lock.withLock {
+            if let existing = _onTemporaryWebSessionAlert {
+                return existing
+            }
+            bufferedTemporaryWebSessionAlerts.append((environmentID, alert))
+            if bufferedTemporaryWebSessionAlerts.count > Self.maxBufferedPhoneAlerts {
+                bufferedTemporaryWebSessionAlerts.removeFirst(bufferedTemporaryWebSessionAlerts.count - Self.maxBufferedPhoneAlerts)
+            }
+            return nil
+        }
+        handler?(environmentID, alert)
         NotificationCenter.default.post(
             name: .goatLiveTemporaryWebSessionAlert,
             object: nil,

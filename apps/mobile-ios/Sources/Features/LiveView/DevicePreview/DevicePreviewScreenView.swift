@@ -23,9 +23,32 @@ public struct DevicePreviewScreenView: View {
 
     public static let barInset: CGFloat = 4
 
-    /// RN Math.max(insets.top, 12), measured from the screen edge.
+    /// RN Math.max(insets.top, 12), measured from the physical screen edge.
     public nonisolated static func barTopInset(safeAreaTop: CGFloat) -> CGFloat {
         max(safeAreaTop, 12)
+    }
+
+    /// Additional top padding applied inside a safe-area-respecting container so the floating bar
+    /// sits at `barTopInset(safeAreaTop:)` from the physical screen edge without ever entering the
+    /// Dynamic Island or notch cutout.
+    public nonisolated static func barSafeAreaTopPadding(safeAreaTop: CGFloat) -> CGFloat {
+        barSafeAreaTopPadding(safeAreaTop: safeAreaTop, globalMinY: safeAreaTop)
+    }
+
+    /// Computes exact additional top padding when the container's own global origin `globalMinY` may
+    /// differ from `safeAreaTop` (e.g., `fullScreenCover` already inset by ancestor vs direct root).
+    public nonisolated static func barSafeAreaTopPadding(safeAreaTop: CGFloat, globalMinY: CGFloat) -> CGFloat {
+        let originY = globalMinY.isFinite ? max(0, globalMinY) : 0
+        let effectiveTop = effectiveSafeAreaTop(safeAreaTop: safeAreaTop, globalMinY: originY)
+        return max(0, barTopInset(safeAreaTop: effectiveTop) - originY)
+    }
+
+    /// Resolves the effective top safe-area inset from a non-ignoring `GeometryProxy` (accounting for
+    /// both `safeAreaInsets.top` and global frame origin when an ancestor container already inset it).
+    public nonisolated static func effectiveSafeAreaTop(safeAreaTop: CGFloat, globalMinY: CGFloat) -> CGFloat {
+        let safe = safeAreaTop.isFinite ? max(0, safeAreaTop) : 0
+        let originY = globalMinY.isFinite ? max(0, globalMinY) : 0
+        return max(safe, originY)
     }
     private var isEmbedded: Bool { onMaximize != nil }
 
@@ -63,12 +86,18 @@ public struct DevicePreviewScreenView: View {
         ZStack(alignment: .top) {
             palette.sheet.color.ignoresSafeArea()
             streamArea
-            // DevicePreviewRouteScreen.tsx:370-371,391: the bar sits max(top safe area, 12) from the screen edge.
+            // DevicePreviewRouteScreen.tsx:370-371,391: both the expanded bar and the collapsed reveal pill sit
+            // max(top safe area, 12) from the screen edge. Keep GeometryReader inside the safe area (never apply
+            // `.ignoresSafeArea(edges: .top)` outside it, which zeroes `proxy.safeAreaInsets.top` and pushes the
+            // floating bar straight into the Dynamic Island / front camera cutout).
             GeometryReader { proxy in
-                controlsLayer(topInset: Self.barTopInset(safeAreaTop: proxy.safeAreaInsets.top))
+                let topPadding = Self.barSafeAreaTopPadding(
+                    safeAreaTop: proxy.safeAreaInsets.top,
+                    globalMinY: proxy.frame(in: .global).minY
+                )
+                controlsLayer(topPadding: topPadding)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .ignoresSafeArea(edges: .top)
         }
         #if os(iOS)
         .statusBarHidden(true)
@@ -186,7 +215,7 @@ public struct DevicePreviewScreenView: View {
     // MARK: Full-screen controls
 
     @ViewBuilder
-    private func controlsLayer(topInset: CGFloat) -> some View {
+    private func controlsLayer(topPadding: CGFloat) -> some View {
         if viewModel.controlsVisible {
             ZStack(alignment: .top) {
                 if viewModel.inputConnected {
@@ -196,8 +225,11 @@ public struct DevicePreviewScreenView: View {
                         .onTapGesture { viewModel.hideControls() }
                         .accessibilityElement()
                         .accessibilityLabel("Hide device controls")
+                        .accessibilityIdentifier("device-preview-controls-backdrop")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { viewModel.hideControls() }
+                        .accessibilitySortPriority(0)
+                        .zIndex(0)
                 }
                 HStack(spacing: 4) {
                     DevicePreviewBarButton(symbol: "xmark", label: "Close device preview", isEnabled: true, action: onClose)
@@ -216,7 +248,10 @@ public struct DevicePreviewScreenView: View {
                 .padding(Self.barInset)
                 .modifier(DevicePreviewFloatingBarStyle())
                 .padding(.horizontal, 12)
-                .padding(.top, topInset)
+                .padding(.top, topPadding)
+                .accessibilityIdentifier("device-preview-controls-bar")
+                .accessibilitySortPriority(1)
+                .zIndex(1)
             }
             .transition(.opacity)
         } else {
@@ -228,7 +263,9 @@ public struct DevicePreviewScreenView: View {
             }
             .padding(Self.barInset)
             .modifier(DevicePreviewFloatingBarStyle())
-            .padding(.top, 12)
+            .padding(.horizontal, 12)
+            .padding(.top, topPadding)
+            .accessibilityIdentifier("device-preview-controls-pill")
             .transition(.opacity)
         }
     }

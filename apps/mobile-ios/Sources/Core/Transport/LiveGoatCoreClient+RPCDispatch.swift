@@ -147,6 +147,186 @@ extension LiveGoatCoreClient {
         )
     }
 
+    /// Exact Rust-contract + `phone_policy.rs` allowlist of RPC methods that BOTH declare `machine`
+    /// in `crates/goat2-contracts/src/subscribe/` AND are permitted with `machine: Some(_)` on paired
+    /// phone sockets (never `deny_unknown_fields`-rejected, never silently executed on the Hub, never
+    /// `PhoneFramePolicy::LocalUiOnly`).
+    static let phoneAllowedRemoteMachineMethods: Set<String> = [
+        // Thread control & reads (`thread_commands.rs` + `dispatch.rs`)
+        "read_page", "history_backfill", "find_in_thread", "get_turn_item", "list_queued",
+        "send_input", "start_thread", "stop_thread", "stop_held_turn", "stop_agents",
+        "resolve_request", "answer_secret_request", "handoff_take_over", "handoff_worktree",
+        "resume_queue", "hold_queue", "edit_queued", "cancel_queued", "reorder_queued", "promote_to_steer",
+        "change_thread", "rename_thread", "regenerate_thread_title", "archive_thread", "delete_thread",
+        "settle_thread", "unsettle_thread", "snooze_thread", "unsnooze_thread", "set_auto_settle",
+        "pin_thread", "unpin_thread", "reorder_pinned_thread", "set_thread_parent",
+        "fork_thread", "merge_back", "create_side_chat", "pre_compact_fork", "retry_thread",
+        "mark_read", "goal_control", "persistence_control", "create_asset_url", "stop_computer_use",
+        // Machine / fleet & thread boards
+        "open_machine", "get_machine_new_thread_options", "set_machine_interest", "board_action",
+        // Remote panel workspace & terminals (`remote_panel.rs`)
+        "workspace_list_entries", "workspace_read_file", "workspace_write_file", "workspace_create_directory",
+        "workspace_asset_url", "workspace_git_status", "workspace_search_entries", "workspace_search_contents",
+        "get_thread_workspace_status", "restore_thread_workspace", "change_thread_workspace",
+        "terminal_list", "terminal_open", "terminal_open_tui", "terminal_close", "terminal_clear",
+        "terminal_restart", "terminal_input", "terminal_resize",
+        // Remote panel Git / VCS / PRs / Issues (`remote_panel.rs`)
+        "list_refs", "git_status", "vcs_commits", "vcs_diff", "vcs_diff_file_contents", "vcs_patch",
+        "vcs_refresh_upstream", "git_run_action", "git_pull", "git_init", "git_apply_patch",
+        "git_create_branch", "git_checkout_branch", "git_prepare_pull_request_thread", "publish_repository",
+        "pull_request_list", "pull_request_search", "pull_request_get", "pull_request_capabilities",
+        "pull_request_reviewer_candidates", "pull_request_label_candidates", "pull_request_base_candidates",
+        "pull_request_milestone_candidates", "pull_request_assignee_candidates", "pull_request_check_log",
+        "pull_request_workflow_runs", "pull_request_deployments", "pull_request_timeline", "pull_request_viewed_files",
+        "pull_request_diff", "pull_request_diff_file_contents", "pull_request_linked_threads", "thread_pull_request",
+        "watch_thread_pull_request", "pull_request_run_action", "pull_request_update", "pull_request_comment",
+        "pull_request_update_comment", "pull_request_submit_review", "pull_request_reply_thread",
+        "pull_request_set_thread_resolution", "pull_request_set_reaction", "pull_request_set_file_viewed",
+        "pull_request_request_reviewers", "pull_request_set_milestone", "pull_request_set_assignees", "pull_request_set_labels",
+        "issue_get", "issue_comments", "issue_search", "issue_write",
+        // Remote Live View (`remote_panel.rs`)
+        "live_view_take_control", "live_view_release_control", "live_view_input", "live_view_navigate", "live_view_close_tab",
+    ]
+
+    /// Methods allowed with `machine: Some(_)` on paired phones ONLY when scoped to a thread
+    /// (`phone_policy.rs:84` `ForgeProviders`, `:470` `RescanGlobalSkills`,
+    /// `client_frame_machines.rs:268` `RemoveWorktree`).
+    static let threadScopedRemoteMachineMethods: Set<String> = [
+        "forge_providers",
+        "rescan_global_skills",
+        "remove_worktree",
+    ]
+
+    static func isPhoneAllowedRemoteMachineMethod(_ method: String, paramsJSON: String) -> Bool {
+        if phoneAllowedRemoteMachineMethods.contains(method) {
+            return true
+        }
+        if threadScopedRemoteMachineMethods.contains(method),
+           let obj = LiveGoatCoreClientProjections.parseJSONObject(paramsJSON),
+           let tid = (obj["threadId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !tid.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    struct CanonicalRPCRoute: Sendable {
+        let transportEnvironmentID: String
+        let socketID: String
+        let paramsJSON: String
+        let isRelayed: Bool
+    }
+
+    /// Resolves direct or Hub-relayed transport routing for `performCanonicalRPCInternal`.
+    /// When `environmentID` targets an online fleet peer (or `goat2-fleet-remote:<hub>:<peer>`),
+    /// routes over the peer's connected Hub socket and injects `"machine": { nodeId, name }` ONLY
+    /// when `method` is in `phoneAllowedRemoteMachineMethods` (or thread-scoped conditional set).
+    /// Host-local, `LocalUiOnly`, and non-`machine` RPCs fail closed with `.environmentOffline`.
+    func resolveCanonicalRPCRoute(
+        environmentID: String,
+        method: String,
+        paramsJSON: String
+    ) throws -> CanonicalRPCRoute {
+        let trimmedEnv = environmentID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedEnv.isEmpty else {
+            throw GoatCoreError.environmentOffline(environmentID: environmentID)
+        }
+
+        if let composite = TerminalLauncherLogic.parseRemoteMachineKey(trimmedEnv) {
+            guard Self.isPhoneAllowedRemoteMachineMethod(method, paramsJSON: paramsJSON) else {
+                throw GoatCoreError.environmentOffline(environmentID: trimmedEnv)
+            }
+            let hubEnv = composite.environmentId
+            let peerNode = composite.nodeId
+            guard let hubSocket = lock.withLock({ (!revokedEnvIDs.contains(hubEnv)) ? socketIDByEnv[hubEnv] : nil }) else {
+                throw GoatCoreError.environmentOffline(environmentID: hubEnv)
+            }
+            let peerLabel = frames.catalog.fleetPeer(nodeID: peerNode)?.label ?? peerNode
+            let injected = Self.injectRemoteMachineWireIfAbsent(
+                paramsJSON: paramsJSON,
+                nodeID: peerNode,
+                name: peerLabel
+            )
+            return CanonicalRPCRoute(
+                transportEnvironmentID: hubEnv,
+                socketID: hubSocket,
+                paramsJSON: injected,
+                isRelayed: true
+            )
+        }
+
+        let (isRevoked, directSocket, connectedSet, pairedNodeID): (Bool, String?, Set<String>, String?) = lock.withLock {
+            let revoked = revokedEnvIDs.contains(trimmedEnv)
+                || pairedMachines.values.contains(where: { $0.nodeID == trimmedEnv && revokedEnvIDs.contains($0.environmentID) })
+            let direct = (!revoked) ? socketIDByEnv[trimmedEnv] : nil
+            let connected = Set(socketIDByEnv.keys.filter { !revokedEnvIDs.contains($0) })
+            let nodeID = pairedMachines[trimmedEnv]?.nodeID
+            return (revoked, direct, connected, nodeID)
+        }
+        if isRevoked {
+            throw GoatCoreError.environmentOffline(environmentID: trimmedEnv)
+        }
+        if let directSocket {
+            return CanonicalRPCRoute(
+                transportEnvironmentID: trimmedEnv,
+                socketID: directSocket,
+                paramsJSON: paramsJSON,
+                isRelayed: false
+            )
+        }
+
+        guard Self.isPhoneAllowedRemoteMachineMethod(method, paramsJSON: paramsJSON) else {
+            throw GoatCoreError.environmentOffline(environmentID: trimmedEnv)
+        }
+
+        let peer = frames.catalog.fleetPeer(nodeID: trimmedEnv, connectedTransports: connectedSet)
+            ?? pairedNodeID.flatMap { frames.catalog.fleetPeer(nodeID: $0, connectedTransports: connectedSet) }
+        if let peer,
+           peer.isEnabled,
+           peer.isOnline,
+           peer.transportEnvironmentID != trimmedEnv,
+           connectedSet.contains(peer.transportEnvironmentID),
+           let hubSocket = lock.withLock({ (!revokedEnvIDs.contains(peer.transportEnvironmentID)) ? socketIDByEnv[peer.transportEnvironmentID] : nil }) {
+            let injected = Self.injectRemoteMachineWireIfAbsent(
+                paramsJSON: paramsJSON,
+                nodeID: peer.nodeID,
+                name: peer.label
+            )
+            return CanonicalRPCRoute(
+                transportEnvironmentID: peer.transportEnvironmentID,
+                socketID: hubSocket,
+                paramsJSON: injected,
+                isRelayed: true
+            )
+        }
+
+        throw GoatCoreError.environmentOffline(environmentID: trimmedEnv)
+    }
+
+    private static func injectRemoteMachineWireIfAbsent(
+        paramsJSON: String,
+        nodeID: String,
+        name: String
+    ) -> String {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let machineWire: [String: Any] = [
+            "nodeId": nodeID,
+            "name": trimmedName.isEmpty ? nodeID : trimmedName,
+        ]
+        let trimmed = paramsJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "{}" {
+            return LiveGoatCoreClientProjections.encodeJSON(["machine": machineWire])
+        }
+        guard var obj = LiveGoatCoreClientProjections.parseJSONObject(trimmed) else {
+            return paramsJSON
+        }
+        if obj["machine"] == nil || obj["machine"] is NSNull {
+            obj["machine"] = machineWire
+            return LiveGoatCoreClientProjections.encodeJSON(obj)
+        }
+        return paramsJSON
+    }
+
     private func performCanonicalRPCInternal(
         environmentID: String,
         method: String,
@@ -156,20 +336,23 @@ extension LiveGoatCoreClient {
         expectedSocketID: String?,
         preserveStructuredReason: Bool
     ) async throws -> String? {
-        let socketID = try requireAttachedSocket(for: environmentID)
+        let route = try resolveCanonicalRPCRoute(environmentID: environmentID, method: method, paramsJSON: paramsJSON)
+        let transportEnvID = route.transportEnvironmentID
+        let socketID = route.socketID
+        let effectiveParamsJSON = route.paramsJSON
         if let expectedSocketID, socketID != expectedSocketID {
-            throw GoatCoreError.environmentOffline(environmentID: environmentID)
+            throw GoatCoreError.environmentOffline(environmentID: transportEnvID)
         }
-        socketGovernor.touchDirectActivity(environmentID: environmentID)
+        socketGovernor.touchDirectActivity(environmentID: transportEnvID)
         if let flightKey = Self.normalizedSingleFlightKey(
-            environmentID: environmentID,
+            environmentID: transportEnvID,
             socketID: socketID,
             method: method,
-            paramsJSON: paramsJSON
+            paramsJSON: effectiveParamsJSON
         ) {
             return try await performSingleFlightReadRPC(
                 key: flightKey,
-                paramsJSON: paramsJSON,
+                paramsJSON: effectiveParamsJSON,
                 clientRequestID: clientRequestID,
                 timeoutMs: timeoutMs,
                 preserveStructuredReason: preserveStructuredReason
@@ -177,20 +360,20 @@ extension LiveGoatCoreClient {
         }
 
         let quotaToken = try frames.rpcSession.beginPendingRequest(
-            environmentID: environmentID,
+            environmentID: transportEnvID,
             socketID: socketID,
             method: method,
-            paramsJSON: paramsJSON,
+            paramsJSON: effectiveParamsJSON,
             clientRequestID: clientRequestID,
             timeoutMs: timeoutMs
         )
-        defer { frames.rpcSession.completePendingRequest(environmentID: environmentID, requestID: quotaToken) }
+        defer { frames.rpcSession.completePendingRequest(environmentID: transportEnvID, requestID: quotaToken) }
 
         let requestID = try bridge.sendRpcRequest(
             socketID: socketID,
-            environmentID: environmentID,
+            environmentID: transportEnvID,
             method: method,
-            paramsJSON: paramsJSON,
+            paramsJSON: effectiveParamsJSON,
             clientRequestID: clientRequestID,
             timeoutMs: timeoutMs
         )
@@ -225,10 +408,10 @@ extension LiveGoatCoreClient {
                             return .immediate(.failure(CancellationError()))
                         }
                         // Guard against disconnect racing between `sendRpcRequest` and registration.
-                        guard socketIDByEnv[environmentID] == socketID else {
-                            return .immediate(.failure(GoatCoreError.environmentOffline(environmentID: environmentID)))
+                        guard socketIDByEnv[transportEnvID] == socketID else {
+                            return .immediate(.failure(GoatCoreError.environmentOffline(environmentID: transportEnvID)))
                         }
-                        pendingRPCs[requestID] = (environmentID: environmentID, continuation: continuation)
+                        pendingRPCs[requestID] = (environmentID: transportEnvID, continuation: continuation)
                         return .registered
                     }
                     if case .immediate(let result) = action {
