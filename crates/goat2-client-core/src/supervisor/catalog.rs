@@ -390,7 +390,61 @@ impl HostCatalog {
         }
         Ok(changed)
     }
+
+    /// Plans idempotent remote peer subscription frames (`subscribe_providers`,
+    /// `subscribe_settings`, `subscribe_artifacts`, `subscribe_memory`, `subscribe_projects`
+    /// with `{ machine }`) and stale `unsubscribe` frames for every eligible remote peer currently
+    /// held in this catalog.
+    pub fn plan_remote_peer_subscriptions(
+        &self,
+        transport_environment_id: &str,
+        capabilities: RemoteSubscriptionCapabilities,
+        requested_topics: &[RemoteSubscriptionTopic],
+        active_subscriptions: &[ActiveRemoteSubscription],
+    ) -> Result<RemoteSubscriptionPlan, SupervisorError> {
+        self.plan_remote_peer_subscriptions_for_transport(
+            transport_environment_id,
+            capabilities,
+            requested_topics,
+            active_subscriptions,
+            RemoteSubscriptionTransportMode::HubRelayed,
+        )
+    }
+
+    /// Plans remote peer subscriptions for an explicit [`RemoteSubscriptionTransportMode`]
+    /// (`HubRelayed` vs `PairedPhoneOneHop`).
+    pub fn plan_remote_peer_subscriptions_for_transport(
+        &self,
+        transport_environment_id: &str,
+        capabilities: RemoteSubscriptionCapabilities,
+        requested_topics: &[RemoteSubscriptionTopic],
+        active_subscriptions: &[ActiveRemoteSubscription],
+        transport_mode: RemoteSubscriptionTransportMode,
+    ) -> Result<RemoteSubscriptionPlan, SupervisorError> {
+        let peers: Vec<RemoteFleetPeerInput> = self
+            .hosts
+            .values()
+            .map(|entry| RemoteFleetPeerInput {
+                node_id: entry.environment_id.clone(),
+                display_name: entry.display_name.clone(),
+                enabled: entry.enabled,
+                reachability: entry.reachability,
+                is_hub: entry.is_hub,
+            })
+            .collect();
+        plan_remote_peer_subscriptions_for_transport(
+            transport_environment_id,
+            &peers,
+            capabilities,
+            requested_topics,
+            active_subscriptions,
+            transport_mode,
+        )
+    }
 }
+
+mod remote_subs;
+pub use remote_subs::*;
 
 fn normalize_host_input(
     input: CatalogHostInput,
