@@ -1,7 +1,7 @@
 //! Per-session outputs stay in memory until all scopes have finished successfully.
 use super::*;
 
-pub(super) struct AgenticBatch {
+pub(in crate::memory::dream) struct AgenticBatch {
     pub plans: Vec<CandidateFilePlan>,
     pub pending_l1: Vec<PendingL1Approval>,
     pub bindings: BTreeMap<String, Option<String>>,
@@ -38,6 +38,7 @@ impl AgenticBatch {
         mut out: AgenticDreamOutput,
         at: &str,
         approval: bool,
+        tombstones: &[ForgetTombstone],
     ) {
         let mut telemetry = req.sandbox.snapshot_telemetry();
         let touched: Vec<_> = out.staged_edits.iter().map(|e| e.path.clone()).collect();
@@ -48,11 +49,15 @@ impl AgenticBatch {
             }
             self.targets.insert(entry.entry_id.clone(), touched.clone());
         }
+        let memory_root = req.sandbox.service.memory_root();
+
         for edit in out.staged_edits.drain(..) {
             self.bindings.insert(
                 edit.path.clone(),
                 req.sandbox.project_key().map(str::to_owned),
             );
+            // Defer L1 history capping & archival to `approve_pending_l1_inner` when L1 approval
+            // is required so overflow entries are never dropped before the user approves!
             if edit.is_l1 && approval {
                 self.pending_l1.push(PendingL1Approval {
                     run_id: req.run_id.clone(),
@@ -66,27 +71,51 @@ impl AgenticBatch {
                     base_sha256: edit.base_sha256,
                     proposed_content: edit.new_content,
                 });
-            } else {
-                let (added, moved) =
-                    count_agentic_fact_deltas(&edit.base_content, &edit.new_content);
-                self.plans.push(CandidateFilePlan {
-                    path: edit.path,
-                    is_l1: edit.is_l1,
-                    base_content: edit.base_content,
-                    base_revision: edit.base_revision,
-                    base_sha256: edit.base_sha256,
-                    new_content: edit.new_content,
-                    facts_added: added,
-                    facts_moved_to_history: moved,
-                    family: None,
-                    family_order: 0,
-                    gate: None,
-                    allow_shrink: false,
-                    archived_demoted_keys: BTreeSet::new(),
-                    archive_deps: BTreeSet::new(),
-                });
+                continue;
             }
+            let retire = is_emptied_part_page(&edit.path, &edit.new_content);
+            let (capped_content, archive_entries) = if retire {
+                (
+                    String::new(),
+                    goat2_memory::archive::extract_removed_history_entries(
+                        &edit.base_content,
+                        "",
+                        tombstones,
+                        &edit.path,
+                    ),
+                )
+            } else {
+                prepare_history_archival(
+                    memory_root,
+                    &edit.path,
+                    &edit.base_content,
+                    &edit.new_content,
+                    tombstones,
+                )
+            };
+            let (added, moved, removed) =
+                count_agentic_fact_deltas(&edit.base_content, &capped_content);
+            self.plans.push(CandidateFilePlan {
+                path: edit.path,
+                is_l1: edit.is_l1,
+                base_content: edit.base_content,
+                base_revision: edit.base_revision,
+                base_sha256: edit.base_sha256,
+                new_content: capped_content,
+                facts_added: added,
+                facts_moved_to_history: moved,
+                facts_removed: removed,
+                family: None,
+                family_order: if retire { 100 } else { 1 },
+                gate: None,
+                allow_shrink: true,
+                archived_demoted_keys: BTreeSet::new(),
+                archive_deps: BTreeSet::new(),
+                archive_entries,
+                retire,
+            });
         }
+        self.bind_retiring_families();
         self.tier = req.tier.clone();
         self.usage.turns += out.turns.max(1);
         self.usage.duration_ms += out.duration_ms;
@@ -118,6 +147,29 @@ impl AgenticBatch {
                 .as_deref()
                 .map(|s| sanitize_summary_fragment(s, 240))
                 .filter(|s| !s.is_empty());
+        }
+    }
+
+    /// Binds every plan across ALL accepted sessions that belongs to a page family with at least
+    /// one retiring part into one atomic dependency group (`family: Some(root)`, receivers first,
+    /// retirements after). Safe to call incrementally after each session or once over the whole
+    /// batch so cross-session receiver + retirement plans never split apart.
+    pub fn bind_retiring_families(&mut self) {
+        let retiring_families: BTreeSet<String> = self
+            .plans
+            .iter()
+            .filter(|p| p.retire)
+            .map(|p| goat2_memory::parts::page_family_root(&p.path))
+            .collect();
+        if retiring_families.is_empty() {
+            return;
+        }
+        for plan in &mut self.plans {
+            let root = goat2_memory::parts::page_family_root(&plan.path);
+            if retiring_families.contains(&root) {
+                plan.family = Some(root);
+                plan.family_order = if plan.retire { 100 } else { 1 };
+            }
         }
     }
 }

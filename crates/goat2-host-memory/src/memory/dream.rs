@@ -45,6 +45,10 @@ use super::service::{FamilyWrite, FamilyWriteOutcome, MemoryService};
 mod async_now_tests;
 #[cfg(test)]
 mod family_tests;
+#[cfg(test)]
+mod fearless_pruning_recovery_tests;
+#[cfg(test)]
+mod fearless_pruning_tests;
 mod page_family;
 #[cfg(test)]
 mod pressure_tests;
@@ -67,6 +71,7 @@ mod bullets;
 mod candidates;
 mod claim_gate;
 pub mod cleanup_migration;
+pub mod compaction_sweep;
 mod cycle;
 mod episodic;
 mod l1_plan;
@@ -95,6 +100,7 @@ use bullets::*;
 pub use candidates::*;
 pub use claim_gate::*;
 pub use cleanup_migration::*;
+pub use compaction_sweep::*;
 use cycle::*;
 pub use episodic::*;
 use l1_plan::*;
@@ -666,6 +672,9 @@ pub struct DreamRunFileChange {
     pub facts_added: u32,
     pub facts_moved_to_history: u32,
     pub facts_removed: u32,
+    /// True when this change atomically retired an emptied redundant `part-<n>.md` page.
+    #[serde(default)]
+    pub retired: bool,
 }
 
 /// Rich outcome of a transactional Memory v2 dream run.
@@ -711,6 +720,13 @@ enum StagingState {
 struct StagedFileEntry {
     path: String,
     staged_rel: String,
+    /// Optional staged snapshot of `base_content` so crash recovery can reconstruct exact diffs
+    /// even for entries that already landed on disk (`AlreadyWritten`) before the crash.
+    #[serde(default)]
+    before_rel: Option<String>,
+    /// Original revision before the dream run (for crash-durable revertible run records).
+    #[serde(default)]
+    base_revision: Option<String>,
     base_sha256: String,
     new_sha256: String,
     is_l1: bool,
@@ -727,6 +743,13 @@ struct StagedFileEntry {
     /// before crash recovery may apply an L1 shrink.
     #[serde(default)]
     archived_demoted_keys: BTreeSet<String>,
+    /// Non-tombstoned `## History` entries to durably append to `.archive/<path>` under store lock
+    /// before mutating or retiring this file (idempotent on recovery replay).
+    #[serde(default)]
+    archive_entries: Vec<Vec<String>>,
+    /// True when this entry retires an emptied redundant `part-<n>.md` page.
+    #[serde(default)]
+    retire: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

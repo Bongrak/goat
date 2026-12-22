@@ -107,15 +107,31 @@ impl MemoryDreamEngine {
             return Ok(cancelled_transactional_result(run_id, &ts_str, run_epoch));
         }
 
-        // Layer 1: DiskStagingSession materializes all gated files into `.dream/<runId>/` with
-        // atomic symlink-free writes and RAII rollback if cancelled before `mark_committing()`.
-        let mut disk_staging = DiskStagingSession::materialize_to_disk(
-            &self.memory_root,
-            &run_id,
-            run_epoch,
-            &ts_str,
-            &gated_plans,
-        )?;
+        // Layer 1: Materialize all gated files into `.dream/<runId>/` UNDER the store lock after
+        // re-checking live `forgotten.jsonl` tombstones, serializing staging creation against
+        // concurrent local and remote `forget` so forgotten text can never be written to staging.
+        let stage_root = self.memory_root.clone();
+        let stage_run_id = run_id.clone();
+        let stage_ts = ts_str.clone();
+        let (gated_plans, tombstone_dropped, mut disk_staging) = service
+            .run_under_store_lock(move |_store| {
+                let (clean_plans, dropped) = staging_overlay::filter_plans_against_live_tombstones(
+                    &stage_root,
+                    gated_plans,
+                )?;
+                let session = DiskStagingSession::materialize_to_disk(
+                    &stage_root,
+                    &stage_run_id,
+                    run_epoch,
+                    &stage_ts,
+                    &clean_plans,
+                )?;
+                Ok((clean_plans, dropped, session))
+            })
+            .await?;
+        for path in tombstone_dropped {
+            skipped_paths.insert(path);
+        }
 
         if self.cancel_flag.load(Ordering::SeqCst) {
             disk_staging.abort();
@@ -183,7 +199,13 @@ impl MemoryDreamEngine {
                         source: Some(format!("dream:{run_id}")),
                     },
                     base_sha256: plan.base_sha256.clone(),
-                    new_sha256: sha256_str_hex(&plan.new_content),
+                    new_sha256: if plan.retire {
+                        sha256_str_hex("")
+                    } else {
+                        sha256_str_hex(&plan.new_content)
+                    },
+                    archive_entries: plan.archive_entries.clone(),
+                    retire: plan.retire,
                 })
                 .collect();
             let concurrent_edit = |path: &str| MemoryDreamConflict {
@@ -211,8 +233,8 @@ impl MemoryDreamEngine {
                 } else {
                     Some(self.lock_pending_l1().await)
                 };
-                let envelope = if pending_guard.is_some() {
-                    let (mut existing, cleanup) = self.read_pending_l1_envelope()?;
+                if pending_guard.is_some() {
+                    let (existing, _) = self.read_pending_l1_envelope()?;
                     for item in &pending_l1_list {
                         let path = item.path.as_deref().unwrap_or("MEMORY.md");
                         if existing
@@ -221,13 +243,12 @@ impl MemoryDreamEngine {
                         {
                             return Ok(rejected());
                         }
-                        existing.push(item.clone());
                     }
-                    Some((existing, cleanup || needs_cleanup_migration))
-                } else {
-                    None
-                };
+                }
                 let engine = Arc::clone(service.dream_engine());
+                let mem_root = self.memory_root.clone();
+                let publish_pending = pending_guard.is_some();
+                let pending_for_lock = pending_l1_list.clone();
                 let Some((staging, results)) = service
                     .write_mixed_dream(
                         writes,
@@ -235,8 +256,19 @@ impl MemoryDreamEngine {
                         pending_l1_list.clone(),
                         disk_staging,
                         move || {
-                            if let Some((items, cleanup)) = envelope {
-                                engine.write_pending_l1_approvals(&items, cleanup)?;
+                            if publish_pending {
+                                // Re-read pending L1 under the store lock and filter against live
+                                // tombstones so a racing `forget` can never be overwritten.
+                                let (mut fresh, cleanup) = engine.read_pending_l1_envelope()?;
+                                fresh.extend(pending_for_lock);
+                                let clean =
+                                    staging_overlay::filter_pending_l1_against_live_tombstones(
+                                        &mem_root, fresh,
+                                    )?;
+                                engine.write_pending_l1_approvals(
+                                    &clean,
+                                    cleanup || needs_cleanup_migration,
+                                )?;
                             }
                             Ok(())
                         },
@@ -291,7 +323,27 @@ impl MemoryDreamEngine {
                             ),
                             facts_added: plan.facts_added,
                             facts_moved_to_history: plan.facts_moved_to_history,
-                            facts_removed: 0,
+                            facts_removed: plan.facts_removed,
+                            retired: false,
+                        });
+                    }
+                    Some(Ok(FamilyWriteOutcome::Retired {
+                        before_revision,
+                        unified_diff,
+                        facts_removed,
+                        ..
+                    })) => {
+                        file_changes.push(DreamRunFileChange {
+                            path: plan.path.clone(),
+                            before_content: plan.base_content.clone(),
+                            after_content: String::new(),
+                            before_revision: Some(before_revision),
+                            after_revision: None,
+                            unified_diff,
+                            facts_added: 0,
+                            facts_moved_to_history: 0,
+                            facts_removed,
+                            retired: true,
                         });
                     }
                     Some(Ok(FamilyWriteOutcome::AlreadyWritten)) => {
@@ -447,7 +499,13 @@ impl MemoryDreamEngine {
                         source: Some(format!("dream:{run_id}")),
                     },
                     base_sha256: plan.base_sha256.clone(),
-                    new_sha256: sha256_str_hex(&plan.new_content),
+                    new_sha256: if plan.retire {
+                        sha256_str_hex("")
+                    } else {
+                        sha256_str_hex(&plan.new_content)
+                    },
+                    archive_entries: plan.archive_entries.clone(),
+                    retire: plan.retire,
                 };
                 match service
                     .write_family_v2(vec![write], dream_commit_write_options())
@@ -469,7 +527,27 @@ impl MemoryDreamEngine {
                                 ),
                                 facts_added: plan.facts_added,
                                 facts_moved_to_history: plan.facts_moved_to_history,
-                                facts_removed: 0,
+                                facts_removed: plan.facts_removed,
+                                retired: false,
+                            });
+                        }
+                        Some(Ok(FamilyWriteOutcome::Retired {
+                            before_revision,
+                            unified_diff,
+                            facts_removed,
+                            ..
+                        })) => {
+                            file_changes.push(DreamRunFileChange {
+                                path: plan.path.clone(),
+                                before_content: plan.base_content.clone(),
+                                after_content: String::new(),
+                                before_revision: Some(before_revision),
+                                after_revision: None,
+                                unified_diff,
+                                facts_added: 0,
+                                facts_moved_to_history: 0,
+                                facts_removed,
+                                retired: true,
                             });
                         }
                         Some(Ok(FamilyWriteOutcome::AlreadyWritten)) => {}
@@ -653,10 +731,23 @@ impl MemoryDreamEngine {
                         merged.push(existing);
                     }
                 }
-                self.write_pending_l1_approvals(
-                    &merged,
-                    needs_cleanup_migration || existing_cleanup_flag,
-                )?;
+                // Serialize pending L1 publication against `forget` under the store lock and
+                // re-verify live tombstones immediately before writing.
+                let engine = Arc::clone(service.dream_engine());
+                let mem_root = self.memory_root.clone();
+                let cleanup_flag = needs_cleanup_migration || existing_cleanup_flag;
+                let filtered = service
+                    .run_under_store_lock(move |_store| {
+                        let clean = staging_overlay::filter_pending_l1_against_live_tombstones(
+                            &mem_root, merged,
+                        )?;
+                        engine.write_pending_l1_approvals(&clean, cleanup_flag)?;
+                        Ok(clean)
+                    })
+                    .await?;
+                let kept_ids: BTreeSet<String> =
+                    filtered.iter().map(|p| p.run_id.clone()).collect();
+                surviving.retain(|p| kept_ids.contains(&p.run_id));
             }
             pending_l1_list = surviving;
         } else if prior_memory_pending_pruned
@@ -678,8 +769,6 @@ impl MemoryDreamEngine {
                 self.write_pending_l1_approvals(&remaining, existing_cleanup_flag)?;
             }
         }
-
-        let _ = disk_staging.mark_committed();
 
         // Advance `.dream/cursor.json` sidecar (never mutating episodic shards).
         // Do NOT mark entries consumed if any target file they feed (topic page or L1 file) was
@@ -760,9 +849,6 @@ impl MemoryDreamEngine {
             (consumed_count, has_more_unconsumed || cleanup_stalled)
         };
 
-        // Remove committed staging dir.
-        disk_staging.cleanup_committed();
-
         // Apply episodic retention pruning (`Never | 30d | 90d`), preserving provenance stub,
         // emitting deletion tombstones into `forgotten.jsonl` + Pen 2 `sync_db`, and suppressing
         // watcher self-echo on the pruned shards.
@@ -819,7 +905,7 @@ impl MemoryDreamEngine {
         );
         self.store_last_report(report.clone());
 
-        Ok(TransactionalDreamResult {
+        let result = TransactionalDreamResult {
             report,
             dream_epoch: run_epoch,
             entries_consumed: consumed_count,
@@ -848,6 +934,19 @@ impl MemoryDreamEngine {
             duration_ms,
             usage_summary,
             agentic_telemetry,
-        })
+        };
+
+        // Crash-durable ledger publication: publish the revertible Dreaming run in
+        // `.history/runs.jsonl` BEFORE marking `.dream/<runId>` Committed and removing the
+        // manifest. Retain the `Committing` manifest on ledger error so crash recovery retries.
+        let ledger_ok = opts.dry_run
+            || result.file_changes.is_empty()
+            || publish_dream_history_run(service, &result).await;
+        if ledger_ok {
+            let _ = disk_staging.mark_committed();
+            disk_staging.cleanup_committed();
+        }
+
+        Ok(result)
     }
 }

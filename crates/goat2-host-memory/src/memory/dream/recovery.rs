@@ -66,14 +66,22 @@ impl MemoryDreamEngine {
                     summary.rolled_back_runs.push(manifest.run_id);
                 }
                 StagingState::Committing => {
-                    // Enforce dependency order: topic pages first, L1 last.
-                    manifest.entries.sort_by_key(|e| e.is_l1);
-                    // A family rolls forward through one store-locked call: members already at
-                    // their new hash are skipped, any member edited since the crash stops the whole
-                    // family before a write, and a missing staged file ends it at that member.
-                    // Track failed paths and enforce verified on-disk L2 archive proofs before any
-                    // L1 shrink rolls forward.
+                    // Enforce dependency order while keeping every page family contiguous:
+                    // receiving topic pages first, retiring parts after, L1 last.
+                    manifest.entries.sort_by(|a, b| {
+                        let a_fam = a.family.as_deref().unwrap_or(&a.path);
+                        let b_fam = b.family.as_deref().unwrap_or(&b.path);
+                        (a.is_l1, a_fam, a.retire, &a.path)
+                            .cmp(&(b.is_l1, b_fam, b.retire, &b.path))
+                    });
+                    // Track failed paths, rolled-forward diffs for crash-durable run publication,
+                    // and whether any transient I/O or unresolved group requires retaining the
+                    // manifest.
                     let mut failed_paths: BTreeSet<String> = BTreeSet::new();
+                    let mut transient_io_failure = false;
+                    let mut unresolved_groups = false;
+                    let mut recovered_diffs: Vec<goat2_contracts::MemoryHistoryRunFileDiff> =
+                        Vec::new();
                     let mut i = 0;
                     while i < manifest.entries.len() {
                         let end = match &manifest.entries[i].family {
@@ -89,15 +97,14 @@ impl MemoryDreamEngine {
                         i = end;
 
                         let needs_archive_proof = group.iter().any(|e| {
-                            !e.archive_deps.is_empty()
-                                || !e.archived_demoted_keys.is_empty()
-                                || (e.is_l1 && e.allow_shrink)
+                            !e.archive_deps.is_empty() || !e.archived_demoted_keys.is_empty()
                         });
                         if needs_archive_proof {
                             let dep_failed = group.iter().any(|e| {
                                 e.archive_deps.iter().any(|dep| failed_paths.contains(dep))
                             });
                             if dep_failed {
+                                unresolved_groups = true;
                                 for entry in group {
                                     failed_paths.insert(entry.path.clone());
                                 }
@@ -109,6 +116,7 @@ impl MemoryDreamEngine {
                                 .iter()
                                 .any(|e| !e.archived_demoted_keys.is_subset(&on_disk_archived));
                             if missing_proof {
+                                unresolved_groups = true;
                                 for entry in group {
                                     failed_paths.insert(entry.path.clone());
                                 }
@@ -116,53 +124,107 @@ impl MemoryDreamEngine {
                             }
                         }
 
+                        // Whole-group validation BEFORE applying any write in the group: a missing
+                        // or invalid staged member aborts the entire group so no partial prefix
+                        // lands on disk.
                         let mut writes = Vec::with_capacity(group.len());
-                        let mut missing_staged = false;
+                        let mut staged_meta: Vec<(String, String, Option<String>, Option<String>)> =
+                            Vec::with_capacity(group.len());
+                        let mut group_invalid = false;
                         let tombstones = read_tombstones(&self.memory_root).unwrap_or_default();
                         let on_disk_archived =
                             collect_archived_demoted_keys_from_disk(&self.memory_root);
                         let anti_wipeout = AntiWipeoutGuard::default();
                         for entry in group {
-                            let Ok(staged_abs) =
-                                resolve_no_symlinks(&dir_path, Path::new(&entry.staged_rel))
-                            else {
-                                missing_staged = true;
-                                break;
+                            if entry.retire {
+                                let is_part = goat2_memory::parts::parse_member_path(&entry.path)
+                                    .is_some_and(|m| {
+                                        matches!(
+                                            m.member,
+                                            goat2_memory::parts::FamilyMember::Part(_)
+                                        )
+                                    });
+                                if !is_part {
+                                    group_invalid = true;
+                                    break;
+                                }
+                            }
+                            let staged_abs = match resolve_no_symlinks(
+                                &dir_path,
+                                Path::new(&entry.staged_rel),
+                            ) {
+                                Ok(p) => p,
+                                Err(MemoryError::Io(_)) => {
+                                    transient_io_failure = true;
+                                    group_invalid = true;
+                                    break;
+                                }
+                                Err(_) => {
+                                    group_invalid = true;
+                                    break;
+                                }
                             };
-                            let Ok(staged_content) = fs::read_to_string(&staged_abs) else {
-                                missing_staged = true;
-                                break;
+                            let staged_content = match fs::read_to_string(&staged_abs) {
+                                Ok(s) => s,
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                    group_invalid = true;
+                                    break;
+                                }
+                                Err(_) => {
+                                    transient_io_failure = true;
+                                    group_invalid = true;
+                                    break;
+                                }
                             };
-                            if sha256_str_hex(&staged_content) != entry.new_sha256 {
-                                missing_staged = true;
+                            let expected_staged_sha = if entry.retire {
+                                sha256_str_hex("")
+                            } else {
+                                sha256_str_hex(&staged_content)
+                            };
+                            if expected_staged_sha != entry.new_sha256 {
+                                group_invalid = true;
                                 break;
                             }
-                            let live_content =
+                            let (live_content, live_rev) =
                                 match service.read_file(entry.path.clone(), false).await {
-                                    Ok(doc) => doc.content,
-                                    Err(MemoryError::NotFound { .. }) => String::new(),
+                                    Ok(doc) => (doc.content, Some(doc.revision)),
+                                    Err(MemoryError::NotFound { .. }) => (String::new(), None),
                                     Err(_) => {
-                                        missing_staged = true;
+                                        transient_io_failure = true;
+                                        group_invalid = true;
                                         break;
                                     }
                                 };
                             let live_sha = sha256_str_hex(&live_content);
-                            // If not already written, re-validate every Committing entry through
-                            // Layer 3 MemoryTrustGate and (for non-family entries) Layer 2
-                            // AntiWipeoutGuard + claim gate before rolling forward.
                             if live_sha != entry.new_sha256 {
-                                if MemoryTrustGate::validate_edit(
+                                if !entry.retire
+                                    && MemoryTrustGate::validate_edit(
+                                        &entry.path,
+                                        &live_content,
+                                        &staged_content,
+                                        TrustGateMode::Universal,
+                                    )
+                                    .is_err()
+                                {
+                                    group_invalid = true;
+                                    break;
+                                }
+                                // Enforce atomic pin preservation across ALL entries (including
+                                // family members!).
+                                if validate_pinned_items_preserved(
                                     &entry.path,
                                     &live_content,
-                                    &staged_content,
-                                    TrustGateMode::Universal,
+                                    if entry.retire { "" } else { &staged_content },
+                                    &tombstones,
+                                    None,
                                 )
                                 .is_err()
                                 {
-                                    missing_staged = true;
+                                    group_invalid = true;
                                     break;
                                 }
                                 if entry.family.is_none()
+                                    && !entry.retire
                                     && anti_wipeout
                                         .check_single_file(
                                             &entry.path,
@@ -174,11 +236,10 @@ impl MemoryDreamEngine {
                                         )
                                         .is_err()
                                 {
-                                    missing_staged = true;
+                                    group_invalid = true;
                                     break;
                                 }
                                 if entry.is_l1
-                                    && entry.allow_shrink
                                     && validate_claim_level_diff_gate_with_archive(
                                         &entry.path,
                                         &live_content,
@@ -188,28 +249,68 @@ impl MemoryDreamEngine {
                                     )
                                     .is_err()
                                 {
-                                    missing_staged = true;
+                                    group_invalid = true;
                                     break;
                                 }
                             }
+                            let staged_before_content = match &entry.before_rel {
+                                Some(rel) => {
+                                    let before_abs =
+                                        match resolve_no_symlinks(&dir_path, Path::new(rel)) {
+                                            Ok(p) => p,
+                                            Err(MemoryError::Io(_)) => {
+                                                transient_io_failure = true;
+                                                group_invalid = true;
+                                                break;
+                                            }
+                                            Err(_) => {
+                                                group_invalid = true;
+                                                break;
+                                            }
+                                        };
+                                    match fs::read_to_string(&before_abs) {
+                                        Ok(s) => Some(s),
+                                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                            group_invalid = true;
+                                            break;
+                                        }
+                                        Err(_) => {
+                                            transient_io_failure = true;
+                                            group_invalid = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                None => None,
+                            };
+                            staged_meta.push((
+                                live_content,
+                                staged_content.clone(),
+                                live_rev,
+                                staged_before_content,
+                            ));
                             writes.push(FamilyWrite {
                                 req: EditRequest {
                                     path: entry.path.clone(),
                                     content: staged_content,
                                     base_revision: None,
                                     require_base_if_exists: false,
-                                    allow_shrink: entry.allow_shrink,
+                                    allow_shrink: entry.allow_shrink || entry.is_l1,
                                     actor: DREAM_ACTOR.to_owned(),
                                     source: Some(format!("dream-recovery:{}", manifest.run_id)),
                                 },
                                 base_sha256: entry.base_sha256.clone(),
                                 new_sha256: entry.new_sha256.clone(),
+                                archive_entries: entry.archive_entries.clone(),
+                                retire: entry.retire,
                             });
                         }
-                        if missing_staged {
+                        if group_invalid {
+                            unresolved_groups = true;
                             for entry in group {
                                 failed_paths.insert(entry.path.clone());
                             }
+                            continue;
                         }
                         if !writes.is_empty() {
                             match service
@@ -217,13 +318,132 @@ impl MemoryDreamEngine {
                                 .await
                             {
                                 Ok(outcomes) => {
-                                    for (idx, entry) in group.iter().enumerate() {
-                                        if !matches!(outcomes.get(idx), Some(Ok(_))) {
+                                    if outcomes.len() < group.len() {
+                                        unresolved_groups = true;
+                                        for entry in &group[outcomes.len()..] {
                                             failed_paths.insert(entry.path.clone());
                                         }
                                     }
+                                    for (
+                                        (entry, outcome),
+                                        (before, after, before_rev, staged_before),
+                                    ) in group.iter().zip(outcomes).zip(staged_meta)
+                                    {
+                                        match outcome {
+                                            Ok(FamilyWriteOutcome::Written(res)) => {
+                                                let computed =
+                                                    goat2_memory::history::compute_unified_diff(
+                                                        &entry.path,
+                                                        &before,
+                                                        &after,
+                                                    );
+                                                recovered_diffs.push(
+                                                    goat2_contracts::MemoryHistoryRunFileDiff {
+                                                        page_id: goat2_memory::io::resolve_page_id(
+                                                            &entry.path,
+                                                            &after,
+                                                            Some(&before),
+                                                        ),
+                                                        path: entry.path.clone(),
+                                                        before_revision: before_rev,
+                                                        after_revision: Some(res.revision),
+                                                        unified_diff: computed.unified_diff,
+                                                        facts_added: computed.facts_added,
+                                                        facts_moved_to_history: computed
+                                                            .facts_moved_to_history,
+                                                        facts_removed: computed.facts_removed,
+                                                    },
+                                                );
+                                            }
+                                            Ok(FamilyWriteOutcome::Retired {
+                                                page_id,
+                                                before_revision,
+                                                unified_diff,
+                                                facts_removed,
+                                            }) => {
+                                                recovered_diffs.push(
+                                                    goat2_contracts::MemoryHistoryRunFileDiff {
+                                                        page_id,
+                                                        path: entry.path.clone(),
+                                                        before_revision: Some(before_revision),
+                                                        after_revision: None,
+                                                        unified_diff,
+                                                        facts_added: 0,
+                                                        facts_moved_to_history: 0,
+                                                        facts_removed,
+                                                    },
+                                                );
+                                            }
+                                            Ok(FamilyWriteOutcome::AlreadyWritten) => {
+                                                // Reconstruct the revertible diff even when the
+                                                // crash happened after this write/retirement had
+                                                // already landed on disk (`AlreadyWritten`).
+                                                let was_new_file =
+                                                    entry.base_sha256 == sha256_str_hex("");
+                                                if staged_before.is_some() || was_new_file {
+                                                    let before_str =
+                                                        staged_before.as_deref().unwrap_or("");
+                                                    let after_str = if entry.retire {
+                                                        ""
+                                                    } else {
+                                                        after.as_str()
+                                                    };
+                                                    let computed =
+                                                        goat2_memory::history::compute_unified_diff(
+                                                            &entry.path,
+                                                            before_str,
+                                                            after_str,
+                                                        );
+                                                    let page_id = if entry.retire {
+                                                        goat2_memory::io::resolve_page_id(
+                                                            &entry.path,
+                                                            before_str,
+                                                            None,
+                                                        )
+                                                    } else {
+                                                        goat2_memory::io::resolve_page_id(
+                                                            &entry.path,
+                                                            after_str,
+                                                            (!before_str.is_empty())
+                                                                .then_some(before_str),
+                                                        )
+                                                    };
+                                                    recovered_diffs.push(
+                                                        goat2_contracts::MemoryHistoryRunFileDiff {
+                                                            page_id,
+                                                            path: entry.path.clone(),
+                                                            before_revision: entry
+                                                                .base_revision
+                                                                .clone(),
+                                                            after_revision: if entry.retire {
+                                                                None
+                                                            } else {
+                                                                before_rev
+                                                            },
+                                                            unified_diff: computed.unified_diff,
+                                                            facts_added: computed.facts_added,
+                                                            facts_moved_to_history: computed
+                                                                .facts_moved_to_history,
+                                                            facts_removed: computed.facts_removed,
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            Err(err) => {
+                                                unresolved_groups = true;
+                                                if is_fatal_store_error(&err) {
+                                                    transient_io_failure = true;
+                                                }
+                                                failed_paths.insert(entry.path.clone());
+                                            }
+                                        }
+                                    }
                                 }
-                                Err(_) => {
+                                Err(err) => {
+                                    unresolved_groups = true;
+                                    if is_fatal_store_error(&err) {
+                                        transient_io_failure = true;
+                                    }
                                     for entry in group {
                                         failed_paths.insert(entry.path.clone());
                                     }
@@ -232,8 +452,57 @@ impl MemoryDreamEngine {
                         }
                     }
 
-                    let _ = fs::remove_dir_all(&dir_path);
-                    summary.rolled_forward_runs.push(manifest.run_id);
+                    // Idempotently publish a revertible Dreaming run in `.history/runs.jsonl` ONLY
+                    // once no transient I/O failures or unresolved groups remain, so a partial
+                    // recovery pass never publishes an incomplete run or discards an unresolved
+                    // manifest.
+                    if !transient_io_failure && !unresolved_groups && !recovered_diffs.is_empty() {
+                        let already_recorded =
+                            goat2_memory::history::read_history_runs(&self.memory_root)
+                                .unwrap_or_default()
+                                .iter()
+                                .any(|r| r.run_id == manifest.run_id);
+                        if !already_recorded {
+                            let added: u32 = recovered_diffs.iter().map(|d| d.facts_added).sum();
+                            let moved: u32 = recovered_diffs
+                                .iter()
+                                .map(|d| d.facts_moved_to_history)
+                                .sum();
+                            let removed: u32 =
+                                recovered_diffs.iter().map(|d| d.facts_removed).sum();
+                            let run_summary = format!(
+                                "Recovered Dreaming · +{added} facts added, {moved} moved to History, {removed} removed · {} files",
+                                recovered_diffs.len()
+                            );
+                            let run_record = goat2_contracts::MemoryHistoryRun {
+                                run_id: manifest.run_id.clone(),
+                                kind: MemoryHistoryRunKind::Dreaming,
+                                at: manifest.created_at.clone(),
+                                actor: DREAM_ACTOR.to_owned(),
+                                device_id: service
+                                    .device_id()
+                                    .await
+                                    .unwrap_or_else(|_| "local".to_owned()),
+                                summary: run_summary,
+                                revertible: true,
+                                reverted_by: None,
+                                files: recovered_diffs,
+                            };
+                            if let Err(err) = service.append_history_run(run_record).await {
+                                tracing::warn!(
+                                    run_id = %manifest.run_id,
+                                    %err,
+                                    "failed to publish recovered dreaming history run; retaining manifest for retry"
+                                );
+                                transient_io_failure = true;
+                            }
+                        }
+                    }
+
+                    if !transient_io_failure && !unresolved_groups {
+                        let _ = fs::remove_dir_all(&dir_path);
+                        summary.rolled_forward_runs.push(manifest.run_id);
+                    }
                 }
                 StagingState::Committed => {
                     let _ = fs::remove_dir_all(&dir_path);
@@ -578,17 +847,25 @@ impl MemoryDreamEngine {
                     "pending {target_path} approval failed safety gate: {gate_err:?}"
                 )));
             }
+            let (capped_content, archive_entries) = prepare_history_archival(
+                &self.memory_root,
+                &target_path,
+                current_content,
+                &pending.proposed_content,
+                &tombstones,
+            );
             prepared.push((
                 target_path,
                 pending.run_id.clone(),
                 pending.base_sha256.clone(),
-                pending.proposed_content.clone(),
+                capped_content,
+                archive_entries,
             ));
         }
 
         // Commit all pending L1 files through one store-locked `write_family_v2` call so every
         // member's SHA-256 is verified atomically before any write lands.
-        let allow_shrink = !archived_demoted_keys.is_empty() || cleanup_migration;
+        let allow_shrink = true;
         let summary = if prepared.len() > 1 {
             "Approved dreamed MEMORY.md and USER.md updates".to_owned()
         } else {
@@ -597,18 +874,22 @@ impl MemoryDreamEngine {
         let writes: Vec<FamilyWrite> = prepared
             .iter()
             .map(
-                |(target_path, run_id, base_sha256, proposed_content)| FamilyWrite {
-                    req: EditRequest {
-                        path: target_path.clone(),
-                        content: proposed_content.clone(),
-                        base_revision: None,
-                        require_base_if_exists: false,
-                        allow_shrink,
-                        actor: DREAM_ACTOR.to_owned(),
-                        source: Some(format!("dream-l1-approved:{run_id}")),
-                    },
-                    base_sha256: base_sha256.clone(),
-                    new_sha256: sha256_str_hex(proposed_content),
+                |(target_path, run_id, base_sha256, proposed_content, archive_entries)| {
+                    FamilyWrite {
+                        req: EditRequest {
+                            path: target_path.clone(),
+                            content: proposed_content.clone(),
+                            base_revision: None,
+                            require_base_if_exists: false,
+                            allow_shrink,
+                            actor: DREAM_ACTOR.to_owned(),
+                            source: Some(format!("dream-l1-approved:{run_id}")),
+                        },
+                        base_sha256: base_sha256.clone(),
+                        new_sha256: sha256_str_hex(proposed_content),
+                        archive_entries: archive_entries.clone(),
+                        retire: false,
+                    }
                 },
             )
             .collect();
@@ -632,7 +913,7 @@ impl MemoryDreamEngine {
                 Ok(FamilyWriteOutcome::Written(res)) => {
                     last_revision = res.revision;
                 }
-                Ok(FamilyWriteOutcome::AlreadyWritten) => {}
+                Ok(FamilyWriteOutcome::AlreadyWritten | FamilyWriteOutcome::Retired { .. }) => {}
                 Err(err) => {
                     if first_err.is_none() {
                         first_err = Some(err);
