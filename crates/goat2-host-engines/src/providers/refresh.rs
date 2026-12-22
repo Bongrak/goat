@@ -3,6 +3,10 @@
 
 use super::*;
 
+#[path = "auto_refresh.rs"]
+pub mod auto_refresh;
+pub(super) use auto_refresh::AutoRefreshControl;
+
 impl Providers {
     /// Probe one instance (or every listed one) again, publishing each result as it comes.
     /// Slow: callers that answer a command run it unlocked (it must never hold the command lock).
@@ -12,10 +16,60 @@ impl Providers {
         host: &dyn ProvidersHost,
         only: Option<&str>,
     ) -> Result<(), ProviderRefusal> {
+        self.refresh_with_options(host, only, ProbeOptions::default())
+            .await
+    }
+
+    /// Probe one instance (or every listed one) with explicit [ProbeOptions] (e.g.
+    /// `refresh_models: true` after sign-in, CLI install/update, or background auto-refresh).
+    pub async fn refresh_with_options(
+        &self,
+        host: &dyn ProvidersHost,
+        only: Option<&str>,
+        options: ProbeOptions,
+    ) -> Result<(), ProviderRefusal> {
         let targets = self.begin_refresh(only)?;
-        self.probe_targets(host, targets, None, ProbeOptions::default())
-            .await;
+        self.probe_targets(host, targets, None, options).await;
         Ok(())
+    }
+
+    /// Probe only listed instances of `driver` with explicit [ProbeOptions] so installing or
+    /// removing one CLI never forces unrelated providers (e.g. Antigravity's bundle) to refresh.
+    pub async fn refresh_driver_with_options(
+        &self,
+        host: &dyn ProvidersHost,
+        driver: &str,
+        options: ProbeOptions,
+    ) {
+        let targets = {
+            let mut state = self.state.lock().expect("providers");
+            self.begin_driver_refresh_locked(&mut state, driver)
+        };
+        if !targets.is_empty() {
+            self.probe_targets(host, targets, None, options).await;
+        }
+    }
+
+    pub(super) fn begin_driver_refresh_locked(
+        &self,
+        state: &mut State,
+        driver: &str,
+    ) -> Vec<(ProviderInstance, u64)> {
+        let picked: Vec<ProviderInstance> = state
+            .instances
+            .iter()
+            .filter(|i| self.listed(i) && i.driver == driver)
+            .cloned()
+            .collect();
+        picked
+            .into_iter()
+            .map(|i| {
+                let generation = state.gens.entry(i.instance_id.clone()).or_default();
+                *generation += 1;
+                let generation = *generation;
+                (i, generation)
+            })
+            .collect()
     }
 
     /// The initial probe (a host's first providers subscription), answered as
@@ -473,6 +527,8 @@ impl Providers {
                             // subsequent probes even when the account state no longer changes.
                             account_scope_changed = true;
                         }
+                        self.auto_refresh
+                            .record_probe(&id, &probe, catalog_cache::now_unix_ms());
                         state.probes.insert(id.clone(), probe);
                         state.host_skills.insert(id.clone(), machine_skills);
                         state.row_gens.insert(id.clone(), generation);

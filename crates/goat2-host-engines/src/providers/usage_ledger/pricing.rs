@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
+#[path = "pricing_fallback.rs"]
+mod fallback;
+
 pub use super::pricing_catalog::{
     CatalogModelPricing, ContextTierPricing, CurlPricingFetcher, DEFAULT_LITELLM_PRICING_URL,
     DEFAULT_PRICING_CACHE_TTL, ModelPriceOverride, PricingCacheFile, PricingCatalog,
@@ -139,6 +142,7 @@ static MODEL_PRICING: &[ModelPricing] = &[
     standard_pricing("gpt-6.1-terra", UsageProvider::Codex, 2.50, 0.25, 15.00),
     standard_pricing("gpt-6.2-sol", UsageProvider::Codex, 5.00, 0.50, 25.00),
     standard_pricing("gpt-6.2-astra", UsageProvider::Codex, 1.25, 0.125, 10.00),
+    standard_pricing("gpt-6.3-astra", UsageProvider::Codex, 1.25, 0.125, 10.00),
     standard_pricing("gpt-4.1", UsageProvider::Codex, 2.00, 0.50, 8.00),
     standard_pricing("gpt-4.1-mini", UsageProvider::Codex, 0.40, 0.10, 1.60),
     standard_pricing("gpt-4.1-nano", UsageProvider::Codex, 0.10, 0.025, 0.40),
@@ -153,6 +157,8 @@ static MODEL_PRICING: &[ModelPricing] = &[
     standard_pricing("o4-mini", UsageProvider::Codex, 1.10, 0.275, 4.40),
     standard_pricing("codex-mini-latest", UsageProvider::Codex, 1.50, 0.375, 6.00),
     // Anthropic / Claude
+    claude_pricing("claude-opus-5-6", 5.00, 25.00),
+    claude_pricing("claude-sonnet-5-6", 3.00, 15.00),
     claude_pricing("claude-opus-5-5", 5.00, 25.00),
     claude_pricing("claude-sonnet-5-5", 3.00, 15.00),
     claude_pricing("claude-haiku-5-5", 1.00, 5.00),
@@ -533,7 +539,11 @@ pub fn lookup_pricing(model: &str) -> Option<&'static ModelPricing> {
         return Some(found);
     }
 
-    lookup_longest_prefix(&normalized)
+    lookup_longest_prefix(&normalized).or_else(|| {
+        fallback::lookup_previous_generation_fallback(
+            claude_dashed.as_deref().unwrap_or(&normalized),
+        )
+    })
 }
 
 /// Sanitize a log-reported USD cost, accepting only finite non-negative values.
@@ -874,6 +884,54 @@ mod tests {
         let zero = sanitize_reported_cost(Some(-0.0)).expect("zero is valid");
         assert!(zero.is_sign_positive());
         assert_approx(zero, 0.0);
+    }
+
+    #[test]
+    fn verified_5_6_and_6_3_models_and_strictly_newer_frontier_fallback() {
+        assert_eq!(
+            lookup_pricing("claude-opus-5-6").map(|p| p.canonical_model),
+            Some("claude-opus-5-6")
+        );
+        assert_eq!(
+            lookup_pricing("claude-sonnet-5-6").map(|p| p.canonical_model),
+            Some("claude-sonnet-5-6")
+        );
+        assert_eq!(
+            lookup_pricing("gpt-6.3-astra").map(|p| p.canonical_model),
+            Some("gpt-6.3-astra")
+        );
+        // Strictly newer future releases inherit the previous generation's same-tier pricing.
+        assert_eq!(
+            lookup_pricing("claude-opus-6-0").map(|p| p.canonical_model),
+            Some("claude-opus-5-6")
+        );
+        assert_eq!(
+            lookup_pricing("claude-sonnet-6-0").map(|p| p.canonical_model),
+            Some("claude-sonnet-5-6")
+        );
+        assert_eq!(
+            lookup_pricing("gpt-6.4-astra").map(|p| p.canonical_model),
+            Some("gpt-6.3-astra")
+        );
+        assert_eq!(
+            lookup_pricing("gemini-5-neon").map(|p| p.canonical_model),
+            Some("gemini-4-neon")
+        );
+        assert_eq!(
+            lookup_pricing("grok-5").map(|p| p.canonical_model),
+            Some("grok-4.7")
+        );
+        assert_eq!(
+            lookup_pricing("gpt-6.4-astra-preview").map(|p| p.canonical_model),
+            Some("gpt-6.3-astra")
+        );
+        // Older unlisted versions and distinct/compound tier suffixes still stay None.
+        assert_eq!(lookup_pricing("claude-opus-4-8"), None);
+        assert_eq!(lookup_pricing("gpt-6.4-pro"), None);
+        assert_eq!(lookup_pricing("gpt-6.4-astra-preview-mini"), None);
+        assert_eq!(lookup_pricing("claude-opus-6-0-preview-fast"), None);
+        assert_eq!(lookup_pricing("gemini-5-neon-preview-lite"), None);
+        assert_eq!(lookup_pricing("grok-5-preview-heavy"), None);
     }
 
     #[test]

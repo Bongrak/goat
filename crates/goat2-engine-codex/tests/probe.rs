@@ -190,7 +190,7 @@ async fn an_api_key_login_lists_every_page_with_configured_defaults() {
     e.push(expect(
         json!({"id": 5, "method": "model/list", "params": {"cursor": "page-2"}}),
     ));
-    e.push(emit(json!({"id": 5, "result": {"nextCursor": null, "data": [model("gpt-5.6-sol", false, json!({}))]}})));
+    e.push(emit(json!({"id": 5, "result": {"nextCursor": null, "data": [model("gpt-6.2-sol", false, json!({}))]}})));
     let p = factory(e).probe().await.unwrap();
     assert_eq!(p.status, ServerProviderState::Ready, "{:?}", p.message);
     assert_eq!(p.auth.status, ServerProviderAuthStatus::Authenticated);
@@ -198,8 +198,8 @@ async fn an_api_key_login_lists_every_page_with_configured_defaults() {
     assert_eq!(p.auth.label.as_deref(), Some("OpenAI API Key"));
     assert_eq!(p.auth.endpoint.as_deref(), Some("http://127.0.0.1:8080"));
     let slugs: Vec<_> = p.models.iter().map(|m| m.slug.as_str()).collect();
-    assert_eq!(slugs, ["gpt-6.1-terra", "gpt-5.6-sol"]);
-    // v1 PREFERRED_DEFAULT_CODEX_MODELS: gpt-5.6-sol wins over Codex's own isDefault.
+    assert_eq!(slugs, ["gpt-6.1-terra", "gpt-6.2-sol"]);
+    // Same major generation: preferred sol tier wins over Codex's own terra isDefault.
     assert_eq!(p.models[0].is_default, None);
     assert_eq!(p.models[1].is_default, Some(true));
     assert_eq!(p.models[0].name, "GPT-6.1-Terra");
@@ -566,12 +566,16 @@ async fn a_malformed_nested_model_field_fails_the_catalog() {
         ),
         ("null serviceTiers", with(json!({"serviceTiers": null}))),
         (
-            "unknown cyber program",
-            with(json!({"availableAccessPrograms": {"cyber": ["standard", "daybreakGreen"]}})),
+            "empty cyber program",
+            with(json!({"availableAccessPrograms": {"cyber": ["standard", ""]}})),
         ),
         (
-            "unknown modality",
-            with(json!({"inputModalities": ["text", "video"]})),
+            "non-string modality",
+            with(json!({"inputModalities": ["text", 123]})),
+        ),
+        (
+            "empty multiAgentVersion",
+            with(json!({"multiAgentVersion": ""})),
         ),
         (
             "numeric defaultServiceTier",
@@ -622,10 +626,13 @@ async fn a_malformed_nested_model_field_fails_the_catalog() {
         let message = p.message.unwrap();
         assert!(message.contains("unreadable model"), "{name}: {message}");
     }
-    // Unknown fields and the nullable or defaulted ones stay accepted.
+    // Unknown fields, forward-compatible extensible enum tokens, and nullable/defaulted ones
+    // stay accepted without treating unknown strings as supported capabilities.
     let fine = with(
-        json!({"someFutureField": {"x": 1}, "upgrade": null, "availableAccessPrograms": null,
-        "serviceTiers": [{"id": "priority", "name": "Fast", "description": ""}], "inputModalities": ["text", "image", "audio"]}),
+        json!({"someFutureField": {"x": 1}, "upgrade": null, "availableAccessPrograms": {"cyber": ["standard", "daybreakGreen"]},
+        "serviceTiers": [{"id": "priority", "name": "Fast", "description": ""}],
+        "inputModalities": ["text", "image", "audio", "video", "pdf", "futureModality"],
+        "multiAgentVersion": "futureUnknown"}),
     );
     let p = factory(api_key_catalog(json!({"data": [fine]})))
         .probe()
@@ -633,6 +640,16 @@ async fn a_malformed_nested_model_field_fails_the_catalog() {
         .unwrap();
     assert_eq!(p.status, ServerProviderState::Ready, "{:?}", p.message);
     assert_eq!(p.models.len(), 1);
+    let caps = p.models[0].capabilities.as_ref().unwrap();
+    assert_eq!(caps.supports_multi_agent, None);
+    let modalities = caps.input_modalities.as_ref().unwrap();
+    assert_eq!(modalities.video, Some(true));
+    assert_eq!(modalities.pdf, Some(true));
+    if let Some(ProviderOptionDescriptor::Select { options, .. }) =
+        select(&p.models[0], "cyberAccessProgram")
+    {
+        assert!(!options.iter().any(|o| o.id == "daybreakGreen"));
+    }
 }
 
 #[cfg(unix)]
