@@ -1,4 +1,5 @@
 import { isNewerSubagentRecord } from '@goat2/client'
+import { goatBotPreviewText } from '@goat2/client/goat-bot-preview-text'
 import { isKnownTurnItem } from '@goat2/contracts-rs'
 import { type HostState } from '../host/store.ts'
 import { deriveThreadCached } from '../host/HostProvider.tsx'
@@ -19,6 +20,10 @@ const peerLabelOf = (card: ThreadCard): string | null => {
   if (name) return name
   const nodeId = card.machine?.nodeId?.trim()
   return nodeId || null
+}
+
+export function agentExcerptSummary(excerpt: string): string | null {
+  return excerpt ? goatBotPreviewText(excerpt) || null : null
 }
 
 const time = (value: string | null | undefined): number | null => {
@@ -106,7 +111,7 @@ export function projectAgents({ state, parentThreadId, recoveredNative, snapshot
       driver: childDrivers.get(card.id) ?? (card.engine.providerInstanceId || null), subagentId: null,
       title: card.title, task: detail?.task ?? null, providerInstanceId: card.engine.providerInstanceId, model: card.engine.modelSelection.model,
       effort: null, lifecycle: lifecycle(status), needsYou: !archived && cardNeedsYouCount(card) > 0, createdAt: detail?.at ?? null,
-      updatedAt: time(card.updatedAt), summary: detail?.summary ?? card.latestAnswerExcerpt ?? null, canOpen: true, canStop: !archived && !card.fenced && !!activeRunId, canOpenDetail: true,
+      updatedAt: time(card.updatedAt), summary: detail?.summary ?? agentExcerptSummary(card.latestAnswerExcerpt), canOpen: true, canStop: !archived && !card.fenced && !!activeRunId, canOpenDetail: true,
       ...(remotePeerLabel ? { remotePeerLabel } : {}) }
   }
   const allCards = Object.values(state.cards)

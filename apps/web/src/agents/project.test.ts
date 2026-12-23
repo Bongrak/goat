@@ -530,4 +530,16 @@ describe('reopened native agents through the host store', () => {
       updatedAt: 2005,
     })
   })
+
+  it('strips closed and truncated :hl highlight markers from child card latestAnswerExcerpt', () => {
+    const child = {
+      ...blankCard('c1', 'worker', 'Child', at, { botId: null, parent: { threadId: 'p', byItemId: 'i' }, model: 'm', cwd: '/' }),
+      status: 'idle' as const,
+      latestRunOutcome: 'completed' as const,
+      latestAnswerExcerpt: ':hl1[결론 요약이야.] :hl2[핵심]{.warn} :hl1[닫히지 않고 잘린 문장',
+    }
+    const s = { ...state(), cards: { c1: child } }
+    const out = project(s, snapshot([]))
+    expect(out.entries[0]?.summary).toBe('결론 요약이야. 핵심 닫히지 않고 잘린 문장')
+  })
 })

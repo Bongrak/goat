@@ -28,12 +28,15 @@ import {
   decodeMarkdownLinkEscapes,
   remarkAssistantInsights,
 } from "~/lib/markdownPipeline.ts";
+import { normalizeAnswerHighlights } from "@goat2/shared/markdownAnswerHighlights";
+import { useAnswerHighlightThemeAttributes } from "../appearance/answerHighlightTheme.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
 } from "@goat2/shared/composerContextClipboard";
 import {
+  type AnswerHighlightIntensity,
   AssetWorkspaceAssetNotFoundError,
   AuthPreviewOperateScope,
   type EnvironmentId,
@@ -284,6 +287,8 @@ interface ChatMarkdownProps {
   fileActions?: boolean | undefined;
   /** GOAT 2: names this document for its live-html visuals when it has no streamingId (chatMarkdownVisualScope.ts). */
   visualScopeKey?: string | undefined;
+  /** Optional override for answer highlight intensity (e.g. settings preview); defaults to client setting. */
+  answerHighlightIntensity?: AnswerHighlightIntensity | undefined;
 }
 export interface ChatMarkdownContextReference {
   kind: string;
@@ -1893,12 +1898,17 @@ function ChatMarkdown({
   renderInsights = false,
   revealStreamingTail = false,
   visualScopeKey,
+  answerHighlightIntensity,
   ...props
 }: ChatMarkdownProps) {
+  const configuredHighlightIntensity = useClientSettings((s) => s.answerHighlightIntensity);
+  const highlightThemeAttributes = useAnswerHighlightThemeAttributes();
+  const effectiveHighlightIntensity = answerHighlightIntensity ?? configuredHighlightIntensity;
+  const displayText = normalizeAnswerHighlights(text, { streaming: props.isStreaming === true });
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props });
-  const hasInsights = renderInsights && text.includes("★ Insight");
-  const shouldFadeStreaming = useShouldFadeStreaming(text, props.isStreaming, props.streamingId);
+    useChatMarkdownState({ text: displayText, inline, ...props });
+  const hasInsights = renderInsights && displayText.includes("★ Insight");
+  const shouldFadeStreaming = useShouldFadeStreaming(displayText, props.isStreaming, props.streamingId);
   // RENDER-STABILITY-01: keep split MarkdownSource blocks mounted with stable keys across
   // stream completion (isStreaming true -> false) and non-retroactive tail syntax so messages
   // never collapse N -> 1 and flash/remount.
@@ -1924,7 +1934,7 @@ function ChatMarkdown({
     !inline &&
     extraRemarkPlugins.length === 0 &&
     !props.onTaskListChange
-      ? splitStreamingMarkdownBlocks(text, priorFinishedBlocks)
+      ? splitStreamingMarkdownBlocks(displayText, priorFinishedBlocks)
       : null;
   const streamingBlocks = splitResult?.blocks ?? null;
   const nextFinishedBlocks = splitResult?.finishedBlocks ?? EMPTY_FINISHED_MARKDOWN_BLOCKS;
@@ -2012,7 +2022,7 @@ function ChatMarkdown({
           : sharedRemarkPlugins,
         extraRemarkPlugins,
       );
-  const blocks = streamingBlocks ?? [text];
+  const blocks = streamingBlocks ?? [displayText];
   // Blocks are consecutive slices of the text: each starts where the ones before it end.
   const blockStarts: number[] = [];
   for (let index = 0, start = 0; index < blocks.length; index += 1) {
@@ -2055,6 +2065,8 @@ function ChatMarkdown({
           "text-sm leading-relaxed text-foreground/[calc(92%+var(--appearance-contrast-boost)/12.5)]",
         className,
       )}
+      data-hl={effectiveHighlightIntensity}
+      {...highlightThemeAttributes}
       data-streaming={componentState.isStreaming && shouldFadeStreaming ? "" : undefined}
       onCopy={handleCopy}
     >

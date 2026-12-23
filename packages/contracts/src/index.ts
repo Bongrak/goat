@@ -32,6 +32,7 @@ export * from "./penMembers.ts";
 export * from "./confirmDialog.ts";
 export * from "./desktopPermissions.ts";
 export * from "./desktopWindowMaterial.ts";
+export * from "./answerHighlights.ts";
 export * from "./snoozePresets.ts";
 export * from "./terminal.ts";
 export * from "./provider.ts";

@@ -70,6 +70,10 @@ import {
   GlassClientSettingFields,
   GlassClientSettingPatchFields,
 } from "./desktopWindowMaterial.ts";
+import {
+  AnswerHighlightClientSettingFields,
+  AnswerHighlightClientSettingPatchFields,
+} from "./answerHighlights.ts";
 export { GlassOpacity, MAX_GLASS_OPACITY, MIN_GLASS_OPACITY } from "./desktopWindowMaterial.ts";
 import {
   AuthSessionId,
@@ -349,6 +353,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE)),
   ),
   ...GlassClientSettingFields,
+  ...AnswerHighlightClientSettingFields,
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
   ),
@@ -1927,6 +1932,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   ...GlassClientSettingPatchFields,
+  ...AnswerHighlightClientSettingPatchFields,
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),
   fontSizePrompt: Schema.optionalKey(PromptFontSize),

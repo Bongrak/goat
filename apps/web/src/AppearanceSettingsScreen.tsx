@@ -68,6 +68,7 @@ import { isImeComposingEvent } from "./ui-state/ime.ts";
 import { FallbackToastProviders } from "./V1AppRootOverlay";
 import { AppearanceHistoryRows, AppearancePromptRow } from "./appearance/AppearanceCustomizeRows.tsx";
 import { AppearanceAgentFontsRow } from "./appearance/AppearanceAgentFontsRow.tsx";
+import { AppearanceAnswerHighlightsRows } from "./appearance/AppearanceAnswerHighlightsRows.tsx";
 
 function ThemePreviewArtwork({ mode }: { readonly mode: ThemeMode }) {
   if (mode === "system") {
@@ -913,6 +914,7 @@ export function AppearanceSettingsScreen() {
                 />
               }
             />
+            <AppearanceAnswerHighlightsRows />
           </SettingsSection>
 
           <TypographySection />

@@ -364,7 +364,7 @@ export const OTHER_SETTINGS_SEARCH_SPECS: ReadonlyArray<SettingsSearchEntrySpec>
     path: "/settings/appearance",
     pageLabelKey: "settings.section.appearance",
     scope: "page",
-    keywords: ["theme", "dark", "light", "system", "contrast", "diff colors", "chat width", "font", "typography", "word wrap", "reduced motion", "모양", "테마", "다크모드", "라이트모드", "글꼴", "폰트"],
+    keywords: ["theme", "dark", "light", "system", "contrast", "diff colors", "chat width", "answer highlights", "highlight theme", "font", "typography", "word wrap", "reduced motion", "모양", "테마", "다크모드", "라이트모드", "답변 강조", "강조 테마", "글꼴", "폰트"],
   },
   {
     id: "page-computer-use",

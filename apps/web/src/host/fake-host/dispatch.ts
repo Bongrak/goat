@@ -555,6 +555,7 @@ export abstract class FakeHostDispatch extends FakeHostForgeCommands {
         const patch = rawFrame["patch"] as Record<string, unknown>;
         if (typeof patch["onboardingStartedAt"] === "string") this.clientSettings.onboardingStartedAt = patch["onboardingStartedAt"];
         if (typeof patch["onboardingCompletedAt"] === "string") this.clientSettings.onboardingCompletedAt = patch["onboardingCompletedAt"];
+        if (typeof patch["answerHighlightsEnabled"] === "boolean") this.clientSettings.answerHighlightsEnabled = patch["answerHighlightsEnabled"];
         if (patch["defaultModelSelection"] === null) delete this.clientSettings.defaultModelSelection;
         else if (patch["defaultModelSelection"] !== undefined) this.clientSettings.defaultModelSelection = patch["defaultModelSelection"] as import("../../providers/defaultSelection.ts").Selection;
       }

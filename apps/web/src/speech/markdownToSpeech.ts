@@ -1,5 +1,6 @@
 import type { WebLocale } from "../i18n/index.ts";
 import { parseFenceOpenerLine } from "@goat2/client/fence-opener";
+import { stripAnswerHighlightsForCopy } from "@goat2/shared/markdownAnswerHighlights";
 import {
   isSpeechTableSeparator,
   replaceSpeechAutolinks,
@@ -86,7 +87,7 @@ export function markdownToSpokenText(
 ): string {
   if (!markdown.trim()) return "";
   const summarizeCode = options?.codeBlockSummary ?? defaultCodeBlockSummary;
-  let withoutComments = replaceSpeechComments(markdown, () => "\n");
+  let withoutComments = replaceSpeechComments(stripAnswerHighlightsForCopy(markdown), () => "\n");
   withoutComments = replaceSpeechScriptStyles(withoutComments, () => "\n");
   withoutComments = replaceSpeechDisplayMath(withoutComments, () => " ");
 

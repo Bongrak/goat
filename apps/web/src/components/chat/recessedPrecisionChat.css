@@ -1,6 +1,7 @@
 /* Phase 11 Recessed Precision — Scoped Markdown & Blockquote Surfaces.
    Uses [data-v1] prefix (specificity 0,2,1) so rules win deterministically over index.css's
    :where([data-v1]) (0,1,1) without modifying shared global stylesheets. */
+@import "./answerHighlights.css";
 
 /* INV-02: Remove one-sided 2px blockquote side stripes in both chat markdown and composer drafts;
    replace with full-perimeter tonal recessed cards on --surface-code-well. */

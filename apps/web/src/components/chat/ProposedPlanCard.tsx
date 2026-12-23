@@ -1,4 +1,5 @@
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@goat2/shared/proposedPlanText";
+import { stripAnswerHighlightsForCopy } from "@goat2/shared/markdownAnswerHighlights";
 import { memo, useState, useId } from "react";
 import { findRevealRef } from "./markdownFindContext";
 import {
@@ -87,7 +88,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   const showPreview = isCollapsed && !findActive;
   const revealRef = findRevealRef(() => setExpanded(true));
   const downloadFilename = buildProposedPlanMarkdownFilename(planMarkdown);
-  const saveContents = normalizePlanMarkdownForExport(planMarkdown);
+  const saveContents = normalizePlanMarkdownForExport(stripAnswerHighlightsForCopy(planMarkdown));
 
   const handleDownload = () => {
     downloadPlanAsTextFile(downloadFilename, saveContents);

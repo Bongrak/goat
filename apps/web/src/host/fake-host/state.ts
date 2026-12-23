@@ -37,7 +37,7 @@ export abstract class FakeHostState {
   protected restoredWorktrees = new Set<string>();
   protected worktreeInventory: WorktreeInventory | null = null;
   protected appearance: ClientAppearanceSettings = { themeMode: "system", customThemes: [] };
-  protected clientSettings: import("../../onboarding/welcomeSettings.ts").WelcomeSettings = {};
+  protected clientSettings: import("../../onboarding/welcomeSettings.ts").WelcomeSettings & { answerHighlightsEnabled?: boolean } = {};
   protected appearanceSyncSupported = true;
   /** Tests: update_appearance refused (all, or those whose theme CSS contains cssIncludes), as the host refuses CSS. */
   protected appearanceUpdateRefusal: { readonly message: string; readonly cssIncludes?: string } | null = null;

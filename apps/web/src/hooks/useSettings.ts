@@ -5,6 +5,11 @@ import { webT } from "../i18n/index.ts";
 // legacy migrations are not carried: GOAT 2 has one environment.
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  ANSWER_HIGHLIGHT_INTENSITIES,
+  ANSWER_HIGHLIGHT_THEMES,
+  type AnswerHighlightTheme,
+  AnswerHighlightThemeColors,
+  type AnswerHighlightIntensity,
   type ClientSettings,
   type ClientSettingsPatch,
   DEFAULT_CLIENT_SETTINGS,
@@ -18,6 +23,7 @@ import {
 } from "@goat2/contracts";
 import { resolveModelPreferences } from "@goat2/shared/serverSettings";
 import * as Equal from "effect/Equal";
+import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { use, useRef, useSyncExternalStore } from "react";
@@ -47,10 +53,21 @@ const GOAT2_CLIENT_SETTINGS: ClientSettings = {
   mathRenderingEnabled: DEFAULT_MATH_RENDERING_ENABLED,
 };
 const VALID_NOTIFICATION_MODES = new Set<string>(["off", "notifications", "sound", "notifications-and-sound"]);
+const VALID_ANSWER_HIGHLIGHT_INTENSITIES = new Set<string>(ANSWER_HIGHLIGHT_INTENSITIES);
+const VALID_ANSWER_HIGHLIGHT_THEMES = new Set<string>(ANSWER_HIGHLIGHT_THEMES);
+const isValidAnswerHighlightThemeColors = Schema.is(AnswerHighlightThemeColors);
 const SERVER_SETTINGS_KEYS = new Set<string>(Struct.keys(ServerSettings.fields));
 
 function isValidNotificationMode(value: unknown): value is ClientSettings["notificationMode"] {
   return typeof value === "string" && VALID_NOTIFICATION_MODES.has(value);
+}
+
+function isValidAnswerHighlightIntensity(value: unknown): value is AnswerHighlightIntensity {
+  return typeof value === "string" && VALID_ANSWER_HIGHLIGHT_INTENSITIES.has(value);
+}
+
+function isValidAnswerHighlightTheme(value: unknown): value is AnswerHighlightTheme {
+  return typeof value === "string" && VALID_ANSWER_HIGHLIGHT_THEMES.has(value);
 }
 
 function readStoredClientSettings(fallback = GOAT2_CLIENT_SETTINGS): ClientSettings {
@@ -70,6 +87,15 @@ function readStoredClientSettings(fallback = GOAT2_CLIENT_SETTINGS): ClientSetti
     }
     if (!isValidNotificationMode(merged.notificationMode)) {
       merged.notificationMode = GOAT2_CLIENT_SETTINGS.notificationMode;
+    }
+    if (!isValidAnswerHighlightIntensity(merged.answerHighlightIntensity)) {
+      merged.answerHighlightIntensity = GOAT2_CLIENT_SETTINGS.answerHighlightIntensity;
+    }
+    if (!isValidAnswerHighlightTheme(merged.answerHighlightTheme)) {
+      merged.answerHighlightTheme = GOAT2_CLIENT_SETTINGS.answerHighlightTheme;
+    }
+    if (!isValidAnswerHighlightThemeColors(merged.answerHighlightThemeColors)) {
+      merged.answerHighlightThemeColors = GOAT2_CLIENT_SETTINGS.answerHighlightThemeColors;
     }
     return merged;
   } catch {
@@ -125,6 +151,24 @@ export function __resetClientSettingsForTests(): void {
 
 export function updateClientSettings(patch: ClientSettingsPatch): Promise<boolean> {
   if ("notificationMode" in patch && !isValidNotificationMode(patch.notificationMode)) {
+    return Promise.resolve(false);
+  }
+  if (
+    "answerHighlightIntensity" in patch &&
+    !isValidAnswerHighlightIntensity(patch.answerHighlightIntensity)
+  ) {
+    return Promise.resolve(false);
+  }
+  if (
+    "answerHighlightTheme" in patch &&
+    !isValidAnswerHighlightTheme(patch.answerHighlightTheme)
+  ) {
+    return Promise.resolve(false);
+  }
+  if (
+    "answerHighlightThemeColors" in patch &&
+    !isValidAnswerHighlightThemeColors(patch.answerHighlightThemeColors)
+  ) {
     return Promise.resolve(false);
   }
   const current = getClientSettingsSnapshot();

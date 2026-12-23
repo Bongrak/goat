@@ -3,6 +3,7 @@ import {
   type AssistantCitation,
   RESPONSE_CONTEXT_OPENING_MAX_CHARS,
 } from "@goat2/contracts";
+import { stripAnswerHighlightsForCopy } from "@goat2/shared/markdownAnswerHighlights";
 
 import { mathWrapperOf } from "../markdown-clipboard";
 
@@ -245,7 +246,7 @@ export function captureAssistantMessageOpening(
   fallbackText: string,
 ): AssistantTextSelector | null {
   const rendered = source ? readAssistantText(source).text : "";
-  const text = rendered.trim() ? rendered : fallbackText;
+  const text = rendered.trim() ? rendered : stripAnswerHighlightsForCopy(fallbackText);
   const rawStart = text.length - text.trimStart().length;
   let rawEnd = Math.min(text.trimEnd().length, rawStart + RESPONSE_CONTEXT_OPENING_MAX_CHARS);
   if (splitsSurrogatePair(text, rawEnd)) rawEnd -= 1;

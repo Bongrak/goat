@@ -598,3 +598,19 @@ it("does not turn a retained excerpt into a deliverable after an empty retry", (
   expect(host.textContent).not.toContain("Previous attempt");
   expect(host.querySelector(".gw-result")).toBeNull();
 });
+
+it("strips closed and truncated :hl highlight markers from latestAnswerExcerpt in Work Peek outcome", () => {
+  setWebLocaleForTest("en");
+  const { transport, client, cardsSub } = setup();
+  const card = makeWorkerCard("hl-worker", {
+    status: "idle",
+    latestRunOutcome: "completed",
+    latestAnswerExcerpt: ":hl1[캐시 경로를 고쳤어.] :hl2[주의]{.warn} :hl1[끝이 잘린 결론",
+  });
+  transport.emit({ type: "card_changed", subId: cardsSub.subId, card });
+  const host = mountPanel(client, card.id);
+  expect(host.textContent).toContain("캐시 경로를 고쳤어. 주의 끝이 잘린 결론");
+  expect(host.textContent).not.toContain(":hl1");
+  expect(host.textContent).not.toContain(":hl2");
+  expect(host.textContent).not.toContain("{.warn}");
+});

@@ -1,0 +1,160 @@
+/* Answer highlights: 1 conclusion, 2 key point, 3 detail (@goat2/shared/markdownAnswerHighlights).
+   On .chat-markdown, data-hl (off, low, med, high) says which levels are painted and data-hl-theme which shapes they
+   get. Colors come only from the tokens app.css sets for data-hl-conclusion, data-hl-underline and data-hl-warning. */
+.chat-markdown[data-hl] {
+  --hl-say-conclusion: "Conclusion: ";
+  --hl-say-key: "Key point: ";
+  --hl-say-ok: "Good: ";
+  --hl-say-warn: "Caution: ";
+}
+
+.chat-markdown[data-hl]:lang(ko) {
+  --hl-say-conclusion: "결론: ";
+  --hl-say-key: "핵심: ";
+  --hl-say-ok: "좋음: ";
+  --hl-say-warn: "주의: ";
+}
+
+.chat-markdown[data-hl-theme="highlighter"] {
+  --hl-ok-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cg fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.9 8.3l2.1 2.1 4.2-4.6'/%3E%3C/g%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Crect x='1' y='1' width='14' height='14' rx='4.2'/%3E%3C/g%3E%3C/svg%3E");
+  --hl-warn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cg fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4.3v4.2M8 11.5v.05'/%3E%3C/g%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Crect x='1' y='1' width='14' height='14' rx='4.2'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.chat-markdown[data-hl-theme="plate"] {
+  --hl-ok-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cg fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.9 8.3l2.1 2.1 4.2-4.6'/%3E%3C/g%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Ccircle cx='8' cy='8' r='7'/%3E%3C/g%3E%3C/svg%3E");
+  --hl-warn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cg fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4.3v4.2M8 11.5v.05'/%3E%3C/g%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Ccircle cx='8' cy='8' r='7'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.chat-markdown[data-hl] mark[data-answer-highlight] {
+  --hl-mark-color: var(--hl-line);
+  --hl-mark-say: var(--hl-say-key);
+  background: none;
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.chat-markdown[data-hl] mark[data-answer-highlight-tone="ok"] {
+  --hl-mark-icon: var(--hl-ok-icon);
+  --hl-mark-say: var(--hl-say-ok);
+}
+
+.chat-markdown[data-hl] mark[data-answer-highlight-tone="warn"] {
+  --hl-mark-color: var(--hl-warn);
+  --hl-mark-icon: var(--hl-warn-icon);
+  --hl-mark-say: var(--hl-say-warn);
+}
+
+/* Conclusion */
+.chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] {
+  background: var(--hl1-band);
+  color: var(--hl1-ink);
+  font-weight: 700;
+}
+
+.chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] :not(pre) > code,
+.chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] > code,
+.chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] .chat-markdown-file-link {
+  border-color: transparent;
+  background-color: var(--hl1-code);
+  box-shadow: none;
+  color: inherit;
+}
+
+.chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] :not(pre) > code,
+.chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] > code {
+  padding: 0.02em 0.25em;
+  border-radius: 3px;
+}
+
+.chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] a {
+  color: inherit;
+  text-decoration: underline 1.5px;
+  text-underline-offset: 0.2em;
+}
+
+/* Key point */
+.chat-markdown[data-hl]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] {
+  color: var(--goat2-ink, var(--fg-primary));
+  font-weight: 600;
+}
+
+/* Labels for screen readers and tone icons are generated content, so copy, find and speech never see them. Word
+   joiner: a break right after it would leave an empty padded plate at the end of a line. */
+.chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"]::before {
+  content: "\2060" / var(--hl-say-conclusion);
+}
+
+.chat-markdown[data-hl]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"]::before,
+.chat-markdown[data-hl="high"] mark[data-answer-highlight="3"]:is([data-answer-highlight-tone="ok"], [data-answer-highlight-tone="warn"])::before {
+  content: "\2060" / var(--hl-mark-say);
+}
+
+.chat-markdown[data-hl]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"]:is([data-answer-highlight-tone="ok"], [data-answer-highlight-tone="warn"])::before,
+.chat-markdown[data-hl="high"] mark[data-answer-highlight="3"]:is([data-answer-highlight-tone="ok"], [data-answer-highlight-tone="warn"])::before {
+  padding-inline-start: 1.32em;
+  background: var(--hl-mark-color);
+  -webkit-mask: var(--hl-mark-icon) 0 50% / 1.06em 1.06em no-repeat;
+  mask: var(--hl-mark-icon) 0 50% / 1.06em 1.06em no-repeat;
+}
+
+/* Highlighter: marker swipe behind the conclusion, flat lines under the rest. */
+.chat-markdown[data-hl][data-hl-theme="highlighter"]:not([data-hl="off"]) mark[data-answer-highlight="1"] {
+  padding: 0.13em 0.42em;
+  background: var(--hl1-pen) 0 0 / 100% 100% no-repeat;
+}
+
+.chat-markdown[data-hl][data-hl-theme="highlighter"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"],
+.chat-markdown[data-hl="high"][data-hl-theme="highlighter"] mark[data-answer-highlight="3"] {
+  padding-bottom: 0.2em;
+  background: linear-gradient(var(--hl-mark-color) 0 0) 0 100% / 100% 0.15em no-repeat;
+}
+
+.chat-markdown[data-hl="high"][data-hl-theme="highlighter"] mark[data-answer-highlight="3"] {
+  background-size: 100% 0.09em;
+}
+
+/* A chip would cut the line, so inline code sits on it bare. */
+.chat-markdown[data-hl][data-hl-theme="highlighter"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] :not(pre) > code,
+.chat-markdown[data-hl][data-hl-theme="highlighter"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] > code,
+.chat-markdown[data-hl="high"][data-hl-theme="highlighter"] mark[data-answer-highlight="3"] :not(pre) > code,
+.chat-markdown[data-hl="high"][data-hl-theme="highlighter"] mark[data-answer-highlight="3"] > code {
+  padding-inline: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* Plate: rounded solid conclusion, thin solid and dotted lines. */
+.chat-markdown[data-hl][data-hl-theme="plate"]:not([data-hl="off"]) mark[data-answer-highlight="1"] {
+  padding: 0.165em 0.5em;
+  border-radius: 0.42em;
+}
+
+.chat-markdown[data-hl][data-hl-theme="plate"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] {
+  text-decoration: underline 1.5px var(--hl-mark-color);
+  text-underline-offset: 0.3em;
+}
+
+.chat-markdown[data-hl="high"][data-hl-theme="plate"] mark[data-answer-highlight="3"] {
+  text-decoration: underline dotted 1.5px var(--hl-mark-color);
+  text-underline-offset: 0.3em;
+}
+
+@media (forced-colors: active) {
+  .chat-markdown[data-hl] mark[data-answer-highlight] {
+    --hl-line: Highlight;
+    --hl-warn: CanvasText;
+    --hl1-band: Canvas;
+    --hl1-pen: none;
+    --hl1-ink: CanvasText;
+    --hl1-code: transparent;
+  }
+
+  .chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] {
+    outline: 2px solid Highlight;
+  }
+
+  .chat-markdown[data-hl] mark[data-answer-highlight]::before {
+    forced-color-adjust: none;
+  }
+}

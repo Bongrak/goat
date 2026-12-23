@@ -4,6 +4,7 @@
 // MutationObserver places slots again as rows mount; slots are removed when the bot chat unmounts.
 import { useEffect, useLayoutEffect, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { stripAnswerHighlightsForCopy } from "@goat2/shared/markdownAnswerHighlights";
 import { answerFor, botBubbleHasLiveVisual, isLongBotBubble, tableToTsv, type BotAnswer } from "./botChatText.ts";
 import { scrolledToBottom } from "./botChatUnread.ts";
 import { useCopyFeedback, writeClipboardText, type CopyState } from "./useCopyFeedback.ts";
@@ -513,7 +514,7 @@ function MessageActions({ answer, copy, onReply }: {
           data-copy-active={feedback.state !== "idle" ? "true" : undefined}
           aria-label={copyAria}
           icon={feedback.state === "copied" ? <CheckGlyph /> : <CopyGlyph />}
-          onClick={() => feedback.run(() => writeClipboardText(answer.text))}
+          onClick={() => feedback.run(() => writeClipboardText(stripAnswerHighlightsForCopy(answer.text)))}
         >
           <span className="bot-chip-sep" aria-live="polite">{feedback.state === "idle" ? "" : copyTooltip}</span>
         </BotActionChip>

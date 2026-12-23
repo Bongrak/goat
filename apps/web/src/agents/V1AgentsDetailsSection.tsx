@@ -17,6 +17,7 @@ import { useWebT, type WebTranslationKey } from "../i18n/index.ts";
 type Translate = ReturnType<typeof useWebT>;
 import { useProviderEntries } from "../providers/context";
 import { useAgents } from "./useAgents";
+import { agentExcerptSummary } from "./project";
 import { agentName as agentTitleName } from "./agentTitle";
 import type { AgentEntry } from "./model";
 import { isFailedStartHold } from "../host/cardSelectors.ts";
@@ -471,7 +472,7 @@ function cardToFallbackAgentEntry(child: ThreadCard, parentThreadId: string): Ag
     needsYou: !archived && !failedStart && (child.needsYou !== null || child.status === "needs_you"),
     createdAt: null,
     updatedAt: Number.isFinite(updatedMs) ? updatedMs : null,
-    summary: child.latestAnswerExcerpt || null,
+    summary: agentExcerptSummary(child.latestAnswerExcerpt),
     canOpen: true,
     canStop: !archived && !child.fenced && Boolean(activeRunId),
     canOpenDetail: true,

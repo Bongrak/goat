@@ -327,6 +327,33 @@ describe("ClientSettings appearance", () => {
     }
   });
 
+  it("defaults answer highlights to low with the Highlighter theme and no changed colors, and validates patches", () => {
+    const defaults = decodeClientSettings({});
+    expect(defaults.answerHighlightIntensity).toBe("low");
+    expect(defaults.answerHighlightTheme).toBe("highlighter");
+    expect(defaults.answerHighlightThemeColors).toEqual({});
+
+    for (const answerHighlightIntensity of ["off", "low", "med", "high"] as const) {
+      expect(decodeClientSettingsPatch({ answerHighlightIntensity })).toEqual({ answerHighlightIntensity });
+    }
+    for (const answerHighlightTheme of ["highlighter", "plate"] as const) {
+      expect(decodeClientSettingsPatch({ answerHighlightTheme })).toEqual({ answerHighlightTheme });
+    }
+    const answerHighlightThemeColors = {
+      highlighter: { conclusion: "mint" },
+      plate: { underline: "sunset", warning: "red" },
+    } as const;
+    expect(decodeClientSettingsPatch({ answerHighlightThemeColors })).toEqual({ answerHighlightThemeColors });
+
+    expect(() => decodeClientSettingsPatch({ answerHighlightIntensity: "extreme" })).toThrow();
+    expect(() => decodeClientSettingsPatch({ answerHighlightTheme: "neon" })).toThrow();
+    // Cautions keep to the colors that read as a warning.
+    expect(() =>
+      decodeClientSettingsPatch({ answerHighlightThemeColors: { plate: { warning: "mint" } } }),
+    ).toThrow();
+    expect(decodeClientSettingsPatch({})).toEqual({});
+  });
+
   it("accepts Liquid Glass style patches and rejects unknown styles", () => {
     expect(decodeClientSettingsPatch({ appearancePreset: "liquid-glass" })).toEqual({
       appearancePreset: "liquid-glass",
