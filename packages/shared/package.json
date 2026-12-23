@@ -500,6 +500,10 @@
       "types": "./src/markdownAssistantInsights.ts",
       "import": "./src/markdownAssistantInsights.ts"
     },
+    "./markdownAnswerHighlights": {
+      "types": "./src/markdownAnswerHighlights.ts",
+      "import": "./src/markdownAnswerHighlights.ts"
+    },
     "./markdownPipeline": {
       "types": "./src/markdownPipeline.ts",
       "import": "./src/markdownPipeline.ts"

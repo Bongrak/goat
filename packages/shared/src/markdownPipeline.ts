@@ -34,6 +34,7 @@ import {
   CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES,
   remarkCodexDirectives,
 } from "./codexMarkdownDirectives.ts";
+import { remarkAnswerHighlights } from "./markdownAnswerHighlights.ts";
 import { absoluteFilePathMatches, isWindowsDrivePathHref } from "./markdownLinks.ts";
 import { isWindowsAbsolutePath } from "./path.ts";
 import { trimEndChars } from "@goat2/client/linear-text";
@@ -239,6 +240,9 @@ function rehypeNormalizeLocalEditorLinks() {
 
 const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
   ...defaultSchema,
+  tagNames: defaultSchema.tagNames?.includes("mark")
+    ? defaultSchema.tagNames
+    : [...(defaultSchema.tagNames ?? []), "mark"],
   attributes: {
     ...defaultSchema.attributes,
     "*": (defaultSchema.attributes?.["*"] ?? []).filter((attribute) => attribute !== "title"),
@@ -251,6 +255,11 @@ const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
     blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataAlert"],
     div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
     a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink"],
+    mark: [
+      ...(defaultSchema.attributes?.mark ?? []),
+      ["dataAnswerHighlight", "1", "2", "3"],
+      ["dataAnswerHighlightTone", "key", "ok", "warn"],
+    ],
     img: [
       ...(defaultSchema.attributes?.img ?? []),
       "dataDarkSrc",
@@ -287,6 +296,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS: PluggableList = [
   remarkNormalizeListItemIndentation,
   remarkLinkAbsoluteFilePaths,
   remarkCodexDirectives,
+  remarkAnswerHighlights,
   remarkBreakAroundImageLines,
   remarkPreserveCodeMeta,
   remarkNormalizeLinksAndTagInlineCode,
@@ -304,6 +314,7 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkNormalizeListItemIndentation,
   remarkLinkAbsoluteFilePaths,
   remarkCodexDirectives,
+  remarkAnswerHighlights,
   remarkBreakAroundImageLines,
   remarkBreaks,
   remarkPreserveCodeMeta,

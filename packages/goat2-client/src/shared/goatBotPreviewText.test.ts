@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { goatBotPreviewText } from "./goatBotPreviewText.ts";
+import { expandableSummary, goatBotPreviewText, threadAnswerPreview } from "./goatBotPreviewText.ts";
 
 describe("goatBotPreviewText reads a message as one plain line", () => {
   it.each([
@@ -47,5 +47,30 @@ describe("bounded card previews", () => {
       goatBotPreviewText(`- [x] **완료 ${i}** [task](url) \`goat_thread_send\`${tail}`),
     );
     expect(results).toEqual(Array.from({ length: 1500 }, (_, i) => `완료 ${i} task goat_thread_send`));
+  });
+
+  it.each([
+    [":hl1[느려진 원인은 깨진 캐시야.] PR #482 이후 문제.", "느려진 원인은 깨진 캐시야. PR #482 이후 문제."],
+    [":hl1[배열 [0]을 고친다]이야", "배열 [0]을 고친다이야"],
+    [":hl1[**핵심**은 `pnpm`과 [문서](https://example.com) 확인]", "핵심은 pnpm과 문서 확인"],
+    [":hl2[설치 단계가 11분]{.warn}이고 :hl3[테스트는 그대로] {.ok}.", "설치 단계가 11분이고 테스트는 그대로."],
+    [":hl2[경고 별칭]{.warning}과 :hl3[주의 별칭] {.caution}과 :hl4[성공 별칭]{.success}.", "경고 별칭과 주의 별칭과 성공 별칭."],
+    [":hl1[바깥 :hl2[안쪽]{.ok} 끝]", "바깥 안쪽 끝"],
+    [":hl1[닫는 괄호 없이 잘린 결론 문장", "닫는 괄호 없이 잘린 결론 문장"],
+    [":hl2[속성이 잘린 경우]{.wa", "속성이 잘린 경우"],
+    ["인라인 `:hl1[그대로]`와\n```md\n:hl1[코드 안]\n```\n끝", "인라인 :hl1[그대로]와 :hl1[코드 안] 끝"],
+  ])("strips :hl1..3 directives outside code: %s", (input, expected) => {
+    expect(goatBotPreviewText(input)).toBe(expected);
+  });
+
+  it("handles clipped :hl openers/spans across 512-char and 160-char preview limits", () => {
+    const clippedOpener = "a".repeat(510) + ":hl1[결론]";
+    expect(goatBotPreviewText(clippedOpener)).toBe("a".repeat(510));
+
+    const clippedSpan = ":hl1[" + "가".repeat(200) + "]";
+    expect(threadAnswerPreview(clippedSpan)).toBe("가".repeat(160));
+    expect(threadAnswerPreview(clippedSpan)).not.toContain(":hl1");
+
+    expect(expandableSummary(":hl1[결론만]")).toBe("결론만");
   });
 });

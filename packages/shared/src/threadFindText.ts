@@ -7,6 +7,7 @@ import {
   artifactTemplateFromHastProperties,
   renderCodexInlineDirectivesAsMarkdown,
 } from "./codexMarkdownDirectives.ts";
+import { normalizeAnswerHighlights } from "./markdownAnswerHighlights.ts";
 import { codexArtifactTemplatePresentationLabel } from "./codexArtifactTemplates.ts";
 import {
   buildFileLinkParentSuffixByPath,
@@ -129,7 +130,8 @@ function markdownThreadFindText(
       ? insightBreaksProcessor
       : insightProcessor
     : processor;
-  const tree = renderer.runSync(renderer.parse(markdown), markdown);
+  const normalized = userMessage ? markdown : normalizeAnswerHighlights(markdown);
+  const tree = renderer.runSync(renderer.parse(normalized), normalized);
   const paths = [
     ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown)).map(
       decodeMarkdownLinkEscapes,

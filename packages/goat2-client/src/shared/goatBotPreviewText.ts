@@ -22,6 +22,50 @@ export function expandableSummary(markdown: string): string {
   return scanPreview(markdown, true) || markdown;
 }
 
+function isAsciiLetter(code: number): boolean {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isAttrNameChar(code: number): boolean {
+  return isAsciiLetter(code) || (code >= 48 && code <= 57) || code === 95 || code === 45;
+}
+
+/** True when `source` starts `:hl1[`..`:hl9[` at `index` (not preceded by `:`). */
+function isHighlightOpener(source: string, index: number): boolean {
+  if (index + 4 >= source.length) return false;
+  if (source.charCodeAt(index) !== 58) return false;
+  if (index > 0 && source.charCodeAt(index - 1) === 58) return false;
+  if (source.charCodeAt(index + 1) !== 104 || source.charCodeAt(index + 2) !== 108) return false;
+  const digit = source.charCodeAt(index + 3);
+  return digit >= 49 && digit <= 57 && source.charCodeAt(index + 4) === 91;
+}
+
+/** Consumes an optional trailing `{.ok}` / ` {.warn}` attribute, or a clipped `{...` at preview end. */
+function consumeHighlightAttribute(text: string, from: number): number {
+  let i = from;
+  if (i < text.length && text.charCodeAt(i) === 32) i += 1;
+  if (i >= text.length || text.charCodeAt(i) !== 123 /* { */) return from;
+  let j = i + 1;
+  while (j < text.length && (text.charCodeAt(j) === 32 || text.charCodeAt(j) === 9)) j += 1;
+  if (j < text.length && text.charCodeAt(j) === 46 /* . */) j += 1;
+  const nameStart = j;
+  if (j < text.length && isAsciiLetter(text.charCodeAt(j))) {
+    j += 1;
+    while (j < text.length && isAttrNameChar(text.charCodeAt(j))) j += 1;
+  }
+  while (j < text.length && (text.charCodeAt(j) === 32 || text.charCodeAt(j) === 9)) j += 1;
+  if (j > nameStart && j < text.length && text.charCodeAt(j) === 125 /* } */) {
+    return j + 1;
+  }
+  let k = i + 1;
+  while (k < text.length) {
+    const ch = text.charCodeAt(k);
+    if (ch === 10 || ch === 13 || ch === 125) break;
+    k += 1;
+  }
+  return k === text.length ? text.length : from;
+}
+
 function scanPreview(markdown: string, preservePlain: boolean): string {
   let formatted = false;
   const text = previewPrefix(markdown);
@@ -29,13 +73,13 @@ function scanPreview(markdown: string, preservePlain: boolean): string {
   const block = /(?:>[ \t]*|#{1,6}[ \t]+|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?)/y;
   const rule = /(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+(?:[ \t]*:?-+:?)?[ \t]*)$/my;
   // Consume unmarked prose in runs (including interior single spaces).
-  const prose = /[^\s\\`*_~[\]!|<>]+(?: (?!- )[^\s\\`*_~[\]!|<>]+)*/y;
+  const prose = /[^\s\\`*_~[\]!|<>:]+(?: (?!- )[^\s\\`*_~[\]!|<>:]+)*/y;
   const parts: string[] = [];
   let space = false;
   let lineStart = true;
   let fence = "";
   let ticks = 0;
-  const brackets: number[] = [];
+  const brackets: Array<{ readonly kind: "link" | "hl"; readonly index: number }> = [];
   // Output slots let a later delimiter remove its opener without searching backwards.
   const open: Record<string, number | undefined> = {};
   let tableRow = false;
@@ -82,23 +126,41 @@ function scanPreview(markdown: string, preservePlain: boolean): string {
       continue;
     }
     if (!fence && !ticks) {
+      if (c === ":") {
+        if (isHighlightOpener(text, start)) {
+          formatted = true;
+          brackets.push({ kind: "hl", index: -1 });
+          i = start + 5;
+          continue;
+        }
+        if (text.length < markdown.length && isHighlightOpener(markdown, start)) {
+          formatted = true;
+          i = text.length;
+          break;
+        }
+      }
       if (c === "|" && tableRow) {
         formatted = true;
         space = parts.length > 0;
         continue;
       }
       const bracket = c === "]" ? brackets.pop() : undefined;
+      if (bracket?.kind === "hl") {
+        formatted = true;
+        i = consumeHighlightAttribute(text, i);
+        continue;
+      }
       if (bracket !== undefined && text[i] === "(") {
         formatted = true;
         // Empty alt text must not leave a second space between the surrounding words.
-        if (bracket === parts.length - 1) {
+        if (bracket.index === parts.length - 1) {
           parts.pop();
           if (parts.at(-1) === " ") {
             parts.pop();
             space = true;
           }
         } else {
-          parts[bracket] = "";
+          parts[bracket.index] = "";
         }
         let depth = 1;
         i++;
@@ -149,7 +211,7 @@ function scanPreview(markdown: string, preservePlain: boolean): string {
     if (space) parts.push(" ");
     space = false;
     if (!fence && !ticks && (c === "[" || (c === "!" && text[i] === "["))) {
-      brackets.push(parts.length);
+      brackets.push({ kind: "link", index: parts.length });
       if (c === "!") i++;
     }
     if (!fence && !ticks && c === "\\" && /[\\`*_{}[\]()#+\-.!|~>]/.test(text[i] ?? "")) {
