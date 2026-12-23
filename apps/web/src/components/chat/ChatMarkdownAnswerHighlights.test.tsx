@@ -158,10 +158,10 @@ describe("ChatMarkdown conclusion highlights (:hl1)", () => {
     const chatRoot = () => chat.container.querySelector<HTMLElement>(".chat-markdown")!;
     const botRoot = () => bot.container.querySelector<HTMLElement>(".chat-markdown")!;
 
-    expect(chatRoot().getAttribute("data-hl")).toBe("low");
-    expect(botRoot().getAttribute("data-hl")).toBe("low");
+    expect(chatRoot().getAttribute("data-hl")).toBe("off");
+    expect(botRoot().getAttribute("data-hl")).toBe("off");
 
-    for (const next of ["med", "high", "off", "low"] as const) {
+    for (const next of ["low", "med", "high", "off"] as const) {
       await act(async () => {
         await updateClientSettings({ answerHighlightIntensity: next });
       });

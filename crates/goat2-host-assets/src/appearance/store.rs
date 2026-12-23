@@ -99,14 +99,14 @@ impl AppearanceStore {
         self.client.current.borrow().clone()
     }
 
-    /// Whether a new conversation of this kind is told to mark the key parts of long answers: on
-    /// until a person turns answer highlights off in this host's app. Never for a worker: another
+    /// Whether a new conversation of this kind is told to mark the key parts of long answers: only
+    /// once a person turns answer highlights on in this host's app. Never for a worker: another
     /// agent reads its answer, not a person in the chat view, so marks are noise there and the
     /// instructions only tokens.
     pub fn answer_highlights(&self, kind: &goat2_contracts::ThreadKind) -> bool {
         let client = self.client.current.borrow();
         *kind != goat2_contracts::ThreadKind::Worker
-            && client.extra.get(ANSWER_HIGHLIGHTS_KEY) != Some(&serde_json::Value::Bool(false))
+            && client.extra.get(ANSWER_HIGHLIGHTS_KEY) == Some(&serde_json::Value::Bool(true))
     }
 
     pub fn read_preferences(&self) -> Result<goat2_contracts::ClientPreferences, String> {

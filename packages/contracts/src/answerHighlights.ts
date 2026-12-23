@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 export const ANSWER_HIGHLIGHT_INTENSITIES = ["off", "low", "med", "high"] as const;
 export const AnswerHighlightIntensity = Schema.Literals(ANSWER_HIGHLIGHT_INTENSITIES);
 export type AnswerHighlightIntensity = typeof AnswerHighlightIntensity.Type;
-export const DEFAULT_ANSWER_HIGHLIGHT_INTENSITY: AnswerHighlightIntensity = "low";
+export const DEFAULT_ANSWER_HIGHLIGHT_INTENSITY: AnswerHighlightIntensity = "off";
 
 // "Highlight theme" in Settings: one look for conclusions, underlines and cautions, with its own default colors.
 export const ANSWER_HIGHLIGHT_THEMES = ["highlighter", "plate"] as const;

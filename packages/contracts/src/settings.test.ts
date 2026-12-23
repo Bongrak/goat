@@ -327,9 +327,9 @@ describe("ClientSettings appearance", () => {
     }
   });
 
-  it("defaults answer highlights to low with the Highlighter theme and no changed colors, and validates patches", () => {
+  it("defaults answer highlights to off with the Highlighter theme and no changed colors, and validates patches", () => {
     const defaults = decodeClientSettings({});
-    expect(defaults.answerHighlightIntensity).toBe("low");
+    expect(defaults.answerHighlightIntensity).toBe("off");
     expect(defaults.answerHighlightTheme).toBe("highlighter");
     expect(defaults.answerHighlightThemeColors).toEqual({});
 

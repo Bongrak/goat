@@ -21,8 +21,8 @@ const current = () => {
 };
 
 describe("answer highlight client settings", () => {
-  it("starts at low with the Highlighter theme and keeps changes across a reload", async () => {
-    expect(current()).toEqual(["low", "highlighter", {}]);
+  it("starts off with the Highlighter theme and keeps changes across a reload", async () => {
+    expect(current()).toEqual(["off", "highlighter", {}]);
     const answerHighlightThemeColors = { plate: { conclusion: "mint", warning: "red" } } as const;
     expect(
       await updateClientSettings({
@@ -37,7 +37,7 @@ describe("answer highlight client settings", () => {
 
   it("reads unknown or broken stored values as the defaults without losing the valid ones", () => {
     stored({ answerHighlightIntensity: "blinding", answerHighlightTheme: "plate" });
-    expect(current()).toEqual(["low", "plate", {}]);
+    expect(current()).toEqual(["off", "plate", {}]);
 
     stored({
       answerHighlightIntensity: "med",
@@ -48,7 +48,7 @@ describe("answer highlight client settings", () => {
 
     for (const broken of [null, "mint", { plate: "mint" }, { plate: { conclusion: "ultraviolet" } }]) {
       stored({ answerHighlightTheme: "plate", answerHighlightThemeColors: broken });
-      expect(current()).toEqual(["low", "plate", {}]);
+      expect(current()).toEqual(["off", "plate", {}]);
     }
   });
 
@@ -60,6 +60,6 @@ describe("answer highlight client settings", () => {
     ]) {
       expect(await updateClientSettings(patch as never)).toBe(false);
     }
-    expect(current()).toEqual(["low", "highlighter", {}]);
+    expect(current()).toEqual(["off", "highlighter", {}]);
   });
 });

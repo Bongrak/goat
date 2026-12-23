@@ -64,12 +64,12 @@ it("tells the host off or on with each picked intensity", async () => {
   const { client } = setup();
   const pick = await mount(client);
   expect(await hostValue(client)).toBeUndefined();
-  await pick("off");
-  expect(await hostValue(client)).toBe(false);
   for (const level of ["low", "med", "high"] as const) {
     await pick(level);
     expect(await hostValue(client)).toBe(true);
   }
+  await pick("off");
+  expect(await hostValue(client)).toBe(false);
 });
 
 it("says so when the host did not save the pick, but not on a phone, which changes only its own look", async () => {
