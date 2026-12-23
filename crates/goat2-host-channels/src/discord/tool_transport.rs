@@ -162,7 +162,8 @@ impl Session<'_> {
     }
 
     pub async fn send(&self, channel: &str, text: &str, reply: Option<&str>) -> ToolResult<Value> {
-        let chunks = crate::discord::chunk_discord_message(text, 2000);
+        let text = goat2_host_kit::answer_highlights::strip(text);
+        let chunks = crate::discord::chunk_discord_message(&text, 2000);
         let mut ids = Vec::new();
         for chunk in &chunks {
             let part = match self.current() {

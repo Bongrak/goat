@@ -424,6 +424,8 @@ pub(super) async fn receive(host: &Host, peer: &str, request: Value) -> Result<V
             let high = baseline.max(seqs.last().copied().unwrap_or(0));
             let (count, next) = next_reply(&seqs, high, current.notified_seq).ok_or(OFFLINE)?;
             if let Action::Reply { ordinal, text, .. } = req.action {
+                // A Hub on an older build still sends answer highlight marks.
+                let text = goat2_host_kit::answer_highlights::strip(&text).into_owned();
                 if ordinal < count {
                     return json(count);
                 }

@@ -407,10 +407,13 @@ async fn byob_uses_only_bound_bot_api_routes_and_direct_multipart() {
         assert!(!v.to_string().contains("private"));
     }
     for (op, fields) in [
-        ("send", json!({"text":"plain"})),
+        ("send", json!({"text":":hl1[plain]{.ok}"})),
         ("reply", json!({"text":"answer","replyToMessageId":12})),
         ("react", json!({"messageId":12,"emoji":"👍","remove":true})),
-        ("upload", json!({"path":file,"caption":"pic","photo":true})),
+        (
+            "upload",
+            json!({"path":file,"caption":":hl2[pic]","photo":true}),
+        ),
         ("upload", json!({"path":file})),
     ] {
         let mut args = fields;
@@ -448,6 +451,7 @@ async fn byob_uses_only_bound_bot_api_routes_and_direct_multipart() {
         let payload = String::from_utf8_lossy(&requests[i].1);
         assert!(payload.contains(&format!("name=\"{field}\"")));
         assert!(payload.contains("image.png") && payload.contains("-42"));
+        assert!(!payload.contains(":hl"));
     }
 }
 

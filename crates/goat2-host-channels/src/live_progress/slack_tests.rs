@@ -892,6 +892,35 @@ async fn a_broken_stream_leaves_the_rest_to_the_outbox() {
     assert!(!rig.slack.all().iter().any(|c| c.starts_with("stream")));
 }
 
+/// Answer highlight marks never reach Slack, also when a mark is cut between two appends.
+#[tokio::test(start_paused = true)]
+async fn a_streamed_answer_shows_no_highlight_marks() {
+    let rig = Rig::new(true);
+    rig.ask("thr_1", mention(ROOT));
+    pass(500).await;
+    let mut offset = 0;
+    for piece in [
+        "Done. :hl1[All ",
+        "green].",
+        " Now :hl2[wait]{.wa",
+        "rn} a bit:",
+    ] {
+        rig.say(1, offset, piece);
+        offset += piece.len() as u64;
+        pass(1000).await;
+    }
+    rig.said(1);
+    pass(500).await;
+    let shown = "Done. All green. Now wait a bit:";
+    assert_eq!(rig.store.streamed("thr_1").unwrap()[0].shown(), shown);
+    let calls = rig.slack.all().join("\n");
+    assert!(
+        calls.contains("append ") && !calls.contains("hl"),
+        "{calls}"
+    );
+    assert!(!calls.contains(['{', '}']), "{calls}");
+}
+
 /// Slack's own Stop on a session: every turn shown there, by a person the channel allows.
 #[tokio::test(start_paused = true)]
 async fn a_session_stop_ends_the_turns_in_that_thread() {

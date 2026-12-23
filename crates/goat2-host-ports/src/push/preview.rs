@@ -25,7 +25,7 @@ pub fn alert_preview(text: &str) -> Option<String> {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    let head = &text[..end];
+    let head: &str = &goat2_host_kit::answer_highlights::strip(&text[..end]);
     let cut = end < text.len();
     let mut in_fence = false;
     let mut rest = head;
@@ -158,6 +158,14 @@ mod tests {
         assert_eq!(
             alert_preview(text).as_deref(),
             Some("Fixed the build twice")
+        );
+    }
+
+    #[test]
+    fn answer_highlight_marks_never_reach_an_alert() {
+        assert_eq!(
+            alert_preview(":hl1[**환불**은 돼]. :hl2[7일까지]{.warn}").as_deref(),
+            Some("환불은 돼. 7일까지")
         );
     }
 

@@ -141,6 +141,15 @@ fn non_empty(field: &str, value: &str, max_chars: usize) -> Result<String, Slack
     Ok(trimmed.to_owned())
 }
 
+/// The text an agent posts, without answer highlight marks (Slack would show them as written).
+fn message_text(raw: &str) -> Result<String, SlackToolError> {
+    non_empty(
+        "text",
+        &goat2_host_kit::answer_highlights::strip(raw),
+        12_000,
+    )
+}
+
 /// A Slack id: an uppercase letter from `first` then 8 to 31 uppercase letters or digits.
 fn slack_id(field: &str, value: &str, first: &[u8]) -> Result<String, SlackToolError> {
     let id = value.trim();
@@ -318,7 +327,7 @@ impl Exec<'_, '_> {
 
     async fn reply(&self, args: ReplyArgs) -> Result<Value, SlackToolError> {
         let target = self.target()?;
-        let text = non_empty("text", &args.text, 12_000)?;
+        let text = message_text(&args.text)?;
         let mut params = json!({"channelId": target.channel_id});
         if let Some(ts) = target.thread_ts() {
             params["threadTs"] = json!(ts);
@@ -526,7 +535,7 @@ impl Exec<'_, '_> {
 
     async fn send(&self, args: SendArgs) -> Result<Value, SlackToolError> {
         self.owner_only()?;
-        let text = non_empty("text", &args.text, 12_000)?;
+        let text = message_text(&args.text)?;
         let thread_ts = args
             .thread_ts
             .map(|t| slack_ts("threadTs", &t))

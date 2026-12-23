@@ -101,7 +101,7 @@ impl Watching {
             match event {
                 None => {
                     if let Some(text) = item.as_mut() {
-                        flush(live, thread, text).await;
+                        flush(live, thread, text, false).await;
                     }
                 }
                 Some(Ok(ThreadLive::Text {
@@ -153,10 +153,14 @@ impl Watching {
 }
 
 /// Starts the item's stream (once its text gathered for [COALESCE](crate::slack_agent::COALESCE)) or appends what is
-/// new.
-async fn flush(live: &SlackLive, thread: &ThreadId, item: &mut LiveText) {
+/// new. `done`: the item ended, so nothing waits any longer ([LiveText::settle]).
+async fn flush(live: &SlackLive, thread: &ThreadId, item: &mut LiveText, done: bool) {
     item.due = None;
-    if item.broken || item.skip || item.sent >= item.text.len() {
+    if item.broken || item.skip {
+        return;
+    }
+    item.settle(done);
+    if item.broken || item.sent >= item.text.len() {
         return;
     }
     if item.ts.is_none() {
@@ -360,7 +364,7 @@ async fn finish(live: &SlackLive, thread: &ThreadId, mut item: LiveText) {
     let Some(ts) = item.ts.clone() else {
         return;
     };
-    flush(live, thread, &mut item).await;
+    flush(live, thread, &mut item, true).await;
     if let Some(target) = live.agent.target(thread.as_str()) {
         let stop = json!({"channelId": item.channel_id, "ts": ts});
         if let Err(err) = call(live, &target, "slack/stream_stop", stop).await {

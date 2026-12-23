@@ -189,7 +189,7 @@ async fn partial_and_unknown_never_retry_and_mentions_are_explicit() {
             message: "lost".into(),
         },
     ]);
-    let text = format!("<@123> @everyone <@&999> {}", "a".repeat(2001));
+    let text = format!(":hl1[<@123> @everyone] <@&999> {}", "a".repeat(2001));
     let e = r
         .run_with_api(
             &f,

@@ -2,6 +2,8 @@
 //! `docs/structure/41_host_crates.md`). goat2-host re-exports each module at its old path.
 
 pub mod alias;
+// Removes `:hl1[...]` answer highlight marks from text that leaves the chat view.
+pub mod answer_highlights;
 // The appearance CSS and theme color sanitizer (Wave B, out of goat2-host-core).
 pub mod appearance_sanitizer;
 // Layout slot checks and the agent theme review state machine (pure; the host stores the result).

@@ -583,6 +583,9 @@ pub struct LiveText {
     pub record: Option<i64>,
     /// UTF-16 units of the item received: the next delta's offset.
     pub units: u64,
+    /// The answer as the engine wrote it so far.
+    raw: String,
+    /// What Slack may show of it ([Self::settle]).
     pub text: String,
     /// Bytes of `text` already in the Slack stream.
     pub sent: usize,
@@ -605,6 +608,7 @@ impl LiveText {
             run_id: None,
             record: None,
             units: offset,
+            raw: String::new(),
             text: String::new(),
             sent: 0,
             ts: None,
@@ -624,10 +628,27 @@ impl LiveText {
             self.broken = true;
             return;
         }
-        self.text.push_str(text);
+        self.raw.push_str(text);
         self.units += text.encode_utf16().count() as u64;
         if self.due.is_none() && !self.skip {
             self.due = Some(tokio::time::Instant::now() + COALESCE);
+        }
+    }
+
+    /// Brings `text` up to date with what was received, without answer highlight marks. While the
+    /// answer is written, the end that may still become a mark waits; `done` releases it. Slack
+    /// only appends, so text that no longer continues what was shown breaks the stream.
+    pub fn settle(&mut self, done: bool) {
+        use goat2_host_kit::answer_highlights::{strip, strip_settled};
+        let next = if done {
+            strip(&self.raw)
+        } else {
+            strip_settled(&self.raw)
+        };
+        if next.starts_with(&self.text) {
+            self.text = next.into_owned();
+        } else {
+            self.broken = true;
         }
     }
 }
@@ -655,6 +676,30 @@ pub fn event_conversation_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Slack gets the answer piece by piece: no piece shows a mark, and the pieces add up to the
+    /// line the outbox compares them with.
+    #[test]
+    fn a_streamed_answer_never_shows_a_highlight_mark() {
+        let answer =
+            "결론: :hl1[**지금** [여기](https://a.test)]야. `:hl1[코드]` :hl2[늦어]{.warn} 끝:";
+        let mut live = LiveText::new(goat2_contracts::ItemId::new("item"), 1, 0);
+        let (mut units, mut shown) = (0, String::new());
+        for piece in answer.chars().map(String::from) {
+            live.push(units, &piece);
+            units += piece.encode_utf16().count() as u64;
+            live.settle(false);
+            assert!(!live.broken && live.text.starts_with(&shown));
+            shown.clone_from(&live.text);
+            assert!(!shown.replace("`:hl1[코드]`", "").contains(":h"), "{shown}");
+        }
+        live.settle(true);
+        assert!(!live.broken);
+        assert_eq!(
+            live.text,
+            "결론: **지금** [여기](https://a.test)야. `:hl1[코드]` 늦어 끝:"
+        );
+    }
 
     /// After a restart, a closed request's posted card that this host never claimed again comes
     /// back to be settled; one this host claimed (and so settles itself) does not.

@@ -292,18 +292,25 @@ pub struct SlackThreadScanItems {
     pub filed: HashMap<ItemId, TurnItem>,
 }
 
+/// The one place every channel (Telegram, Discord, Slack, sidecars, the bot hub) takes a thread's
+/// replies from, so answer highlight marks are removed here, before a reply is cut into messages.
 pub fn collect_slack_scan_items(lines: &[LogLine]) -> SlackThreadScanItems {
     let mut out = SlackThreadScanItems::default();
     for line in lines {
         match &line.event {
-            LogEvent::UserNotified(n) if !n.text.trim().is_empty() => out.replies.push((
-                line.seq,
-                ReplyLine {
-                    text: n.text.clone(),
-                    is_result: n.kind == NotifyKind::Result,
-                    run_id: n.run_id.as_ref().map(|r| r.as_str().to_owned()),
-                },
-            )),
+            LogEvent::UserNotified(n) => {
+                let text = goat2_host_kit::answer_highlights::strip(&n.text);
+                if !text.trim().is_empty() {
+                    out.replies.push((
+                        line.seq,
+                        ReplyLine {
+                            text: text.into_owned(),
+                            is_result: n.kind == NotifyKind::Result,
+                            run_id: n.run_id.as_ref().map(|r| r.as_str().to_owned()),
+                        },
+                    ));
+                }
+            }
             LogEvent::RequestResolved(r) => out.resolved.push(r.request_id.clone()),
             LogEvent::ItemCompleted(done)
                 if matches!(
@@ -372,6 +379,55 @@ mod tests {
         assert_eq!(from_raw.refs.len(), 1);
         assert_eq!(from_raw.refs[0].external_id, "F9");
         assert_eq!(from_raw.refs[0].filename.as_deref(), Some("doc.pdf"));
+    }
+
+    /// What a channel sends for one reply line: Telegram's messages as it posts them.
+    fn telegram_messages(text: &str) -> Vec<String> {
+        let line = LogLine {
+            v: goat2_contracts::limits::LOG_FORMAT_VERSION,
+            seq: 7,
+            at: "2026-12-23T00:00:00Z".into(),
+            event: LogEvent::UserNotified(goat2_contracts::UserNotified {
+                stall: None,
+                run_id: None,
+                kind: NotifyKind::Result,
+                text: text.into(),
+                source: None,
+            }),
+        };
+        let (replies, last) = crate::unified_runtime::extract_reply_texts(&[line], 0);
+        assert_eq!(last, 7);
+        replies
+            .iter()
+            .flat_map(|(_, text)| crate::telegram::format::chunk_telegram_html_safe(text))
+            .map(|chunk| crate::telegram::format::markdown_to_telegram_html(&chunk))
+            .collect()
+    }
+
+    #[test]
+    fn telegram_replies_carry_no_highlight_marks_and_keep_links_bold_and_code() {
+        assert_eq!(
+            telegram_messages(
+                ":hl1[**환불**은 [고객센터](https://a.test/x)에서 해]. :hl2[7일 뒤엔 안 돼]{.warn}"
+            ),
+            ["<b>환불</b>은 <a href=\"https://a.test/x\">고객센터</a>에서 해. 7일 뒤엔 안 돼"]
+        );
+        let code = telegram_messages("`:hl1[a]` :hl3[b]{.ok}\n```\n:hl2[c]{.warn}\n```").join("");
+        assert!(code.contains("<code>:hl1[a]</code> b"), "{code}");
+        assert!(code.contains(":hl2[c]{.warn}"), "{code}");
+        assert!(telegram_messages(":hl1[]").is_empty());
+    }
+
+    /// The marks go before the cut, so a mark that spans two messages leaves no half behind.
+    #[test]
+    fn a_highlight_that_spans_telegram_messages_leaves_no_half_mark() {
+        let long = "가나다라 ".repeat(1500);
+        let sent = telegram_messages(&format!("앞 :hl1[{long}끝]{{.warn}} 뒤"));
+        assert!(sent.len() > 1, "{}", sent.len());
+        for message in &sent {
+            assert!(!message.contains(":hl") && !message.contains(['[', ']', '{', '}']));
+        }
+        assert!(sent.last().unwrap().ends_with("끝 뒤"));
     }
 
     #[test]
