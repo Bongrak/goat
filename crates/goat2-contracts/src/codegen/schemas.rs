@@ -153,6 +153,11 @@ pub fn render_json_schemas() -> Files {
     schema_file::<FleetAgentWork>(&mut files, "FleetAgentWork");
     schema_file::<FleetMachine>(&mut files, "FleetMachine");
     schema_file::<FleetSnapshot>(&mut files, "FleetSnapshot");
+    schema_file::<HostAgentLoad>(&mut files, "HostAgentLoad");
+    schema_file::<HostOffloadDecision>(&mut files, "HostOffloadDecision");
+    schema_file::<HostOffloadRecommendation>(&mut files, "HostOffloadRecommendation");
+    schema_file::<ThreadOffloadPhase>(&mut files, "ThreadOffloadPhase");
+    schema_file::<ThreadOffloadResult>(&mut files, "ThreadOffloadResult");
     schema_file::<FleetRelayUsage>(&mut files, "FleetRelayUsage");
     schema_file::<FleetAlert>(&mut files, "FleetAlert");
     schema_file::<FleetSummary>(&mut files, "FleetSummary");
@@ -271,6 +276,16 @@ pub fn render_json_schemas() -> Files {
     schema_file::<ScreenRunRequest>(&mut files, "ScreenRunRequest");
     schema_file::<ScreenRunResult>(&mut files, "ScreenRunResult");
     schema_file::<SecretRequest>(&mut files, "SecretRequest");
+    schema_file::<SecretEnvelopeMeta>(&mut files, "SecretEnvelopeMeta");
+    schema_file::<SecretIntakeOffer>(&mut files, "SecretIntakeOffer");
+    schema_file::<SealedSecretEnvelope>(&mut files, "SealedSecretEnvelope");
+    schema_file::<SecretReceiptOutcome>(&mut files, "SecretReceiptOutcome");
+    schema_file::<SecretReceipt>(&mut files, "SecretReceipt");
+    schema_file::<SecretRouteTrustKind>(&mut files, "SecretRouteTrustKind");
+    schema_file::<SecretRouteTrust>(&mut files, "SecretRouteTrust");
+    schema_file::<VaultSkipReason>(&mut files, "VaultSkipReason");
+    schema_file::<VaultChoiceSummary>(&mut files, "VaultChoiceSummary");
+    schema_file::<SecretIntakeReply>(&mut files, "SecretIntakeReply");
     schema_file::<SecretRequestAnswerInput>(&mut files, "SecretRequestAnswerInput");
     schema_file::<SecretRequestFailureReason>(&mut files, "SecretRequestFailureReason");
     schema_file::<McpAppRequestErrorReason>(&mut files, "McpAppRequestErrorReason");

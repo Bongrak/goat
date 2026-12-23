@@ -64,7 +64,6 @@ use super::desktop::input_plan::{
 };
 use super::desktop::observations::ScreenObservations;
 use super::desktop::observe::{ObserveCall, ObserveDeps, ObserveDriver, forget_reads, run_observe};
-use super::desktop::settle::{SettleProbe, WindowSettleOptions, wait_for_window_settle};
 use super::desktop::stale_targets::StaleTargets;
 use super::desktop::target_points::apply_desktop_pointer_args;
 use super::desktop::tree_effect::{TreeBaseline, confirm_by_tree};
@@ -111,6 +110,7 @@ mod app_engine;
 mod approve_list;
 mod batch_preflight;
 mod bind;
+mod cached_zoom;
 mod call;
 mod callbacks;
 mod construct;
@@ -142,6 +142,8 @@ mod remote_proxy_guard;
 mod secret_fill;
 mod session;
 mod settings_overlay;
+mod settle;
+mod shot_ingest;
 mod silent_freeze;
 mod stop;
 mod v0792_capabilities;
@@ -152,11 +154,12 @@ use self::activity_stop::{
     ActivityHandle, EngineStopHandle, MonitoredHumanEvent, hide_active_overlay_with_reason,
     pause_all_cursors_with, record_monitored_human_input,
 };
-use self::driver_adapters::{LaunchVia, ObserveVia, SettleVia, UnlockedWaitVia};
+use self::driver_adapters::{LaunchVia, ObserveVia, UnlockedWaitVia};
 pub use self::errors_redaction::{app_error, secure_input_active};
 pub use self::remote_proxy_guard::{
-    REMOTE_SCREENSHOT_MAX_EDGE, cap_screenshot_jpeg, is_remote_blocked_app, is_remote_blocked_tool,
+    REMOTE_SCREENSHOT_MAX_EDGE, is_remote_blocked_app, is_remote_blocked_tool,
 };
+use self::settle::SettleRequest;
 
 /// `computer_use_disabled`: computer use is off on this host (#4146). Only a person turns it on,
 /// so the next step never tells its reader (often an agent) to do it.

@@ -74,10 +74,24 @@ import ns_preview from "./ru/preview.json";
 import ns_previewSessions from "./ru/previewSessions.json";
 import ns_proofTimeline from "./ru/proofTimeline.json";
 import ns_providers from "./ru/providers.json";
+import ns_providers_account from "./ru/providers.account.json";
+import ns_providers_addAccount from "./ru/providers.addAccount.json";
+import ns_providers_auth from "./ru/providers.auth.json";
+import ns_providers_details from "./ru/providers.details.json";
+import ns_providers_firstRun from "./ru/providers.firstRun.json";
+import ns_providers_grokDualAuth from "./ru/providers.grokDualAuth.json";
+import ns_providers_health from "./ru/providers.health.json";
+import ns_providers_install from "./ru/providers.install.json";
+import ns_providers_limit from "./ru/providers.limit.json";
+import ns_providers_models from "./ru/providers.models.json";
+import ns_providers_policy from "./ru/providers.policy.json";
+import ns_providers_repair from "./ru/providers.repair.json";
+import ns_providers_sidebar from "./ru/providers.sidebar.json";
 import ns_pullRequest from "./ru/pullRequest.json";
 import ns_pullRequestPanel from "./ru/pullRequestPanel.json";
 import ns_pulls from "./ru/pulls.json";
 import ns_rail from "./ru/rail.json";
+import ns_rail_hostPressureAgents from "./ru/rail.hostPressureAgents.json";
 import ns_relay from "./ru/relay.json";
 import ns_remote from "./ru/remote.json";
 import ns_residency from "./ru/residency.json";
@@ -223,10 +237,24 @@ const catalog = {
   ...ns_previewSessions,
   ...ns_proofTimeline,
   ...ns_providers,
+  ...ns_providers_account,
+  ...ns_providers_addAccount,
+  ...ns_providers_auth,
+  ...ns_providers_details,
+  ...ns_providers_firstRun,
+  ...ns_providers_grokDualAuth,
+  ...ns_providers_health,
+  ...ns_providers_install,
+  ...ns_providers_limit,
+  ...ns_providers_models,
+  ...ns_providers_policy,
+  ...ns_providers_repair,
+  ...ns_providers_sidebar,
   ...ns_pullRequest,
   ...ns_pullRequestPanel,
   ...ns_pulls,
   ...ns_rail,
+  ...ns_rail_hostPressureAgents,
   ...ns_relay,
   ...ns_remote,
   ...ns_residency,

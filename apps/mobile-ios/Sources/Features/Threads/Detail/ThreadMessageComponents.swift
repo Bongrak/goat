@@ -317,11 +317,15 @@ public struct ThreadMessageCardView: View, Equatable {
                 maxWidthFraction: ThreadRNFeedStyle.userBubbleMaxWidthFraction,
                 fallbackMaxWidth: ThreadRNFeedStyle.userBubbleFallbackMaxWidth
             ) {
-                messageBodyContent(displayBody: displayBody, isMutedProse: false, insideBorderedSurface: true)
+                VStack(alignment: .leading, spacing: 0) {
+                    messageBodyContent(displayBody: displayBody, isMutedProse: false, insideBorderedSurface: true)
+                    SentSecretChipsView(message: message)
+                }
                     .threadMessageAttachments(
                         message.attachments,
                         threadRef: activeThreadRef,
-                        inlineAttachmentIDs: message.inlineAttachmentIDs
+                        inlineAttachmentIDs: message.inlineAttachmentIDs,
+                        isOnPhone: message.localTime?.isOnPhone == true
                     )
                     .padding(.horizontal, ThreadRNFeedStyle.userBubbleHorizontalPadding)
                     .padding(.vertical, ThreadRNFeedStyle.userBubbleVerticalPadding)
@@ -399,6 +403,7 @@ public struct ThreadMessageCardView: View, Equatable {
             // Pending approvals and questions sit above the composer (ThreadPendingRequestsView), as in RN.
             // Tool calls and the diff preview render as work-log rows before the reply (ThreadFeedPresenter).
             if message.steer == .cutOff { ThreadSteerBadgeView(steer: .cutOff) }
+            SecretReceiptRow(card: message.secretRequest, environmentID: activeThreadRef?.environmentId)
             if !message.isStreaming, showsAssistantMeta {
                 ThreadMessageFooterView(
                     alignment: .leading,

@@ -24,10 +24,12 @@ mod cards_remote;
 mod feeds_fleet;
 mod feeds_inbox;
 mod feeds_status;
+mod flow_marks;
 mod live_access;
 mod live_view_control;
 mod locate_thread;
 mod notification_dismiss;
+mod page_budget;
 pub mod peer;
 mod peer_open;
 pub mod pen_delivery;
@@ -46,6 +48,7 @@ mod remote_storage;
 mod remote_thread;
 mod remote_thread_promote;
 mod replay;
+mod replay_batch;
 mod replay_branch;
 mod replay_fold;
 mod replay_gap;
@@ -57,6 +60,7 @@ pub mod test_ping;
 mod thread_feed;
 mod thread_groups;
 mod warm_thread;
+mod writer;
 use self::cards_answer::*;
 use self::cards_client::*;
 use self::cards_feed::*;
@@ -165,6 +169,12 @@ pub struct WsOptions {
     /// What answers the person's thread group frames (`subscribe_thread_groups`, `orchestration_change`,
     /// P15-6); goat2-host sets it. None: this router serves neither.
     pub orchestration: Option<Arc<dyn crate::api::OrchestrationUi>>,
+    /// Bytes a phone connection may have written that the phone has not confirmed reading (SN-H2a,
+    /// flow_marks.rs); 0 turns the limit off. `GOAT2_PHONE_FLOW_LIMIT=0` does the same. This machine's own UI
+    /// is never limited.
+    pub phone_unanswered_max_bytes: u64,
+    /// How long a phone at that limit may stay silent before the limit is dropped for the connection.
+    pub phone_answer_wait: Duration,
 }
 impl Default for WsOptions {
     fn default() -> Self {
@@ -188,6 +198,14 @@ impl Default for WsOptions {
                     .as_deref(),
             ),
             orchestration: None,
+            phone_unanswered_max_bytes: if on_unless_disabled(
+                std::env::var("GOAT2_PHONE_FLOW_LIMIT").ok().as_deref(),
+            ) {
+                128 * 1024
+            } else {
+                0
+            },
+            phone_answer_wait: Duration::from_secs(30),
         }
     }
 }
@@ -555,6 +573,7 @@ async fn get_diagnostics(
         log_category: query.log_category,
         rescan_strays: query.rescan_strays.unwrap_or(false),
         rescan_storage: query.rescan_storage.unwrap_or(false),
+        probe_wsl: query.rescan_strays.unwrap_or(false),
     };
     match app.host.diagnostics_snapshot(opts).await {
         Some(snapshot) => axum::Json(snapshot).into_response(),
@@ -652,9 +671,63 @@ async fn upgrade(
             return StatusCode::UNAUTHORIZED.into_response();
         }
     }
+    let sender = if from_this_computer(&headers) {
+        crate::api::SealedSender::LocalWindow
+    } else {
+        crate::api::SealedSender::Browser
+    };
     ws.max_message_size(goat2_contracts::limits::WS_MAX_CLIENT_MESSAGE_BYTES)
         .max_frame_size(goat2_contracts::limits::WS_MAX_CLIENT_MESSAGE_BYTES)
-        .on_upgrade(move |socket| Box::pin(connection(socket, app, None)))
+        .on_upgrade(move |socket| Box::pin(connection(socket, app, None, sender)))
+}
+
+/// Whether a request names this computer itself and no proxy passed it on. The peer address says nothing, because a
+/// proxy on this computer connects from loopback too. A tunnel that adds no header looks local.
+fn from_this_computer(headers: &HeaderMap) -> bool {
+    const PASSED_ON: [&str; 6] = [
+        "forwarded",
+        "via",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-real-ip",
+    ];
+    let host = headers
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| crate::http_guard::parse_host_header(value).ok());
+    let here = host.is_some_and(|(name, _)| {
+        name.eq_ignore_ascii_case("localhost")
+            || name
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    });
+    here && !PASSED_ON.iter().any(|name| headers.contains_key(*name))
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_direct_request_to_loopback_is_from_this_computer() {
+    let headers = |pairs: &[(&'static str, &str)]| {
+        let mut map = HeaderMap::new();
+        for (name, value) in pairs {
+            map.insert(*name, value.parse().unwrap());
+        }
+        map
+    };
+    for host in ["127.0.0.1:3873", "localhost:5173", "[::1]:3873"] {
+        assert!(from_this_computer(&headers(&[("host", host)])), "{host}");
+        let passed_on = headers(&[("host", host), ("x-forwarded-for", "100.64.0.2")]);
+        assert!(!from_this_computer(&passed_on), "{host}");
+    }
+    for host in [
+        "mac.tail1234.ts.net",
+        "192.168.0.4:3873",
+        "localhost.evil.example",
+    ] {
+        assert!(!from_this_computer(&headers(&[("host", host)])), "{host}");
+    }
+    assert!(!from_this_computer(&headers(&[])));
 }
 /// One frame on a connection's outgoing queue, with the subscription that queued it.
 // `Tagged` lives in goat2-host-ports (PART_HOT Wave 2 W2-ports): the terminal and forge WebSocket handlers

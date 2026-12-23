@@ -92,6 +92,15 @@ fn proactive_privileged_actions_and_settings_require_settings_write() {
         proactive_frame(ProactiveAction::UpdateDiscordToken {
             token: Some("secret".into()),
         }),
+        proactive_frame(ProactiveAction::AddWatch {
+            terms: Vec::new(),
+            url: Some("https://example.com/feed".into()),
+            channels: Vec::new(),
+            expires_at_ms: None,
+        }),
+        proactive_frame(ProactiveAction::RemoveWatch {
+            watch_id: "watch_1".into(),
+        }),
     ];
     let without_settings_write = ["orchestration:read", "orchestration:operate"];
     for frame in &privileged {
@@ -400,6 +409,7 @@ fn nonlocal_scheduled_task_responses_strip_gate_script_and_timeout() {
         webhook_auth: Some("url_token".into()),
         webhook_path: Some("/v1/hooks/sched_gate/WEBHOOK_TOKEN_CANARY_5531".into()),
         capture_mode: Some(false),
+        expires_at: None,
     };
     let task_json = base_task("sched_gate_1", inline_json_prompt);
     let task_toml = base_task("sched_gate_2", inline_toml_prompt);
@@ -638,6 +648,7 @@ fn phone_routine_writes_never_carry_team_routines_and_rotation_replies_are_redac
         webhook_auth: Some("hmac".into()),
         webhook_path: Some("/v1/hooks/sched_hook/ROTATION_TOKEN_CANARY_7741".into()),
         capture_mode: Some(false),
+        expires_at: None,
     };
     let mut value = goat2_contracts::CommandValue {
         scheduled_task_webhook_rotation: Some(Box::new(
@@ -799,6 +810,45 @@ fn phone_routine_writes_keep_mcp_and_thread_event_triggers_local_ui_only() {
                 "{schedule}"
             );
         }
+    }
+}
+
+/// Which account pays for work is chosen at the machine: a phone may not change any account setting, alone or
+/// beside a field it may change.
+#[test]
+fn account_settings_stay_on_the_local_ui() {
+    for (key, value) in [
+        (
+            "driverDefaultAccounts",
+            serde_json::json!({ "codex": "codex_work" }),
+        ),
+        (
+            "providerAccountOrder",
+            serde_json::json!({ "codex": ["codex_work"] }),
+        ),
+        (
+            "pausedAccounts",
+            serde_json::json!({ "codex": ["codex_work"] }),
+        ),
+        ("automaticAccountSwitching", serde_json::json!(false)),
+        ("excludeApiKeysFromAutoSwitch", serde_json::json!(false)),
+        ("codexAllowExtraCredits", serde_json::json!(true)),
+        ("runningSessionSwitchPolicy", serde_json::json!("restart")),
+        ("claudeOAuthUsageChecks", serde_json::json!(true)),
+    ] {
+        let mut raw = serde_json::json!({
+            "type": "update_settings", "reqId": "r", "clientRequestId": "c", "promptSuggestions": true,
+        });
+        let allowed: ClientFrame = serde_json::from_value(raw.clone()).unwrap();
+        assert!(phone_frame_allowed(&allowed));
+        raw[key] = value;
+        let frame: ClientFrame = serde_json::from_value(raw).unwrap();
+        assert_eq!(
+            phone_frame_policy(&frame),
+            PhoneFramePolicy::LocalUiOnly,
+            "{key}"
+        );
+        assert!(!phone_frame_allowed(&frame), "{key}");
     }
 }
 

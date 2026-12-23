@@ -102,6 +102,11 @@ extension ThreadDetailViewModel {
     func sendCardPrompt(_ prompt: String) async -> Bool {
         let text = GenUiValidator.jsTrimmed(prompt)
         guard !text.isEmpty else { return false }
+        // A card has its own fields and no way to ask first.
+        guard !ComposerSecretScanner.containsSecret(text) else {
+            sendErrorMessage = SecretVaultL10n.cardHoldsKey()
+            return false
+        }
         let sends = Self.cardSends.state(for: self)
         // A second tap on the same button while its message is on the way.
         guard sends.waiting.insert(text).inserted else { return false }
@@ -119,30 +124,26 @@ extension ThreadDetailViewModel {
         defer { isSending = false }
         if isMachineOffline { return await queueCardPrompt(text) }
         ThreadRunStopCoordinator.shared.clear(for: self)
-        let optimistic = ThreadMessageItem(
-            id: "optimistic-\(UUID().uuidString)", role: .user, authorLabel: "You", body: text, timestampLabel: "Sending…",
-            isStreaming: false, localTime: .sending
-        )
-        pendingOptimisticMessages.append(optimistic)
-        upsertMessage(optimistic, countAsUnread: false)
+        let requestID = UUID().uuidString
+        let optimistic = await showSentMessage(text, requestID: requestID)
         do {
             let result = try await client.dispatchMessage(
                 threadID: actionThreadID, text: text, attachments: [], configuration: composerConfig,
-                dispatchMode: ComposerSendPresentation.dispatchMode(trailingControlInput, action: .primary)
+                dispatchMode: ComposerSendPresentation.dispatchMode(trailingControlInput, action: .primary),
+                clientRequestID: requestID
             )
             if case .queued(let kept) = result.message.localTime {
-                showKeptMessage(kept, replacing: optimistic.id)
+                showKeptMessage(kept, replacing: optimistic)
                 return true
             }
             runState = result.runState
-            silentRefreshGeneration &+= 1
-            pendingOptimisticMessages.removeAll { $0.id == optimistic.id }
-            recordRecentlyConfirmed(result.message)
-            replaceOptimisticMessage(optimisticID: optimistic.id, with: result.message)
+            confirmSentMessage(optimistic, with: result.message)
+            return true
+        } catch _ where hostHasMessage(requestID) {
+            confirmSentMessage(optimistic, with: optimistic)
             return true
         } catch {
-            pendingOptimisticMessages.removeAll { $0.id == optimistic.id }
-            removeMessage(id: optimistic.id)
+            withdrawSentMessage(optimistic)
             if case GoatCoreError.environmentOffline = error { return await queueCardPrompt(text) }
             sendErrorMessage = error.localizedDescription
             return false

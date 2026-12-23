@@ -1,3 +1,4 @@
+// Parity-Pair: packages/goat2-client/src/remoteCommandGates.ts
 //! Sorted static contract tables for `remote_gates` and `envelope` (`R-19A`).
 //!
 //! - The six `REMOTE_*_COMMAND_TYPES` tables are a 1:1 port of
@@ -136,6 +137,7 @@ pub const REMOTE_SKILLS_MCP_COMMAND_TYPES: &[&str] = &[
 /// `ClientFrame` variants carrying `machine: Option<MachineRef>` that support remote peer routing.
 pub const CLIENT_FRAME_OPTIONAL_MACHINE_REF: &[&str] = &[
     "accept_acp_registry_url_auth",
+    "answer_secret_envelope",
     "answer_secret_request",
     "approve_worktree_script",
     "archive_bot",
@@ -237,8 +239,11 @@ pub const CLIENT_FRAME_OPTIONAL_MACHINE_REF: &[&str] = &[
     "memory_turn_receipt",
     "memory_write_file",
     "merge_back",
+    "offload_thread",
     "open_project_folder",
+    "open_secret_intake",
     "patch_mcp_server",
+    "patch_provider_accounts",
     "persistence_control",
     "pin_thread",
     "pre_compact_fork",

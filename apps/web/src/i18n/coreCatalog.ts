@@ -13,6 +13,8 @@ const domains = import.meta.glob<Readonly<Record<string, string>>>(
     "!./translations/en/boardTab.json",
     // groups/contextUsage.ts
     "!./translations/en/contextUsage.json",
+    // groups/hostPressureAgents.ts
+    "!./translations/en/rail.hostPressureAgents.json",
     // groups/settings.ts
     "!./translations/en/settings.json",
     "!./translations/en/settings.control.json",
@@ -27,6 +29,24 @@ const domains = import.meta.glob<Readonly<Record<string, string>>>(
     "!./translations/en/settings.permissions.json",
     "!./translations/en/routines.json",
     "!./translations/en/sourceControl.json",
+    // groups/providers.ts
+    "!./translations/en/providers.account.json",
+    "!./translations/en/providers.addAccount.json",
+    "!./translations/en/providers.policy.json",
+    "!./translations/en/providers.health.json",
+    "!./translations/en/providers.limit.json",
+    "!./translations/en/providers.details.json",
+    "!./translations/en/providers.auth.json",
+    "!./translations/en/providers.grokDualAuth.json",
+    "!./translations/en/providers.install.json",
+    "!./translations/en/providers.firstRun.json",
+    "!./translations/en/providers.sidebar.json",
+    "!./translations/en/providers.models.json",
+    "!./translations/en/providers.repair.json",
+    // groups/botFace.ts
+    "!./translations/en/botFace.json",
+    // groups/automations.ts
+    "!./translations/en/automations.json",
     // groups/devices.ts
     "!./translations/en/settings.deviceSettings.json",
     "!./translations/en/deviceAuth.json",

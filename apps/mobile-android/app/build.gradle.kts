@@ -84,7 +84,7 @@ fun firebaseProblem(packageName: String): String? = when {
 // Native UniFFI Kotlin bindings & .so locations (used directly when standalone, or via
 // `:goat-pen-core` when `-PgoatIncludeSharedNativeLibs=true` to avoid duplicate classes).
 val repoRootDir = rootDir.parentFile?.parentFile
-val goatPenRsModuleDir = repoRootDir?.let { File(it, "apps/mobile/modules/goat-pen-rs") }
+val goatPenRsModuleDir = repoRootDir?.let { File(it, "native/goat-pen-rs") }
 val configuredBindingsDir = readConfigValue("goatPenRsBindingsDir", "GOAT_PEN_RS_BINDINGS_DIR")
     ?.let { File(it) }
     ?: listOfNotNull(
@@ -277,8 +277,27 @@ val wave22RequiredUniFfiExports = listOf(
 )
 // #7061 added this export together with a field of FfiRemoteCommandGateFlags that the adapters pass on.
 val remoteBranchingRequiredUniFfiExports = listOf("func_wire_method_supports_remote_machine_with_gates")
+// The 3D bot face (#7149, bot_face_ffi).
+val botFaceRequiredUniFfiExports = listOf(
+    "constructor_botfaceengine_new",
+    "method_botfaceengine_advance",
+    "method_botfaceengine_drag_by",
+    "method_botfaceengine_drag_end",
+    "method_botfaceengine_drag_start",
+    "method_botfaceengine_frame",
+    "method_botfaceengine_look_at",
+    "method_botfaceengine_play",
+    "method_botfaceengine_set_size",
+    "method_botfaceengine_set_state",
+    "method_botfaceengine_step",
+    "method_botfaceengine_tap",
+    "func_bot_face_advance_state",
+    "func_bot_face_reading_until",
+    "func_bot_face_rest",
+    "func_bot_face_size_rule",
+)
 val requiredUniFfiExports = wave20RequiredUniFfiExports + wave21RequiredUniFfiExports + wave22RequiredUniFfiExports +
-    remoteBranchingRequiredUniFfiExports
+    remoteBranchingRequiredUniFfiExports + botFaceRequiredUniFfiExports
 val wave20UniFfiSymbolRegex = Regex("""uniffi_goat2_client_ffi_fn_((?:func|method|constructor)_\w+)""")
 fun missingWave20UniFfiExports(file: File?): List<String> {
     if (file == null || !file.isFile) return requiredUniFfiExports
@@ -306,7 +325,7 @@ val defaultRequiredNativeAbis = listOf("arm64-v8a", "x86_64")
 val requiredNativeAbis = configuredNativeAbis?.takeIf { it.isNotEmpty() }
     ?: defaultRequiredNativeAbis
 
-// RN Dev client (`apps/mobile`, expo-template-bare-minimum@58.0.40) signs debug APKs with its own
+// The retired RN Dev client (tag archive-rn-mobile-legacy-20261223, expo-template-bare-minimum@58.0.40) signed debug APKs with its own
 // `android/app/debug.keystore` (alias `androiddebugkey`, SHA-1 5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25`),
 // NOT the machine-local `~/.android/debug.keystore` used by AGP's default debug signingConfig.
 // Installing `devCutoverDebug` over RN Dev (`si.goat.goat2.mobile.dev`) via `adb install -r` requires
@@ -315,12 +334,7 @@ val explicitDevCutoverKeystorePath = readConfigValue(
     "goatAndroidDevCutoverKeystoreFile",
     "GOAT_ANDROID_DEV_CUTOVER_KEYSTORE_FILE",
 )
-val rnPrebuildDebugKeystore = rootProject.file("../mobile/android/app/debug.keystore")
-val devCutoverDebugKeystoreFile: File? = when {
-    explicitDevCutoverKeystorePath != null -> File(explicitDevCutoverKeystorePath)
-    rnPrebuildDebugKeystore.isFile -> rnPrebuildDebugKeystore
-    else -> null
-}
+val devCutoverDebugKeystoreFile: File? = explicitDevCutoverKeystorePath?.let { File(it) }
 val devCutoverDebugKeystorePassword = readConfigValue(
     "goatAndroidDevCutoverKeystorePassword",
     "GOAT_ANDROID_DEV_CUTOVER_KEYSTORE_PASSWORD",
@@ -679,7 +693,7 @@ val verifyGoatNativeFfiArtifacts = tasks.register("verifyGoatNativeFfiArtifacts"
             throw GradleException(
                 "app: missing native FFI artifacts: ${missing.joinToString(", ")}. " +
                     "Build them with GOAT_PEN_RS_ANDROID_ABIS=${requiredNativeAbis.joinToString(",")} " +
-                    "apps/mobile/modules/goat-pen-rs/scripts/build-goat-pen-rs.sh android.",
+                    "native/goat-pen-rs/scripts/build-goat-pen-rs.sh android.",
             )
         }
     }
@@ -736,7 +750,7 @@ tasks.matching { it.name == "assembleDevCutoverDebug" }.configureEach {
         } else if (devCutoverDebugKeystoreFile == null) {
             logger.warn(
                 "devCutoverDebug is falling back to machine-local ~/.android/debug.keystore because " +
-                    "apps/mobile/android/app/debug.keystore was not found and goatAndroidDevCutoverKeystoreFile is unset. " +
+                    "goatAndroidDevCutoverKeystoreFile is unset. " +
                     "Upgrading in-place over RN Dev (si.goat.goat2.mobile.dev) requires matching RN's debug.keystore " +
                     "(SHA-1 5E:8F:16:06:2E:A3:CD:2C:4A:0D:54:78:76:BA:A6:F3:8C:AB:F6:25) or adb install -r will fail " +
                     "with INSTALL_FAILED_UPDATE_INCOMPATIBLE.",
@@ -809,6 +823,9 @@ val isolatedComposeRobolectricPatterns = listOf(
     "si.goat.mobile.Beta23PrPerfSettingsTest",
     "si.goat.mobile.Beta23ThreadsTopCollapseParityTest",
     "si.goat.mobile.Beta24PushNotesPairingRemoteBranchTest",
+    "si.goat.mobile.Beta25IntegrationWiringTest",
+    "si.goat.mobile.Beta25LiveVoiceWebRTCTest",
+    "si.goat.mobile.features.bots.face.BotFaceComposeTest",
     "si.goat.mobile.features.devtools.diff.Beta18DiffLiveSubsWidgetVisTest",
     "si.goat.mobile.features.liveview.Beta18DevicePreviewTest",
     "si.goat.mobile.features.voiceinput.Beta18LiveVoiceV2Test",
@@ -818,6 +835,7 @@ val isolatedComposeRobolectricPatterns = listOf(
     "si.goat.mobile.Wave12GFinalReviewUiTest",
     "si.goat.mobile.Wave12GQrApprovalLauncherUiTest",
     "si.goat.mobile.Wave12GRoundTwoCardTest",
+    "si.goat.mobile.features.pairing.FirstConnectionFaceTest",
     "si.goat.mobile.features.richcontent.genui.card.GenUiCardInteractionsRobolectricTest",
     "si.goat.mobile.features.richcontent.genui.card.GenUiCardSurfaceRobolectricTest",
     "si.goat.mobile.features.usage.UsageAccountScreenTest",

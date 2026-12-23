@@ -140,6 +140,7 @@ fn registry_examples_decode() {
                 "provider.set_default" => {
                     serde_json::from_value::<api::ProviderSetDefaultArgs>(a).map(|_| ())
                 }
+                "provider.use" => serde_json::from_value::<api::ProviderUseArgs>(a).map(|_| ()),
                 "provider.check" => serde_json::from_value::<api::ProviderCheckArgs>(a).map(|_| ()),
                 "provider.add" => serde_json::from_value::<
                     goat2_host_ports::mcp::provider_lifecycle::ProviderAddArgs,
@@ -425,6 +426,9 @@ fn registry_examples_decode() {
                 }
                 "secret.list" => {
                     serde_json::from_value::<control_extended::SecretListArgs>(a).map(|_| ())
+                }
+                "secret.fetch" => {
+                    serde_json::from_value::<control_extended::SecretFetchArgs>(a).map(|_| ())
                 }
                 "channel.list" => {
                     serde_json::from_value::<control_extended::ChannelListArgs>(a).map(|_| ())

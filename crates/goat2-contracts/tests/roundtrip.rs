@@ -1,5 +1,8 @@
 mod common;
 
+#[path = "common/secret_envelope.rs"]
+mod secret_envelope;
+
 use goat2_contracts::*;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -287,6 +290,11 @@ fn decode(root: &str, value: Value) -> Result<Value, String> {
         "session_clear_reason" => roundtrip::<SessionClearReason>(value),
         "session_cleared" => roundtrip::<SessionCleared>(value),
         "session_cleared_result" => roundtrip::<SessionClearedResult>(value),
+        "host_agent_load" => roundtrip::<HostAgentLoad>(value),
+        "host_offload_decision" => roundtrip::<HostOffloadDecision>(value),
+        "host_offload_recommendation" => roundtrip::<HostOffloadRecommendation>(value),
+        "thread_offload_phase" => roundtrip::<ThreadOffloadPhase>(value),
+        "thread_offload_result" => roundtrip::<ThreadOffloadResult>(value),
         "branch_execution_mode" => roundtrip::<BranchExecutionMode>(value),
         "pending_branch_carryover" => roundtrip::<PendingBranchCarryover>(value),
         "branch_fold_state" => roundtrip::<BranchFoldState>(value),
@@ -476,7 +484,7 @@ fn decode(root: &str, value: Value) -> Result<Value, String> {
         "bot_waits_snapshot" => roundtrip::<BotWaitsSnapshot>(value),
         "bot_wait_cancel_result" => roundtrip::<BotWaitCancelResult>(value),
         "team_routines_list_result" => roundtrip::<TeamRoutinesListResult>(value),
-        _ => panic!("unknown root {root}"),
+        _ => secret_envelope::decode(root, value),
     }
 }
 
@@ -732,6 +740,11 @@ fn schema(root: &str) -> Value {
         "session_clear_reason" => s!(SessionClearReason),
         "session_cleared" => s!(SessionCleared),
         "session_cleared_result" => s!(SessionClearedResult),
+        "host_agent_load" => s!(HostAgentLoad),
+        "host_offload_decision" => s!(HostOffloadDecision),
+        "host_offload_recommendation" => s!(HostOffloadRecommendation),
+        "thread_offload_phase" => s!(ThreadOffloadPhase),
+        "thread_offload_result" => s!(ThreadOffloadResult),
         "branch_execution_mode" => s!(BranchExecutionMode),
         "pending_branch_carryover" => s!(PendingBranchCarryover),
         "branch_fold_state" => s!(BranchFoldState),
@@ -915,7 +928,7 @@ fn schema(root: &str) -> Value {
         "bot_waits_snapshot" => s!(BotWaitsSnapshot),
         "bot_wait_cancel_result" => s!(BotWaitCancelResult),
         "team_routines_list_result" => s!(TeamRoutinesListResult),
-        _ => panic!("unknown root {root}"),
+        _ => secret_envelope::schema(root),
     }
 }
 fn validator(root: &str) -> jsonschema::Validator {

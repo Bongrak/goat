@@ -1,8 +1,12 @@
 //! Proactive Bot Activity Memory, Morning Briefings, Contextual Nudges, and Draft Replies.
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod channel_fakes;
+pub(crate) mod channels;
 pub mod chat_tool;
 pub mod checkpoint;
 pub(crate) mod continuity;
+pub(crate) mod discovery;
 pub mod drafts;
 pub mod engine;
 #[cfg(test)]
@@ -11,6 +15,7 @@ pub mod harvester;
 pub(crate) mod hub_copy;
 pub mod memory_sync;
 pub(crate) mod migrate;
+mod run_words;
 pub mod scheduler;
 pub(crate) mod silence;
 pub mod store;
@@ -20,6 +25,10 @@ mod tests;
 mod unanswered;
 #[cfg(test)]
 mod unanswered_tests;
+mod watch_args;
+mod watches;
+mod web_text;
+mod web_watch;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,6 +53,11 @@ pub struct ProactiveState {
     /// The last log line each bot session was given proactive messages up to.
     seen: Mutex<HashMap<ThreadId, u64>>,
     copied: Mutex<Option<ProactiveBotSettings>>,
+    /// The channels the activity log last described.
+    logged: Mutex<Option<channels::Logged>>,
+    pub(crate) platforms: channels::PlatformsSlot,
+    /// Set only by tests, which read from a server on this machine.
+    web_guard: std::sync::OnceLock<goat2_host_gateway::gateway::outbound_webhooks::NetGuard>,
     pub(crate) shutdown: Arc<AtomicBool>,
     pub(crate) task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -62,6 +76,12 @@ impl ProactiveState {
         let store = store::ProactiveStore::open(&host.options().data_dir)?;
         *held = Some(store.clone());
         Ok(store)
+    }
+
+    /// Which addresses a watched page may be read from: public https ones.
+    fn web_guard(&self) -> goat2_host_gateway::gateway::outbound_webhooks::NetGuard {
+        use goat2_host_gateway::gateway::outbound_webhooks::NetGuard;
+        *self.web_guard.get_or_init(NetGuard::strict)
     }
 
     pub(crate) fn opened(&self) -> Option<store::ProactiveStore> {

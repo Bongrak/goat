@@ -1,7 +1,7 @@
 // Seam for v1 apps/web/src/state/device.ts @ 916b5ccc1b2: live GOAT 2 HTTP/SSE client for
 // local iOS Simulator management (/api/device/*, /api/device/events, /api/device-hub/ticket).
 import { useAtomValue } from "@effect/atom-react";
-import type { DeviceHubAccess } from "@goat2/client-runtime/device/hub-access";
+import type { DeviceHubAccess } from "@goat2/client/runtime/device/hubAccess";
 import { type AtomCommand, runAtomCommand } from "~/lib/atomCommands.ts";
 import type {
   DeviceActionInput,
@@ -32,6 +32,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "./query";
 import { readDeviceRequestError } from "./deviceRequestError.ts";
 import { isRecord } from "~/lib/records.ts";
+import { retryUntilAnswered } from "./retryUntilAnswered.ts";
 
 export interface HostHttpConfig {
   readonly httpBase: string;
@@ -862,7 +863,7 @@ export const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(() => {
     if (!getActiveHostHttpConfig()) return Effect.never;
     return Effect.tryPromise({
-      try: (signal) => resolveHostDeviceHubAccess(environmentId, signal),
+      try: (signal) => retryUntilAnswered(() => resolveHostDeviceHubAccess(environmentId, signal), signal),
       catch: toCommandError,
     });
   }).pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`device-hub-access:${environmentId}`)),

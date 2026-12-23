@@ -48,7 +48,8 @@ Desktop installers and release manifests carry both `<channel>` (`nightly` or `s
     - `GOAT-2-<channel>-<version>-<shortSha>-win-x64-setup.exe`
     - `GOAT-2-<channel>-<version>-<shortSha>-win-arm64-setup.exe`
     - Every desktop bundle carries the Pen 2 node `goat2-pen` (`goat2-pen.exe` on Windows, Release Pen channel, stamped with the release version) in the same folder as the `goat2-host` the app launches: `Contents/Resources/bin/` in the macOS app (copied by `scripts/build-dev-app.sh` before signing, so it is signed with the app's Developer ID, hardened runtime and timestamp, sealed and notarized with the app), `resources/bin/` in the Linux tarball and the Windows NSIS install (removed again by the uninstaller). `apps/desktop/src/main.ts` starts `<resources>/bin/goat2-host`, and goat2-host looks for `goat2-pen` in its own folder first. It is built by `scripts/release/build-pen.sh`; `desktop_mac` builds it with Go from `pen/go.mod` and hands it to `build-dev-app.sh` as `GOAT2_PEN_BIN`. `package-mac-release.ts` refuses an app whose `goat2-pen` is missing or not Developer ID signed with hardened runtime, `package-platform-release.ts` refuses a missing or wrong-architecture one, and `verify-release-artifacts.ts` requires it (macOS: codesign and Mach-O arm64; Linux: executable ELF of the target arch and `goat2-pen version` printing `pen <version>`; Windows: PE of the target arch in the installed app). The Dev app (`--channel dev`) runs the Dev Pen channel (`goat2-dev-pen`) and bundles no Pen node.
-    - Every desktop bundle and server archive also carries the Rust Pen 2 node `goat2-pen-rust` (`goat2-pen-rust.exe` on Windows, Phase 4a-2, [devlog](./design/devlog/2026-12-19-pen-rust-phase4a-2-packaging.md)) beside `goat2-pen`. It is opt-in: `goat2-host` runs it only when `GOAT_PEN_IMPL=rust` or Settings > System > Machines > "Labs: Rust Pen" selects Rust (at the next host start), and Go `goat2-pen` stays the default. `scripts/release/build-pen-rust.sh` builds it in a cargo invocation of its own with `GOAT2_PEN_VERSION=<version>` (an unstamped build says `pen dev` and is refused): natively on macOS (handed to `build-dev-app.sh` as `GOAT2_PEN_RUST_BIN`, signed, sealed and notarized with the app), with `cargo zigbuild` against glibc 2.28 on Linux, and with `cargo-xwin` and the static CRT on Windows (the `aux`/`all` part of `host_xbuild`). The packagers and `verify-release-artifacts.ts` require it like `goat2-pen` (codesign and hardened runtime, architecture, mode, `pen <version>`, the forbidden-import list on Windows), the Ubuntu 22.04 job runs both nodes and checks that `goat2-pen-rust` needs no glibc newer than 2.28, and SignPath signs it with the other first-party Windows binaries. `requiredServerArchiveEntries` (the installer and updater contract) does not list it, so an older archive still installs and rolls back; the installers copy the whole archive folder, so it lands beside `goat2-host` all the same. A host that selects Rust without it keeps Pen off and says so (`host_status.penImpl.blocked: binaryMissing`).
+    - The macOS app, the Linux desktop bundle and the Linux and macOS server archives carry the sandbox launcher `goat2-sandbox-exec` beside `goat2-host`, built in the same Cargo call. The packagers and `verify-release-artifacts.ts` refuse a build without it. `requiredServerArchiveEntries` does not list it, so an older archive still installs. Windows has none. `workflow.run` needs it and now works in packaged builds. No agent uses the Vault fence it can put up yet ([devlog](./design/devlog/2026-12-23-vault-fence-follow-up.md)).
+    - Every desktop bundle and server archive also carries the Rust Pen 2 node `goat2-pen-rust` (`goat2-pen-rust.exe` on Windows, Phase 4a-2, [devlog](./design/devlog/2026-12-19-pen-rust-phase4a-2-packaging.md)) beside `goat2-pen`. It is the default since Phase 4b ([devlog](./design/devlog/2026-12-23-rust-pen-default-go-fallback.md)): `goat2-host` runs it unless `GOAT_PEN_IMPL=go` or Settings > System > Machines > "Labs: Rust Pen" (off) selects Go at the next host start, and falls back to Go `goat2-pen` when it cannot run. `scripts/release/build-pen-rust.sh` builds it in a cargo invocation of its own with `GOAT2_PEN_VERSION=<version>` (an unstamped build says `pen dev` and is refused): natively on macOS (handed to `build-dev-app.sh` as `GOAT2_PEN_RUST_BIN`, signed, sealed and notarized with the app), with `cargo zigbuild` against glibc 2.28 on Linux, and with `cargo-xwin` and the static CRT on Windows (the `aux`/`all` part of `host_xbuild`). The packagers and `verify-release-artifacts.ts` require it like `goat2-pen` (codesign and hardened runtime, architecture, mode, `pen <version>`, the forbidden-import list on Windows), the Ubuntu 22.04 job runs both nodes and checks that `goat2-pen-rust` needs no glibc newer than 2.28, and SignPath signs it with the other first-party Windows binaries. `requiredServerArchiveEntries` (the installer and updater contract) does not list it, so an older archive still installs and rolls back; the installers copy the whole archive folder, so it lands beside `goat2-host` all the same. A host without it runs Go and says so (`host_status.penImpl.fallbackReason: binaryMissing`); only `GOAT_PEN_IMPL=rust` keeps Pen off instead (`blocked: binaryMissing`).
   - **Server core** (each archive bundles the full runtime inventory installed by `install-goat2-server.{sh,ps1}`: `goat2-host`, `goat2`, `goat2-acp-mcp-bridge`, `goat2-screen-cell`, and the Pen 2 node `goat2-pen` (release channel, static Go build from `pen/` by `scripts/release/build-pen.sh`; `.exe` on Windows), plus the engine, forge and browser helpers, the pinned Node, herdr-core `hc`, ONNX Runtime (Linux/Windows), `release-public-key.pem`, `LICENSE`, `NOTICE`, and `runtime-manifest.json`, whose `binaries` lists the four binaries and `goat2-pen`; the full list is `requiredServerArchiveEntries` in `scripts/release/release-types.ts`, and the packager, the verifier, both installers and the host updater refuse an archive without any of it):
     - `goat2-host-darwin-arm64.tar.gz`
     - `goat2-host-linux-x64.tar.gz`
@@ -156,13 +157,14 @@ Nothing starts the keepalive again after the machine restarts or the VM is rebui
 - **The home folder was reset** (a rebuild from an image): rerun the installer with the same `--data-dir`. If the data folder was lost too, the host starts empty: pair it again and, if the machine was in a Pen 2 mesh, rerun the installer with `--join <code>` (it joins with the bundled `goat2-pen`).
 - **Pen 2**: the keepalive never starts the Pen 2 node. If this machine is in a mesh, run `goat2-pen up` once the host answers.
 
-### `trygoat.ai/goat2-download` API Contract
+### `trygoat.ai/download` API Contract
 
-`trygoat.ai/goat2-download` resolves GOAT 2 downloads from `goat-si/goat2-releases` using the channel metadata above:
+`trygoat.ai/download` and the earlier single-file page `trygoat.ai/goat2-download` resolve GOAT 2 downloads from `goat-si/goat2-releases` using the channel metadata above. The new page offers Nightly only. The channel switch and the `.apk.sha256` links are on `goat2-download`.
 
 - **Stable (`channel=stable`)**: selects the latest published release with `draft == false` and `prerelease == false` (GitHub `/repos/goat-si/goat2-releases/releases/latest`, `make_latest: "true"`), or reads `feeds/latest.json` / `feeds/host-latest.json`.
 - **Nightly (`channel=nightly`)**: selects the newest published release with `draft == false` and `prerelease == true` whose tag matches `goat2-v*-nightly.*`, or reads `feeds/nightly.json` / `feeds/host-nightly.json`.
-- **Android beta**: selects the newest published release whose tag matches `goat2-android-v*` and that carries an `.apk` asset, with its `.apk.sha256` beside it. When the release list cannot be read (GitHub answers 403 or 429 for an exhausted rate limit, or the request fails), the page names no APK: it says it could not check and links to the Android releases on `goat-si/goat2-releases`. It never falls back to a build fixed in the page, which would offer an old APK with no warning (#5584). The page is deployed outside this repository; as of 2026-12-13 the live page still has that fixed fallback until the owner deploys the fix.
+- **Android beta**: selects the newest published release whose tag matches `goat2-native-android-v*` (the native app, owner decision 2026-12-23; `goat2-android-v*` React Native builds are no longer offered) and that carries an `.apk` asset, with its `.apk.sha256` beside it. When the release list cannot be read (GitHub answers 403 or 429 for an exhausted rate limit, or the request fails), the page names no APK: it says it could not check and links to the Android releases on `goat-si/goat2-releases`. It never falls back to a build fixed in the page, which would offer an old APK with no warning (#5584). The pages are deployed outside this repository.
+- **iPhone and iPad**: the `GOAT 2 Native` TestFlight group, `https://testflight.apple.com/join/z4zb74Ga`.
 - Every release title encodes `(<shortSha>)`, and every downloadable asset carries a verified SHA-256 digest in `SHA256SUMS`.
 
 ## Stable Promotion (Immutable-Commit Rebuild & No-Rebuild Promotion Ladder)
@@ -202,7 +204,6 @@ Both `scripts/goat2-release.ts` (before tagging) and the hosted `ubuntu-24.04` `
    - `Pen (Go)`
    - `Web & Desktop`
    - `Web browser`
-   - `Mobile`
    - `Repo Hygiene`
 3. **Additional local gates on a clean checkout at `<sha>`** (`scripts/goat2-release.ts`, `HEAD == <sha>`, clean working tree):
    - `cargo test --locked -p goat2-parity`
@@ -250,25 +251,13 @@ macOS Developer ID signing and Apple notarization run exclusively on the self-ho
     - **`goat2-release-assemble`**: deployment tags `goat2-v*` and `goat2-dryrun-v*`; holds `GOAT2_RELEASE_ED25519_PRIVATE_KEY` as an environment secret.
     - **`goat2-release-publish`**: deployment tags strictly `goat2-v*` (never `goat2-dryrun-v*`). (`GOAT_RELEASES_APP_ID` and `GOAT_RELEASES_APP_PRIVATE_KEY` remain repository-level secrets because v1 release workflows also read them.)
 
-## iOS TestFlight: Simulator Boot Gate
-
-The iOS app ships through TestFlight separately from the desktop release (runbook:
-[`docs/operations/mobile-testflight-goat2.md`](./operations/mobile-testflight-goat2.md)). Before any
-TestFlight upload, the same head must pass the simulator boot gate:
-`node scripts/mobile-testflight.ts --simulator` builds the Hermes Release bundle as an unsigned
-simulator app, which is installed and launched on `GOAT Dev iPhone` (or `iPhone 17e`). It must get past
-the splash screen into the live UI with 0 JS errors, and its screenshot is kept as evidence. A failed or
-skipped gate blocks the upload: Build 29945313 crashed on the splash screen because of a Hermes-only
-`Intl.PluralRules` path (#4433). Mobile PRs also carry a simulator screenshot (the PR Evidence check
-enforces it).
-
 ## Step-by-Step Release Commands
 
 Always run from a clean checkout at the exact commit you are releasing (`git fetch origin && git checkout <sha>`).
 
 ### 0. Full CI before a release
 
-A PR merge to `goat2` runs no CI job (force pushes and direct pushes/branch merges run the fast subset; each PR already passed the fast CI checks on its exact head: Repo Hygiene, `Fast TypeScript checks`: `pnpm -r typecheck`, `pnpm check:ratchets`, `pnpm lint:oxlint` with the `@goat2/oxlint-plugin` tests, the `@goat2/client` suite and the web/mobile core parity gate, `Fast Rust check`: `cargo fmt --check` and `cargo check --workspace --all-targets --locked`). Before a release (nightly, dry run or stable), dispatch the full suite on the candidate SHA and wait for it to be green:
+A PR merge to `goat2` runs no CI job (force pushes and direct pushes/branch merges run the fast subset; each PR already passed the fast CI checks on its exact head: Repo Hygiene, `Fast TypeScript checks`: `pnpm -r typecheck`, `pnpm check:ratchets`, `pnpm lint:oxlint` with the `@goat2/oxlint-plugin` tests, the `@goat2/client` suite and the web core parity gate, `Fast Rust check`: `cargo fmt --check` and `cargo check --workspace --all-targets --locked`). Before a release (nightly, dry run or stable), dispatch the full suite on the candidate SHA and wait for it to be green:
 
 ```bash
 scripts/ci-full.sh <40-char-sha>        # pushes ci/full-<sha12> at that commit, then dispatches ci.yml lane=full there
@@ -284,7 +273,7 @@ git push origin <sha>:refs/heads/ci/full-<sha12>
 gh workflow run ci.yml -R goat-si/goat --ref ci/full-<sha12> -f lane=full
 ```
 
-A dispatched run is a concurrency group of its own (keyed on its run id), so a later push to `goat2` never cancels it. Narrower lanes (`--lane rust|web|mobile|pen`) check one area on demand; they never satisfy the release gate. Then validate the gates with step 1.
+A dispatched run is a concurrency group of its own (keyed on its run id), so a later push to `goat2` never cancels it. Narrower lanes (`--lane rust|web|pen`) check one area on demand; they never satisfy the release gate. Then validate the gates with step 1.
 
 ### 1. Validate Gates Without Tagging (`--check-only`)
 

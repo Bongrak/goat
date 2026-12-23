@@ -16,12 +16,15 @@ use serde_json::{Map, Value, json};
 use crate::api::{
     Caller, EnvironmentSettingsReadArgs, EnvironmentSettingsUpdateArgs, ErrorCode,
     MachineConnectArgs, MachineForgetArgs, MachineStatusArgs, MachineTrustArgs, McpHost,
-    ProviderCheckArgs, ProviderSetDefaultArgs, ProviderSetEnabledArgs, SurfaceResult, WsHost,
+    ProviderCheckArgs, ProviderSetDefaultArgs, ProviderSetEnabledArgs, ProviderUseArgs,
+    SurfaceResult, WsHost,
 };
 use crate::core::{Host, HostOptions};
 use crate::engine::fake::{FakeCall, FakeEngine, FakeScript};
 use crate::stall::StallRecorder;
 use crate::store::LaneAStore;
+
+mod secret_fetch;
 
 const VALID_PEN_NODE_ID: &str = "abcdefghijklmnopqrstuvwxyz";
 const SAMPLE_TOKEN: &str = "sk-ant-api03-secretvalue1234567890abcdef";
@@ -366,6 +369,15 @@ async fn invoke_mutation(host: &Host, caller: &Caller, path: &str, key: &str) ->
                 )
                 .await
         }
+        "provider.use" => {
+            let args = ProviderUseArgs {
+                driver: "codex".to_owned(),
+                instance_id: "codex".to_owned(),
+                client_request_id: key.to_owned(),
+                host: None,
+            };
+            host.mcp().provider_use(caller, args).await
+        }
         "provider.check" => {
             host.mcp()
                 .provider_check(
@@ -435,11 +447,12 @@ fn assert_mutation_ran(path: &str, result: SurfaceResult) {
 }
 
 #[tokio::test]
-async fn all_seven_mutations_gate_outside_full_access_and_bypass_inside_full_access() {
+async fn all_mutations_gate_outside_full_access_and_bypass_inside_full_access() {
     let paths = [
         "environment.settings_update",
         "provider.set_enabled",
         "provider.set_default",
+        "provider.use",
         "provider.check",
         "machine.connect",
         "machine.trust",
@@ -2164,8 +2177,9 @@ fn setting_descriptors_match_all_host_settings_fields_with_zero_drift() {
     // + penImpl (Pen Rust Phase 4a-1 Labs, person only).
     // + keepAwakeDisplay (display sleep inhibition toggle, person only).
     // + hubStandbyReplication and hubStandbyMachines (standby copies of bots, person only).
+    // + the eight account settings (multi-account PR 1, person only).
     // + publicWebhookBaseUrl (#6402, person only).
-    assert_eq!(descriptors.len(), 62);
+    assert_eq!(descriptors.len(), 70);
 
     let descriptor_keys: BTreeSet<&str> = descriptors.iter().map(|d| d.key).collect();
     assert_eq!(
@@ -2197,8 +2211,8 @@ fn setting_descriptors_match_all_host_settings_fields_with_zero_drift() {
         lan_connections: Some(false),
         public_webhook_base_url: Some("https://hooks.example.com".to_owned()),
         direct_mode: Some(goat2_contracts::DirectMode::Tailnet),
-        // Left out of the JSON while go (its default).
-        pen_impl: goat2_contracts::PenImplChoice::Rust,
+        // Left out of the JSON while rust (its default).
+        pen_impl: goat2_contracts::PenImplChoice::Go,
         memory_dream_authorized_providers: vec!["codex".to_owned()],
         allowed_model_providers: vec!["codex".to_owned()],
         model_favorites: vec![goat2_contracts::ModelFavorite {
@@ -2212,6 +2226,15 @@ fn setting_descriptors_match_all_host_settings_fields_with_zero_drift() {
         // Left out of the JSON while off and empty (their defaults).
         hub_standby_replication: true,
         hub_standby_machines: vec!["m2".to_owned()],
+        driver_default_accounts: [("codex".to_owned(), "codex_work".to_owned())].into(),
+        provider_account_order: [("codex".to_owned(), vec!["codex_work".to_owned()])].into(),
+        paused_accounts: [("codex".to_owned(), vec!["codex_old".to_owned()])].into(),
+        // Left out of the JSON while true (its default).
+        automatic_account_switching: false,
+        exclude_api_keys_from_auto_switch: false,
+        codex_allow_extra_credits: true,
+        running_session_switch_policy: Some(goat2_contracts::RunningSessionSwitchPolicy::Keep),
+        claude_oauth_usage_checks: true,
         ..HostSettings::default()
     };
     let populated_val = serde_json::to_value(populated).unwrap();
@@ -2257,8 +2280,9 @@ fn setting_descriptors_match_all_host_settings_fields_with_zero_drift() {
     // enableComputerScreenCapture (Part 90 G-01) made 34 and defaultExecutionMachine (#6216) made 35.
     // modelFavorites (#6330) made 36, penImpl (Phase 4a-1) 37, and keepAwakeDisplay 38.
     // hubStandbyReplication and hubStandbyMachines made 40.
-    // publicWebhookBaseUrl (#6402) made 41.
-    assert_eq!(person_count, 41);
+    // The eight account settings made 48.
+    // publicWebhookBaseUrl (#6402) made 49.
+    assert_eq!(person_count, 49);
 }
 
 #[test]
@@ -2325,6 +2349,23 @@ fn human_settings_patch_and_frame_cover_all_twenty_update_settings_fields() {
     patch.insert("keepAwakeDisplay".to_owned(), json!(true));
     patch.insert("hubStandbyReplication".to_owned(), json!(true));
     patch.insert("hubStandbyMachines".to_owned(), json!(["m2"]));
+    patch.insert(
+        "driverDefaultAccounts".to_owned(),
+        json!({ "codex": "codex_work" }),
+    );
+    patch.insert(
+        "providerAccountOrder".to_owned(),
+        json!({ "codex": ["codex_work", "codex"] }),
+    );
+    patch.insert(
+        "pausedAccounts".to_owned(),
+        json!({ "codex": ["codex_old"], "claudeAgent": [] }),
+    );
+    patch.insert("automaticAccountSwitching".to_owned(), json!(false));
+    patch.insert("excludeApiKeysFromAutoSwitch".to_owned(), json!(false));
+    patch.insert("codexAllowExtraCredits".to_owned(), json!(true));
+    patch.insert("runningSessionSwitchPolicy".to_owned(), json!("restart"));
+    patch.insert("claudeOAuthUsageChecks".to_owned(), json!(true));
     patch.insert("enableAgentThemeWrites".to_owned(), json!(true));
     patch.insert("showAgentCursor".to_owned(), json!(false));
     patch.insert("cursorNameLabel".to_owned(), json!("always"));
@@ -2420,7 +2461,35 @@ fn human_settings_patch_and_frame_cover_all_twenty_update_settings_fields() {
             proactive_bot: _,
             machine: _,
             blocked_browser_hosts: _,
+            driver_default_accounts,
+            provider_account_order,
+            paused_accounts,
+            automatic_account_switching,
+            exclude_api_keys_from_auto_switch,
+            codex_allow_extra_credits,
+            running_session_switch_policy,
+            claude_oauth_usage_checks,
         } => {
+            assert_eq!(
+                driver_default_accounts.expect("defaults set")["codex"],
+                "codex_work"
+            );
+            assert_eq!(
+                provider_account_order.expect("order set")["codex"],
+                ["codex_work", "codex"]
+            );
+            // An empty list means nothing is paused, so it is not kept.
+            let paused = paused_accounts.expect("paused set");
+            assert_eq!(paused.len(), 1);
+            assert_eq!(paused["codex"], ["codex_old"]);
+            assert_eq!(automatic_account_switching, Some(false));
+            assert_eq!(exclude_api_keys_from_auto_switch, Some(false));
+            assert_eq!(codex_allow_extra_credits, Some(true));
+            assert_eq!(
+                running_session_switch_policy,
+                Some(goat2_contracts::RunningSessionSwitchPolicy::Restart)
+            );
+            assert_eq!(claude_oauth_usage_checks, Some(true));
             assert_eq!(req_id, "human-req-1");
             assert_eq!(client_request_id, "human-crid-1");
             assert_eq!(
@@ -2510,6 +2579,13 @@ fn human_settings_patch_and_frame_cover_all_twenty_update_settings_fields() {
     // Invalid person-only enum values fail cleanly without echoing secrets.
     for (key, bad_val) in [
         ("goatBotAlerts", json!(secret_payload)),
+        (
+            "driverDefaultAccounts",
+            json!({ "codex": secret_payload.repeat(3) }),
+        ),
+        ("pausedAccounts", json!({ "codex": ["a", "a"] })),
+        ("runningSessionSwitchPolicy", json!(secret_payload)),
+        ("codexAllowExtraCredits", json!(secret_payload)),
         ("cursorNameLabel", json!(secret_payload)),
         ("memoryEnabled", json!(secret_payload)),
         ("memoryEpisodicRetention", json!(secret_payload)),
@@ -2992,6 +3068,7 @@ async fn machine_cordon_drain_placement_mcp_handlers_enforce_gate_wake_fleet_and
                 scratch: None,
                 model_selection: None,
                 fallback_model_selection: None,
+                account_selector: None,
                 runtime_mode: Some(RuntimeMode::FullAccess),
                 workspace_strategy: None,
                 message: None,
@@ -3132,6 +3209,7 @@ async fn keyed_remote_launch_replays_after_cordon_and_outbound_launch_blocks_cor
                 scratch: None,
                 model_selection: None,
                 fallback_model_selection: None,
+                account_selector: None,
                 runtime_mode: Some(RuntimeMode::FullAccess),
                 workspace_strategy: None,
                 message: None,
@@ -3195,6 +3273,7 @@ async fn keyed_remote_launch_replays_after_cordon_and_outbound_launch_blocks_cor
                 scratch: None,
                 model_selection: None,
                 fallback_model_selection: None,
+                account_selector: None,
                 runtime_mode: Some(RuntimeMode::FullAccess),
                 workspace_strategy: None,
                 message: None,
@@ -3280,6 +3359,7 @@ async fn keyed_remote_launch_replays_after_cordon_and_outbound_launch_blocks_cor
                     scratch: None,
                     model_selection: None,
                     fallback_model_selection: None,
+                    account_selector: None,
                     runtime_mode: Some(RuntimeMode::FullAccess),
                     workspace_strategy: None,
                     message: None,

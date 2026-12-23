@@ -439,6 +439,14 @@ impl WsHost for Host {
         result
     }
 
+    async fn sealed_secret_command(
+        &self,
+        sender: crate::api::SealedSender,
+        command: Command,
+    ) -> CommandReply {
+        Box::pin(secret_intake::from_connection(self, sender, command)).await
+    }
+
     async fn command_from_phone_connection(
         &self,
         conn_id: u64,
@@ -824,6 +832,13 @@ impl WsHost for Host {
         self.fleet_snapshot()
     }
 
+    fn offload_target_facts(
+        &self,
+        node_id: &str,
+    ) -> Option<goat2_host_service::offload_fleet::OffloadTargetFacts> {
+        self.offload_facts(node_id)
+    }
+
     fn fleet_usage(&self) -> Option<Result<Vec<goat2_contracts::FleetMachineUsage>, String>> {
         self.fleet_usage_rows()
     }
@@ -970,6 +985,7 @@ impl WsHost for Host {
                     log_category: None,
                     rescan_strays: false,
                     rescan_storage: false,
+                    probe_wsl: false,
                 },
             )
             .await;

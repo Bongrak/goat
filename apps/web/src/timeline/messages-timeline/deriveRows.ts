@@ -7,7 +7,7 @@ import {
   workSummaryPhrase,
   workSummarySentence,
 } from "~/timeline/webI18n";
-import { waitingOnSubagentsLabel } from "@goat2/client-runtime/state/subagentRuntime";
+import { waitingOnSubagentsLabel } from "@goat2/client/runtime/state/subagentRuntime";
 import { IDLE_COMPACTING_LABELS, IDLE_COMPACTION_TITLES } from "@goat2/client/runtime/userMessage";
 import { fileChangeGroupLineCounts } from "@goat2/client/line-counts";
 import {
@@ -16,7 +16,7 @@ import {
   summarizeToolGroup,
   toolGroupAction,
   toolGroupSummaryKind,
-} from "@goat2/client-runtime/work-log/presentation";
+} from "@goat2/client/runtime/work-log/presentation";
 import { isCompactionCommandMessage, type MessageId, type RunId } from "@goat2/contracts";
 import { claudeResumeCompactionAge } from "@goat2/client/claude-compaction";
 import {

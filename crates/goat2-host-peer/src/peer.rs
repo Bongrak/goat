@@ -111,6 +111,10 @@ pub const MESH_CAP_UI_DELETE_ARCHIVE: &str = "ui_thread_control.delete_archive/1
 /// Peer accepts a person's `answer_secret_request` for its own threads through
 /// [MESH_CAP_UI_THREAD_CONTROL]: the value is handed to the asking thread and never cached or logged.
 pub const MESH_CAP_UI_SECRET_ANSWERS: &str = "ui_thread_control.secret_answers/1";
+/// Peer accepts `open_secret_intake` and `answer_secret_envelope` for its own threads through
+/// [MESH_CAP_UI_THREAD_CONTROL], with the phone they came from in [crate::rpc::EnvelopeDevice]. The
+/// sending host passes the envelope on and cannot read it.
+pub const MESH_CAP_UI_SECRET_ENVELOPES: &str = "ui_thread_control.secret_envelopes/1";
 /// Peer accepts a person's side chat start (`start_thread` with `sideChatOf`, nothing else) and
 /// `fork_thread` (no `parent`) for its own threads through [MESH_CAP_UI_THREAD_CONTROL]: the side
 /// chat or fork is created on this machine, next to the thread.
@@ -122,6 +126,8 @@ pub const MESH_CAP_UI_MORE_THREAD_COMMANDS: &str = "ui_thread_control.more_comma
 pub const MESH_CAP_UI_THREAD_WORKSPACE: &str = "ui_thread_control.workspace/1";
 pub const MESH_CAP_UI_REMOVE_WORKTREE: &str = "ui_thread_control.remove_worktree/1";
 pub const MESH_CAP_UI_MERGE_RECEIPTS: &str = "ui_thread_control.merge_receipts/1";
+/// Peer moves its own thread to another machine for a person (`offload_thread`).
+pub const MESH_CAP_UI_OFFLOAD: &str = "ui_thread_control.offload/1";
 /// Peer accepts a person's `approve_worktree_script` for its own threads through
 /// [MESH_CAP_UI_THREAD_CONTROL] from a full (owner-trusted) peer ([PeerCapability::ManageThreads]):
 /// only the thread, the refusal's run and the shown digest travel, and this machine records the
@@ -304,6 +310,9 @@ pub const MESH_CAP_UI_REMOTE_MCP_EDIT: &str = "ui_remote_settings.mcp_edit/1";
 /// for global provider settings under `ManageSettings`, and in `PeerRpcBody::UiThreadPanel` for
 /// thread-scoped workspace hooks under `ControlThreads`).
 pub const MESH_CAP_UI_REMOTE_CODEX_HOOKS: &str = "ui_remote_settings.codex_hooks/1";
+/// Peer applies one account edit at a time to its own account settings (UiPatchProviderAccounts, ManageSettings).
+/// A host sends it only to a peer that advertises this.
+pub const MESH_CAP_MULTI_ACCOUNT_SETTINGS: &str = "multi_account_settings/1";
 /// Peer accepts pull request watch policy updates without dropping the field.
 pub const MESH_CAP_UI_WATCH_POLICY: &str = "ui_remote_settings.watch_policy/1";
 /// Peer takes a person's attachments for its own threads or new remote starts (`ui_attachment_offer` and `ui_attachment_chunk` on `/mesh/rpc`).
@@ -455,10 +464,12 @@ pub const MESH_CAPABILITIES: &[&str] = &[
     MESH_CAP_UI_THREAD_INTERACTION,
     MESH_CAP_UI_DELETE_ARCHIVE,
     MESH_CAP_UI_SECRET_ANSWERS,
+    MESH_CAP_UI_SECRET_ENVELOPES,
     MESH_CAP_UI_SIDE_CHAT_FORK,
     MESH_CAP_UI_MORE_THREAD_COMMANDS,
     MESH_CAP_UI_THREAD_WORKSPACE,
     MESH_CAP_UI_MERGE_RECEIPTS,
+    MESH_CAP_UI_OFFLOAD,
     MESH_CAP_UI_WORKTREE_SCRIPTS,
     MESH_CAP_UI_BRANCH,
     // The owner removes only a checkout whose managed-record folder identity it can verify:
@@ -512,6 +523,7 @@ pub const MESH_CAPABILITIES: &[&str] = &[
     MESH_CAP_UI_REMOTE_SKILLS_MCP,
     MESH_CAP_UI_REMOTE_MCP_EDIT,
     MESH_CAP_UI_REMOTE_CODEX_HOOKS,
+    MESH_CAP_MULTI_ACCOUNT_SETTINGS,
     MESH_CAP_UI_ATTACHMENTS,
     MESH_CAP_OPENCODEX_CHILD_SYNC,
     MESH_CAP_OPENCODEX_CHILD_LINK,

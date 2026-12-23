@@ -48,12 +48,15 @@ mod child_wait;
 mod connectors;
 mod decisions_tasks;
 mod environment;
+pub(crate) mod event_routines;
 mod handoffs;
 mod inbox_watch;
+mod long_output;
 mod mailbox;
 mod organize;
 mod peer_search;
 mod projects;
+mod provider_list;
 mod providers_worktrees;
 mod repo_map;
 mod schedules;
@@ -72,6 +75,7 @@ use self::child_start::*;
 #[cfg(test)]
 use self::screen_run::image_size;
 use self::summaries::*;
+pub(crate) use self::thread_send::sent_message_preview;
 use self::workspace::*;
 
 fn mcp_command_key(caller: &Caller, path: &str, id: &str) -> String {
@@ -575,6 +579,29 @@ impl McpHost for McpSurface {
         Some(self.options().data_dir.clone())
     }
 
+    fn write_tool_output(
+        &self,
+        thread: &ThreadId,
+        name: &str,
+        text: &str,
+    ) -> Option<std::path::PathBuf> {
+        self.may_read_saved_files(thread)
+            .then(|| Host::write_tool_output(self, thread, name, text))
+            .flatten()
+    }
+
+    fn mark_private_cells(&self, thread: &ThreadId) {
+        self.mcp_state().mark_private_cells(thread);
+    }
+
+    fn save_long_output(
+        &self,
+        thread: &ThreadId,
+        text: &str,
+    ) -> Option<goat2_host_kit::output_spill::SavedOutput> {
+        self.mcp_save_long_output(thread, text)
+    }
+
     fn redact_untrusted_value(&self, value: &mut serde_json::Value) {
         crate::control::redact_host_value(self, value);
     }
@@ -898,6 +925,17 @@ impl McpHost for McpSurface {
         self.mcp_report_result(caller, args).await
     }
 
+    async fn offload_thread(
+        &self,
+        frame: goat2_contracts::ClientFrame,
+    ) -> Result<goat2_contracts::CommandValue, goat2_contracts::CommandError> {
+        crate::mcp::offload::offload_thread(self, frame).await
+    }
+
+    fn resume_thread_moves(&self) {
+        crate::mcp::offload::resume_open_moves(self);
+    }
+
     async fn thread_launch(
         &self,
         caller: &Caller,
@@ -1111,6 +1149,7 @@ impl McpHost for McpSurface {
         path: &str,
         target_task_id: Option<&str>,
         mutates_execution: bool,
+        event_driven: bool,
     ) -> Result<(), SurfaceResult> {
         crate::scheduled_tasks::gate::fence_and_authorize_schedule_write(
             self,
@@ -1118,6 +1157,7 @@ impl McpHost for McpSurface {
             path,
             target_task_id,
             mutates_execution,
+            event_driven,
         )
         .await
         .map(|_fenced| ())
@@ -1157,7 +1197,13 @@ impl McpHost for McpSurface {
             .scheduled_tasks()
             .list_tasks(Some(filter_project.as_str()))
         {
-            Ok(tasks) => SurfaceResult::ok(json!({ "tasks": tasks })),
+            Ok(tasks) => {
+                let mut value = json!({ "tasks": tasks });
+                if caller.kind == ThreadKind::Bot {
+                    value["appEventConnections"] = event_routines::connections(self);
+                }
+                SurfaceResult::ok(value)
+            }
             Err(e) => schedule_error_to_surface(e),
         }
     }
@@ -1206,7 +1252,10 @@ impl McpHost for McpSurface {
             .scheduled_tasks()
             .list_deliveries(&args.scheduled_task_id, Some(&caller_project_id))
         {
-            Ok(deliveries) => SurfaceResult::ok(json!({ "deliveries": deliveries })),
+            Ok(deliveries) => {
+                let seen: Vec<_> = deliveries.into_iter().map(|d| d.for_agent()).collect();
+                SurfaceResult::ok(json!({ "deliveries": seen }))
+            }
             Err(e) => schedule_error_to_surface(e),
         }
     }
@@ -1550,11 +1599,25 @@ impl McpHost for McpSurface {
         caller: &Caller,
         args: crate::api::BotProactiveUpdateArgs,
     ) -> SurfaceResult {
+        use goat2_host_bot::bot::proactive::chat_tool::{Begun, begin, finish, look_up};
+        let mut request = {
+            let _fenced = match self.fence(caller).await {
+                Ok(guard) => guard,
+                Err(e) => return *e,
+            };
+            match begin(self, caller, args) {
+                Begun::Done(result) => return *result,
+                Begun::Go(request) => request,
+            }
+        };
+        // Stop and the end of the run wait for the fence, so it is not held while Slack or Discord
+        // is asked. Taken again, it also proves that the run is still the active one.
+        look_up(self, &mut request).await;
         let _fenced = match self.fence(caller).await {
             Ok(guard) => guard,
             Err(e) => return *e,
         };
-        goat2_host_bot::bot::proactive::chat_tool::proactive_update(self, caller, args).await
+        finish(self, caller, *request).await
     }
 
     async fn authorize_attachment_prepare_upload(
@@ -2049,6 +2112,14 @@ impl McpHost for McpSurface {
         crate::control::provider::set_default(self, caller, args).await
     }
 
+    async fn provider_use(
+        &self,
+        caller: &Caller,
+        args: crate::api::ProviderUseArgs,
+    ) -> SurfaceResult {
+        crate::control::accounts::use_account(self, caller, args).await
+    }
+
     async fn provider_diagnose(
         &self,
         _caller: &Caller,
@@ -2325,6 +2396,12 @@ impl ThreadReadView {
 
 #[cfg(test)]
 mod paging_tests;
+
+#[cfg(test)]
+#[path = "mcp_ops/event_routines_tests.rs"]
+mod event_routines_tests;
+#[cfg(test)]
+mod proactive_channels_tests;
 
 #[cfg(test)]
 mod mcp3b_contract_tests;

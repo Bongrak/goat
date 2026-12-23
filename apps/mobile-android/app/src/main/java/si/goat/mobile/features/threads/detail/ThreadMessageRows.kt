@@ -1,5 +1,6 @@
 package si.goat.mobile.features.threads.detail
 
+import si.goat.mobile.features.threads.composer.ComposerReviewComments
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -71,6 +72,8 @@ import kotlinx.coroutines.flow.StateFlow
 import si.goat.mobile.core.models.WorkspaceSnapshot
 import si.goat.mobile.core.rpc.Beta18NoReplySuppression
 import si.goat.mobile.core.rpc.TurnThreadCreatedTarget
+import si.goat.mobile.features.secrets.ComposerSecretReferences
+import si.goat.mobile.features.secrets.SentSecretChips
 import si.goat.mobile.features.threads.ThreadFeedCheckpoint
 import si.goat.mobile.features.threads.ThreadFeedItem
 import si.goat.mobile.features.threads.ThreadFeedInputIntent
@@ -132,8 +135,10 @@ internal fun ThreadUserMessageRow(
     val colors = GoatTheme.colors
     val haptic = LocalHapticFeedback.current
     val splitInstructions = remember(item.body) { StandingInstructionsParser.split(item.body) }
-    val displayBody = remember(splitInstructions) { ComposerContextDisplay.forDisplay(splitInstructions.text) }
-    val copyText = remember(displayBody, item.body) { ComposerContextDisplay.forCopy(displayBody.ifBlank { item.body }) }
+    val secrets = remember(splitInstructions) { ComposerSecretReferences.strip(ComposerContextDisplay.forDisplay(splitInstructions.text)) }
+    val displayBody = secrets.text
+    val review = remember(displayBody) { ComposerReviewComments.split(displayBody) }
+    val copyText = remember(displayBody, item.body) { ComposerContextDisplay.forReading(displayBody.ifBlank { ComposerSecretReferences.readable(item.body) }) }
     val promptLink = remember(copyText) { ThreadPromptLink.linkForMessage(copyText) }
     var showPromptLinkMenu by remember(item.id) { mutableStateOf(false) }
     val actionsLabel = stringResource(R.string.b23t_message_actions)
@@ -171,19 +176,21 @@ internal fun ThreadUserMessageRow(
                 splitInstructions.block?.let { block ->
                     StandingInstructionsRow(block = block)
                 }
-                if (displayBody.isNotBlank()) {
+                if (review.body.isNotBlank()) {
                     CollapsibleUserMessageBody(
                         itemId = item.id,
                         bubbleColor = colors.groupedCard,
                     ) {
                         UserMessageMarkdown(
-                            text = displayBody,
+                            text = review.body,
                             messageId = item.id,
                             onCopyCode = onCopy,
                             onOpenThreadLink = onOpenThreadLink,
                         )
                     }
                 }
+                ThreadReviewCommentCards(review.comments)
+                SentSecretChips(secrets.names)
                 if (item.attachments.isNotEmpty()) ThreadAttachmentStrip(item.attachments)
             }
         }
@@ -353,7 +360,11 @@ internal fun ThreadAssistantMessageRow(
 /** Keep delta reads here. A10 spends one budget across the entire document, including nested details. */
 @Composable
 private fun ThreadReplyBody(item: ThreadFeedItem, delta: State<String>?) {
-    val raw = item.body + delta?.value.orEmpty()
+    val lastWords = remember(item.id) { arrayOf("") }
+    val words = delta?.value.orEmpty()
+    if (words.isNotEmpty()) lastWords[0] = words
+    // The finished text reaches the row a moment after the live words went. The row must not be empty in between.
+    val raw = item.body + words.ifEmpty { if (item.isStreaming && item.body.isEmpty()) lastWords[0] else "" }
     val suppressed = remember(raw, item.isStreaming) {
         if (item.isStreaming) {
             Beta18NoReplySuppression.isSuppressedStreamingAssistant(raw)
@@ -452,7 +463,7 @@ private fun Modifier.maxWidthFraction(fraction: Float): Modifier = layout { meas
 internal fun ThreadAttachmentStrip(attachments: List<si.goat.mobile.features.threads.ComposerAttachment>) {
     val refs = remember(attachments) {
         attachments.map {
-            MessageAttachmentRef(it.id, it.name, it.mimeType.orEmpty(), it.sizeBytes ?: 0L)
+            MessageAttachmentRef(it.id, it.name, it.mimeType.orEmpty(), it.sizeBytes ?: 0L, localUri = it.uriString?.takeIf(String::isNotBlank))
         }
     }
     MessageAttachmentList(refs)

@@ -160,7 +160,17 @@ pub async fn run_proactive_cycle_at(
     cycle::run(host, store, request, now).await
 }
 
-fn is_item_muted(settings: &ProactiveBotSettings, item: &ProactiveBriefingItem) -> bool {
+fn is_item_muted(
+    settings: &ProactiveBotSettings,
+    item: &ProactiveBriefingItem,
+    now_ms: i64,
+) -> bool {
+    if super::watches::is_dropped(settings, item, now_ms) {
+        return true;
+    }
+    if is_web_item(item) {
+        return false;
+    }
     match item.source_kind {
         ProactiveSourceKind::Threads => settings
             .muted_projects
@@ -170,18 +180,28 @@ fn is_item_muted(settings: &ProactiveBotSettings, item: &ProactiveBriefingItem) 
             .muted_repos
             .iter()
             .any(|m| m.eq_ignore_ascii_case(&item.mute_source_id)),
-        ProactiveSourceKind::Slack | ProactiveSourceKind::Discord => settings
-            .muted_channels
-            .iter()
-            .any(|m| m == &item.mute_source_id),
+        // Also one that was removed, or whose source was turned off, after the item was collected.
+        ProactiveSourceKind::Slack | ProactiveSourceKind::Discord => {
+            let id = item.mute_source_id.split_once(':').map_or("", |(_, id)| id);
+            !settings.reads_channel(item.source_kind, id)
+        }
     }
+}
+
+fn is_web_item(item: &ProactiveBriefingItem) -> bool {
+    (item.watch.as_ref()).is_some_and(|w| w.kind == goat2_contracts::ProactiveWatchKind::Web)
 }
 
 fn build_concise_summary(items: &[ProactiveBriefingItem]) -> String {
     let mut threads = 0usize;
     let mut github = 0usize;
     let mut channels = 0usize;
+    let mut web = 0usize;
     for item in items {
+        if is_web_item(item) {
+            web += 1;
+            continue;
+        }
         match item.source_kind {
             ProactiveSourceKind::Threads => threads += 1,
             ProactiveSourceKind::Github => github += 1,
@@ -201,6 +221,9 @@ fn build_concise_summary(items: &[ProactiveBriefingItem]) -> String {
     if channels > 0 {
         parts.push(format!("{channels} channel"));
     }
+    if web > 0 {
+        parts.push(format!("{web} web"));
+    }
     parts.join(" · ")
 }
 
@@ -208,6 +231,7 @@ mod actions;
 pub(crate) mod cycle;
 mod run_loop;
 pub use actions::handle_action;
+pub(super) use run_loop::main_busy;
 pub use run_loop::run_background_loop;
 #[cfg(test)]
 pub(super) use run_loop::{run_background_loop_with_clock, sweep_every_ms};

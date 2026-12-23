@@ -1,10 +1,35 @@
 # GOAT 2 Design Philosophy, System & IA Specification
 
 > **Status:** Canonical UI Single Source of Truth — **Recessed Precision Canon (2026-12-18, Phase 18 Final Integration Gate Signed Off)** with the owner-approved GOAT Design Philosophy `PHIL-01..07` (§1.3, 2026-12-18); all 16 implementation PRs (`#6234`, `#6241`, `#6246`, `#6247`, `#6248`, `#6249`, `#6255`, `#6257`, `#6260`, `#6267`, `#6268`, `#6276`, `#6277`, `#6278`, `#6281`, `#6283`) are merged on `goat2` and locked by permanent CI ratchets and Phase 18 integration gates.
-> **Applies to:** `apps/web/`, `apps/desktop/`, `packages/provider-icons/`, `packages/bot-face/`, `packages/goat2-client/`, `packages/shared/`, Inline Visualize Runtime (`crates/goat2-host-assets/`), and `apps/mobile/`
+> **Applies to:** `apps/web/`, `apps/desktop/`, `packages/provider-icons/`, `packages/bot-face/`, `packages/goat2-client/`, `packages/shared/`, Inline Visualize Runtime (`crates/goat2-host-assets/`), `apps/mobile-ios/`, and `apps/mobile-android/`
 > **Related:** [Motion & Live Orbs specification](docs/MOTION.md) · [Phase 01 Canon & 18-Phase Roadmap](docs/design/devlog/2026-12-17-recessed-precision-phase01-canon-and-baseline.md) · [Architecture & product decisions](docs/DECISIONS.md) · [Design skill reference](.agents/skills/goat2/references/design-system.md)
 
 Every coding agent, designer, and reviewer touching GOAT 2 UI reads this document before modifying screens, chrome, styles, or navigation. New surfaces and components must derive deterministically from this specification rather than inventing local colors, radii, layouts, or interaction patterns.
+
+---
+
+## Start here
+
+**GOAT is a quiet tool. It lights up only when it calls you.** Every rule below follows from that sentence.
+
+| Surface | Variance | Motion | Density | Hero | Read |
+|---|---|---|---|---|---|
+| Desktop and web app | 3 | 2 | D8 | The composer | §1.3, §2 to §9 |
+| Mobile apps | 3 | 2 | D4 | The question to answer | §1.3, §2, §10.2 |
+| Website, trygoat.ai | 6 | 5 | D2 | GOAT and the night | [Website module](.agents/skills/goat2/references/site.md) and the site repository's own `DESIGN.md` |
+
+Seven questions to ask of any screen, from §1.3.
+
+1. Is exactly one thing raised? (`PHIL-01`)
+2. What shows when everything is at its default? It should be nothing extra. (`PHIL-02`)
+3. Does it read the same in grayscale? (`PHIL-03`)
+4. Does anything move when the options change? (`PHIL-04`)
+5. How many kinds of control share this group? (`PHIL-05`)
+6. Are the groups visible from spacing alone? (`PHIL-06`)
+7. Was it designed for this device, with the key number above the list? (`PHIL-07`)
+
+Always true on every surface: blue marks what needs the person, keyboard focus and links. Security, approval, sign-in and
+failure states are always shown. The site may use scenes driven by scrolling. The apps may not.
 
 ---
 
@@ -32,7 +57,7 @@ Never alter the control arrangement, keyboard shortcuts, or host behavior of exi
 2. **Pervasive Crisp SVG Iconography (`ICON-SYSTEM-01`, `ICON-PROVIDER-01`, `INV-09`):**
    - `ICON-SYSTEM-01`: All navigation items, Settings groups/pages, Memory tree nodes, Thread Details, `Priority` sort (`•••`) and clear-read (`≡✓`) controls, and toolbar actions use unified **`1.75px` stroke `currentColor` monochrome geometric SVGs** (`1.5px` stroke geometric `›_` prompt SVG paths for terminal and work-log micro-glyphs). **Zero AI-slop or weird SVGs anywhere** — forbid `✨` Sparkles, `👻` Ghost, `🚀` Rocket, `🧠` anatomical Brain, and `⌘` for terminal, as well as emoji, raw ASCII pseudo-glyphs (`›`, `▾`), or 2-letter uppercase project monograms (`[AS]`). Work-log timeline rows use a dedicated `14px` / `1.5px` stroke 6-kind micro-glyph set (`INV-09`; zero `⌘`, zero `11.5px` horned GOAT mark, zero anatomical brain, with `3px` mid-dot deduplication on consecutive same-kind rows).
    - `ICON-PROVIDER-01`: Every surface identifying a model or agent — desktop composer, mobile 1-line composer, sidebar thread rows, Usage quota rows, and model picker — must render the real **`@goat2/provider-icons`** SVG mark.
-   - Every bot avatar renders with **`@goat2/bot-face`** / `GoatBotFace` — never initials, emoji, generic silhouettes, or medallion circle backings (`docs/MOTION.md`). **App Icon (`assets/goat2/app-icon-macos.svg`) and Brand Mark (`apps/mobile/assets/widget/GoatMark.svg` / `packages/shared/src/goatMark.ts`) stay strictly 2D** — do not 3D-fy them.
+   - Every bot avatar renders with **`@goat2/bot-face`** / `GoatBotFace` — never initials, emoji, generic silhouettes, or medallion circle backings (`docs/MOTION.md`). **App Icon (`assets/goat2/app-icon-macos.svg`) and Brand Mark (`packages/shared/src/goatMark.ts`) stay strictly 2D** — do not 3D-fy them.
 3. **Flush-Dock Left-Rounded `14px` Nested Sheets & Whisper-Quiet Hover-Reveal Rims (`WELL-DOCK-01`, `KEYCAP-DEPTH-01`, `INV-04`, `INV-05`, `INV-06`):**
    - 3-step shell-to-sidebar-to-well tonal hierarchy (`§2.1`): Light `#F1F2F4` outer rail/shell -> `#F6F6F8` secondary sidebar -> `#FBFCFD` docked workspace canvas; Dark `#0B0B0D` outer rail/shell -> `#101013` secondary sidebar -> `#16171A` docked workspace canvas. Zero outer floating moat (`margin: 0`).
    - Both `[data-card]` / `[data-workspace-bg]` (Sidebar sheet) and `[data-main-well]` (Primary workspace sheet) round ONLY their left corners (`border-top-left-radius: var(--well-radius); border-bottom-left-radius: var(--well-radius);`, `14px`), dock flush to the right and bottom window edges (`0px`), preserve the **double bottom-left `14px` curve** (matched bottom-left wedge fill via `[data-chat-column]` when sidebar is inline-open), and use whisper-quiet `1px` idle rims (`--well-rim` left, directional `--well-rim-top` top) with `overflow: clip` (zero `box-shadow`, zero `backdrop-filter`, zero bottom merge-fade overlay layer).
@@ -420,7 +445,7 @@ Full motion choreography lives in [docs/MOTION.md](docs/MOTION.md). Binding rule
   - List rows, rail buttons, toolbar icons, composer inline controls: Enter **`0ms`** (max `45ms`), Leave **`90ms ease-out`**, Active **`0–30ms`**. Remove symmetric Tailwind `150ms` `transition-colors` on high-density rows.
   - Tactile keycaps & primary CTAs: Enter/Leave **`90ms cubic-bezier(0.22, 1, 0.36, 1)`**, Active `30ms` `scale(0.985)`.
 - **Unified Pane Resize Handles (4 types):** Single shared primitive across sidebar, right panel, split thread, and terminal drawer: `8–10px` hit zone, **`55ms` hover intent delay**, `90ms ease-out` `scaleY(0->1)` / `scaleX(0->1)` (`0ms` while dragging or keyboard-focused), Leave `80ms` (`0ms` delay).
-- **Unified 3D GOAT Bot & Single-Owner Motion (`INV-10`, Phases 13–14 Target):** Working bots animate through `@goat2/bot-face` / `GoatBotFace` using the seamless unified contour (`GOAT_BOT_UNIFIED_CONTOUR`, zero medallion circle backing, 0px outer border stroke, obsidian velvet light / porcelain dark, zero CSS `filter`) and Grok-style unit-sphere eye projection (`cos(λ)/cos(λ₀)` on independent left/right eye layers; subtle compositor body breath/tilt allowed; no spinner beside a face). Single-owner WAAPI arbiter enforces **`<= 1` moving face per screen** on runtime surfaces (ordered by state priority `faceMotionStatePriority` before placement `FACE_MOTION_RANK`, then recency; bot picker/creation previews may opt in via `alwaysAnimate`); mobile bot faces keep Native `Animated` gated by `useAppActive` (zero Reanimated infinite loops on bot faces). Honor `prefers-reduced-motion: reduce` and `html[data-reduced-motion="true"]` everywhere. Full math, shipped deltas, and state contracts live in [docs/MOTION.md](docs/MOTION.md).
+- **3D Bot Face & Single-Owner Motion (`INV-10`):** Every bot face comes from `@goat2/bot-face`. A still face is plain SVG: one joined contour (`GOAT_BOT_UNIFIED_CONTOUR` for GOAT), obsidian in light and porcelain in dark, no circle behind it, no outer stroke, no CSS `filter`, no spinner beside it, no z mark when it sleeps. The moving face is drawn by the 3D engine on a canvas in a worker: the head may turn all the way, the eyes lie on a ball, and state changes happen inside a blink. **At most one face moves per screen**, ordered by state (`faceMotionStatePriority`), then place (`FACE_MOTION_RANK`), then recency. A face the person touches goes first until 3 s after the last input. A run that has just failed plays one head shake. Large picker and new-bot previews (`alwaysAnimate`) are the only exception. No frames while the engine rests, off screen, in a hidden tab or with `prefers-reduced-motion: reduce` / `html[data-reduced-motion="true"]`. The native apps keep their own motion until their engine lands. Moves, sizes, touch, budgets and the state table live in [docs/MOTION.md](docs/MOTION.md).
 - **Live Voice Orbs (`Sculpted Velvet Acoustic Sphere`):** Replace the legacy 3-circle bullseye (`◎`) and dashed SVG ring (`stroke-dasharray: 0.01 2`) across `apps/web/src/voice/{LiveVoiceOrbCanvas.tsx,liveVoiceOrb.css,orbMotion.ts}` and `apps/mobile/src/features/voice-input/LivePresenceOrb.tsx` with a velvet acoustic sphere matching GOAT Bot's obsidian/porcelain material (calm breathing core, concentric velvet ripple, harmonic inner acoustic bars/lobe modulation, single clean inner-rim orbital light sweep, crisp muted/error glyphs), preserving the `450ms` silence-stop loop and full reduced-motion stillness ([docs/MOTION.md](docs/MOTION.md) §Live Orbs).
 
 ### 8.3 Rendering & Scroll Stability (`RENDER-STABILITY-01/02`)
@@ -482,7 +507,9 @@ Full motion choreography lives in [docs/MOTION.md](docs/MOTION.md). Binding rule
 - **No Lying Controls or Stale Stubs:** Never leave `Planned` placeholders on shipped Desktop surfaces (`docs/structure/60_planned.md`). Every visible control either works end-to-end through `goat2-host` or explicitly states why it is unavailable.
 - **Downward-Only Ratchets:** Keep `pnpm check:ratchets` and `pnpm check:i18n` green; lower ratchet baselines (`node scripts/check-ratchets.ts --lower`) whenever cleanup removes legacy violations.
 
-### 10.2 Mobile (`apps/mobile`) — Mobile Parity Baseline (Recessed Precision Phase 15)
+### 10.2 Mobile (`apps/mobile-ios`, `apps/mobile-android`) — Mobile Parity Baseline (Recessed Precision Phase 15)
+
+> The React Native app this baseline was written for is archived (tag `archive-rn-mobile-legacy-20261223`). The tokens, geometry, navigation and typography rules below bind the native apps; React Native component, file and test names below refer to the archived source.
 
 > **Scope Boundary:** Mobile parity updates ship under Recessed Precision Phase 15 (and Live Presence Orb updates under Phase 14) alongside before/after Release Hermes verification on the shared `GOAT Dev iPhone` simulator.
 
@@ -497,7 +524,6 @@ Full motion choreography lives in [docs/MOTION.md](docs/MOTION.md). Binding rule
   - **Single-scroll screens:** use `ScreenScrollView` / `NativeScrollView` / `NativeScrollViewMarker` with `contentInsetAdjustmentBehavior="automatic"` and never add manual `headerHeight` `paddingTop` on top of `automatic` (no double-padding on `ConnectionsNew`/`Pair`).
   - **Fixed-top, composite, banner, error, denied, or fallback screens:** wrap once in `NativeHeaderTopInset` (which reads the settled column/provider top inset synchronously and zeroes `top` in downstream `SafeAreaInsetsContext`, `HeaderHeightContext`, and `NativeColumnLayoutMetricsContext` so no child can double-pad), with inner scroll/web/source views set to `contentInsetAdjustmentBehavior="never"` / `headerInsetTop={0}` / `topInsetHandled`.
   - **Overlap-aware feeds (`Thread`, `GoatBot`, `Home`):** gate top clearance on actual iOS sibling-header overlap (`Platform.OS === "ios"`), **never** on `NATIVE_LIQUID_GLASS_SUPPORTED`, preserving scroll anchors, end-follow, and keyboard inset math across iOS versions. Enforced permanently across all 103 registered routes (`95` `Stack.tsx` + `8` `goat-settings-screens.ts`) by `apps/mobile/src/navigation/nativeHeaderTopInset.test.ts`.
-- **RN <-> Native Hybrid Boundary Canon:** All mobile header, tab, rail, layout, scroll, sheet, keyboard, and native-module edits must obey [`.agents/skills/goat2/references/mobile-native-boundary.md`](.agents/skills/goat2/references/mobile-native-boundary.md) (5 ownership questions, 15-module ledger, `F1`–`F10`, `MNB-01`–`MNB-10`, iOS 18–27 & Android API 24–36/Compose/foldable matrices, and Tier 0–3 porting roadmap).
 
 ---
 

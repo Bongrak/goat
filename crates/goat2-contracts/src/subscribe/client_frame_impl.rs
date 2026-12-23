@@ -66,6 +66,9 @@ impl ClientFrame {
             | Self::PatchMcpServer {
                 client_request_id, ..
             }
+            | Self::PatchProviderAccounts {
+                client_request_id, ..
+            }
             | Self::RescanGlobalSkills {
                 client_request_id, ..
             }
@@ -91,6 +94,12 @@ impl ClientFrame {
                 client_request_id, ..
             }
             | Self::AnswerSecretRequest {
+                client_request_id, ..
+            }
+            | Self::OpenSecretIntake {
+                client_request_id, ..
+            }
+            | Self::AnswerSecretEnvelope {
                 client_request_id, ..
             }
             | Self::ListSecrets {
@@ -292,6 +301,9 @@ impl ClientFrame {
                 client_request_id, ..
             }
             | Self::HandoffWorktree {
+                client_request_id, ..
+            }
+            | Self::OffloadThread {
                 client_request_id, ..
             }
             | Self::EditQueued {

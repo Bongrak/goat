@@ -88,6 +88,7 @@ import type { ProjectScript } from "./ProjectScript.ts";
 import type { ProjectSearchContentsInput } from "./ProjectSearchContentsInput.ts";
 import type { ProjectSearchEntriesInput } from "./ProjectSearchEntriesInput.ts";
 import type { ProjectSecrets } from "./ProjectSecrets.ts";
+import type { ProviderAccountEdit } from "./ProviderAccountEdit.ts";
 import type { ProviderAuthResponse } from "./ProviderAuthResponse.ts";
 import type { ProviderConfigPatch } from "./ProviderConfigPatch.ts";
 import type { ProviderEnvironmentPatch } from "./ProviderEnvironmentPatch.ts";
@@ -126,6 +127,7 @@ import type { ReplyModelOverride } from "./ReplyModelOverride.ts";
 import type { RequestId } from "./RequestId.ts";
 import type { RequestOutcomeKnown } from "./RequestOutcomeKnown.ts";
 import type { RunId } from "./RunId.ts";
+import type { RunningSessionSwitchPolicy } from "./RunningSessionSwitchPolicy.ts";
 import type { RuntimeMode } from "./RuntimeMode.ts";
 import type { RuntimeModeKnown } from "./RuntimeModeKnown.ts";
 import type { ScheduledTaskNotificationPolicy } from "./ScheduledTaskNotificationPolicy.ts";
@@ -144,6 +146,7 @@ import type { ScreenTabNavPhase } from "./ScreenTabNavPhase.ts";
 import type { ScreenTabOutcome } from "./ScreenTabOutcome.ts";
 import type { ScreenTabRef } from "./ScreenTabRef.ts";
 import type { ScreenTabReset } from "./ScreenTabReset.ts";
+import type { SealedSecretEnvelope } from "./SealedSecretEnvelope.ts";
 import type { SearchQuery } from "./SearchQuery.ts";
 import type { SecretPlaintext } from "./SecretPlaintext.ts";
 import type { SecretRequestAnswer } from "./SecretRequestAnswer.ts";
@@ -558,7 +561,47 @@ proactiveBot?: ProactiveBotSettings,
  */
 allowedModelProviders?: Array<string>,
 /**
+ * Replaces [crate::HostSettings::driver_default_accounts]; an empty map clears it. Absent leaves it; null is invalid. A person's setting, as are the account settings below.
+ */
+driverDefaultAccounts?: { [key in string]: string },
+/**
+ * Replaces [crate::HostSettings::provider_account_order]; an empty map clears it.
+ */
+providerAccountOrder?: { [key in string]: Array<string> },
+/**
+ * Replaces [crate::HostSettings::paused_accounts]; an empty map clears it.
+ */
+pausedAccounts?: { [key in string]: Array<string> },
+/**
+ * Sets [crate::HostSettings::automatic_account_switching]; false turns it off, absent leaves it.
+ */
+automaticAccountSwitching?: boolean,
+/**
+ * Sets [crate::HostSettings::exclude_api_keys_from_auto_switch].
+ */
+excludeApiKeysFromAutoSwitch?: boolean,
+/**
+ * Sets [crate::HostSettings::codex_allow_extra_credits].
+ */
+codexAllowExtraCredits?: boolean,
+/**
+ * Sets [crate::HostSettings::running_session_switch_policy].
+ */
+runningSessionSwitchPolicy?: RunningSessionSwitchPolicy,
+/**
+ * Sets [crate::HostSettings::claude_oauth_usage_checks].
+ */
+claudeOAuthUsageChecks?: boolean,
+/**
  * Target another Pen-linked machine (only sent when `host_status.remoteSettings` is true).
+ */
+machine?: MachineRef, } | { "type": "patch_provider_accounts", reqId: string, clientRequestId: string,
+/**
+ * The driver kind every account of the edit must belong to, for example codex.
+ */
+driver: string, edit: ProviderAccountEdit,
+/**
+ * Target another Pen-linked machine. One that is too old answers remote_outdated.
  */
 machine?: MachineRef, } | { "type": "set_client_presence",
 /**
@@ -612,7 +655,15 @@ knownKid?: string,
 /**
  * The phone cannot open sealed pushes any more: forget its key and ring it as before.
  */
-disable?: boolean, } | { "type": "upsert_mcp_server", reqId: string, clientRequestId: string, name: string, server: McpServerInput,
+disable?: boolean, } | { "type": "open_secret_intake", reqId: string, clientRequestId: string, threadId: ThreadId,
+/**
+ * The thread's machine when it runs on another one.
+ */
+machine?: MachineRef, requestId: RequestId, } | { "type": "answer_secret_envelope", reqId: string, clientRequestId: string, threadId: ThreadId,
+/**
+ * The thread's machine when it runs on another one.
+ */
+machine?: MachineRef, requestId: RequestId, envelope: SealedSecretEnvelope, } | { "type": "upsert_mcp_server", reqId: string, clientRequestId: string, name: string, server: McpServerInput,
 /**
  * Add or change this MCP server on another Pen-linked machine (only sent when
  * `host_status.remoteMcpEdit` is true): that machine stores it; the secret values travel
@@ -1015,11 +1066,7 @@ foldSettledTurns?: boolean,
  * `thread_caught_up.replayGap` instead of `thread_reset(too_far_behind)`. Absent or
  * `false` preserves legacy reset semantics; older hosts ignore it. Absent-only.
  */
-allowReplayGap?: boolean, } | { "type": "unsubscribe", subId: string, } | { "type": "read_page", reqId: string, threadId: ThreadId,
-/**
- * Destination machine; omitted for this host.
- */
-machine?: MachineRef, before: number, limit: number, includeInherited?: boolean, inheritedCursor?: InheritedHistoryCursor, } | { "type": "find_in_thread", reqId: string, threadId: ThreadId,
+allowReplayGap?: boolean, } | { "type": "unsubscribe", subId: string, } | { "type": "find_in_thread", reqId: string, threadId: ThreadId,
 /**
  * Destination machine; omitted for this host.
  */
@@ -1096,7 +1143,19 @@ prTemplatePath?: string,
 /**
  * Create in the verified fork parent rather than the primary remote.
  */
-prTargetParent?: boolean, prDraft?: boolean, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "git_create_branch", reqId: string, clientRequestId: string, cwd: string, branch: string, startPoint?: string, checkout?: boolean, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "git_checkout_branch", reqId: string, clientRequestId: string, cwd: string, branch: string, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "publish_repository", reqId: string, clientRequestId: string, cwd: string, provider: string, repository: string, expectedAccount: string, visibility: PublishVisibility, remoteName: string, protocol: PublishProtocol, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "git_init", reqId: string, clientRequestId: string, cwd: string, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "git_apply_patch", reqId: string, clientRequestId: string, cwd: string, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, patch: string, action: GitApplyPatchAction, machine?: MachineRef, } | { "type": "git_delete_branch", reqId: string, clientRequestId: string, cwd: string, branch: string, force?: boolean, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "forge_providers", reqId: string, clientRequestId: string, cwd?: string, threadId?: ThreadId, machine?: MachineRef, } | { "type": "forge_github_app", reqId: string, clientRequestId: string, action: ForgeGithubAppAction, host?: string,
+prTargetParent?: boolean, prDraft?: boolean, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "git_create_branch", reqId: string, clientRequestId: string, cwd: string, branch: string, startPoint?: string, checkout?: boolean, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "git_checkout_branch", reqId: string, clientRequestId: string, cwd: string, branch: string, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "publish_repository", reqId: string, clientRequestId: string, cwd: string, provider: string, repository: string, expectedAccount: string, visibility: PublishVisibility, remoteName: string, protocol: PublishProtocol, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "git_init", reqId: string, clientRequestId: string, cwd: string, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "git_apply_patch", reqId: string, clientRequestId: string, cwd: string, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, patch: string, action: GitApplyPatchAction, machine?: MachineRef, } | { "type": "git_delete_branch", reqId: string, clientRequestId: string, cwd: string, branch: string, force?: boolean, threadId?: ThreadId, cwdOnlyIntent?: GitCwdOnlyIntent, machine?: MachineRef, } | { "type": "read_page", reqId: string, threadId: ThreadId,
+/**
+ * Destination machine; omitted for this host.
+ */
+machine?: MachineRef, before: number, limit: number, includeInherited?: boolean, inheritedCursor?: InheritedHistoryCursor,
+/**
+ * Optional cap on the page's encoded bytes, for a slow link (the host clamps it to
+ * 4096..=REPLAY_MAX_BYTES). The page keeps the newest lines that fit, always at least one,
+ * and `hasMore` says whether older ones remain: ask again with `before` set to the first
+ * line's `seq`. A host older than this ignores it, so keep `limit` small as well. Absent:
+ * up to REPLAY_MAX_BYTES, as before. Absent-only (null is invalid).
+ */
+maxBytes?: number, } | { "type": "forge_providers", reqId: string, clientRequestId: string, cwd?: string, threadId?: ThreadId, machine?: MachineRef, } | { "type": "forge_github_app", reqId: string, clientRequestId: string, action: ForgeGithubAppAction, host?: string,
 /**
  * Sign in on another Pen-linked machine (Settings > Source Control for that machine).
  */
@@ -1451,7 +1510,23 @@ machine?: MachineRef, title: string, } | { "type": "change_thread", reqId: strin
  * The thread's machine when it runs on another one: this host forwards the command there
  * (host status `remoteThreadCommands`; a host before it ignores or refuses the field).
  */
-machine?: MachineRef, modelSelection?: ModelSelection, runtimeMode?: RuntimeModeKnown, interactionMode?: ProviderInteractionModeKnown, followUpMode?: FollowUpModeKnown, } | { "type": "change_thread_workspace", reqId: string, clientRequestId: string, threadId: ThreadId, machine?: MachineRef, workspaceStrategy: WorkspaceStrategy, expectedWorktreePath?: AbsoluteWorktreePath | null, expectedBranch?: GitRefName | null, } | { "type": "handoff_worktree", reqId: string, clientRequestId: string, threadId: ThreadId,
+machine?: MachineRef, modelSelection?: ModelSelection, runtimeMode?: RuntimeModeKnown, interactionMode?: ProviderInteractionModeKnown, followUpMode?: FollowUpModeKnown, } | { "type": "change_thread_workspace", reqId: string, clientRequestId: string, threadId: ThreadId, machine?: MachineRef, workspaceStrategy: WorkspaceStrategy, expectedWorktreePath?: AbsoluteWorktreePath | null, expectedBranch?: GitRefName | null, } | { "type": "offload_thread", reqId: string, clientRequestId: string, threadId: ThreadId,
+/**
+ * The thread's machine when it runs on another one.
+ */
+machine?: MachineRef,
+/**
+ * The machine the person saw the thread on; another one refuses the frame.
+ */
+sourceNodeId: string,
+/**
+ * The machine the person was offered; refused when it no longer qualifies.
+ */
+targetNodeId?: string,
+/**
+ * Give up an unfinished move. The target may already run the continuation.
+ */
+abandon?: boolean, } | { "type": "handoff_worktree", reqId: string, clientRequestId: string, threadId: ThreadId,
 /**
  * The thread's machine when it runs on another one (host status `remoteThreadWorkspace`).
  */

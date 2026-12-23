@@ -4,6 +4,7 @@
 // The composer and whole-screen declarations live in surfaces.composer.types.ts and surfaces.screens.types.ts.
 import type { ReactNode, ComponentType, HTMLAttributes, Ref, KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { El } from "./paper/parts";
+import type { WebTranslationKey } from "./i18n/index.ts";
 import type { ProviderPortShape } from "./providers/providerPortTypes.ts";
 import type { CuaLocale } from "./surfaces.screens.types.ts";
 export * from "./surfaces.composer.types.ts";
@@ -244,6 +245,8 @@ export declare function writePersistedLastUsedModel(selection: PersistedModelSel
 export declare function useLastUsedModelSelection(): PersistedModelSelection | null;
 export declare function firstHealthyProviderSelection(
   entries: ReadonlyArray<import("@goat2/contracts-rs").ServerProviderEntry> | null | undefined,
+  view?: import("./providers/accounts.ts").AccountView,
+  remembered?: string | null,
 ): PersistedModelSelection | null;
 export declare function resetNewThreadWorkspace(): void;
 export declare function targetNewThreadMachine(machine: import("@goat2/contracts-rs").MachineRef | null): void;
@@ -405,6 +408,8 @@ export interface DeveloperDiagnosticsData {
     readonly authStatus: "authenticated" | "unauthenticated" | "unknown" | (string & {});
   }> | null;
   readonly providersUnavailable: boolean;
+  /** This machine's Pen, on screen only (its detail can name file paths, so the copied snapshot leaves it out). */
+  readonly pen?: { readonly program: string; readonly noteKey: WebTranslationKey | null; readonly detail: string | null } | null | undefined;
   readonly sessionUptimeMs?: number | undefined;
   readonly capturedAt?: string | undefined;
 }

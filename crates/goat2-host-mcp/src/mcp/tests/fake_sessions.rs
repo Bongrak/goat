@@ -2,6 +2,20 @@ impl_fake_host! {
     fn data_dir(&self) -> Option<std::path::PathBuf> {
         self.dir.clone()
     }
+    fn write_tool_output(
+        &self,
+        thread: &ThreadId,
+        name: &str,
+        text: &str,
+    ) -> Option<std::path::PathBuf> {
+        let folder = self.dir.as_ref()?.join("threads").join(thread.as_str());
+        goat2_engine_api::output_cap::write_spill(&folder, name, text.as_bytes()).ok()
+    }
+    fn redact_untrusted_value(&self, value: &mut Value) {
+        if let Some(text) = value.pointer_mut("/value/live") {
+            *text = json!("[redacted]");
+        }
+    }
     fn keys(&self) -> Option<keys::KeysHandle> {
         self.keys.lock().unwrap().clone()
     }
@@ -872,6 +886,7 @@ impl_fake_host! {
             "skill.list" => "skill.list",
             "skill.set_enabled" => "skill.set_enabled",
             "secret.list" => "secret.list",
+            "secret.fetch" => "secret.fetch",
             "channel.list" => "channel.list",
             "channel.status" => "channel.status",
             "device.list" => "device.list",
@@ -908,6 +923,11 @@ impl_fake_host! {
             _ => return None,
         };
         self.routes.lock().unwrap().push(leaked);
+        if path == "secret.fetch"
+            && let Some(result) = self.create_result.lock().unwrap().take()
+        {
+            return Some(result);
+        }
         Some(SurfaceResult::ok(json!({})))
     }
     async fn dispatch_part5(&self, _: &api::Caller, path: &str, _: Value) -> Option<SurfaceResult> {
