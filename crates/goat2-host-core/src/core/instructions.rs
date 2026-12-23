@@ -99,7 +99,7 @@ fn runtime_info_text_with_paths(
 
 /// Composes `append_system_prompt` for a GOAT 2 session (development, orchestration, pull
 /// requests, active built-in skill cores with shared-root path compression, `<runtime_info>`,
-/// optional `<final_confirm>`, worktree rules, and L1 `<goat_memory>`).
+/// optional `<final_confirm>` and `<answer_highlights>`, worktree rules, and L1 `<goat_memory>`).
 pub fn compose_session_instructions(
     ctx: &SessionInstructionsContext,
     listed: impl Fn(&str) -> bool,
@@ -192,6 +192,9 @@ pub fn compose_session_instructions(
     ));
     if ctx.final_confirm && !ctx.is_bot {
         sections.push(goat2_host_ports::bot::prompts::FINAL_CONFIRM_RULE.to_owned());
+    }
+    if ctx.answer_highlights {
+        sections.push(ANSWER_HIGHLIGHTS_SECTION.to_owned());
     }
     sections.extend(ctx.worktree_block.clone());
     if let Some(memory) = ctx.memory_block.as_deref().map(str::trim)

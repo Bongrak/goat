@@ -683,9 +683,11 @@ impl Actor {
                         host.inner.secrets.memory().thread_ceiling(&spec.thread_id);
                     let mut is_bot_thread = false;
                     let mut final_confirm = settings.final_confirm;
+                    let mut answer_highlights = false;
                     frozen_l1 = match host.inner.store.card(&spec.thread_id) {
                         Some(card) => {
                             is_bot_thread = card.kind == goat2_contracts::ThreadKind::Bot;
+                            answer_highlights = host.inner.appearance.answer_highlights(&card.kind);
                             let memory_ceiling =
                                 host.inner.secrets.memory().thread_ceiling(&spec.thread_id);
                             let bot_profile = resolve_owning_bot(&host, &card);
@@ -738,6 +740,8 @@ impl Actor {
                                     .await
                             {
                                 let reused_l1 = persisted.frozen_l1.clone();
+                                answer_highlights =
+                                    persisted.answer_highlights.unwrap_or(answer_highlights);
                                 resumed_memory_state = Some(persisted);
                                 reused_l1
                             } else {
@@ -766,6 +770,7 @@ impl Actor {
                         .is_some()
                         .then_some((memory_generation, memory_ceiling_at_build));
                     let memory_block = frozen_l1.as_ref().map(|f| f.rendered.clone());
+                    started_caps.answer_highlights = answer_highlights;
                     let has_skill =
                         |name: &str| session_skills.built_in_skills.iter().any(|s| s == name);
                     let mut instr_ctx = crate::core::instructions::SessionInstructionsContext {
@@ -812,6 +817,7 @@ impl Actor {
                             )
                             .await,
                         final_confirm,
+                        answer_highlights,
                     };
                     let screen_listed = has_goat_tools && crate::mcp::listed("screen.run");
                     let code_run_listed = has_goat_tools && crate::mcp::listed("code.run");

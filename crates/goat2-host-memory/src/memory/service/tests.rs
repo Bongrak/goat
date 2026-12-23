@@ -141,6 +141,7 @@ async fn persisted_frozen_sidecar(
             recalled_chunks: Vec::new(),
             recalled_turns_count: 0,
             last_user_message: None,
+            answer_highlights: None,
         },
     );
     tokio::time::timeout(std::time::Duration::from_secs(10), async {

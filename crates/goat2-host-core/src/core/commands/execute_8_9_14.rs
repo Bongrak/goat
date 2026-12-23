@@ -276,11 +276,8 @@ pub(super) async fn execute_9(
         Command::ClientSettingsUpdate { patch, .. } => {
             let value = WsHost::update_client_preferences(host, patch).map_err(Refused::from)?;
             Ok(CommandValue {
-                onboarding_started_at: value.onboarding_started_at,
-                onboarding_completed_at: value.onboarding_completed_at,
-                default_model_selection: value.default_model_selection,
                 main_bot_model_chosen_by_person: WsHost::main_bot_model_chosen_by_person(host),
-                ..CommandValue::default()
+                ..CommandValue::default().with_client_preferences(value)
             })
         }
         // docs/structure/71 I-2: absent fields stay; the change is saved before it is published to

@@ -556,6 +556,11 @@ usageLedgerScope?: UsageLedgerScopeReport,
  */
 onboardingStartedAt?: string, onboardingCompletedAt?: string, defaultModelSelection?: ModelSelection, mainBotModelChosenByPerson?: boolean,
 /**
+ * Whether agents are told to mark the key parts of long answers (`:hl1[...]`). The app sends
+ * it when a person turns answer highlights off or on; absent until then.
+ */
+answerHighlightsEnabled?: boolean,
+/**
  * Result of `keybindings_get` and `keybindings_save`: this machine's custom keyboard shortcuts,
  * in file order. Absent-only; null is invalid.
  */

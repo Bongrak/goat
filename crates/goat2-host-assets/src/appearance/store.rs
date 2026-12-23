@@ -17,6 +17,7 @@ const SETTINGS_DIR: &str = "settings";
 const CLIENT_FILE: &str = "client.json";
 const CLIENT_MARKER: &str = "client.initialized";
 const KEYBINDINGS_FILE: &str = "keybindings.json";
+const ANSWER_HIGHLIGHTS_KEY: &str = "answerHighlightsEnabled";
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -98,6 +99,16 @@ impl AppearanceStore {
         self.client.current.borrow().clone()
     }
 
+    /// Whether a new conversation of this kind is told to mark the key parts of long answers: on
+    /// until a person turns answer highlights off in this host's app. Never for a worker: another
+    /// agent reads its answer, not a person in the chat view, so marks are noise there and the
+    /// instructions only tokens.
+    pub fn answer_highlights(&self, kind: &goat2_contracts::ThreadKind) -> bool {
+        let client = self.client.current.borrow();
+        *kind != goat2_contracts::ThreadKind::Worker
+            && client.extra.get(ANSWER_HIGHLIGHTS_KEY) != Some(&serde_json::Value::Bool(false))
+    }
+
     pub fn read_preferences(&self) -> Result<goat2_contracts::ClientPreferences, String> {
         if let Some(why) = &self.client.frozen {
             return Err(why.clone());
@@ -109,6 +120,7 @@ impl AppearanceStore {
             "onboardingStartedAt",
             "onboardingCompletedAt",
             "defaultModelSelection",
+            ANSWER_HIGHLIGHTS_KEY,
         ] {
             if let Some(v) = extra.get(key) {
                 value.insert(key.to_owned(), v.clone());
@@ -184,6 +196,11 @@ impl AppearanceStore {
                     .extra
                     .insert("onboardingCompletedAt".into(), value.into());
             }
+            if let Some(value) = patch.answer_highlights_enabled {
+                settings
+                    .extra
+                    .insert(ANSWER_HIGHLIGHTS_KEY.into(), value.into());
+            }
             if let Some(value) = patch.default_model_selection {
                 match value {
                     Some(selection) => {
@@ -203,6 +220,7 @@ impl AppearanceStore {
             "onboardingStartedAt",
             "onboardingCompletedAt",
             "defaultModelSelection",
+            ANSWER_HIGHLIGHTS_KEY,
         ] {
             if let Some(v) = next.extra.get(key) {
                 value.insert(key.to_owned(), v.clone());

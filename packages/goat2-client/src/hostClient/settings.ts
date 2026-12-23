@@ -20,7 +20,8 @@ import { HostClientState } from "./state.ts";
 import { HostClientWatches } from "./watches.ts";
 
 /** A client_settings_update patch: the welcome fields the host keeps (Web: onboarding/welcomeSettings.ts
- * WelcomeSettingsPatch, whose default selection is providers/defaultSelection.ts Selection). */
+ * WelcomeSettingsPatch, whose default selection is providers/defaultSelection.ts Selection), and whether the host asks
+ * agents for answer highlight marks (Web: appearance/answerHighlightHost.ts). */
 export type ClientSettingsPatch = {
   readonly onboardingStartedAt?: string;
   readonly onboardingCompletedAt?: string;
@@ -29,6 +30,7 @@ export type ClientSettingsPatch = {
     readonly model: string;
     readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }> | null;
   } | null;
+  readonly answerHighlightsEnabled?: boolean;
 };
 
 type ForwardReadBody =

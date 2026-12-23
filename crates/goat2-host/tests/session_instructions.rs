@@ -28,13 +28,22 @@ async fn host(
     mcp: bool,
     auto_finish: bool,
 ) -> (Host, FakeEngine, Arc<LaneAStore>, tempfile::TempDir) {
+    host_with(mcp, auto_finish, |_| ()).await
+}
+
+async fn host_with(
+    mcp: bool,
+    auto_finish: bool,
+    change: impl FnOnce(&mut HostOptions),
+) -> (Host, FakeEngine, Arc<LaneAStore>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().to_path_buf();
-    let opts = HostOptions {
+    let mut opts = HostOptions {
         bot_runtime: Some(goat2_host::bot::runtime::BotService::FACTORY),
         memory_sample: Duration::from_secs(3600),
         ..HostOptions::new(path.clone(), 1, "ui-token".into(), "/tmp".into())
     };
+    change(&mut opts);
     let (store, _) = LaneAStore::open(&path).unwrap();
     let store = Arc::new(store);
     let stall = StallRecorder::open(&path).unwrap();
@@ -680,4 +689,128 @@ async fn queued_followup_unblocks_on_fresh_resumed_session_when_previous_session
         "queued follow-up must not be trapped behind a resend request: {:?}",
         fold.open_requests
     );
+}
+
+fn append_system_prompts(fake: &FakeEngine) -> Vec<String> {
+    fake.start_instructions()
+        .into_iter()
+        .map(|i| i.and_then(|i| i.append_system_prompt).unwrap_or_default())
+        .collect()
+}
+
+async fn wait_starts(fake: &FakeEngine, count: usize) -> Vec<String> {
+    let start = Instant::now();
+    loop {
+        let prompts = append_system_prompts(fake);
+        if prompts.len() >= count {
+            return prompts;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "expected {count} session start(s), got {}",
+            prompts.len()
+        );
+        // discipline-allow: test-fixed-sleep interval of a poll bounded at 30 s
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn set_answer_highlights(host: &Host, on: bool, id: &str) {
+    let frame = serde_json::from_value(serde_json::json!({
+        "type": "client_settings_update",
+        "reqId": id,
+        "clientRequestId": id,
+        "patch": { "answerHighlightsEnabled": on },
+    }))
+    .unwrap();
+    let saved = host.command(frame).await.unwrap();
+    assert_eq!(saved.answer_highlights_enabled, Some(on));
+}
+
+fn assert_highlight_section(prompt: &str, times: usize) {
+    let section = goat2_host_ports::core::instructions::ANSWER_HIGHLIGHTS_SECTION;
+    assert_eq!(prompt.matches(section).count(), times, "{prompt}");
+    if times == 0 {
+        assert!(!prompt.contains(":hl"), "{prompt}");
+    }
+}
+
+/// The answer highlight instructions reach a person's conversation exactly once, and not at all
+/// once highlights are off. A worker, whose answer another agent reads, never gets them.
+#[tokio::test]
+async fn answer_highlights_go_once_when_on_and_never_when_off_or_to_a_worker() {
+    let (host, fake, _store, _dir) = host(true, false).await;
+    set_answer_highlights(&host, true, "hl-first").await;
+    let parent = start_user_thread(&host, "/tmp", "on", "hl-1", None).await;
+    assert_highlight_section(&wait_starts(&fake, 1).await[0], 1);
+
+    let caller = live_caller(&host, &fake, &parent).await;
+    let mut args = thread_start_input("child work");
+    args.title = Some("hl-child".into());
+    args.mode = Some(StartMode::Async);
+    args.client_request_id = Some("hl-child".into());
+    let SurfaceResult::Ok { .. } = host.mcp().thread_start(&caller, args).await else {
+        panic!("thread.start should succeed");
+    };
+    assert_highlight_section(&wait_starts(&fake, 2).await[1], 0);
+
+    set_answer_highlights(&host, false, "hl-off").await;
+    start_user_thread(&host, "/tmp", "off", "hl-2", None).await;
+    assert_highlight_section(&wait_starts(&fake, 3).await[2], 0);
+
+    set_answer_highlights(&host, true, "hl-on").await;
+    start_user_thread(&host, "/tmp", "on again", "hl-3", None).await;
+    assert_highlight_section(&wait_starts(&fake, 4).await[3], 1);
+    host.shutdown().await;
+}
+
+/// Turning highlights off or on in the middle of a conversation leaves that conversation's
+/// instructions (and the provider's cache of them) alone, across an engine stop too.
+#[tokio::test]
+async fn a_resumed_conversation_keeps_the_answer_highlights_it_started_with() {
+    let (host, fake, _store, _dir) = host_with(true, true, |o| {
+        o.idle_stop = Duration::from_millis(150);
+        o.idle_stop_unfocused = Duration::from_millis(150);
+        o.idle_stop_env_overridden = true;
+    })
+    .await;
+    let mut starts = 0;
+    for (first, now, id) in [(true, false, "hl-a"), (false, true, "hl-b")] {
+        set_answer_highlights(&host, first, &format!("{id}-first")).await;
+        let thread = start_user_thread(&host, "/tmp", "first", id, None).await;
+        starts += 1;
+        let before = wait_starts(&fake, starts).await[starts - 1].clone();
+        assert_highlight_section(&before, usize::from(first));
+
+        set_answer_highlights(&host, now, &format!("{id}-now")).await;
+        let stopped = Instant::now();
+        while !fake
+            .calls()
+            .iter()
+            .any(|c| matches!(c, FakeCall::Shutdown { thread_id } if *thread_id == thread))
+        {
+            assert!(stopped.elapsed() < Duration::from_secs(30), "no idle stop");
+            // discipline-allow: test-fixed-sleep interval of a poll bounded at 30 s
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        host.command(ClientFrame::SendInput {
+            machine: None,
+            context_records: None,
+            req_id: format!("{id}-send"),
+            client_request_id: format!("{id}-send"),
+            thread_id: thread.clone(),
+            text: "second".into(),
+            attachments: None,
+            mode: InputMode::Followup,
+            workspace_strategy: None,
+            expected_pool_owner: None,
+            model_override: None,
+        })
+        .await
+        .unwrap();
+        starts += 1;
+        let after = wait_starts(&fake, starts).await[starts - 1].clone();
+        assert_eq!(after, before, "the resumed prompt is the cached one");
+    }
+    host.shutdown().await;
 }

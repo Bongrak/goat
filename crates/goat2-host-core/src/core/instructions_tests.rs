@@ -251,6 +251,7 @@ fn every_section_fits_one_codex_instruction_entry() {
         worktree_block: None,
         channel_tools: None,
         final_confirm: false,
+        answer_highlights: false,
     };
     assert!(runtime_info_text(&ctx, |_| true).len() < 4000);
     assert!(browser_skill_core(|_| true).len() < 4000);
@@ -706,6 +707,7 @@ fn compose_session_instructions_gates_capabilities_accurately() {
         worktree_block: None,
         channel_tools: None,
         final_confirm: false,
+        answer_highlights: false,
     };
     let minimal = compose_session_instructions(&base, crate::mcp::listed);
     assert!(minimal.contains("## GOAT development discipline"));
@@ -1343,6 +1345,7 @@ fn hotfix_compact_instructions_drop_pr_watch_stubs_and_catalog_bloat() {
         worktree_block: None,
         channel_tools: None,
         final_confirm: false,
+        answer_highlights: false,
     };
     let composed = compose_session_instructions(&full_ctx, crate::mcp::listed);
     for path in ["pull_request.watch", "pull_request.unwatch"] {
@@ -1744,6 +1747,28 @@ fn final_confirm_block_is_omitted_by_default_and_appended_only_when_enabled() {
         !compose_session_instructions(&bot_on, crate::mcp::listed).contains("<final_confirm>"),
         "bot sessions receive <final_confirm> via bot brief, never duplicated in system prompt"
     );
+}
+
+#[test]
+fn answer_highlights_sit_before_the_worktree_and_memory_blocks_only_when_on() {
+    let on = SessionInstructionsContext {
+        answer_highlights: true,
+        worktree_block: Some("<worktree_rules>w</worktree_rules>".into()),
+        memory_block: Some("<goat_memory>\n- keep\n</goat_memory>".into()),
+        ..Default::default()
+    };
+    let rendered = compose_session_instructions(&on, crate::mcp::listed);
+    assert!(
+        rendered.ends_with(&format!(
+            "{ANSWER_HIGHLIGHTS_SECTION}\n\n<worktree_rules>w</worktree_rules>\n\n<goat_memory>\n- keep\n</goat_memory>"
+        )),
+        "{rendered}"
+    );
+    let off = SessionInstructionsContext {
+        answer_highlights: false,
+        ..on
+    };
+    assert!(!compose_session_instructions(&off, crate::mcp::listed).contains(":hl"));
 }
 
 #[test]

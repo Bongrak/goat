@@ -30,6 +30,7 @@ pub mod browse;
 pub mod capabilities;
 pub mod card;
 pub mod checkpoint_restore;
+pub mod client_preferences;
 pub mod client_ws_dict;
 pub mod code_join;
 pub mod codegen;
@@ -173,6 +174,7 @@ pub use browse::*;
 pub use capabilities::*;
 pub use card::*;
 pub use checkpoint_restore::*;
+pub use client_preferences::*;
 pub use client_ws_dict::{
     CLIENT_WS_ZSTD_CAP, CLIENT_WS_ZSTD_DICT, CLIENT_WS_ZSTD_DICT_CAP, CLIENT_WS_ZSTD_DICT_ID,
     CLIENT_WS_ZSTD_DICT_MAX_BYTES, CLIENT_WS_ZSTD_DICT_PREFIX, CLIENT_WS_ZSTD_DICT_SHA256_16,

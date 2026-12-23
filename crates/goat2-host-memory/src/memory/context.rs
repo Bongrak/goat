@@ -93,6 +93,11 @@ pub struct PersistedSessionMemoryState {
     pub recalled_turns_count: u32,
     #[serde(default)]
     pub last_user_message: Option<String>,
+    /// Whether this conversation's instructions ask for answer highlight marks. A resumed
+    /// conversation keeps the answer it started with, so turning highlights off or on never
+    /// rewrites a prompt the provider has cached. `None` in files written before the switch.
+    #[serde(default)]
+    pub answer_highlights: Option<bool>,
 }
 
 /// Inputs controlling session-start L1 context construction.

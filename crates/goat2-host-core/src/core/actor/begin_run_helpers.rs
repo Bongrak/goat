@@ -654,6 +654,7 @@ impl Actor {
                     recalled_chunks: live.recalled_chunks.iter().cloned().collect(),
                     recalled_turns_count: live.recalled_turns_count,
                     last_user_message: live.last_user_message.clone(),
+                    answer_highlights: Some(live.answer_highlights),
                 },
             );
         }

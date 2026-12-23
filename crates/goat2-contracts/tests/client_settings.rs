@@ -7,6 +7,7 @@ fn client_settings_commands_accept_the_agreed_patch() {
         json!({"type":"client_settings_get","reqId":"1","clientRequestId":"1"}),
         json!({"type":"client_settings_update","reqId":"2","clientRequestId":"2","patch":{"onboardingCompletedAt":"2026-12-05T00:00:00Z","defaultModelSelection":{"instanceId":"codex","model":"gpt-5"}}}),
         json!({"type":"client_settings_update","reqId":"3","clientRequestId":"3","patch":{"defaultModelSelection":null}}),
+        json!({"type":"client_settings_update","reqId":"4","clientRequestId":"4","patch":{"answerHighlightsEnabled":false}}),
     ] {
         assert!(
             serde_json::from_value::<ClientFrame>(frame.clone()).is_ok(),
@@ -22,6 +23,8 @@ fn client_settings_patch_rejects_invalid_shapes() {
         json!({"onboardingCompletedAt": null}),
         json!({"defaultModelSelection":{"instanceId":"codex","model":""}}),
         json!({"defaultModelSelection":{"instanceId":"codex","model":"gpt-5","unexpected":true}}),
+        json!({"answerHighlightsEnabled":null}),
+        json!({"answerHighlightsEnabled":"off"}),
         json!({"unexpected":true}),
     ] {
         let frame = json!({"type":"client_settings_update","reqId":"1","clientRequestId":"1","patch":patch});

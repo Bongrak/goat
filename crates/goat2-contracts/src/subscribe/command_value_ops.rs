@@ -152,6 +152,16 @@ macro_rules! command_value_ops {
             #[serde(default, skip_serializing_if = "Option::is_none")]
             #[ts(optional)]
             pub main_bot_model_chosen_by_person: Option<bool>,
+            /// Whether agents are told to mark the key parts of long answers (`:hl1[...]`). The app sends
+            /// it when a person turns answer highlights off or on; absent until then.
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "crate::serde_util::present_nonnull"
+            )]
+            #[ts(optional)]
+            #[schemars(with = "bool")]
+            pub answer_highlights_enabled: Option<bool>,
             /// Result of `keybindings_get` and `keybindings_save`: this machine's custom keyboard shortcuts,
             /// in file order. Absent-only; null is invalid.
             #[serde(

@@ -53,6 +53,7 @@ fn full_ctx(harness: &str) -> SessionInstructionsContext {
         worktree_block: None,
         channel_tools: None,
         final_confirm: false,
+        answer_highlights: true,
     }
 }
 

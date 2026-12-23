@@ -7453,6 +7453,10 @@
           ],
           "description": "Result of `list_acp_registry_sessions`."
         },
+        "answerHighlightsEnabled": {
+          "description": "Whether agents are told to mark the key parts of long answers (`:hl1[...]`). The app sends\nit when a person turns answer highlights off or on; absent until then.",
+          "type": "boolean"
+        },
         "appEventAttempt": {
           "anyOf": [
             {

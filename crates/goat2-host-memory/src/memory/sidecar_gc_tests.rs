@@ -29,6 +29,7 @@ fn state(scope: Option<&str>) -> PersistedSessionMemoryState {
         recalled_chunks: Vec::new(),
         recalled_turns_count: 0,
         last_user_message: None,
+        answer_highlights: None,
     }
 }
 

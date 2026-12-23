@@ -155,3 +155,26 @@ fn corrupt_or_invalid_preferences_refuse_reads_and_writes() {
         assert_eq!(std::fs::read_to_string(path).unwrap(), body);
     }
 }
+
+#[test]
+fn answer_highlights_are_on_until_turned_off_and_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = AppearanceStore::open(dir.path());
+    assert!(store.answer_highlights(&goat2_contracts::ThreadKind::User));
+    assert!(!store.answer_highlights(&goat2_contracts::ThreadKind::Worker));
+    let set = |on: bool| ClientPreferencesPatch {
+        answer_highlights_enabled: Some(on),
+        ..Default::default()
+    };
+    let saved = store.update_preferences(set(false)).unwrap();
+    assert_eq!(saved.answer_highlights_enabled, Some(false));
+    let reopened = AppearanceStore::open(dir.path());
+    assert!(!reopened.answer_highlights(&goat2_contracts::ThreadKind::User));
+    assert_eq!(reopened.read_preferences().unwrap(), saved);
+    // Another preference leaves it alone.
+    let other = serde_json::from_value(json!({"defaultModelSelection":null})).unwrap();
+    reopened.update_preferences(other).unwrap();
+    assert!(!reopened.answer_highlights(&goat2_contracts::ThreadKind::User));
+    reopened.update_preferences(set(true)).unwrap();
+    assert!(reopened.answer_highlights(&goat2_contracts::ThreadKind::User));
+}

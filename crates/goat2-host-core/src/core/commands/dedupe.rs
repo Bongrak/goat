@@ -352,7 +352,7 @@ pub(super) fn digest_of(args: &Value) -> Value {
 
 #[allow(clippy::result_large_err)] // reason: large error type kept as is, moved unchanged from core/commands.rs
 pub(super) fn replay_client_settings(host: &Host, reply: CommandReply) -> CommandReply {
-    let mut value = reply?;
+    let value = reply?;
     host.inner
         .appearance
         .verify_client_disk_exists()
@@ -362,9 +362,7 @@ pub(super) fn replay_client_settings(host: &Host, reply: CommandReply) -> Comman
         .appearance
         .read_preferences()
         .map_err(|e| command_error(Reason::NotAvailable, e))?;
-    value.onboarding_started_at = current.onboarding_started_at;
-    value.onboarding_completed_at = current.onboarding_completed_at;
-    value.default_model_selection = current.default_model_selection;
+    let mut value = value.with_client_preferences(current);
     value.main_bot_model_chosen_by_person = WsHost::main_bot_model_chosen_by_person(host);
     value.deduped = Some(true);
     Ok(value)

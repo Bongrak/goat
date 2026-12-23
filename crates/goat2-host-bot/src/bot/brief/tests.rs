@@ -41,6 +41,7 @@ fn write_frozen(host: &Host, bot: &BotProfile, engine_ref: &EngineRef, frozen_li
         recalled_chunks: Vec::new(),
         recalled_turns_count: 0,
         last_user_message: None,
+        answer_highlights: None,
     };
     let path = frozen_path(host, bot);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();

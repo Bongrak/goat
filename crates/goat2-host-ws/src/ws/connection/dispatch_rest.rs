@@ -73,11 +73,8 @@ pub(super) async fn dispatch_rest(frame: ClientFrame, cx: FrameCx<'_>) {
                 let ready = host.wait_operational().await;
                 let reply = match ready.map_err(|why| Box::new(crate::api::command_error(crate::api::Reason::NotAvailable, why))).and_then(|()| host.read_client_preferences()) {
                     Ok(value) => HostFrame::command_ok(req_id, goat2_contracts::CommandValue {
-                        onboarding_started_at: value.onboarding_started_at,
-                        onboarding_completed_at: value.onboarding_completed_at,
-                        default_model_selection: value.default_model_selection,
                         main_bot_model_chosen_by_person: host.main_bot_model_chosen_by_person(),
-                        ..Default::default()
+                        ..goat2_contracts::CommandValue::default().with_client_preferences(value)
                     }),
                     Err(error) => HostFrame::command_err(req_id, *error),
                 };

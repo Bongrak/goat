@@ -179,6 +179,7 @@ impl Actor {
                         recalled_chunks: recalled_chunks.iter().cloned().collect(),
                         recalled_turns_count,
                         last_user_message: last_user_message.clone(),
+                        answer_highlights: Some(capabilities.answer_highlights),
                     },
                 );
                 if self
@@ -196,6 +197,7 @@ impl Actor {
                         mcp_servers_epoch: capabilities.mcp_servers_epoch,
                         mcp_servers_fingerprint: capabilities.mcp_servers_fingerprint,
                         injected_caps: capabilities.initial_caps,
+                        answer_highlights: capabilities.answer_highlights,
                         _secret_guards: approval_guards,
                         capability_policy: capabilities.policy,
                         memory_policy: memory_policy.filter(|_| frozen_l1.is_some()),

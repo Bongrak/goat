@@ -447,7 +447,19 @@ pub struct SessionInstructionsContext {
     pub memory_block: Option<String>,
     pub worktree_block: Option<String>,
     pub final_confirm: bool,
+    /// Tell the agent to mark the key parts of long answers ([ANSWER_HIGHLIGHTS_SECTION]).
+    pub answer_highlights: bool,
 }
+
+/// How an agent marks the key parts of a long answer. The chat view styles the marks
+/// (`packages/shared/src/markdownAnswerHighlights.ts`) and channels remove them
+/// (`goat2_host_kit::answer_highlights`).
+pub const ANSWER_HIGHLIGHTS_SECTION: &str = "\
+<answer_highlights>
+- The chat view paints marks in your answers so the person can find the key parts at a glance. Mark long answers only, never an answer of one or two sentences, and never inside code blocks or inline code.
+- Long answers are folded on screen, so put the conclusion in the first sentence and wrap that sentence in :hl1[...]. Use :hl1 only for the conclusion or final answer, at most twice per answer, never for background or lists.
+- Also mark the few short phrases the person must not miss: key reasons, numbers and conditions with :hl2[...], supporting details with :hl3[...]. Right after the closing bracket add {.ok} for good news or {.warn} for a caution, e.g. :hl2[Refunds are not possible]{.warn}. Mark phrases, not whole sentences: at most one per paragraph, five :hl2 and three :hl3 per answer. List items may have marks.
+</answer_highlights>";
 
 /// Maps a GOAT 2 engine driver id to the human-readable harness name shown in `<runtime_info>`.
 pub fn harness_label(driver: &str) -> String {

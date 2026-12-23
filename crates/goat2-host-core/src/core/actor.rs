@@ -398,6 +398,7 @@ pub struct StartedSessionCapabilities {
     mcp_servers_epoch: Option<u64>,
     /// Redacted MCP server configuration fingerprint read with that epoch.
     mcp_servers_fingerprint: Option<u64>,
+    answer_highlights: bool,
 }
 
 /// In-memory fingerprint of the redacted external MCP server settings snapshot. Secret bytes are
@@ -480,6 +481,8 @@ struct Session {
     mcp_servers_fingerprint: Option<u64>,
     /// Capability mask already announced to this live engine session (at start or via turn delta).
     injected_caps: crate::skills::builtin::SessionCapabilityMask,
+    /// The instructions ask for answer highlight marks; saved so a resume keeps it.
+    answer_highlights: bool,
     /// Approval-redaction guards for resolved external MCP server secrets injected into this
     /// engine process; dropped automatically in [Actor::drop_session].
     _secret_guards: Vec<crate::secrets::approval_values::ApprovalValueRegistration>,
