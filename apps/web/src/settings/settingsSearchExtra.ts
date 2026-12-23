@@ -68,7 +68,7 @@ export const EXTRA_SETTINGS_SEARCH_ENTRIES: ReadonlyArray<SettingsSearchEntry> =
     path: SETTINGS_APPEARANCE_PATH,
     pageLabelKey: "settings.section.appearance",
     targetId: "answer-highlight-theme",
-    keywords: ["highlight theme", "highlight style", "highlight color", "conclusion color", "underline color", "caution color", "highlighter", "plate", "marker", "강조 테마", "강조 스타일", "강조 모양", "강조 색", "색", "결론 색", "밑줄 색", "경고 색", "형광펜", "판"],
+    keywords: ["highlight theme", "highlight style", "highlight color", "conclusion color", "underline color", "caution color", "highlighter", "plate", "band", "marker", "강조 테마", "강조 스타일", "강조 모양", "강조 색", "색", "결론 색", "밑줄 색", "경고 색", "형광펜", "판", "띠"],
   }),
   defineExtraEntry({
     id: "interface-font",

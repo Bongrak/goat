@@ -1,7 +1,7 @@
 {
   "settings.search.account.description": "GOAT 계정 상태를 보고 로그인·로그아웃하며 연결된 기기를 확인해요.",
   "settings.search.agentDeviceAccess.description": "에이전트가 로컬 iOS 시뮬레이터를 확인하고 조작하도록 허용해요. 기본으로 켜져 있고, 사람만 바꿀 수 있어요.",
-  "settings.search.answerHighlightTheme.description": "답변 강조를 형광펜·판 중에서 고르고 색을 바꿔요.",
+  "settings.search.answerHighlightTheme.description": "답변 강조를 형광펜·판·띠 중에서 고르고 색을 바꿔요.",
   "settings.search.answerHighlights.description": "채팅 답변 강조 세기를 끄기·소·중·대 중에서 골라요.",
   "settings.search.appUpdates.description": "이 빌드의 자동 업데이트 사용 가능 여부예요.",
   "settings.search.appVersion.description": "현재 빌드 커밋, 브랜치, 빌드 시각이에요.",

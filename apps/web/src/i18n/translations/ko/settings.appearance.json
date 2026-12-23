@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[결론은 캐시 키를 pnpm으로 바꾸는 거야.] :hl2[설치 시간이 11분에서 41초로 줄어.]\n\n:hl3[테스트와 빌드 시간은 그대로야]{.ok}, :hl2[첫 실행만 캐시가 비어 느려.]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "강조 세기",
   "settings.appearance.answerHighlights.resetThemeColors": "테마 기본값으로 되돌리기",
+  "settings.appearance.answerHighlights.theme.band": "띠",
   "settings.appearance.answerHighlights.theme.highlighter": "형광펜",
   "settings.appearance.answerHighlights.theme.plate": "판",
   "settings.appearance.answerHighlights.themeDescription": "결론·밑줄·경고의 모양과 색을 한 벌로 바꿔요. 예전 답변에도 바로 적용돼요.",

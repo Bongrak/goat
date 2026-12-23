@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[Cache-Schlüssel auf pnpm umstellen.] :hl2[Installationszeit sinkt von 11 Min. auf 41 s.]\n\n:hl3[Tests und Builds bleiben unverändert]{.ok}, :hl2[nur der erste Lauf startet kalt.]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "Hervorhebungsintensität",
   "settings.appearance.answerHighlights.resetThemeColors": "Auf Designfarben zurücksetzen",
+  "settings.appearance.answerHighlights.theme.band": "Band",
   "settings.appearance.answerHighlights.theme.highlighter": "Textmarker",
   "settings.appearance.answerHighlights.theme.plate": "Platte",
   "settings.appearance.answerHighlights.themeDescription": "Legt Form und Farben von Fazit, Unterstreichungen und Warnhinweisen zusammen fest. Gilt auch für frühere Antworten.",

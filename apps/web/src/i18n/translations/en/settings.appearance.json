@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[Switch the cache key to pnpm.] :hl2[Install time drops from 11m to 41s.]\n\n:hl3[Tests and builds stay unchanged]{.ok}, :hl2[only the first run is cold.]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "highlight intensity",
   "settings.appearance.answerHighlights.resetThemeColors": "Reset to theme colors",
+  "settings.appearance.answerHighlights.theme.band": "Band",
   "settings.appearance.answerHighlights.theme.highlighter": "Highlighter",
   "settings.appearance.answerHighlights.theme.plate": "Plate",
   "settings.appearance.answerHighlights.themeDescription": "Sets the shape and colors of conclusions, underlines, and cautions together. Changes apply to past answers too.",

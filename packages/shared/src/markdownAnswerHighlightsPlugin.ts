@@ -63,6 +63,7 @@ interface MdastNodeLike {
 
 interface HastNodeLike {
   type?: string;
+  value?: string;
   tagName?: string;
   properties?: Record<string, unknown>;
   children?: HastNodeLike[];
@@ -428,5 +429,34 @@ export function remarkAnswerHighlights(this: Processor) {
 
   return (tree: unknown) => {
     enforceHighlightCap(tree as MdastNodeLike);
+  };
+}
+
+function hastText(node: HastNodeLike): string {
+  return node.value ?? (node.children ?? []).map(hastText).join("");
+}
+
+/**
+ * Rehype plugin marking a conclusion that opens a top-level paragraph with `data-answer-highlight-lead`, so a theme can
+ * draw it as one block: "whole" is the paragraph, "line" ends at a line break, "start" is a sentence with more text
+ * after it. CSS cannot see text before a mark, and a phrase the sentence runs on from (`:hl1[pnpm] is faster`) must stay
+ * inline. Runs after sanitizing, so an answer cannot set it itself.
+ */
+export function rehypeAnswerHighlightLead() {
+  return (tree: HastNodeLike) => {
+    for (const paragraph of tree.children ?? []) {
+      if (paragraph.tagName !== "p") continue;
+      const [mark, next] = paragraph.children ?? [];
+      if (mark?.tagName !== "mark" || mark.properties?.dataAnswerHighlight !== "1") continue;
+      const lead =
+        next === undefined
+          ? "whole"
+          : next.tagName === "br"
+            ? "line"
+            : /^\s/.test(hastText(next)) && /[.!?\u2026\u3002\uff01\uff1f]["')\]\u201d\u2019\u300d]*$/.test(hastText(mark).trimEnd())
+              ? "start"
+              : undefined;
+      if (lead) mark.properties.dataAnswerHighlightLead = lead;
+    }
   };
 }

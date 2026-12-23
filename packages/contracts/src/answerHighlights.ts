@@ -7,7 +7,7 @@ export type AnswerHighlightIntensity = typeof AnswerHighlightIntensity.Type;
 export const DEFAULT_ANSWER_HIGHLIGHT_INTENSITY: AnswerHighlightIntensity = "off";
 
 // "Highlight theme" in Settings: one look for conclusions, underlines and cautions, with its own default colors.
-export const ANSWER_HIGHLIGHT_THEMES = ["highlighter", "plate"] as const;
+export const ANSWER_HIGHLIGHT_THEMES = ["highlighter", "plate", "band"] as const;
 export const AnswerHighlightTheme = Schema.Literals(ANSWER_HIGHLIGHT_THEMES);
 export type AnswerHighlightTheme = typeof AnswerHighlightTheme.Type;
 export const DEFAULT_ANSWER_HIGHLIGHT_THEME: AnswerHighlightTheme = "highlighter";
@@ -40,6 +40,7 @@ export const ANSWER_HIGHLIGHT_THEME_DEFAULT_COLORS: Readonly<
 > = {
   highlighter: { conclusion: "lime", underline: "lime", warning: "orange" },
   plate: { conclusion: "mono", underline: "mono", warning: "orange" },
+  band: { conclusion: "amber", underline: "amber", warning: "orange" },
 };
 
 // Colors changed under "Customize", kept per theme. A missing color is the theme's default.
@@ -51,6 +52,7 @@ const AnswerHighlightCustomColors = Schema.Struct({
 export const AnswerHighlightThemeColors = Schema.Struct({
   highlighter: Schema.optionalKey(AnswerHighlightCustomColors),
   plate: Schema.optionalKey(AnswerHighlightCustomColors),
+  band: Schema.optionalKey(AnswerHighlightCustomColors),
 });
 export type AnswerHighlightThemeColors = typeof AnswerHighlightThemeColors.Type;
 

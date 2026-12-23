@@ -1,7 +1,7 @@
 {
   "settings.search.account.description": "Veja o status da sua conta GOAT, entre ou saia e confira as máquinas vinculadas.",
   "settings.search.agentDeviceAccess.description": "Permita que os agentes inspecionem e controlem Simuladores de iOS locais. Ativado por padrão; só uma pessoa pode alterar.",
-  "settings.search.answerHighlightTheme.description": "Escolha o tema do destaque (Marca-texto ou Placa) e suas cores.",
+  "settings.search.answerHighlightTheme.description": "Escolha o tema do destaque (Marca-texto, Placa ou Faixa) e suas cores.",
   "settings.search.answerHighlights.description": "Escolha a intensidade do destaque (Desativado, Baixo, Médio ou Alto) nas respostas.",
   "settings.search.appUpdates.description": "Disponibilidade de atualizações automáticas para esta compilação.",
   "settings.search.appVersion.description": "Commit, branch e data/hora da compilação atual.",

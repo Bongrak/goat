@@ -54,6 +54,34 @@ describe("markdownAnswerHighlights", () => {
 
   });
 
+  it("marks a conclusion that opens a top-level paragraph as its lead, and no other", () => {
+    const leads = (markdown: string, breaks = false) =>
+      collectNodes(renderHast(markdown, { breaks }), (n) => n.tagName === "mark").map(
+        (mark) => mark.properties?.dataAnswerHighlightLead,
+      );
+    expect(leads(":hl1[캐시가 원인이야.]")).toEqual(["whole"]);
+    expect(leads("배경 설명이야.\n\n:hl1[**캐시**가 원인이야.] 두 줄만 바꾸면 돼.")).toEqual(["start"]);
+    expect(leads(":hl1[캐시가 원인이야]\n두 줄만 바꾸면 돼.", true)).toEqual(["line"]);
+    expect(leads(":hl1[캐시가 원인이야.]\n두 줄만 바꾸면 돼.")).toEqual(["start"]);
+
+    for (const inline of [
+      "먼저 말하면 :hl1[캐시가 원인이야.] 두 줄만 바꾸면 돼.",
+      ":hl1[pnpm] 쪽이 더 빨라.",
+      ":hl1[pnpm]이 더 빨라.",
+      ":hl1[캐시가 원인이야]. 두 줄만 바꾸면 돼.",
+      "- :hl1[캐시가 원인이야.]",
+      "- :hl1[캐시가 원인이야.]\n\n  다음 문단.",
+      "> :hl1[캐시가 원인이야.]",
+      "# :hl1[캐시가 원인이야.]",
+      "| a |\n| - |\n| :hl1[캐시가 원인이야.] |",
+      ":hl2[핵심이야.] 뒤 글.",
+    ]) {
+      expect(leads(inline), inline).toEqual([undefined]);
+    }
+    // An answer cannot claim it in its own HTML.
+    expect(leads('<p>앞 <mark data-answer-highlight="1" data-answer-highlight-lead="whole">글</mark></p>')).toEqual([undefined]);
+  });
+
   it("caps painted :hl1 spans at two per message and demotes the 3rd+ to level 2 key", () => {
     const md = [
       ":hl1[첫 번째 결론이야.]",

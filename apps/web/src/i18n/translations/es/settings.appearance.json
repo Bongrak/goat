@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[Cambia la clave de caché a pnpm.] :hl2[La instalación baja de 11 min a 41 s.]\n\n:hl3[Las pruebas y compilaciones no cambian]{.ok}, :hl2[solo la primera ejecución es en frío.]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "intensidad del resaltado",
   "settings.appearance.answerHighlights.resetThemeColors": "Restablecer colores del tema",
+  "settings.appearance.answerHighlights.theme.band": "Banda",
   "settings.appearance.answerHighlights.theme.highlighter": "Marcador",
   "settings.appearance.answerHighlights.theme.plate": "Placa",
   "settings.appearance.answerHighlights.themeDescription": "Define a la vez la forma y los colores de conclusiones, subrayados y avisos. También se aplica a respuestas anteriores.",

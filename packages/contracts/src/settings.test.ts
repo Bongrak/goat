@@ -336,12 +336,13 @@ describe("ClientSettings appearance", () => {
     for (const answerHighlightIntensity of ["off", "low", "med", "high"] as const) {
       expect(decodeClientSettingsPatch({ answerHighlightIntensity })).toEqual({ answerHighlightIntensity });
     }
-    for (const answerHighlightTheme of ["highlighter", "plate"] as const) {
+    for (const answerHighlightTheme of ["highlighter", "plate", "band"] as const) {
       expect(decodeClientSettingsPatch({ answerHighlightTheme })).toEqual({ answerHighlightTheme });
     }
     const answerHighlightThemeColors = {
       highlighter: { conclusion: "mint" },
       plate: { underline: "sunset", warning: "red" },
+      band: { conclusion: "lime" },
     } as const;
     expect(decodeClientSettingsPatch({ answerHighlightThemeColors })).toEqual({ answerHighlightThemeColors });
 

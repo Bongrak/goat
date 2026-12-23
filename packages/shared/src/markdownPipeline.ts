@@ -34,7 +34,7 @@ import {
   CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES,
   remarkCodexDirectives,
 } from "./codexMarkdownDirectives.ts";
-import { remarkAnswerHighlights } from "./markdownAnswerHighlights.ts";
+import { rehypeAnswerHighlightLead, remarkAnswerHighlights } from "./markdownAnswerHighlights.ts";
 import { absoluteFilePathMatches, isWindowsDrivePathHref } from "./markdownLinks.ts";
 import { isWindowsAbsolutePath } from "./path.ts";
 import { trimEndChars } from "@goat2/client/linear-text";
@@ -404,6 +404,7 @@ export const CHAT_MARKDOWN_REHYPE_PLUGINS: PluggableList = [
   rehypePreserveImageSourceMeta,
   rehypeNormalizeLocalEditorLinks,
   [rehypeSanitize, CHAT_MARKDOWN_SANITIZE_SCHEMA],
+  rehypeAnswerHighlightLead,
 ];
 
 const isImageNode = (node: PhrasingContent | undefined): boolean =>

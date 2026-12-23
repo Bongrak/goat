@@ -332,6 +332,8 @@
   grid-column: 1 / -1;
 }
 [data-bot-polish] [data-bot-calm-timeline] [data-timeline-row-kind="message"][data-message-role="assistant"] > :not([data-bot-slot]) > [data-thread-find-text] {
+  /* How far a Band conclusion (components/chat/answerHighlights.css) reaches out: this bubble's inline padding. */
+  --hl-bleed: 14px;
   background: var(--goat2-bot-bubble-bot);
   border: 1px solid var(--goat2-bot-bubble-bot-border);
   border-radius: 18px;

@@ -1,7 +1,7 @@
 {
   "settings.search.account.description": "查看 GOAT 账号状态、登录或退出，以及检查已关联的机器。",
   "settings.search.agentDeviceAccess.description": "允许智能体查看并控制本地 iOS 模拟器。默认开启，只能由用户本人更改。",
-  "settings.search.answerHighlightTheme.description": "为回答高亮选择荧光笔或色块主题及其颜色。",
+  "settings.search.answerHighlightTheme.description": "为回答高亮选择荧光笔、色块或腰封主题及其颜色。",
   "settings.search.answerHighlights.description": "为聊天回答选择关闭、低、中或高高亮强度。",
   "settings.search.appUpdates.description": "此构建版本的自动更新可用性。",
   "settings.search.appVersion.description": "当前构建提交、分支和构建时间戳。",

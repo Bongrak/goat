@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[将缓存键切换为 pnpm。] :hl2[安装时间从 11 分钟降至 41 秒。]\n\n:hl3[测试和构建时间保持不变]{.ok}，:hl2[仅首次运行需要冷启动。]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "高亮强度",
   "settings.appearance.answerHighlights.resetThemeColors": "恢复主题默认颜色",
+  "settings.appearance.answerHighlights.theme.band": "腰封",
   "settings.appearance.answerHighlights.theme.highlighter": "荧光笔",
   "settings.appearance.answerHighlights.theme.plate": "色块",
   "settings.appearance.answerHighlights.themeDescription": "同时设置结论、下划线和注意事项的形状与颜色。历史回答也会立即生效。",

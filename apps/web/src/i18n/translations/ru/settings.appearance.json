@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[Переключите ключ кэша на pnpm.] :hl2[Установка сокращается с 11 мин до 41 с.]\n\n:hl3[Тесты и сборка не изменились]{.ok}, :hl2[только первый запуск будет холодным.]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "интенсивность выделения",
   "settings.appearance.answerHighlights.resetThemeColors": "Вернуть цвета темы",
+  "settings.appearance.answerHighlights.theme.band": "Лента",
   "settings.appearance.answerHighlights.theme.highlighter": "Маркер",
   "settings.appearance.answerHighlights.theme.plate": "Плашка",
   "settings.appearance.answerHighlights.themeDescription": "Задаёт сразу форму и цвета выводов, подчёркиваний и предупреждений. Применяется и к прошлым ответам.",

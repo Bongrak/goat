@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[Troque a chave de cache para pnpm.] :hl2[A instalação cai de 11 min para 41 s.]\n\n:hl3[Testes e builds continuam iguais]{.ok}, :hl2[apenas a primeira execução começa fria.]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "intensidade do destaque",
   "settings.appearance.answerHighlights.resetThemeColors": "Restaurar cores do tema",
+  "settings.appearance.answerHighlights.theme.band": "Faixa",
   "settings.appearance.answerHighlights.theme.highlighter": "Marca-texto",
   "settings.appearance.answerHighlights.theme.plate": "Placa",
   "settings.appearance.answerHighlights.themeDescription": "Define em conjunto a forma e as cores de conclusões, sublinhados e avisos. Vale também para respostas anteriores.",

@@ -1,7 +1,7 @@
 {
   "settings.search.account.description": "View your GOAT account status, sign in or out, and check linked machines.",
   "settings.search.agentDeviceAccess.description": "Allow agents to inspect and control local iOS Simulators. On by default; only a person can change it.",
-  "settings.search.answerHighlightTheme.description": "Choose the Highlighter or Plate theme and its colors for chat answer highlights.",
+  "settings.search.answerHighlightTheme.description": "Choose the Highlighter, Plate, or Band theme and its colors for chat answer highlights.",
   "settings.search.answerHighlights.description": "Choose Off, Low, Medium, or High highlight intensity for chat answers.",
   "settings.search.appUpdates.description": "Automatic update availability for this build.",
   "settings.search.appVersion.description": "Current build commit, branch, and build timestamp.",

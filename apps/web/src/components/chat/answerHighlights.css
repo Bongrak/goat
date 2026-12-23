@@ -1,6 +1,7 @@
 /* Answer highlights: 1 conclusion, 2 key point, 3 detail (@goat2/shared/markdownAnswerHighlights).
    On .chat-markdown, data-hl (off, low, med, high) says which levels are painted and data-hl-theme which shapes they
-   get. Colors come only from the tokens app.css sets for data-hl-conclusion, data-hl-underline and data-hl-warning. */
+   get. Colors come only from the tokens app.css sets for data-hl-conclusion, data-hl-underline and data-hl-warning.
+   data-answer-highlight-lead marks a conclusion that opens its paragraph; elsewhere it is painted line by line. */
 .chat-markdown[data-hl] {
   --hl-say-conclusion: "Conclusion: ";
   --hl-say-key: "Key point: ";
@@ -21,8 +22,13 @@
 }
 
 .chat-markdown[data-hl-theme="plate"] {
-  --hl-ok-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cg fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.9 8.3l2.1 2.1 4.2-4.6'/%3E%3C/g%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Ccircle cx='8' cy='8' r='7'/%3E%3C/g%3E%3C/svg%3E");
-  --hl-warn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cmask id='m'%3E%3Crect width='16' height='16' fill='%23fff'/%3E%3Cg fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 4.3v4.2M8 11.5v.05'/%3E%3C/g%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Ccircle cx='8' cy='8' r='7'/%3E%3C/g%3E%3C/svg%3E");
+  --hl-ok-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.6 8.5l2.9 2.9 5.9-6.6'/%3E%3C/g%3E%3C/svg%3E");
+  --hl-warn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 3.2v5.4M8 12.6v.05'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.chat-markdown[data-hl-theme="band"] {
+  --hl-ok-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.3'/%3E%3Cpath d='M5.3 8.2l1.9 1.9 3.6-4'/%3E%3C/g%3E%3C/svg%3E");
+  --hl-warn-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2.1L14.4 13.4H1.6Z'/%3E%3Cpath d='M8 6.4v3M8 11.4v.05'/%3E%3C/g%3E%3C/svg%3E");
 }
 
 .chat-markdown[data-hl] mark[data-answer-highlight] {
@@ -115,29 +121,108 @@
 }
 
 /* A chip would cut the line, so inline code sits on it bare. */
-.chat-markdown[data-hl][data-hl-theme="highlighter"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] :not(pre) > code,
-.chat-markdown[data-hl][data-hl-theme="highlighter"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] > code,
-.chat-markdown[data-hl="high"][data-hl-theme="highlighter"] mark[data-answer-highlight="3"] :not(pre) > code,
-.chat-markdown[data-hl="high"][data-hl-theme="highlighter"] mark[data-answer-highlight="3"] > code {
+.chat-markdown[data-hl]:is([data-hl-theme="highlighter"], [data-hl-theme="band"]):is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] :not(pre) > code,
+.chat-markdown[data-hl]:is([data-hl-theme="highlighter"], [data-hl-theme="band"]):is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] > code,
+.chat-markdown[data-hl="high"]:is([data-hl-theme="highlighter"], [data-hl-theme="band"]) mark[data-answer-highlight="3"] :not(pre) > code,
+.chat-markdown[data-hl="high"]:is([data-hl-theme="highlighter"], [data-hl-theme="band"]) mark[data-answer-highlight="3"] > code {
   padding-inline: 0;
   background: none;
   box-shadow: none;
 }
 
-/* Plate: rounded solid conclusion, thin solid and dotted lines. */
+/* Plate and Band draw a leading conclusion as one block, however many lines it takes. */
+.chat-markdown[data-hl]:is([data-hl-theme="plate"], [data-hl-theme="band"]):not([data-hl="off"]) mark[data-answer-highlight-lead] {
+  display: block;
+}
+
+/* The block already ends the line. */
+.chat-markdown[data-hl]:is([data-hl-theme="plate"], [data-hl-theme="band"]):not([data-hl="off"]) mark[data-answer-highlight-lead="line"] + br {
+  display: none;
+}
+
+/* Plate: closed rounded shapes. One panel around the conclusion, an outlined plate for a key point, a faint one for a
+   detail. */
 .chat-markdown[data-hl][data-hl-theme="plate"]:not([data-hl="off"]) mark[data-answer-highlight="1"] {
-  padding: 0.165em 0.5em;
+  padding: 0.16em 0.42em;
   border-radius: 0.42em;
 }
 
+.chat-markdown[data-hl][data-hl-theme="plate"]:not([data-hl="off"]) mark[data-answer-highlight="1"][data-answer-highlight-lead] {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 100%;
+  margin-block: 0.2em 0.5em;
+  padding: 0.62em 0.9em 0.66em;
+  border-radius: 10px;
+  font-size: 1.06em;
+  line-height: 1.55;
+}
+
 .chat-markdown[data-hl][data-hl-theme="plate"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] {
-  text-decoration: underline 1.5px var(--hl-mark-color);
-  text-underline-offset: 0.3em;
+  padding: 0.1em 0.34em 0.12em;
+  border-radius: 0.38em;
+  background: color-mix(in srgb, var(--hl-mark-color) 13%, transparent);
+  box-shadow: inset 0 0 0 1px var(--hl-mark-color);
 }
 
 .chat-markdown[data-hl="high"][data-hl-theme="plate"] mark[data-answer-highlight="3"] {
-  text-decoration: underline dotted 1.5px var(--hl-mark-color);
-  text-underline-offset: 0.3em;
+  padding: 0.1em 0.34em 0.12em;
+  border-radius: 0.38em;
+  background: color-mix(in srgb, var(--hl-mark-color) 22%, transparent);
+}
+
+/* The icon is cut out of a filled cell at the head of the plate. */
+.chat-markdown[data-hl][data-hl-theme="plate"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"]:is([data-answer-highlight-tone="ok"], [data-answer-highlight-tone="warn"])::before,
+.chat-markdown[data-hl="high"][data-hl-theme="plate"] mark[data-answer-highlight="3"]:is([data-answer-highlight-tone="ok"], [data-answer-highlight-tone="warn"])::before {
+  margin-inline: -0.34em 0.4em;
+  padding: 0.1em 0 0.12em 1.44em;
+  border-start-start-radius: 0.38em;
+  border-end-start-radius: 0.38em;
+  background: color-mix(in srgb, var(--hl-mark-color) 84%, var(--goat2-ink, var(--fg-primary)));
+  -webkit-mask: none;
+  mask: var(--hl-mark-icon) 50% 50% / 1em 1em no-repeat, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+/* Band: open square-ended strips. The conclusion runs from edge to edge of its bubble (--hl-bleed) between two lines,
+   and a caution is hatched, so it reads as one without its color. */
+.chat-markdown[data-hl][data-hl-theme="band"]:not([data-hl="off"]) mark[data-answer-highlight="1"] {
+  --hl1-code: color-mix(in srgb, var(--hl1-line) 20%, transparent);
+  padding: 0.12em 0.2em;
+  background:
+    linear-gradient(var(--hl1-line) 0 0) 0 0 / 100% 2px no-repeat,
+    linear-gradient(var(--hl1-line) 0 0) 0 100% / 100% 2px no-repeat,
+    var(--hl1-tint);
+  color: var(--goat2-ink, var(--fg-primary));
+}
+
+.chat-markdown[data-hl][data-hl-theme="band"]:not([data-hl="off"]) mark[data-answer-highlight="1"][data-answer-highlight-lead] {
+  margin-block: 0.3em 0.7em;
+  margin-inline: calc(-1 * var(--hl-bleed, 0px));
+  padding: 0.7em max(var(--hl-bleed, 0px), 0.75em) 0.72em;
+  font-size: 1.1em;
+  line-height: 1.52;
+}
+
+.chat-markdown[data-hl][data-hl-theme="band"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"] {
+  padding-bottom: 0.16em;
+  background:
+    linear-gradient(var(--hl-mark-color) 0 0) 0 100% / 100% 2px no-repeat,
+    linear-gradient(color-mix(in srgb, var(--hl-mark-color) 30%, transparent) 0 0) 0 100% / 100% 0.5em no-repeat;
+}
+
+.chat-markdown[data-hl][data-hl-theme="band"]:is([data-hl="med"], [data-hl="high"]) mark[data-answer-highlight="2"][data-answer-highlight-tone="warn"] {
+  padding-bottom: 0.3em;
+  background: repeating-linear-gradient(-45deg, var(--hl-mark-color) 0 3px, transparent 3px 6px) 0 100% / 100% 0.34em no-repeat;
+}
+
+.chat-markdown[data-hl="high"][data-hl-theme="band"] mark[data-answer-highlight="3"] {
+  background: linear-gradient(var(--hl-mark-color) 0 0) 0 100% / 100% 1px no-repeat;
+}
+
+/* A conclusion that is the whole paragraph keeps the paragraph's own spacing. */
+.chat-markdown[data-hl]:is([data-hl-theme="plate"], [data-hl-theme="band"]):not([data-hl="off"]) mark[data-answer-highlight="1"][data-answer-highlight-lead="whole"] {
+  margin-block: 0;
 }
 
 @media (forced-colors: active) {
@@ -148,6 +233,8 @@
     --hl1-pen: none;
     --hl1-ink: CanvasText;
     --hl1-code: transparent;
+    --hl1-line: Highlight;
+    --hl1-tint: Canvas;
   }
 
   .chat-markdown[data-hl]:not([data-hl="off"]) mark[data-answer-highlight="1"] {

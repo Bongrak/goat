@@ -177,6 +177,9 @@ describe("Settings > Appearance > Answer highlights", () => {
     });
     await click(ui.theme("plate"));
     expect(ui.look()).toBe("plate amber lime yellow");
+    await click(ui.theme("band"));
+    expect(ui.look()).toBe("band amber amber orange");
+    expect(ui.parts()).toEqual(allParts);
   });
 
   it("keeps the picked theme and colors after a restart", async () => {
@@ -204,6 +207,9 @@ describe("Settings > Appearance > Answer highlights", () => {
     await press(ui.theme("highlighter"), "ArrowRight");
     expect(ui.look()).toBe("plate mono mono orange");
     expect(document.activeElement).toBe(ui.theme("plate"));
+    await press(ui.theme("plate"), "End");
+    expect(ui.look()).toBe("band amber amber orange");
+    await press(ui.theme("band"), "ArrowLeft");
     await click(ui.fold());
     await press(ui.color("warning", "orange"), "End");
     expect(ui.look()).toBe("plate mono mono yellow");
@@ -233,7 +239,7 @@ describe("Settings > Appearance > Answer highlights", () => {
     await click(rows(container).fold());
     for (const label of [
       ["강조 세기", "끄기", "소", "중", "대"],
-      ["강조 테마", "형광펜", "판", "세부 설정", "결론 색", "밑줄 색", "경고 색", "기본 라임", "테마 기본값으로 되돌리기"],
+      ["강조 테마", "형광펜", "판", "띠", "세부 설정", "결론 색", "밑줄 색", "경고 색", "기본 라임", "테마 기본값으로 되돌리기"],
       ["라임", "흑백", "앰버", "버터크림", "앰버 글래스", "선셋", "민트", "주황", "빨강", "노랑"],
     ].flat()) {
       expect(container.textContent).toContain(label);
@@ -253,13 +259,13 @@ describe("Settings > Appearance > Answer highlights", () => {
 
     check("answer highlights", "answer-highlight-intensity");
     check("highlight intensity", "answer-highlight-intensity");
-    for (const query of ["highlight theme", "highlighter", "highlight color", "underline color"]) {
+    for (const query of ["highlight theme", "highlighter", "band", "highlight color", "underline color"]) {
       check(query, "answer-highlight-theme");
     }
 
     setWebLocaleForTest("ko");
     await loadWebLocale("ko");
     check("답변 강조", "answer-highlight-intensity");
-    for (const query of ["강조 테마", "형광펜", "강조 색", "결론 색", "색"]) check(query, "answer-highlight-theme");
+    for (const query of ["강조 테마", "형광펜", "띠", "강조 색", "결론 색", "색"]) check(query, "answer-highlight-theme");
   });
 });

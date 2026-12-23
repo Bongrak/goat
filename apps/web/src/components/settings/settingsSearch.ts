@@ -318,7 +318,7 @@ export const LIVE_SETTINGS_SEARCH_ITEMS: ReadonlyArray<SettingsSearchItem> = ([
     title: "Highlight theme",
     to: "/settings/appearance",
     targetId: "answer-highlight-theme",
-    searchTerms: ["highlight", "theme", "style", "highlight color", "conclusion color", "underline color", "caution color", "highlighter", "plate", "강조 테마", "강조 스타일", "강조 색", "색", "결론 색", "밑줄 색", "경고 색", "형광펜", "판"],
+    searchTerms: ["highlight", "theme", "style", "highlight color", "conclusion color", "underline color", "caution color", "highlighter", "plate", "band", "강조 테마", "강조 스타일", "강조 색", "색", "결론 색", "밑줄 색", "경고 색", "형광펜", "판", "띠"],
   },
   {
     ...TYPOGRAPHY_ROWS["interface-font"],

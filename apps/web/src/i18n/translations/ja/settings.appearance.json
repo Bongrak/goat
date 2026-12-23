@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[キャッシュキーを pnpm に切り替えます。] :hl2[インストール時間が11分から41秒に短縮されます。]\n\n:hl3[テストとビルド時間は変わりません]{.ok}。:hl2[初回実行のみコールドスタートになります。]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "強調レベル",
   "settings.appearance.answerHighlights.resetThemeColors": "テーマの色に戻す",
+  "settings.appearance.answerHighlights.theme.band": "帯",
   "settings.appearance.answerHighlights.theme.highlighter": "蛍光ペン",
   "settings.appearance.answerHighlights.theme.plate": "プレート",
   "settings.appearance.answerHighlights.themeDescription": "結論・下線・注意の形と色をまとめて変えます。過去の回答にもすぐ反映されます。",

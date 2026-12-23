@@ -1,4 +1,5 @@
 import "../../app.css";
+import "../../bot-home/botChatPolish.css";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
@@ -115,10 +116,10 @@ const markIn = (host: HTMLElement) => (level: 1 | 2 | 3, tone?: "key" | "ok" | "
   )!;
 const icon = (el: HTMLElement) => getComputedStyle(el, "::before").maskImage;
 
-/** The color of a key point, detail or caution line, whichever way the theme draws it. */
-function lineColor(el: HTMLElement): string {
+/** The color of a key point, detail or caution line or outline. A Plate detail has none: only a faint plate. */
+function lineColor(el: HTMLElement): string | undefined {
   const style = getComputedStyle(el);
-  return style.backgroundImage.match(/rgba?\([^)]*\)/)?.[0] ?? style.textDecorationColor;
+  return /rgba?\([^)]*\)/.exec(`${style.backgroundImage} ${style.boxShadow}`)?.[0];
 }
 
 type Rgb = readonly [number, number, number];
@@ -225,8 +226,10 @@ for (const theme of ["dark", "light"] as const) {
           set({ answerHighlightTheme: highlightTheme, answerHighlightThemeColors: { [highlightTheme]: colors } });
         /** The lowest contrast of a line and its icon on either surface. */
         const lineContrast = async (el: HTMLElement) => {
-          const colors = [lineColor(el)];
+          const line = lineColor(el);
+          const colors = line ? [line] : [];
           if (icon(el) !== "none") colors.push(getComputedStyle(el, "::before").backgroundColor);
+          expect(colors).not.toEqual([]);
           let lowest = Infinity;
           for (const surface of surfaces) {
             for (const color of colors) {
@@ -242,9 +245,15 @@ for (const theme of ["dark", "light"] as const) {
             await pick(highlightTheme, { conclusion });
             const style = getComputedStyle(mark(1));
             const code = getComputedStyle(mark(1).querySelector("code")!);
-            const band = style.backgroundImage === "none" ? style.backgroundColor : style.backgroundImage;
+            // Band draws only its two edges as images; the wash behind the words is the background color.
+            const edge = highlightTheme === "band" ? lineColor(mark(1)) : undefined;
+            const band = edge || style.backgroundImage === "none" ? style.backgroundColor : style.backgroundImage;
             seen.conclusion.add(band);
             for (const surface of surfaces) {
+              if (edge) {
+                const seenEdge = contrast(await paint(50, surface, edge), await paint(50, surface));
+                expect(seenEdge, `conclusion edge ${conclusion}`).toBeGreaterThanOrEqual(3);
+              }
               for (const x of [4, 50, 96]) {
                 const behind = await paint(x, surface, band);
                 const label = `${highlightTheme} conclusion ${conclusion} on ${surface} at ${x}`;
@@ -256,15 +265,15 @@ for (const theme of ["dark", "light"] as const) {
           }
           for (const underline of ANSWER_HIGHLIGHT_COLORS) {
             await pick(highlightTheme, { underline });
-            seen.underline.add(lineColor(mark(2, "key")));
-            expect(lineColor(mark(3, "ok"))).toBe(lineColor(mark(2, "key")));
+            seen.underline.add(lineColor(mark(2, "key"))!);
+            expect(lineColor(mark(3, "ok"))).toBe(highlightTheme === "plate" ? undefined : lineColor(mark(2, "key")));
             for (const el of [mark(2, "key"), mark(2, "ok"), mark(3, "ok")]) {
               expect(await lineContrast(el), `${highlightTheme} underline ${underline}`).toBeGreaterThanOrEqual(3);
             }
           }
           for (const warning of ANSWER_HIGHLIGHT_WARNING_COLORS) {
             await pick(highlightTheme, { warning });
-            seen.warning.add(lineColor(mark(2, "warn")));
+            seen.warning.add(lineColor(mark(2, "warn"))!);
             for (const el of [mark(2, "warn"), mark(3, "warn")]) {
               expect(await lineContrast(el), `${highlightTheme} caution ${warning}`).toBeGreaterThanOrEqual(3);
             }
@@ -274,6 +283,51 @@ for (const theme of ["dark", "light"] as const) {
           expect(icon(mark(2, "warn"))).not.toBe(icon(mark(2, "ok")));
           expect(icon(mark(2, "key"))).toBe("none");
         }
+      },
+    );
+  });
+
+  it(`draws a conclusion that opens a paragraph as one block and paints any other line by line in ${theme}`, async () => {
+    const LEAD = ":hl1[결론이 문단 맨 앞이면 두 줄이 되어도 한 덩어리로 보여야 하고 줄마다 나뉘면 안 돼.] 이어지는 글이야.";
+    const INLINE = "먼저 말하면 :hl1[결론이 문장 중간이면 문단이 아니라 결론 글자만 줄마다 칠해야 해.] 이어지는 글이야.";
+    await withAnswer(
+      theme,
+      420,
+      <div data-bot-polish="">
+        <div data-bot-calm-timeline="">
+          <div data-timeline-row-kind="message" data-message-role="assistant">
+            <div>
+              <div data-thread-find-text="">
+                <ChatMarkdown text={`${LEAD}\n\n${INLINE}`} cwd={undefined} environmentId={GOAT2_ENVIRONMENT_ID} />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>,
+      async (host) => {
+        await set({ answerHighlightIntensity: "low" });
+        const [lead, inline] = host.querySelectorAll<HTMLElement>('mark[data-answer-highlight="1"]');
+        const bubble = host.querySelector<HTMLElement>("[data-thread-find-text]")!;
+        for (const highlightTheme of ANSWER_HIGHLIGHT_THEMES) {
+          await set({ answerHighlightTheme: highlightTheme });
+          const block = highlightTheme !== "highlighter";
+          expect(getComputedStyle(lead!).display, highlightTheme).toBe(block ? "block" : "inline");
+          expect(getComputedStyle(inline!).display, highlightTheme).toBe("inline");
+          const tops = new Set([...inline!.getClientRects()].map((rect) => Math.round(rect.top)));
+          expect(tops.size, highlightTheme).toBeGreaterThan(1);
+          if (!block) continue;
+          const box = lead!.getBoundingClientRect();
+          const around = bubble.getBoundingClientRect();
+          expect(box.height, highlightTheme).toBeGreaterThan(50);
+          // Band touches the bubble's border on both sides; Plate stays inside its padding.
+          const gap = highlightTheme === "band" ? 1 : 15;
+          expect(box.left - around.left, highlightTheme).toBeCloseTo(gap, 0);
+          if (highlightTheme === "band") expect(around.right - box.right).toBeCloseTo(gap, 0);
+          else expect(around.right - box.right).toBeGreaterThanOrEqual(gap - 0.5);
+        }
+        // Off leaves the paragraph exactly as plain text.
+        await set({ answerHighlightIntensity: "off" });
+        expect(getComputedStyle(lead!).display).toBe("inline");
       },
     );
   });

@@ -6,6 +6,7 @@ import {
 } from "./markdownAnswerHighlightsPlugin.ts";
 
 export {
+  rehypeAnswerHighlightLead,
   remarkAnswerHighlights,
   type AnswerHighlightLevel,
   type AnswerHighlightTone,

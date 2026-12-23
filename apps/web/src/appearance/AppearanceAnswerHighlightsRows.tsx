@@ -1,4 +1,4 @@
-// Settings > Appearance > Interface: Highlight intensity (Off/Low/Medium/High) and Highlight theme (Highlighter/Plate)
+// Settings > Appearance > Interface: Highlight intensity (Off/Low/Medium/High) and Highlight theme (Highlighter/Plate/Band)
 // with a live ChatMarkdown preview. A theme sets shapes and colors at once; Customize inside it changes colors.
 import ReactMarkdown from "react-markdown";
 import {
@@ -34,6 +34,7 @@ const INTENSITY_LABEL_KEYS: Readonly<Record<AnswerHighlightIntensity, WebTransla
 const THEME_LABEL_KEYS: Readonly<Record<AnswerHighlightTheme, WebTranslationKey>> = {
   highlighter: "settings.appearance.answerHighlights.theme.highlighter",
   plate: "settings.appearance.answerHighlights.theme.plate",
+  band: "settings.appearance.answerHighlights.theme.band",
 };
 
 function isIntensity(value: unknown): value is AnswerHighlightIntensity {
@@ -109,7 +110,7 @@ export function AppearanceAnswerHighlightsRows() {
           disabled={highlightsOff}
           label={webT("settings.appearance.answerHighlights.themeTitle")}
           onSelect={(next) => void updateClientSettings({ answerHighlightTheme: next })}
-          className="grid grid-cols-1 gap-2 pt-3 pb-2 sm:grid-cols-2"
+          className="grid grid-cols-[repeat(auto-fit,minmax(12.5rem,1fr))] gap-2 pt-3 pb-2"
           optionClassName="gap-1.5 px-2.5 py-2 text-left"
         >
           {(option) => (
@@ -118,17 +119,21 @@ export function AppearanceAnswerHighlightsRows() {
                 aria-hidden="true"
                 data-hl="high"
                 {...answerHighlightThemeAttributes(option, answerHighlightColors(option, themeColors))}
-                className="chat-markdown flex h-10 w-full items-center gap-2.5 overflow-hidden rounded-md border border-border/50 bg-background px-2.5 text-sm whitespace-nowrap text-foreground"
+                className="chat-markdown flex h-24 w-full flex-col justify-center gap-2.5 overflow-hidden rounded-md border border-border/50 bg-background px-3 text-sm whitespace-nowrap text-foreground [--hl-bleed:0.75rem]"
               >
-                <mark data-answer-highlight="1">
-                  {webT("settings.appearance.answerHighlights.themeSample.conclusion")}
-                </mark>
-                <mark data-answer-highlight="2" data-answer-highlight-tone="key">
-                  {webT("settings.appearance.answerHighlights.themeSample.underline")}
-                </mark>
-                <mark data-answer-highlight="2" data-answer-highlight-tone="warn">
-                  {webT("settings.appearance.answerHighlights.themeSample.warning")}
-                </mark>
+                <span>
+                  <mark data-answer-highlight="1" data-answer-highlight-lead="whole">
+                    {webT("settings.appearance.answerHighlights.themeSample.conclusion")}
+                  </mark>
+                </span>
+                <span className="flex gap-2 text-xs">
+                  <mark data-answer-highlight="2" data-answer-highlight-tone="key">
+                    {webT("settings.appearance.answerHighlights.themeSample.underline")}
+                  </mark>
+                  <mark data-answer-highlight="2" data-answer-highlight-tone="warn">
+                    {webT("settings.appearance.answerHighlights.themeSample.warning")}
+                  </mark>
+                </span>
               </span>
               <span className="truncate text-xs font-medium text-foreground">{webT(THEME_LABEL_KEYS[option])}</span>
             </>
@@ -137,7 +142,7 @@ export function AppearanceAnswerHighlightsRows() {
 
         <div
           data-answer-highlight-preview=""
-          className="mt-1 mb-2 rounded-lg border border-border bg-background px-3.5 py-2.5"
+          className="mt-1 mb-2 rounded-lg border border-border bg-background px-3.5 py-2.5 [--hl-bleed:0.875rem]"
         >
           <div className="mb-1.5 text-xs font-medium text-muted-foreground">
             {webT("settings.appearance.answerHighlights.previewLabel")}

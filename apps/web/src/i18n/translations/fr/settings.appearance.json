@@ -39,6 +39,7 @@
   "settings.appearance.answerHighlights.previewSample": ":hl1[Passez la clé de cache à pnpm.] :hl2[L’installation passe de 11 min à 41 s.]\n\n:hl3[Les tests et builds restent inchangés]{.ok}, :hl2[seule la première exécution est à froid.]{.warn}",
   "settings.appearance.answerHighlights.resetLabel": "intensité du surlignage",
   "settings.appearance.answerHighlights.resetThemeColors": "Rétablir les couleurs du thème",
+  "settings.appearance.answerHighlights.theme.band": "Bandeau",
   "settings.appearance.answerHighlights.theme.highlighter": "Surligneur",
   "settings.appearance.answerHighlights.theme.plate": "Plaque",
   "settings.appearance.answerHighlights.themeDescription": "Définit ensemble la forme et les couleurs des conclusions, des soulignements et des avertissements. S’applique aussi aux réponses passées.",
