@@ -121,8 +121,10 @@ pub mod secret_envelope;
 pub mod secret_tool;
 pub mod serde_util;
 pub mod telegram_tools;
-pub use account_health::{AccountClosedReason, AccountHealthStatus, ProviderAccountHealth};
-pub use account_settings::RunningSessionSwitchPolicy;
+pub use account_health::{
+    AccountClosedReason, AccountHealthStatus, AccountSelector, ProviderAccountHealth,
+};
+pub use account_settings::{ProviderAccountEdit, ProviderAccounts, RunningSessionSwitchPolicy};
 pub use serde_util::is_ecmascript_whitespace;
 pub mod forge_pr;
 mod pen_impl;

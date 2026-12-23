@@ -8266,6 +8266,10 @@
           "$ref": "#/$defs/ProjectOpened",
           "description": "`open_project_folder`: the folder's project and whether this command created it."
         },
+        "providerAccounts": {
+          "$ref": "#/$defs/ProviderAccounts",
+          "description": "Result of patch_provider_accounts: the driver's account settings right after the edit."
+        },
         "publishRepository": {
           "$ref": "#/$defs/PublishRepositoryResult",
           "description": "Result of `publish_repository`. Absent-only; null is invalid."
@@ -14713,7 +14717,7 @@
           "type": "boolean"
         },
         "automaticAccountSwitching": {
-          "description": "Let GOAT move work off an account that cannot take it. Default true (owner 2026-12-23).",
+          "description": "Let new work that names no account pass over accounts whose limits are used up. Off, it stops at the first\nof them and is refused until the limit ends; signed-out and paused accounts are passed over either way.\nDefault true (owner 2026-12-23).",
           "type": "boolean"
         },
         "automaticGitFetchInterval": {
@@ -23886,6 +23890,50 @@
       ],
       "type": "object"
     },
+    "ProviderAccounts": {
+      "description": "The account settings of one driver right after a patch_provider_accounts edit.",
+      "properties": {
+        "defaultInstanceId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderInstanceId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The account new work uses when it names none: the person's choice, else the driver's first account.\nAbsent when there is neither."
+        },
+        "displayName": {
+          "description": "The new name after set_display_name. Absent when it was cleared and for the other edits.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "driver": {
+          "type": "string"
+        },
+        "order": {
+          "items": {
+            "$ref": "#/$defs/ProviderInstanceId"
+          },
+          "type": "array"
+        },
+        "paused": {
+          "items": {
+            "$ref": "#/$defs/ProviderInstanceId"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "driver",
+        "order",
+        "paused"
+      ],
+      "type": "object"
+    },
     "ProviderAuth": {
       "properties": {
         "account": {
@@ -23923,6 +23971,43 @@
         "detail"
       ],
       "type": "object"
+    },
+    "ProviderAuthFailure": {
+      "description": "A refused sign-in and the entry it conflicts with. Names no email or token.",
+      "properties": {
+        "alias": {
+          "description": "The name a person gave that entry.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "instanceId": {
+          "$ref": "#/$defs/ProviderInstanceId",
+          "description": "The entry that already uses the account."
+        },
+        "reason": {
+          "$ref": "#/$defs/ProviderAuthFailureReason"
+        }
+      },
+      "required": [
+        "reason",
+        "instanceId"
+      ],
+      "type": "object"
+    },
+    "ProviderAuthFailureReason": {
+      "anyOf": [
+        {
+          "enum": [
+            "duplicate_account"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "string"
+        }
+      ]
     },
     "ProviderAuthInteraction": {
       "description": "v1 `ProviderAuthInteraction`: what the person must do next in a sign-in flow.",
@@ -24151,6 +24236,17 @@
             "string",
             "null"
           ]
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderAuthFailure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why a finished sign-in was refused, for a reason a client can act on. Absent for every other state;\nmessage says the same in words."
         },
         "flowId": {
           "type": [
@@ -42522,6 +42618,10 @@
         },
         "mobileRoutineCrud": {
           "description": "This host lets a paired owner phone create, edit and delete scheduled tasks and\nrotate a webhook routine's token (`create_scheduled_task`, `update_scheduled_task`\nbeyond `enabled`, `delete_scheduled_task`, `rotate_scheduled_task_webhook_token`\nwith `orchestration:operate` and `settings:write`). Phones offer those controls only\nwhen this is true. Omitted when false, which is also what a host before it sends.",
+          "type": "boolean"
+        },
+        "multiAccountSettings": {
+          "description": "True when this host answers patch_provider_accounts, for its own accounts and for those of another\nmachine. Omitted when false, as a host before this field sends.",
           "type": "boolean"
         },
         "multiFolderThreads": {

@@ -243,6 +243,7 @@ pub const CLIENT_FRAME_OPTIONAL_MACHINE_REF: &[&str] = &[
     "open_project_folder",
     "open_secret_intake",
     "patch_mcp_server",
+    "patch_provider_accounts",
     "persistence_control",
     "pin_thread",
     "pre_compact_fork",
