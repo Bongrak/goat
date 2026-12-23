@@ -185,6 +185,11 @@ impl AppearanceStore {
         {
             return Err("invalid model selection".into());
         }
+        let default_model_selection = patch
+            .default_model_selection
+            .map(|selection| selection.map(serde_json::to_value).transpose())
+            .transpose()
+            .map_err(|error| format!("could not encode the model selection: {error}"))?;
         let next = self.update_client_when(true, |settings| {
             if let Some(value) = patch.onboarding_started_at {
                 settings
@@ -201,13 +206,12 @@ impl AppearanceStore {
                     .extra
                     .insert(ANSWER_HIGHLIGHTS_KEY.into(), value.into());
             }
-            if let Some(value) = patch.default_model_selection {
+            if let Some(value) = default_model_selection {
                 match value {
                     Some(selection) => {
-                        settings.extra.insert(
-                            "defaultModelSelection".into(),
-                            serde_json::to_value(selection).expect("selection serializes"),
-                        );
+                        settings
+                            .extra
+                            .insert("defaultModelSelection".into(), selection);
                     }
                     None => {
                         settings.extra.remove("defaultModelSelection");
@@ -239,7 +243,7 @@ impl AppearanceStore {
             .client
             .write_lock
             .lock()
-            .expect("client settings write");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.checked_client_disk(&self.read_client()).map(|_| ())
     }
 
@@ -251,7 +255,7 @@ impl AppearanceStore {
             .client
             .write_lock
             .lock()
-            .expect("client settings write");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.checked_client_disk(&self.read_client())?;
         if !self.client.path.is_file() {
             return Err("the appearance settings file is missing".into());
@@ -309,7 +313,7 @@ impl AppearanceStore {
             .client
             .write_lock
             .lock()
-            .expect("client settings write");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let current = self.read_client();
         let mut value = self.checked_client_disk(&current)?;
         let mut next = current.clone();
@@ -403,7 +407,7 @@ impl AppearanceStore {
             .keybindings
             .write_lock
             .lock()
-            .expect("keybindings write");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let file_exists = self.keybindings.path.exists();
         if only_if_absent && file_exists {
             return Ok(self.read_keybindings());
