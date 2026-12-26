@@ -73,6 +73,7 @@ fn refused(reason: ScreenTabRefusalReason) -> TabSend {
     TabSend::Answered(ScreenTabOutcome::Refused {
         reason,
         receipt: None,
+        diagnostic: None,
     })
 }
 
@@ -642,6 +643,7 @@ fn desktop_without_the_tab() -> (
         Some(ScreenTabOutcome::Refused {
             reason: ScreenTabRefusalReason::TabClosed,
             receipt: None,
+            diagnostic: None,
         })
     });
     assert!(relay.event_with_controller(

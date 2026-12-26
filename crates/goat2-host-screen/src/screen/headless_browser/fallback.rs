@@ -531,6 +531,7 @@ async fn send_headless(
         return TabSend::Answered(ScreenTabOutcome::Refused {
             reason: ScreenTabRefusalReason::StaleTabMention,
             receipt: None,
+            diagnostic: None,
         });
     }
     sent
@@ -597,6 +598,7 @@ pub(crate) fn append_tabs(sent: TabSend, more: Vec<Value>) -> TabSend {
         None => ScreenTabOutcome::Refused {
             reason: ScreenTabRefusalReason::Unavailable,
             receipt: None,
+            diagnostic: None,
         },
     })
 }
@@ -761,6 +763,7 @@ impl TabPort for FallbackTabPort {
             return TabSend::Answered(ScreenTabOutcome::Refused {
                 reason: ScreenTabRefusalReason::NotOwner,
                 receipt: None,
+                diagnostic: None,
             });
         }
         let note = self.list_note(thread, &request);
@@ -799,6 +802,7 @@ impl TabPort for FallbackTabPort {
                         return TabSend::Answered(ScreenTabOutcome::Refused {
                             reason: ScreenTabRefusalReason::Disconnected,
                             receipt: None,
+                            diagnostic: None,
                         });
                     }
                 }
@@ -809,6 +813,7 @@ impl TabPort for FallbackTabPort {
                         return TabSend::Answered(ScreenTabOutcome::Refused {
                             reason: ScreenTabRefusalReason::Disconnected,
                             receipt: None,
+                            diagnostic: None,
                         });
                     }
                 }
@@ -852,6 +857,7 @@ impl TabPort for FallbackTabPort {
             return TabSend::Answered(ScreenTabOutcome::Refused {
                 reason: ScreenTabRefusalReason::UnsupportedOp,
                 receipt: None,
+                diagnostic: None,
             });
         }
         // Never send under a policy older than the settings (the watch may not have woken yet). The
