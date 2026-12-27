@@ -250,10 +250,12 @@ Both `scripts/goat2-release.ts` (before tagging) and the hosted `ubuntu-24.04` `
 
 ## Host Binary Size
 
-`goat2-host` and `goat2` are built for size on every OS. In `Cargo.toml`, `[profile.release.package.*]` sets `opt-level = "s"` for
-`goat2-host` and `goat2-host-mcp-dispatch`, and one codegen unit for those two and `goat2-host-cli`. Measure before adding
-`opt-level = "s"` to another crate: on `goat2-host-cli` as well, it made `goat2` larger (devlog
-`2026-12-25-cut5-cli-size`). Dev and test builds and the other crates are not built for size.
+The shipped Rust binaries are built for size on every OS. In `Cargo.toml`, `[profile.release]` sets `opt-level = "s"`, and
+`[profile.release.package]` lists the CPU-heavy crates that keep opt-level 3: search, memory, embeddings, parsing, SQLite,
+compression, cryptography, images, audio and QuickJS. Give a new crate of that kind a line there and one in
+`[profile.release-mobile.package]`, which gives the phone library its own settings back. `goat2-host-cli` keeps opt-level 3 too.
+Panics unwind: the host recovers from a panic in one task, and `panic = "abort"` would stop every running thread instead
+(devlog `2026-12-27-host-size-opt-level-s`). Dev and test builds are not built for size.
 `scripts/release/host-size-budget.json` holds a ceiling in bytes for both binaries on each release target.
 
 - What `goat2` must not pull in, each measured on linux-x64 (devlog `2026-12-26-cut6-cli-size`): the contract generator
