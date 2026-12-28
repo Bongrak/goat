@@ -130,6 +130,8 @@ mod live;
 mod names;
 #[path = "managed_slack_read_tests.rs"]
 mod reads;
+#[path = "managed_slack_reply_tests.rs"]
+mod replies;
 
 #[tokio::test]
 async fn managed_slack_supervisor_makes_owner_connections_available_before_inbound() {
