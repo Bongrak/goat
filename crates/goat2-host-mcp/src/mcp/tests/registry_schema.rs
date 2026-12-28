@@ -409,6 +409,7 @@ fn registry_schema_fields_match_structs() {
                     "clientRequestId": "k1",
                     "gateScript": "test -s /tmp/flag",
                     "gateTimeoutMs": 5000,
+                    "expiresAt": "2099-12-31T18:00:00+09:00",
                     "host": "m-b"
                 });
                 fields::<schedule::ScheduleCreateArgs>(&full);
@@ -432,6 +433,7 @@ fn registry_schema_fields_match_structs() {
                     "clientRequestId": "k1",
                     "gateScript": "test -s /tmp/flag",
                     "gateTimeoutMs": 5000,
+                    "expiresAt": "2099-12-31T18:00:00+09:00",
                     "host": "m-b"
                 });
                 fields::<schedule::ScheduleUpdateArgs>(&full);
@@ -968,6 +970,47 @@ fn schedule_webhook_routing_schema_matches_trigger_input() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn schedule_expires_at_schema_matches_accepted_input() {
+    let create = entry("schedule.create").unwrap();
+    let update = entry("schedule.update").unwrap();
+    let accepts = |e: &Value, args: &Value| {
+        jsonschema::validator_for(&e["inputSchema"])
+            .unwrap()
+            .is_valid(args)
+    };
+    let end = "2026-12-31T18:00:00+09:00";
+    let help = &create["inputSchema"]["properties"]["expiresAt"]["description"];
+    assert!(help.as_str().is_some_and(|h| h.contains(end)), "{help}");
+
+    let args = json!({
+        "prompt": "Check CI",
+        "schedule": {"type": "interval", "everyMs": 60000},
+        "expiresAt": end
+    });
+    assert!(accepts(create, &args), "{args}");
+    assert_eq!(
+        schedule::validate_create(&serde_json::from_value(args).unwrap()),
+        Ok(())
+    );
+    // A null end removes the stored one.
+    for end in [json!(end), Value::Null] {
+        let args = json!({"scheduledTaskId": "sched-1", "expiresAt": end});
+        assert!(accepts(update, &args), "{args}");
+        let decoded: schedule::ScheduleUpdateArgs = serde_json::from_value(args).unwrap();
+        assert_eq!(schedule::validate_update(&decoded), Ok(()));
+        assert_eq!(decoded.expires_at, Some(end.as_str().map(str::to_owned)));
+    }
+    // The result carries the end too, and the output schemas are closed.
+    for e in [create, update] {
+        assert!(
+            e["outputSchema"]["properties"].get("expiresAt").is_some(),
+            "{}",
+            e["path"]
+        );
+    }
 }
 
 #[test]
