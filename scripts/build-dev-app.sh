@@ -908,6 +908,10 @@ remove_release_dsyms() {
     -exec rm -rf {} + 2>/dev/null || true
 }
 remove_release_dsyms "$REPO/target/release"
+# Kept symbols must name source lines, not only functions. This stops the release before the app is packaged.
+if [[ "${GOAT2_KEEP_HOST_DSYM:-}" == 1 ]]; then
+  bash scripts/release/check-host-dsym.sh "$HOST_BIN"
+fi
 
 echo "==> apps/web (vite build)"
 # Packaged assets must resolve relative to the renderer's document URL.

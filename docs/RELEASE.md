@@ -263,6 +263,8 @@ Panics unwind: the host recovers from a panic in one task, and `panic = "abort"`
   (+15 MB of exception tables on Linux, `bin/goat2.rs` calls `goat2-host-cli`).
 - Each release leg compares its binaries with the ceilings. A nightly over one fails. A stable build only warns, because
   it rebuilds a commit that a nightly already passed.
+- The macOS release keeps the debug symbols of `goat2-host` as a workflow artifact, about 256 MB zipped. The build fails when
+  they cannot name a source line (`scripts/release/check-host-dsym.sh`, devlog `2026-12-27-macos-dsym-line-numbers`).
 - Ceilings only go down. After a nightly with smaller binaries, lower them from its server archive:
   `node scripts/release/host-size.ts check --target linux-x64 --bin-dir <folder> --tighten` sets each to the size plus 3%.
 - To raise or remove one, add `Host-Size-Raise: <target>/<binary>: <reason>` to a commit message or the pull request
