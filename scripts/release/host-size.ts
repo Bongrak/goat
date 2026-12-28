@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // The size ratchet of the shipped host binaries (docs/RELEASE.md "Host binary size"). host-size-budget.json holds a
-// ceiling in bytes per release target for goat2-host and goat2. Node built-ins only.
+// ceiling in bytes per release target for goat2-host and goat2. A name that ends in -eh-frame is the size of that
+// binary's __eh_frame section, which grows back when a macOS build loses its unwind flags (unwind-flags.sh). Node
+// built-ins only.
 //
 //   node scripts/release/host-size.ts check --target <target> --bin-dir <dir> [--report-only | --tighten]
 //       the binaries in <dir> against their ceilings. --report-only warns and passes. --tighten lowers each ceiling to
@@ -18,6 +20,7 @@ export type Sizes = Record<string, number>;
 
 const BUDGET = "scripts/release/host-size-budget.json";
 const HEADROOM = 1.03;
+const EH_FRAME = "-eh-frame";
 const bytes = (size: number) => size.toLocaleString("en-US");
 
 export function parseBudget(text: string): SizeBudget {
@@ -75,6 +78,31 @@ export function ratchetSizes(base: SizeBudget | null, head: SizeBudget, waived: 
     }));
 }
 
+/** Bytes of __TEXT,__eh_frame in a thin 64-bit Mach-O file, 0 when it has none. */
+export function machoEhFrameSize(path: string): number {
+  const fd = NodeFS.openSync(path, "r");
+  try {
+    const read = (length: number, position: number): Buffer => {
+      const buffer = Buffer.alloc(length);
+      if (NodeFS.readSync(fd, buffer, 0, length, position) !== length) throw new Error(path + " is cut short");
+      return buffer;
+    };
+    const header = read(32, 0);
+    if (header.readUInt32LE(0) !== 0xfeedfacf) throw new Error(path + " is not a thin 64-bit Mach-O file");
+    const commands = read(header.readUInt32LE(20), 32);
+    const name = (at: number) => commands.toString("latin1", at, at + 16).replace(/\0+$/, "");
+    for (let at = 0, left = header.readUInt32LE(16); left > 0; left--, at += commands.readUInt32LE(at + 4)) {
+      if (commands.readUInt32LE(at) !== 0x19) continue; // LC_SEGMENT_64
+      for (let section = at + 72, more = commands.readUInt32LE(at + 64); more > 0; more--, section += 80) {
+        if (name(section) === "__eh_frame" && name(section + 16) === "__TEXT") return Number(commands.readBigUInt64LE(section + 40));
+      }
+    }
+    return 0;
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+}
+
 function options(args: readonly string[], values: readonly string[], flags: readonly string[]): Map<string, string> {
   const found = new Map<string, string>();
   for (let i = 0; i < args.length; i++) {
@@ -98,6 +126,11 @@ function check(args: readonly string[]): number {
   const budget = parseBudget(NodeFS.readFileSync(path, "utf8"));
   const sizes: Sizes = {};
   for (const binary of Object.keys(ceilingsOf(budget, target))) {
+    if (binary.endsWith(EH_FRAME)) {
+      const path = NodePath.join(binDir, binary.slice(0, -EH_FRAME.length));
+      if (NodeFS.existsSync(path)) sizes[binary] = machoEhFrameSize(path);
+      continue;
+    }
     const stat = [binary, binary + ".exe"].map((name) => NodeFS.statSync(NodePath.join(binDir, name), { throwIfNoEntry: false })).find((found) => found?.isFile());
     if (stat) sizes[binary] = stat.size;
   }

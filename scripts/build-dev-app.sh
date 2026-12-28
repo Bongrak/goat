@@ -854,6 +854,12 @@ export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
 # Scope size optimization to the macOS host package (goat2-host and goat2).
 # Keep strip explicit here. With just the opt-level override, Cargo 1.95
 # left the full symbol table in both executables on the release Mac.
+# Nightly and Stable store smaller unwind tables (flags, reasons and off switch: scripts/release/unwind-flags.sh). Dev
+# keeps the compiler's defaults.
+if [[ "$CHANNEL" != "dev" ]]; then
+  source "$REPO/scripts/release/unwind-flags.sh"
+  add_unwind_flags "$(unwind_host_target)"
+fi
 GOAT2_BUILD_VERSION="$BUILD_VERSION_ENV" GOAT2_BUILD_COMMIT="$SHA" cargo build --release --locked \
   -p goat2-host -p goat2-acp-mcp-bridge -p goat2-aside-acp -p goat2-screen-cell -p goat2-sandbox \
   --config 'profile.release.package.goat2-host.opt-level="s"' \

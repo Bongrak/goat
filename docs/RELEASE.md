@@ -257,6 +257,9 @@ Panics unwind: the host recovers from a panic in one task, and `panic = "abort"`
 (devlog `2026-12-27-host-size-opt-level-s`). Dev and test builds are not built for size.
 `scripts/release/host-size-budget.json` holds a ceiling in bytes for both binaries on each release target.
 
+- Nightly and Stable builds for macOS arm64 get flags that shrink the unwind tables. Dev builds do not.
+  `scripts/release/unwind-flags.sh` holds the flags, their off switch and why the other platforms do not get them
+  (devlog `2026-12-27-release-unwind-tables`). The ceiling `goat2-host-eh-frame` fails a macOS nightly that lost them.
 - What `goat2` must not pull in, each measured on linux-x64 (devlog `2026-12-26-cut6-cli-size`): the contract generator
   `goat2_contracts::codegen` (+52 MB, `goat2 schema` prints files that its build script packs), the decoder of
   `ClientFrame` (+7 MB, a command builds its frame and never reads one from JSON), and the `goat2_host` library
