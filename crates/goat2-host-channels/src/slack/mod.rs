@@ -15,13 +15,14 @@ mod manager_inbound;
 mod manager_outbox;
 mod manager_tools;
 mod manager_views;
+mod names;
 pub mod outbox;
 #[cfg(test)]
 mod safety_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_support;
+pub(crate) mod tests_support;
 #[cfg(test)]
 mod tool_opt_ins_tests;
 pub mod tools;
@@ -63,6 +64,7 @@ pub use self::manager_views::{
     map_slack_status, slack_to_unified_config, to_slack_auth_mode, to_slack_bindings,
     to_slack_scope,
 };
+pub use self::names::learn_names;
 
 pub(super) const SQLITE_BUSY_TIMEOUT_MS: u64 = 5000;
 pub(super) const SQLITE_WAL_AUTOCHECKPOINT_PAGES: u32 = 1000;
@@ -241,10 +243,13 @@ pub struct SlackInboundEvent {
     pub event_id: Option<String>,
     pub client_msg_id: Option<String>,
     pub team_id: String,
+    pub team_name: Option<String>,
     pub channel_id: String,
+    pub channel_name: Option<String>,
     /// Explicit DM flag derived from Slack's `surface === "dm"` / `channel_type === "im"`.
     pub is_direct_message: bool,
     pub user_id: String,
+    pub user_name: Option<String>,
     /// Slack `bot_id` of the message author, when a bot or app posted it.
     pub bot_id: Option<String>,
     /// Slack `app_id` of the message author, when an app posted it.
@@ -507,6 +512,7 @@ pub struct SlackChannelManager {
     token_verifier: Option<Arc<dyn SlackTokenVerifier>>,
     connections: Mutex<BTreeMap<String, StoredSlackConnection>>,
     granted_scopes: Mutex<BTreeMap<String, Vec<String>>>,
+    names: Mutex<names::SlackNames>,
     last_maintenance_at_ms: AtomicU64,
     app_event_sink: crate::app_event_sink::AppEventSinkSlot,
 }
@@ -556,6 +562,7 @@ impl SlackChannelManager {
             token_verifier: None,
             connections: Mutex::new(BTreeMap::new()),
             granted_scopes: Mutex::new(BTreeMap::new()),
+            names: Mutex::new(names::SlackNames::default()),
             last_maintenance_at_ms: AtomicU64::new(0),
             app_event_sink: crate::app_event_sink::AppEventSinkSlot::default(),
         }
@@ -584,12 +591,17 @@ impl SlackChannelManager {
         let leases = Arc::new(SlackLeaseCoordinator::new(lease_backend));
 
         let mut restored = BTreeMap::new();
+        let mut names = names::restore(&config_store);
         for record in config_store.load_all()? {
             let mut stored = StoredSlackConnection::from_persisted(record);
             let user_token = user_token_secret_name(&stored.connection_id);
             stored.has_user_token = secret_store
                 .get(&user_token)?
                 .is_some_and(|b| !b.is_empty());
+            if let (Some(team), Some(name)) = (&stored.team_id, &stored.team_name) {
+                names.record_team(&stored.connection_id, team, name);
+            }
+            names.set_member_lookup(&stored.connection_id, stored.tool_opt_ins.members);
             restored.insert(stored.connection_id.clone(), stored);
         }
 
@@ -603,6 +615,7 @@ impl SlackChannelManager {
             token_verifier: None,
             connections: Mutex::new(restored),
             granted_scopes: Mutex::new(BTreeMap::new()),
+            names: Mutex::new(names),
             last_maintenance_at_ms: AtomicU64::new(0),
             app_event_sink: crate::app_event_sink::AppEventSinkSlot::default(),
         })
