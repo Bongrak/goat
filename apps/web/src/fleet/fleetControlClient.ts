@@ -1,3 +1,4 @@
+import { authHeaders } from "../host/authHeaders.ts";
 import { useEffect, useState } from "react";
 import type { FleetMachine, FleetSnapshot, MachineDecommissionOptions, MachineDecommissionRecord } from "@goat2/contracts-rs";
 import { visibleInterval } from "../lib/visibleInterval.ts";
@@ -66,17 +67,6 @@ export function resolveHostHttpConfig(
   if (baseUrl === null) return null;
   const token = (hostAuthToken(loc) ?? "").trim();
   return { baseUrl, token };
-}
-
-function authHeaders(token: string, jsonBody = false): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (token.length > 0) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  if (jsonBody) {
-    headers["Content-Type"] = "application/json";
-  }
-  return headers;
 }
 
 /** Fetches authoritative per-node drain states from `GET /api/fleet/drain-state`. Returns null on network/auth failure. */
