@@ -179,11 +179,6 @@
         "reason": "Pre-existing baseline (Object.values(cards) scan inside high-frequency sync callback (useSyncExternalStore))"
       },
       {
-        "file": "apps/web/src/sidebar/sidebarPartitionCache.ts",
-        "site": "apps/web/src/sidebar/sidebarPartitionCache.ts#sync:<top>:delta:shellsDelta#1",
-        "reason": "Pre-existing baseline (Object.values(cards) scan inside incremental delta function (shellsDelta))"
-      },
-      {
         "file": "apps/web/src/state/decisionInbox.ts",
         "site": "apps/web/src/state/decisionInbox.ts#sync:threadShellsAtom:Atom.make#1",
         "reason": "Pre-existing baseline (Object.values(cards) scan inside high-frequency sync callback (Atom.make))"
@@ -192,11 +187,6 @@
         "file": "apps/web/src/state/pullRequests.ts",
         "site": "apps/web/src/state/pullRequests.ts#sync:detailAtomFamily:Atom.make#1",
         "reason": "Pre-existing baseline (Object.values(cards) scan inside high-frequency sync callback (Atom.make))"
-      },
-      {
-        "file": "apps/web/src/timeline/childSubagentRows.ts",
-        "site": "apps/web/src/timeline/childSubagentRows.ts#sync:useChildCardsForThread:useSyncExternalStore#1",
-        "reason": "Pre-existing baseline (Object.values(cards) scan inside high-frequency sync callback (useSyncExternalStore))"
       },
       {
         "file": "apps/web/src/voice/liveVoiceContext.ts",
@@ -305,11 +295,6 @@
         "file": "apps/web/src/terminal/ghostty/surfacePointer.ts",
         "site": "apps/web/src/terminal/ghostty/surfacePointer.ts#interval:SurfacePointer>setSelectionAutoscroll:setInterval#1",
         "reason": "Runs only during a pointer drag past the edge of the terminal."
-      },
-      {
-        "file": "apps/web/src/threads/useRemoteReadSync.ts",
-        "site": "apps/web/src/threads/useRemoteReadSync.ts#interval:useRemoteReadSync>useEffect:setInterval#1",
-        "reason": "Resends read marks another machine has not confirmed, which has to finish after the page is hidden."
       },
       {
         "file": "apps/web/src/timeline/proofTimelineStore.ts",

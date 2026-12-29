@@ -4,6 +4,7 @@ import type { EnvironmentThreadShell } from "@goat2/client/runtime/state/models"
 import type { ContextMenuItem } from "@goat2/contracts";
 import type { SidebarThreadSortOrder } from "@goat2/contracts/settings";
 import { ProviderInstanceIcon } from "../components/chat/ProviderInstanceIcon.tsx";
+import { resolveSidebarProviderEntry } from "../components/chat/providerIconUtils.ts";
 import type { SidebarProviderEntry, ThreadRenameInput } from "../components/sidebar/SidebarThreadRow.tsx";
 import type { SidebarChildAttention } from "../components/Sidebar.logic.ts";
 import {
@@ -255,7 +256,11 @@ interface SectionRowProps {
 function SectionRow({ id, thread, card, keyOf, actions, active, compact }: SectionRowProps) {
   const t = useWebT();
   const key = keyOf(thread);
-  const provider = actions?.providers.get(thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId);
+  const provider = resolveSidebarProviderEntry(actions?.providers, {
+    providerInstanceId: thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId,
+    providerName: thread.runtime?.providerName,
+    model: thread.modelSelection.model,
+  }).entry;
   const project = (actions?.projectName(thread, card) || cardProjectLabel(card) || t("sidebar.projects.noProject"))
     + (card.machine ? " · " + card.machine.name : "");
   const menuAt = (position: { x: number; y: number }) => actions?.menu(key, position, "section");

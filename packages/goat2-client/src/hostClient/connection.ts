@@ -250,6 +250,7 @@ export abstract class HostClientConnection extends HostClientForge {
     this.pageAnswers.length = 0;
     this.projectPages.reset();
     this.transientPageCards.clear();
+    this.terminalScopes.clear();
     this.cache?.setRefusal?.(reason);
     this.cache?.clear?.();
     this.set({ state: emptyState(), fromCache: false, accessRefused: reason });

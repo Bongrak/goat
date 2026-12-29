@@ -730,7 +730,7 @@ internal fun buildThreadRowEntry(
         snoozeWakeLabel = snoozeWakeLabel,
         timeLabel = timeLabel,
         depth = depth,
-        providerId = meta?.providerId ?: thread.providerId,
+        providerId = thread.providerId ?: meta?.providerId,
         providerHistory = meta?.providerHistory.orEmpty(),
         folderAndOriginLabel = folderAndOrigin,
         historyArchive = if (variant == ThreadListV2RowVariant.SLIM) meta?.historyArchive else null,

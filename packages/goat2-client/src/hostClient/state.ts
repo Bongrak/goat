@@ -56,6 +56,8 @@ export abstract class HostClientState {
   /** Chunked CoW mirror of published ThreadViews for O(chunks) structural diffing. */
   protected threadChunks: ChunkedCowMap<ThreadView> = createChunkedCowMap<ThreadView>();
   protected lastNotifiedThreadChunks: ChunkedCowMap<ThreadView> = this.threadChunks;
+  /** The exact `state.threads` reference that `threadChunks` currently mirrors (avoids redundant full-map diffing). */
+  protected threadChunksSyncedRef: Readonly<Record<string, ThreadView>> | null = null;
   /** Monotonic version incremented on every publishCards() so subscribeCards still wakes when cardsShared === false. */
   protected cardsPublishVersion = 0;
   protected lastNotifiedCardsPublishVersion = 0;

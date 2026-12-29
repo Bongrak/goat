@@ -4,6 +4,7 @@ import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
 } from "@goat2/client/runtime/state/providerInstanceDisplay";
+import { driverNamedByInstance } from "@goat2/client/subagents";
 
 import { ProviderDriverKind } from "@goat2/contracts";
 import {
@@ -60,6 +61,18 @@ const KNOWN_PROVIDER_GLYPH_DRIVERS: ReadonlySet<string> = new Set([
   ...Object.keys(PROVIDER_DEF_BY_DRIVER),
 ]);
 
+function canonicalProviderDriverKind(driverKind: ProviderDriverKind): ProviderDriverKind {
+  if (
+    driverKind === "acpRegistry" ||
+    KNOWN_PROVIDER_GLYPH_DRIVERS.has(driverKind) ||
+    providerClients.get(driverKind) !== undefined
+  ) {
+    return driverKind;
+  }
+  const inferred = driverNamedByInstance(driverKind);
+  return inferred !== null ? ProviderDriverKind.make(inferred) : driverKind;
+}
+
 function CpuSvgGlyph(props: { readonly x: number; readonly y: number; readonly size: number }) {
   return (
     <svg
@@ -92,14 +105,15 @@ export function providerTextColor(driverKind: ProviderDriverKind): {
   readonly className?: string;
   readonly style?: CSSProperties;
 } {
-  const icon = providerClients.get(driverKind)?.icon;
+  const canonical = canonicalProviderDriverKind(driverKind);
+  const icon = providerClients.get(canonical)?.icon;
   if (icon) {
     return {
       className: "text-(--icon-light) dark:text-(--icon-dark)",
       style: { "--icon-light": icon.fill.light, "--icon-dark": icon.fill.dark } as CSSProperties,
     };
   }
-  const className = PROVIDER_TEXT_COLOR_BY_PROVIDER[driverKind];
+  const className = PROVIDER_TEXT_COLOR_BY_PROVIDER[canonical];
   return className ? { className } : {};
 }
 
@@ -108,7 +122,7 @@ export function resolveProviderInstanceAcpRegistryIconUrl(input: {
   readonly agentId?: string | undefined;
   readonly iconUrl?: string | undefined;
 }): string | null {
-  if (input.driverKind !== "acpRegistry") return null;
+  if (canonicalProviderDriverKind(input.driverKind) !== "acpRegistry") return null;
   return (
     resolveOfficialAcpRegistryIconUrl(input.iconUrl ?? null) ??
     officialAcpRegistryIconUrlForAgentId(input.agentId?.trim() || null)
@@ -125,12 +139,13 @@ export function renderProviderGlyph(input: {
   readonly y: number;
   readonly size: number;
 }): ReactElement {
+  const canonical = canonicalProviderDriverKind(input.driverKind);
   const placement = { x: input.x, y: input.y, width: input.size, height: input.size };
-  const packageIcon = providerClients.get(input.driverKind)?.icon;
+  const packageIcon = providerClients.get(canonical)?.icon;
   if (packageIcon) return <ProviderPackageIcon icon={packageIcon} {...placement} aria-hidden />;
-  const Icon = PROVIDER_ICON_BY_PROVIDER[input.driverKind];
+  const Icon = PROVIDER_ICON_BY_PROVIDER[canonical];
   if (Icon) return <Icon {...placement} className="text-foreground" aria-hidden />;
-  const sharedDef = PROVIDER_DEF_BY_DRIVER[input.driverKind];
+  const sharedDef = PROVIDER_DEF_BY_DRIVER[canonical];
   if (sharedDef) return <ProviderPackageIcon icon={sharedDef} {...placement} aria-hidden />;
   return <CpuSvgGlyph x={input.x} y={input.y} size={input.size} />;
 }
@@ -141,7 +156,7 @@ export function providerInstanceIconLabel(input: {
   readonly displayName: string;
   readonly holder?: string | null | undefined;
 }): string {
-  if (providerClients.get(input.driverKind)?.executionLocation !== "cloud")
+  if (providerClients.get(canonicalProviderDriverKind(input.driverKind))?.executionLocation !== "cloud")
     return input.displayName;
   const name = /\bcloud\b/i.test(input.displayName)
     ? input.displayName
@@ -186,9 +201,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   /** A tab stop for the tooltip; only where the icon is not inside a button or link. */
   focusable?: boolean;
 }) {
-  const Icon = PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
-  const packageIcon = providerClients.get(props.driverKind)?.icon;
-  const hasProviderGlyph = KNOWN_PROVIDER_GLYPH_DRIVERS.has(props.driverKind);
+  const canonicalDriverKind = canonicalProviderDriverKind(props.driverKind);
+  const Icon = PROVIDER_ICON_BY_PROVIDER[canonicalDriverKind] ?? null;
+  const packageIcon = providerClients.get(canonicalDriverKind)?.icon;
+  const hasProviderGlyph = KNOWN_PROVIDER_GLYPH_DRIVERS.has(canonicalDriverKind);
   const glyphSize = props.size === "compact" ? 14 : 20;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";
   const accentColor = normalizeProviderAccentColor(props.accentColor);
@@ -199,11 +215,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       } as CSSProperties)
     : undefined;
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
-  const isAcpRegistry = props.driverKind === "acpRegistry";
-  const isCloud = providerClients.get(props.driverKind)?.executionLocation === "cloud";
-  const label = providerInstanceIconLabel(props);
+  const isAcpRegistry = canonicalDriverKind === "acpRegistry";
+  const isCloud = providerClients.get(canonicalDriverKind)?.executionLocation === "cloud";
+  const label = providerInstanceIconLabel({ ...props, driverKind: canonicalDriverKind });
   const acpRegistryIconUrl = resolveProviderInstanceAcpRegistryIconUrl({
-    driverKind: props.driverKind,
+    driverKind: canonicalDriverKind,
     agentId: props.acpRegistryAgentId,
     iconUrl: props.acpRegistryIconUrl,
   });
@@ -240,7 +256,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           />
         ) : hasProviderGlyph ? (
           <span className={cn("inline-flex size-5 shrink-0 items-center justify-center", iconClassName)}>
-            <ProviderGlyph driver={props.driverKind} size={glyphSize} />
+            <ProviderGlyph driver={canonicalDriverKind} size={glyphSize} />
           </span>
         ) : Icon ? (
           <Icon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
