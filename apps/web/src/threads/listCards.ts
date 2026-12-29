@@ -1,4 +1,4 @@
-import { changedCardKeys, publishCardRevision } from "../host/cardRevisions.ts";
+import { changedCardKeys, publishCardRevision } from "@goat2/client/card-sync";
 import { threadKey } from "../host/threadIdentity.ts";
 import type { ThreadCard } from "../host/wire.ts";
 import type { UiState } from "../ui-state/uiState.ts";
@@ -38,7 +38,6 @@ function inFoldWithSubagents(c: ThreadCard, cards: Readonly<Record<string, Threa
   return owner?.kind === "coding" && inBotCodingFold(owner.card, foldKeys);
 }
 
-/** The thread sidebar's cards: thread cards (not bots or archived ones) with this client's unread flag (readState.ts). */
 type ListReadState = Pick<UiState, "readPositions" | "firstSeenAnswers" | "hostReadState" | "threadId">;
 const noMarks = Object.freeze({});
 export const marksOf = (ui: ListReadState) => ({ positions: ui.readPositions ?? noMarks, firstSeen: ui.firstSeenAnswers ?? noMarks, hostReadState: ui.hostReadState ?? false });
