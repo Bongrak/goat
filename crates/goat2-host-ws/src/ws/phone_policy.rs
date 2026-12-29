@@ -55,6 +55,8 @@ pub(in crate::ws) fn needs_owner_trust(frame: &ClientFrame) -> bool {
 /// scope-gated operations while preserving Verdict 49 and explicit local-UI-only boundaries.
 pub fn phone_frame_policy(frame: &ClientFrame) -> PhoneFramePolicy {
     match frame {
+        // Before the arms that admit these frames for this machine.
+        frame if routines::names_another_machine(frame) => PhoneFramePolicy::LocalUiOnly,
         // Fleet checks on phones may never pivot through this host to a peer.
         ClientFrame::FleetUpdateCheck { hosts, .. } => {
             if matches!(hosts.as_deref(), Some([host]) if host == "local") {
