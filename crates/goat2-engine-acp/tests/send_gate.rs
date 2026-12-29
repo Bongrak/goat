@@ -927,3 +927,164 @@ async fn pending_signin_exposes_capabilities_only_after_a_live_session_is_instal
     assert!(handle.session.live_capabilities().is_some());
     handle.session.shutdown().await;
 }
+
+fn signin_flavor(log: &std::path::Path, signed_in: &std::path::Path) -> Flavor {
+    let mut flavor = Flavor::new(&[
+        ("GOAT_ACP_REQUEST_LOG_PATH", log.to_str().unwrap()),
+        (
+            "GOAT_ACP_STDERR_LINE",
+            "LOGIN https://example.invalid/device",
+        ),
+        ("GOAT_ACP_AUTH_REQUIRED", "1"),
+        ("GOAT_ACP_AUTH_STATE_PATH", signed_in.to_str().unwrap()),
+    ]);
+    flavor.stderr_url = true;
+    flavor
+}
+
+async fn wait_turn_done(events: &mut tokio::sync::mpsc::UnboundedReceiver<EngineEvent>) {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while let Some(ev) = events.recv().await {
+            if matches!(ev, EngineEvent::TurnFinished { .. }) {
+                return;
+            }
+        }
+        panic!("event stream closed before TurnFinished");
+    })
+    .await
+    .expect("TurnFinished");
+}
+
+fn prompt_turn_ids(log: &std::path::Path) -> Vec<Option<String>> {
+    logged(log, "session/prompt")
+        .iter()
+        .map(|req| {
+            req.pointer("/params/_meta/goatTurn")
+                .and_then(|v| v.as_str())
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn signin_pending_binds_and_cleans_up_goat_turn_without_leaking_across_turns() {
+    let dir = tempfile::tempdir().unwrap();
+    let (log, signed_in) = (dir.path().join("log.jsonl"), dir.path().join("signed-in"));
+    let hold = Arc::new(Semaphore::new(0));
+    let session_gate = Arc::new(TestGate::scripted(vec![
+        Step::Allow,
+        Step::Hold(Arc::clone(&hold)),
+        Step::Allow,
+        Step::Allow,
+    ]));
+    let mut handle = factory(signin_flavor(&log, &signed_in))
+        .start_gated(memory_spec(dir.path()), gate(&session_gate))
+        .await
+        .expect("a start that needs sign-in hands back a pending session");
+    let full = settings(RuntimeMode::FullAccess);
+
+    handle
+        .session
+        .set_goat_turn(Some("goat-turn-declined-before-signin".into()));
+    let declined = handle
+        .session
+        .start_turn(input("before-signin"), &full)
+        .await;
+    assert!(
+        matches!(declined, TurnStartResult::Declined { .. }),
+        "{declined:?}"
+    );
+    assert!(logged(&log, "session/prompt").is_empty());
+
+    std::fs::write(&signed_in, "").unwrap();
+    handle
+        .session
+        .set_goat_turn(Some("goat-turn-stopped-during-restart".into()));
+    let run = full.clone().with_run_id(Some(goat2_contracts::RunId::from(
+        "stopped-signin-goat-turn",
+    )));
+    let turn = handle.session.start_turn(input("stopped"), &run);
+    let stop = async {
+        wait_for("restarted agent to wait for session permit", || {
+            session_gate.events().contains(&"acquire 2".to_string())
+        })
+        .await;
+        handle.session.interrupt("").await.expect("stop");
+        hold.add_permits(1);
+    };
+    let (stopped, ()) =
+        tokio::time::timeout(Duration::from_secs(20), async { tokio::join!(turn, stop) })
+            .await
+            .expect("stopped start finishes");
+    assert!(
+        matches!(&stopped, TurnStartResult::Declined { reason } if reason.contains("stopped")),
+        "{stopped:?}"
+    );
+    assert!(logged(&log, "session/prompt").is_empty());
+
+    for (label, turn_id) in [
+        ("no-turn-id", None),
+        (
+            "with-turn-id",
+            Some(Some("goat-turn-live-after-signin".into())),
+        ),
+        ("cleared-turn-id", Some(None)),
+    ] {
+        if let Some(id) = turn_id {
+            handle.session.set_goat_turn(id);
+        }
+        let res = handle.session.start_turn(input(label), &full).await;
+        assert!(matches!(res, TurnStartResult::Accepted { .. }), "{res:?}");
+        wait_turn_done(&mut handle.events).await;
+    }
+
+    assert_eq!(
+        prompt_turn_ids(&log),
+        vec![None, Some("goat-turn-live-after-signin".to_owned()), None]
+    );
+    handle.session.shutdown().await;
+}
+
+#[tokio::test]
+async fn signin_pending_forwards_goat_turn_on_restart_turn_after_signin() {
+    let dir = tempfile::tempdir().unwrap();
+    let (log, signed_in) = (dir.path().join("log.jsonl"), dir.path().join("signed-in"));
+    let mut handle = factory(signin_flavor(&log, &signed_in))
+        .start(memory_spec(dir.path()))
+        .await
+        .expect("pending signin handle");
+    let full = settings(RuntimeMode::FullAccess);
+
+    handle
+        .session
+        .set_goat_turn(Some("goat-turn-declined".into()));
+    let first = handle.session.start_turn(input("first"), &full).await;
+    assert!(
+        matches!(first, TurnStartResult::Declined { .. }),
+        "{first:?}"
+    );
+
+    std::fs::write(&signed_in, "").unwrap();
+    handle
+        .session
+        .set_goat_turn(Some("goat-turn-restarted".into()));
+    let second = handle.session.start_turn(input("second"), &full).await;
+    assert!(
+        matches!(second, TurnStartResult::Accepted { .. }),
+        "{second:?}"
+    );
+    wait_turn_done(&mut handle.events).await;
+
+    let third = handle.session.start_turn(input("third"), &full).await;
+    assert!(
+        matches!(third, TurnStartResult::Accepted { .. }),
+        "{third:?}"
+    );
+    wait_turn_done(&mut handle.events).await;
+
+    assert_eq!(
+        prompt_turn_ids(&log),
+        vec![Some("goat-turn-restarted".to_owned()), None]
+    );
+    handle.session.shutdown().await;
+}

@@ -8,8 +8,9 @@
 //!
 //! Every request, the WebSocket upgrade too, carries the token in its `Authorization` header.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use goat2_secret_redaction::{redact_exact_needles, replacement};
@@ -56,11 +57,41 @@ pub struct RemoteHostInfo {
     pub id: String,
     #[serde(default)]
     pub device_name: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_opt_string"
+    )]
+    pub hostname: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_lenient_opt_bool"
+    )]
+    pub is_local: Option<bool>,
     #[serde(default)]
     pub online: bool,
     #[serde(default)]
     pub remote_control_enabled: bool,
 }
+
+fn deserialize_lenient_opt_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<Value>::deserialize(deserializer)?.and_then(|v| v.as_str().map(str::to_owned)))
+}
+
+fn deserialize_lenient_opt_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<Value>::deserialize(deserializer)?.and_then(|v| v.as_bool()))
+}
+
+#[path = "remote_locality.rs"]
+mod locality;
+use locality::{LocalMachineIdentity, is_host_confirmed_local_in};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -187,6 +218,8 @@ pub struct RemoteTurnRequest<'a> {
     pub updates_tx: mpsc::UnboundedSender<Value>,
     pub suspensions_tx: mpsc::UnboundedSender<SuspensionRequest>,
     pub(crate) steers: SteerIntake,
+    /// Whether `host_id` is confirmed to be this local machine (gates attaching `goatTurn`).
+    pub(crate) confirmed_local: bool,
 }
 
 #[derive(Clone)]
@@ -195,6 +228,8 @@ pub struct RemoteControlClient {
     api_url: String,
     token: Arc<String>,
     preferred_host: Option<String>,
+    /// Confirmed locality of hosts seen via `/remote/hosts`, keyed by `host_id`.
+    host_locality: Arc<Mutex<HashMap<String, bool>>>,
 }
 
 impl RemoteControlClient {
@@ -209,7 +244,56 @@ impl RemoteControlClient {
             api_url: cfg.api_url.trim_end_matches('/').to_owned(),
             token: Arc::new(token.to_owned()),
             preferred_host: cfg.host.clone(),
+            host_locality: Arc::new(Mutex::new(HashMap::new())),
         })
+    }
+
+    fn record_host_locality(&self, hosts: &[RemoteHostInfo]) {
+        let local = LocalMachineIdentity::current();
+        let mut map = self
+            .host_locality
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        map.clear();
+        for host in hosts {
+            let confirmed =
+                is_host_confirmed_local_in(host, hosts, self.preferred_host.as_deref(), local);
+            map.insert(host.id.clone(), confirmed);
+        }
+    }
+
+    /// True ONLY when `host_id` is confirmed to be THIS local machine. Fails closed (`false`)
+    /// when unconfirmed, remote, ambiguous, or unreachable.
+    pub(crate) async fn is_host_confirmed_local(&self, host_id: &str) -> bool {
+        if self
+            .preferred_host
+            .as_deref()
+            .is_some_and(|pref| pref.trim().eq_ignore_ascii_case("remote"))
+        {
+            return false;
+        }
+        if let Some(&confirmed) = self
+            .host_locality
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(host_id)
+        {
+            return confirmed;
+        }
+        if tokio::time::timeout(Duration::from_secs(5), self.list_hosts())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .is_none()
+        {
+            return false;
+        }
+        self.host_locality
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(host_id)
+            .copied()
+            .unwrap_or(false)
     }
 
     fn build_api_url(&self, segments: &[&str]) -> Result<Url, AsideError> {
@@ -292,14 +376,17 @@ impl RemoteControlClient {
             .cloned()
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
+        self.record_host_locality(&hosts);
         Ok(hosts)
     }
 
     /// Select the target online Remote Control host ID from a previously fetched host list.
     pub fn resolve_host_id_from(&self, hosts: &[RemoteHostInfo]) -> Result<String, AsideError> {
-        if let Some(pref) = self.preferred_host.as_deref()
-            && pref != "local"
-            && pref != "remote"
+        self.record_host_locality(hosts);
+        if let Some(pref) = self.preferred_host.as_deref().map(str::trim)
+            && !pref.is_empty()
+            && !pref.eq_ignore_ascii_case("local")
+            && !pref.eq_ignore_ascii_case("remote")
         {
             if let Some(found) = hosts.iter().find(|h| {
                 h.id == pref
@@ -332,6 +419,19 @@ impl RemoteControlClient {
             .iter()
             .filter(|h| h.online && h.remote_control_enabled)
             .collect();
+        if self
+            .preferred_host
+            .as_deref()
+            .is_some_and(|pref| pref.trim().eq_ignore_ascii_case("local"))
+        {
+            let local = LocalMachineIdentity::current();
+            if let Some(found) = online.iter().find(|h| {
+                is_host_confirmed_local_in(h, hosts, self.preferred_host.as_deref(), local)
+            }) {
+                validate_path_segment("host_id", &found.id)?;
+                return Ok(found.id.clone());
+            }
+        }
         if let Some(first) = online.first() {
             validate_path_segment("host_id", &first.id)?;
             return Ok(first.id.clone());
