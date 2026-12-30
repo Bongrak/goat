@@ -90,14 +90,7 @@ function mountThreadColumn(opts: { storageScope?: string; providerHandoff?: true
     currentCard = nextCard;
     act(() => {
       root.render(
-        <HostProvider
-          value={{
-            client,
-            desktop: false,
-            build: null,
-            now: () => new Date("2026-12-01T00:01:00Z"),
-          }}
-        >
+        <HostProvider value={{ client, desktop: false, build: null, now: () => new Date("2026-12-01T00:01:00Z") }}>
           <ProvidersProvider port={port}>
             <ThreadColumn key={currentCard?.id ?? "new"} card={currentCard} onStarted={vi.fn()} />
           </ProvidersProvider>
@@ -114,9 +107,7 @@ function mountThreadColumn(opts: { storageScope?: string; providerHandoff?: true
   if (!cardsSub) throw new Error("Expected subscribe_cards frame");
   act(() => transport.emit({ type: "cards_caught_up", subId: cardsSub.subId, cursor: { epoch: "e1", cardSeq: 0 } }));
 
-  const providersSub = transport.sent.find(
-    (f): f is Extract<ClientFrame, { type: "subscribe_providers" }> => f.type === "subscribe_providers",
-  );
+  const providersSub = transport.sent.find((f): f is Extract<ClientFrame, { type: "subscribe_providers" }> => f.type === "subscribe_providers");
   if (!providersSub) throw new Error("Expected subscribe_providers frame");
 
   const selection = startedCard().engine.modelSelection;
@@ -125,10 +116,7 @@ function mountThreadColumn(opts: { storageScope?: string; providerHandoff?: true
   const catalog = entries.find((entry) => entry.instanceId === selection.instanceId)!.probe.models;
   const models = opts.persistence ? catalog.map((model) => {
     if (model.slug !== selection.model) return model;
-    const optionDescriptors = [
-      ...model.capabilities!.optionDescriptors!,
-      { type: "boolean" as const, id: "persistenceMode", label: "Persistence mode" },
-    ];
+    const optionDescriptors = [...model.capabilities!.optionDescriptors!, { type: "boolean" as const, id: "persistenceMode", label: "Persistence mode" }];
     return { ...model, capabilities: { ...model.capabilities, optionDescriptors } };
   }) : catalog;
   act(() => {
@@ -145,18 +133,12 @@ function mountThreadColumn(opts: { storageScope?: string; providerHandoff?: true
   });
 
   cleanup = () => {
-    act(() => {
-      port.dispose();
-      root.unmount();
-    });
+    act(() => { port.dispose(); root.unmount(); });
     host.remove();
     client.close();
   };
 
-  const changeCommands = () =>
-    transport.sent.filter(
-      (f): f is Extract<ClientFrame, { type: "change_thread" }> => f.type === "change_thread",
-    );
+  const changeCommands = () => transport.sent.filter((f): f is Extract<ClientFrame, { type: "change_thread" }> => f.type === "change_thread");
 
   return { transport, client, renderCard, changeCommands, host };
 }
@@ -676,6 +658,23 @@ describe("thread persistence", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps one persistence banner while queued messages come and go (#7974)", async () => {
+    const errors = vi.spyOn(console, "error");
+    const card = persistentCard({ status: "running", activeRunId: "run-q" });
+    const { host, transport } = mountThreadColumn({ card, persistence: true });
+    const sub = catchUp(transport, card);
+    const emit = (seq: number, event: object) => act(() => transport.emit({ type: "thread_event", subId: sub.subId, threadId: card.id, line: { v: 1, seq, at: card.updatedAt, ...event } as never }));
+    const counts = () => ["[data-persistence-status]", "[data-composer-queued-messages]"].map((banner) => host.querySelectorAll(banner).length);
+    for (let i = 0; i < 12; i++) {
+      emit(3 + i * 2, { type: "input.accepted", inputId: `q-${i}`, from: { kind: "user" }, mode: "followup", text: "Next", clientRequestId: `c-${i}` });
+      expect.soft(counts()).toEqual([1, 1]);
+      emit(4 + i * 2, { type: "input.changed", inputId: `q-${i}`, cancelled: true });
+      expect.soft(counts()).toEqual([1, 0]);
+    }
+    expect(errors.mock.calls.filter(([message]) => String(message).includes("same key"))).toEqual([]);
+    errors.mockRestore();
   });
 
   it("binds pause to the live run, blocks reentry and waits for a confirmed pause to resume", async () => {
